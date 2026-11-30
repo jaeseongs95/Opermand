@@ -1,0 +1,135 @@
+# 변경 이력 (Changelog)
+
+[English](CHANGELOG.md) | **한국어**
+
+**Opermand**(구 SSH Approval Portal)의 모든 주요 변경 사항을 이 문서에 기록합니다.
+
+본 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) 및 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) 규격을 따릅니다.
+
+## [미발행] — 3.0.0
+
+> `v3.0.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.0.0.ko.md](docs/releases/v3.0.0.ko.md)([English](docs/releases/v3.0.0.md))에서 확인할 수 있습니다.
+
+### 주요 변경 사항
+- **Java 25 / Spring Boot 4 멀티모듈 서버**: 도메인, 저장소, SSH/SFTP, 데스크톱, 웹, 마이그레이션, 클라이언트 계층을 분리한 Java 25 기반 서버로 전면 재구축했습니다.
+- **MCP 3.0 도구 계약**: 명령 실행·파일 배치·데스크톱 lease 전반에 `operationKey`를 표준화하고, 선택형 UI 도구 접두사를 `opermand_`로 정비하며 결정론적 명령 정책 평가를 적용했습니다.
+- **심층 방어 보안 강화**: 비루트 컨테이너 기본값, 주체별 파일 전송·데스크톱 lease 격리, 최소 토큰 엔트로피 강제, 범위별 인증 속도 제한, 무결성 검증 기반 환경설정 편집을 도입했습니다.
+- **라이선스 전환(`AGPL-3.0-or-later`)**: `3.0.0`부터 `AGPL-3.0-or-later` 라이선스를 적용하고 설정 가능한 대응 소스 제공 고지(`BRIDGE_SOURCE_URL`)를 지원합니다.
+
+### 업그레이드 및 호환성 안내
+- **런타임**: Opermand `3.0.0`은 Java 25가 필요합니다(빌드 시 `JDK 25`, 실행 시 `JRE 25` 또는 `docker/Dockerfile.java` 이미지).
+- **MCP 계약 3.0**: 업그레이드 후 MCP 클라이언트에서 캐시된 도구 목록을 새로고침해야 합니다. `files`와 `desktop-open`에 `operationKey`가 필수화되었으며, 선택형 UI 도구는 기본 비활성화(`BRIDGE_UI_ENABLED=false`, 접두사 `opermand_`)입니다.
+- **제거된 환경변수**: 기존 Cloudflare Access 헤더 키(`BRIDGE_ACCESS_*`), 모델 보조 평가 키(`BRIDGE_JEV_*`, `JEV_API_KEY`, `BRIDGE_COMMAND_AUTOMATION`), `BRIDGE_OIDC_OWNER_EMAILS`, `BRIDGE_OIDC_JWKS_URL`, `BRIDGE_AUDIT_PATH`, `BRIDGE_TRANSFER_ROOT`가 제거되었습니다. 대신 `BRIDGE_ADMIN_AUTH_MODE`(`token` 또는 `BRIDGE_OIDC_OWNER_SUBJECT` 기반 `oidc`)와 `BRIDGE_DATA_DIR`을 사용하세요.
+- **토큰 요건**: `BRIDGE_MCP_TOKEN`과 `BRIDGE_ADMIN_TOKEN`은 각각 최소 16자 이상이어야 하며 서로 달라야 합니다.
+
+### 추가됨
+- **멀티모듈 Java 25 아키텍처**: `opermand-domain`, `opermand-app`, `opermand-store`, `opermand-ssh`, `opermand-desktop`, `opermand-web`, `opermand-migrate`, `opermand-server`, `opermand-client` 모듈을 신설했습니다.
+- **관리자 웹 포털 기능 강화**: OIDC 로그인, 장치 토큰 관리, 중단 작업 정합성 복구(reconciliation), 대응 소스 URL 푸터 표시(`BRIDGE_SOURCE_URL`)를 추가했습니다.
+- **관리형 RFB 데스크톱 어댑터**: 관리형 X11 세션과 함께 순수 Java RFB 데스크톱 세션 지원을 추가했습니다.
+- **레거시 이력 마이그레이션 도구**: 원본 증빙을 보존하는 결정론적 스키마 마이그레이션 및 이력 이전 유틸리티를 추가했습니다.
+
+### 변경됨
+- **결정론적 명령 정책**: 외부 모델 호출 없이 대상별 허용·금지 규칙으로 명령 승인을 일관되게 판정합니다.
+- **통합 영속 저장소**: 데이터베이스, 감사 기록, 임시 전송 저장소를 `BRIDGE_DATA_DIR` 아래로 통합했습니다.
+- **컨테이너 런타임 이미지**: 비루트(`10001:10001`) 및 `BRIDGE_UI_ENABLED=false` 기본값이 적용된 Java 25 멀티스테이지 컨테이너 이미지(`docker/Dockerfile.java`)를 제공합니다.
+
+### 제거됨
+- **Cloudflare Access 헤더 모드**: 내장 `token` 및 `oidc` 관리자 인증 모드로 대체했습니다.
+- **모델 보조 명령 평가(Jev)**: 결정론적 명령 정책 체계로 통합하면서 제거했습니다.
+
+### 보안
+- **주체별 격리**: 임시 파일 전송 객체와 데스크톱 lease를 소유 주체 단위로 격리해 관리자 및 MCP 경계 전반에서 교차 접근을 차단합니다.
+- **자격증명 및 엔드포인트 강화**: 최소 16자 이상의 서로 다른 MCP/관리자 토큰을 강제하고, 외부 Vault 엔드포인트에 `https://`와 평탄한 mount 이름만 허용합니다.
+- **범위별 인증 속도 제한**: 신뢰된 루프백 프록시 해석을 바탕으로 로그인, 관리자 Bearer, MCP 인증 엔드포인트에 범위별 속도 제한을 적용했습니다.
+- **안전한 로컬 파일 처리**: 환경설정 파일 편집 시 소유자 전용 권한 검증, 크기 상한, 심볼릭 링크 거부, 낙관적 HMAC revision 검증을 적용합니다.
+- **엄격한 도구 입력 검증**: 프로토콜 범위 밖의 수치 매개변수를 실행 전에 엄격하게 거부합니다.
+
+## [2.4.2] - 2026-11-09
+
+### 수정됨
+- **데스크톱 세션**: 임시 작업 공간 권한이 제한된 환경에서도 관리형 Linux 데스크톱 세션이 안정적으로 시작되도록 개선했습니다.
+- **설치 및 배포**: 설치·배포 과정에서 데스크톱 런타임에 필요한 공용 임시 디렉터리 권한을 보존하도록 보완했습니다.
+- **관리자 웹 UI**: 데스크톱 세션 시작 실패 시 한국어·영어 다국어 오류 메시지를 표시하도록 수정했습니다.
+
+## [2.4.1] - 2026-11-09
+
+### 변경됨
+- **관리자 및 승인 카드 UI**: 관리자 포털과 승인 카드의 레이아웃 가독성, 반응형 구성, 승인 흐름을 개선했습니다.
+- **완료 알림 전달**: 호스트별 완료 훅 동작을 활성 에이전트 세션에 맞게 다듬었습니다.
+
+### 수정됨
+- **완료 자동 감시**: 백그라운드 완료 깨우기 및 종료 상태 관측 시 발생하던 경계 사례를 수정했습니다.
+
+## [2.4.0] - 2026-11-08
+
+### 추가됨
+- **통합 `portal-files` CLI**: 파일 전송, 환경 진단, 완료 감시 기능을 단일 클라이언트 진입점으로 통합했습니다.
+- **릴리즈 버전 확인**: 관리자 포털에서 최신 릴리즈 여부를 확인하는 기능을 추가했습니다.
+- **서브에이전트 훅 격리**: 서브에이전트 완료 훅 이벤트를 상위 세션과 분리했습니다.
+
+### 변경됨
+- **완료 프로토콜**: 벤더 독립적 ACK를 도입하고, 활성 턴 중 완료 대기를 일시 정지하며, 종료 상태 관측 후 중복 감시를 억제했습니다.
+
+### 수정됨
+- **클라이언트 재설치 및 유지보수 복구**: 누락된 로컬 마켓플레이스 디렉터리 복구와 유지보수 잠금 전환 처리를 개선했습니다.
+
+## [2.3.3] - 2026-11-06
+
+### 수정됨
+- **Windows 파일 다운로드**: ACL이나 소유권을 변경하지 않고 대상 SSH 계정의 실제 읽기 권한을 적용하도록 수정했습니다.
+- **이력 이전 검증**: 배치 기록 전 전체 원본의 키·ID·내용 충돌을 사전 검증하도록 수정했습니다.
+- **SSH 출력 종료 처리**: 느린 출력 저장 중 명령이 종료되어도 SSH 출력 채널을 끝까지 정리하도록 보완했습니다.
+
+### 보안
+- **최소 권한 파일 읽기**: Windows 파일 다운로드가 대상 SSH 계정의 파일시스템 권한을 초과하지 않도록 강화했습니다.
+
+## [2.3.2] - 2026-11-06
+
+### 추가됨
+- **버전별 클라이언트 설치기**: 기본 읽기 전용 계획(dry-run), TEST/PROD 실행기, Codex·Claude Code·Antigravity 네이티브 훅 등록을 자동화했습니다.
+- **Claude Code 마켓플레이스 업그레이드**: 무관한 플러그인과 설정을 보존하는 공식 CLI 업그레이드 흐름을 추가했습니다.
+
+### 수정됨
+- **다국어 및 데스크톱 입력 경합**: 번역 카탈로그 상속 키 오류와 로케일 서식을 수정하고, 화면 갱신 중 초안·포커스 보존, FIFO 입력 직렬화, 로그아웃 시 원격 연결 선종료를 적용했습니다.
+
+## [2.3.0] - 2026-11-06 (프리릴리스)
+
+> 정식 릴리즈 `2.3.2`로 대체되었습니다.
+
+### 추가됨
+- 버전별 클라이언트 설치 자동화, 로케일 서식 개선, 데스크톱 입력 경합 보호를 도입했습니다.
+
+## [2.2.1] - 2026-11-06
+
+### 추가됨
+- **완료 훅 및 영속 수신함**: 모델 밖 완료 감시, 로컬 SQLite 수신함, Codex·Claude Code 대상 명시적 receipt/claim ACK를 추가했습니다.
+
+### 수정됨
+- **2.x 업그레이드 연속성**: 기존 데이터와 자격증명을 보존하면서 후속 정식 2.x 버전을 정상 인식하도록 배포 검사를 수정했습니다.
+
+## [2.0.0] - 2026-11-05
+
+### 추가됨
+- **벤더 독립 2.0 MCP 계약**: 영속 작업 ID(`targets`, `submit`, `observe`), Linux/Windows 여러 줄·장시간·동시 명령 실행, UUID 기반 직접 HTTPS 파일 전송, 관리형 Linux X11·Windows RDP 데스크톱 제어 도구를 도입했습니다.
+
+## [1.7.5] - 2026-11-02
+
+### 수정됨
+- **MCP 출력 스키마 호환성**: `get-client-setup` 출력 스키마가 JSON Schema draft-07과 2020-12 양쪽에서 모두 유효하도록 수정했습니다.
+
+## [1.7.4] - 2026-11-02
+
+### 추가됨
+- **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
+
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...develop
+[2.4.2]: https://github.com/jaeseongs95/Opermand/compare/v2.4.1...v2.4.2
+[2.4.1]: https://github.com/jaeseongs95/Opermand/compare/v2.4.0...v2.4.1
+[2.4.0]: https://github.com/jaeseongs95/Opermand/compare/v2.3.3...v2.4.0
+[2.3.3]: https://github.com/jaeseongs95/Opermand/compare/v2.3.2...v2.3.3
+[2.3.2]: https://github.com/jaeseongs95/Opermand/compare/v2.3.0...v2.3.2
+[2.3.0]: https://github.com/jaeseongs95/Opermand/compare/v2.2.1...v2.3.0
+[2.2.1]: https://github.com/jaeseongs95/Opermand/compare/v2.0.0...v2.2.1
+[2.0.0]: https://github.com/jaeseongs95/Opermand/compare/v1.7.5...v2.0.0
+[1.7.5]: https://github.com/jaeseongs95/Opermand/compare/v1.7.4...v1.7.5
+[1.7.4]: https://github.com/jaeseongs95/Opermand/compare/v1.7.3...v1.7.4
