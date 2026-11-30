@@ -318,6 +318,30 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.prepare(new CommandText("a\r\nb"), at("C:\\work")).stdin().bytes()).as("CR LF is kept").isEqualTo("a\r\nb".getBytes(StandardCharsets.UTF_8));
     }
 
+    // ---------------------------------------------------------------- D-0091 process-tree tagging & cleanup
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0091: tagged preparation embeds a 6-byte-aligned base64 match token and builds a taskkill /T /F cleanup script")
+    void taggedExecutionAndProcessTreeKillCommand() {
+        PreparedCommand tagged = wrapper.prepare(new CommandText("ping.exe -n 30 127.0.0.1"), at("C:\\work"), "op-tag-01");
+        assertThat(decodedScript(tagged)).contains("$__opermandTag='op-tag-01';");
+
+        String token = wrapper.matchTokenIfTagged(tagged, "op-tag-01");
+        assertThat(token).isNotBlank();
+        assertThat(tagged.commandLine()).contains(token);
+        assertThat(wrapper.matchTokenIfTagged(tagged, "other-tag")).isNull();
+
+        PreparedCommand killCmd = wrapper.processTreeKillCommand(token);
+        assertThat(killCmd.commandLine().length()).isLessThanOrEqualTo(8000);
+        String decodedKill = decodedScript(killCmd);
+        assertThat(decodedKill).contains("Win32_Process").contains("taskkill.exe /PID $p.ProcessId /T /F").contains(token);
+
+        assertThatThrownBy(() -> wrapper.prepare(new CommandText("whoami.exe"), new WorkingDirectory.Default(), "bad;tag"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> wrapper.processTreeKillCommand("invalid!token"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static WorkingDirectory at(String windowsPath) {

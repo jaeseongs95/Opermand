@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +24,10 @@ import io.github.jaeseongs95.opermand.app.remote.CredentialPart;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SshCredential;
 import io.github.jaeseongs95.opermand.app.remote.SshCredentialSource;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
 import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
@@ -74,7 +79,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     }
 
     /** What reading a file gave. */
-    private sealed interface FileRead permits FileRead.Text, FileRead.Absent, FileRead.NotRegular, FileRead.Unreadable {
+    private sealed interface FileRead permits FileRead.Text, FileRead.Absent, FileRead.NotRegular, FileRead.UnsafePermissions, FileRead.Unreadable {
 
         /** The text of the file. */
         record Text(String text) implements FileRead {
@@ -84,8 +89,12 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         record Absent() implements FileRead {
         }
 
-        /** Something is at the path and it is not a regular file (a folder): it is not read. Who may use the path or who owns it is never asked (decision D-0117). */
+        /** Something is at the path and it is not a regular file (a folder). */
         record NotRegular() implements FileRead {
+        }
+
+        /** Private key file permits access to group, others, or non-owner principals (SSH_PORTAL-D-0084). */
+        record UnsafePermissions() implements FileRead {
         }
 
         /** The file is there and cannot be read (2.x threw). */
@@ -95,10 +104,17 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
 
     private final Environment environment;
     private final ProfileCatalog catalog;
+    private final PrivateStorages storages;
 
-    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog) {
+    @Autowired
+    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.catalog = Objects.requireNonNull(catalog, "catalog");
+        this.storages = Objects.requireNonNull(storages, "storages");
+    }
+
+    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog) {
+        this(environment, catalog, new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
     }
 
     @Override
@@ -180,11 +196,12 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             LOG.warn("The key path named by {} for the profile {} is not a valid path ({})", named.source(), alias.value(), e.getReason());
             return missing(CredentialPart.PRIVATE_KEY, place + " cannot be read");
         }
-        return switch (read(keyFile, place)) {
+        return switch (read(keyFile, place, true)) {
             case FileRead.Text key when key.text().isEmpty() -> missing(CredentialPart.PRIVATE_KEY, place + " is empty");
             case FileRead.Text key -> withPassphraseAndCertificate(SecretValue.of(key.text()), alias, prefix, keyFile, named.source());
             case FileRead.Absent absent -> missing(CredentialPart.PRIVATE_KEY, place + " does not exist");
             case FileRead.NotRegular notRegular -> missing(CredentialPart.PRIVATE_KEY, place + " is not a regular file");
+            case FileRead.UnsafePermissions unsafe -> missing(CredentialPart.PRIVATE_KEY, place + " does not have owner-only permissions");
             case FileRead.Unreadable unreadable -> missing(CredentialPart.PRIVATE_KEY, place + " cannot be read");
         };
     }
@@ -204,11 +221,12 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             LOG.warn("{} is not a valid path ({})", certSource, e.getReason());
             return missing(CredentialPart.CERTIFICATE, certSource + " cannot be read");
         }
-        return switch (read(certFile, certSource)) {
+        return switch (read(certFile, certSource, false)) {
             case FileRead.Text certificate when certificate.text().isEmpty() -> missing(CredentialPart.CERTIFICATE, certSource + " is empty");
             case FileRead.Text certificate -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.given(certificate.text())));
             case FileRead.Absent absent -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
             case FileRead.NotRegular notRegular -> missing(CredentialPart.CERTIFICATE, certSource + " is not a regular file");
+            case FileRead.UnsafePermissions unsafe -> missing(CredentialPart.CERTIFICATE, certSource + " does not have owner-only permissions");
             case FileRead.Unreadable unreadable -> missing(CredentialPart.CERTIFICATE, certSource + " cannot be read");
         };
     }
@@ -264,22 +282,37 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             Path path = Path.of(spelling);
             return path.isAbsolute() ? Optional.of(path) : Optional.empty();
         } catch (InvalidPathException e) {
+            LOG.debug("Ignoring invalid home path entry ({})", e.getReason());
             return Optional.empty();
         }
     }
 
-    /** Reads a file; {@code source} is a phrase that says where its path was set (it opens the log line), because the path itself may be a secret text and is never logged. A dangling symbolic link exists with {@link LinkOption#NOFOLLOW_LINKS} and fails {@link Files#isRegularFile}, so it is refused as {@link FileRead.NotRegular} instead of silently skipped as absent (defect D-0137). */
-    private FileRead read(Path file, String source) {
+    /**
+     * Reads a credential file without ever logging its raw path (which may hold pasted key material or local filesystem topology).
+     * When {@code requireOwnerOnly} is true (non-public private keys), verifies strict owner-only permissions via {@link PrivateStorages} (SSH_PORTAL-D-0084).
+     */
+    private FileRead read(Path file, String source, boolean requireOwnerOnly) {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
             return new FileRead.Absent();
         }
         if (!Files.isRegularFile(file)) {
             return new FileRead.NotRegular();
         }
+        if (requireOwnerOnly) {
+            try {
+                storages.requireOwnerOnlyFile(file);
+            } catch (UnsafeStorageException e) {
+                LOG.warn("{} rejected because permissions are not owner-only", source);
+                return new FileRead.UnsafePermissions();
+            } catch (IOException e) {
+                LOG.warn("{} cannot be verified ({})", source, e.getClass().getSimpleName());
+                return new FileRead.Unreadable();
+            }
+        }
         try {
             return new FileRead.Text(Files.readString(file, StandardCharsets.UTF_8));
         } catch (IOException e) {
-            LOG.warn("{} cannot be read ({})", source, e.getClass().getSimpleName(), e);
+            LOG.warn("{} cannot be read ({})", source, e.getClass().getSimpleName());
             return new FileRead.Unreadable();
         }
     }

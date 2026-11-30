@@ -12,6 +12,7 @@ import io.github.jaeseongs95.opermand.domain.command.ApprovalSubject;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineAnalysis;
 import io.github.jaeseongs95.opermand.domain.command.RuleApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.command.RuleLookup;
+import io.github.jaeseongs95.opermand.domain.command.SensitiveText;
 import io.github.jaeseongs95.opermand.domain.command.TargetPolicy;
 import io.github.jaeseongs95.opermand.domain.error.DispatchFailure;
 import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
@@ -130,7 +131,8 @@ public class ApprovalJudge {
     }
 
     private static boolean isReadOnly(TargetPlatform platform, CommandText command) {
-        return platform.classify(command).forMultiline(command).commandClass() == CommandClass.READ_ONLY;
+        return !new SensitiveText(command.value()).isSensitive()
+            && platform.classify(command).forMultiline(command).commandClass() == CommandClass.READ_ONLY;
     }
 
     private static ApprovalSubject shell(TargetPlatform platform, CommandText command) {

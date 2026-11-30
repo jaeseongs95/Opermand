@@ -317,4 +317,12 @@ class VendorClassifierRulesTest {
         assertThat(result).isEqualTo(CommandClass.SAFE);
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(30));
     }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0075: control characters such as vertical tab or form feed prevent read-only classification")
+    void controlCharactersDisqualifyReadOnly() {
+        assertThat(classOf("cat /etc/hosts\u000Bid")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("cat /etc/hosts\fid")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("cat /tmp/file")).isEqualTo(CommandClass.READ_ONLY);
+    }
 }

@@ -1,0 +1,73 @@
+package io.github.jaeseongs95.opermand.app.admission;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
+import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+
+class IntakeRateLimiterTest {
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0081: rejects submissions exceeding the sliding window bound and recovers once the window elapses")
+    void enforcesSlidingWindowAndRecovers() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
+        Clock clock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneId.of("UTC");
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+
+        IntakeRateLimiter limiter = new IntakeRateLimiter(clock, 2, Duration.ofSeconds(1));
+        assertThatCode(limiter::acquire).doesNotThrowAnyException();
+        assertThatCode(limiter::acquire).doesNotThrowAnyException();
+
+        assertThatThrownBy(limiter::acquire).isInstanceOfSatisfying(RequestRefusedException.class, e -> {
+            assertThat(e.code()).isEqualTo(CapacityErrorCode.REQUEST_CAPACITY_EXCEEDED);
+            assertThat(e.retryable()).isTrue();
+            assertThat(e.attempt()).isEqualTo(ExecutionAttempt.NOT_ATTEMPTED);
+        });
+
+        now.set(now.get().plusSeconds(1));
+        assertThatCode(limiter::acquire).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0081: unlimited limiter and default Spring bean constructor behave cleanly and reject invalid parameters")
+    void defaultsAndValidation() {
+        IntakeRateLimiter unlimited = IntakeRateLimiter.unlimited(Clock.systemUTC());
+        for (int i = 0; i < 50; i++) {
+            unlimited.acquire();
+        }
+
+        IntakeRateLimiter defaultBean = new IntakeRateLimiter(Clock.systemUTC());
+        defaultBean.acquire();
+
+        assertThatThrownBy(() -> new IntakeRateLimiter(Clock.systemUTC(), -1, Duration.ofSeconds(1)))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new IntakeRateLimiter(Clock.systemUTC(), 1, Duration.ofMillis(-1)))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+}

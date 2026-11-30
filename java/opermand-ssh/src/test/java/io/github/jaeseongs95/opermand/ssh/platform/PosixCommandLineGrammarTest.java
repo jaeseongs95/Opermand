@@ -381,13 +381,13 @@ class PosixCommandLineGrammarTest {
             "find /tmp -exec sudo rm {} +",
             "find . -exec sh -c 'sudo id' \\;",
             "sed -e '1e sudo id' /etc/hosts",
-            "sed --expression='s/a/b/e' /tmp/in",
+            "sed -ne 'p' -ne '1e sudo id' /etc/hosts",
+            "sed -ne'1e sudo id' /etc/hosts",
+            "sed --expression='1e sudo id' /tmp/in",
             "sed '1e sudo id' /tmp/in",
             "awk 'BEGIN { system(\"sudo id\") }'")) {
             CommandLineAnalysis analysis = analyze(sudoHiding);
-            if (!sudoHiding.contains("s/a/b/e")) {
-                assertThat(analysis.usesSudo()).as(sudoHiding).isTrue();
-            }
+            assertThat(analysis.usesSudo()).as(sudoHiding).isTrue();
             assertThat(analysis.isComplete()).as(sudoHiding).isFalse();
         }
 
@@ -424,10 +424,16 @@ class PosixCommandLineGrammarTest {
             "sed -ri 's/a/b/' /tmp/file",
             "sed --in-place=.bak 's/a/b/' /tmp/file",
             "sed -e '1e id' /tmp/file",
+            "sed -ne 'p' -ne '1e id' /etc/hosts",
+            "sed --expression='s/a/b/e' /tmp/in",
+            "sed -f/tmp/evil.sed /etc/hosts",
+            "sed -nf/tmp/evil.sed /etc/hosts",
             "sed '1w /tmp/out' /tmp/file",
             "sed -e '1W /tmp/out' /tmp/file",
             "sed 's/a/b/e' /tmp/file",
             "sed 's/a/b/w /tmp/out' /tmp/file",
+            "awk -f/tmp/evil.awk /etc/hosts",
+            "gawk -i/tmp/evil.awk /etc/hosts",
             "awk 'BEGIN { system(\"id\") }'",
             "awk '{ print > \"/tmp/out\" }' /tmp/in",
             "awk '{ print | \"sh\" }' /tmp/in",
@@ -437,9 +443,11 @@ class PosixCommandLineGrammarTest {
             "git diff -o /tmp/out",
             "git diff --ext-diff",
             "curl -o /tmp/out https://example.com",
+            "curl -sLo /tmp/evil https://example.com",
             "curl -d secret https://example.com",
             "wget -O /tmp/out https://example.com",
             "sort -o /tmp/out /tmp/in",
+            "sort -uo /tmp/out /tmp/in",
             "rsync -e sh a b");
         for (String line : unsafeLines) {
             CommandLineAnalysis analysis = analyze(line);
@@ -467,14 +475,14 @@ class PosixCommandLineGrammarTest {
     @DisplayName("SSH_PORTAL-D-0071 & D-0072 RuleApprovalPolicy never auto-approves wrapper-hidden sudo, output redirections, or mutating/exec flags under COMMAND_SET")
     void ruleApprovalPolicyRejectsWrapperSudoAndUnsafeEffects() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "git")
+        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git")
             .stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
         TargetRule rule = new TargetRule(new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
         RuleLookup lookup = new RuleLookup.Rule(rule);
 
         for (String hiddenSudo : List.of("timeout 5 sudo id", "env sudo id", "xargs sudo id", "find /tmp -exec sudo id {} +",
-            "find . -exec sh -c 'sudo id' \\;", "sed -e '1e sudo id' /etc/hosts")) {
+            "find . -exec sh -c 'sudo id' \\;", "sed -e '1e sudo id' /etc/hosts", "sed -ne 'p' -ne '1e sudo id' /etc/hosts")) {
             CommandText text = new CommandText(hiddenSudo);
             CommandLineAnalysis analysis = grammar.analyze(text);
             DecisionReason reason = policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false);
@@ -482,6 +490,7 @@ class PosixCommandLineGrammarTest {
         }
 
         for (String unsafeMutation : List.of("id > ~/.ssh/authorized_keys", "find /tmp -exec rm {} +", "sed -i 's/a/b/' /tmp/f",
+            "sed -f/tmp/evil.sed /etc/hosts", "awk -f/tmp/evil.awk /etc/hosts", "gawk -i/tmp/evil.awk /etc/hosts",
             "sed '1w /tmp/out' /tmp/f", "sed 's/a/b/e' /tmp/f", "git -c core.pager=sh status", "git diff --output=/tmp/out")) {
             CommandText text = new CommandText(unsafeMutation);
             CommandLineAnalysis analysis = grammar.analyze(text);

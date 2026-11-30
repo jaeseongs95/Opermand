@@ -52,7 +52,7 @@ public final class SshAlgorithmPolicy {
         return new AlgorithmSelection(keyExchanges, ciphers, hostKeys, macs, unsupported);
     }
 
-    /** Offers {@link #selection()} to the client, in order. */
+    /** Offers {@link #selection()} (plus OpenSSH certificate signature variants for client cert auth, SSH_PORTAL-D-0135) to the client, in order. */
     public AlgorithmSelection apply(SshClient client) {
         AlgorithmSelection selection = selection();
         List<KeyExchangeFactory> exchanges = new ArrayList<>();
@@ -61,7 +61,15 @@ public final class SshAlgorithmPolicy {
         }
         client.setKeyExchangeFactories(exchanges);
         client.setCipherFactoriesNames(selection.ciphers());
-        client.setSignatureFactoriesNames(selection.hostKeys());
+        List<String> signatures = new ArrayList<>(selection.hostKeys());
+        for (String name : selection.hostKeys()) {
+            String certName = name + "-cert-v01@openssh.com";
+            BuiltinSignatures certFactory = BuiltinSignatures.fromFactoryName(certName);
+            if (certFactory != null && certFactory.isSupported()) {
+                signatures.add(certName);
+            }
+        }
+        client.setSignatureFactoriesNames(signatures);
         client.setMacFactoriesNames(selection.macs());
         return selection;
     }

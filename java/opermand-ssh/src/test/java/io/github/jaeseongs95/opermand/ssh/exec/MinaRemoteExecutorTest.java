@@ -10,7 +10,12 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionPhase;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionReport;
 import io.github.jaeseongs95.opermand.app.remote.PhaseMark;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
+import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
+import io.github.jaeseongs95.opermand.app.remote.SshCredential;
 import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
+import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionStage;
@@ -29,18 +34,42 @@ import io.github.jaeseongs95.opermand.domain.operation.SignalDelivery;
 import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.Truncation;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
+import io.github.jaeseongs95.opermand.domain.target.AccessMode;
+import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
+import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.SourceRuntime;
+import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
+import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.domain.text.SourceText;
+import io.github.jaeseongs95.opermand.ssh.platform.PythonSourceReceiver;
+import io.github.jaeseongs95.opermand.ssh.platform.RemoteScripts;
+import io.github.jaeseongs95.opermand.ssh.platform.WindowsCommandLineGrammar;
+import io.github.jaeseongs95.opermand.ssh.platform.WindowsCommandWrapper;
+import io.github.jaeseongs95.opermand.ssh.platform.WindowsTargetPlatform;
 import io.github.jaeseongs95.opermand.ssh.testkit.AdapterFixture;
 import io.github.jaeseongs95.opermand.ssh.testkit.CollectingSink;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import io.github.jaeseongs95.opermand.ssh.testkit.ReceivedSignal;
 import io.github.jaeseongs95.opermand.ssh.testkit.ScriptedCommand;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.sshd.common.config.keys.KeyUtils;
+import org.apache.sshd.common.config.keys.OpenSshCertificate;
+import org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceWriter;
+import org.apache.sshd.common.signature.BuiltinSignatures;
+import org.apache.sshd.common.signature.Signature;
+import org.apache.sshd.common.util.buffer.ByteArrayBuffer;
 import org.apache.sshd.server.Signal;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -451,5 +480,225 @@ class MinaRemoteExecutorTest {
         assertThat(run(ascii).outcome().exit()).isEqualTo(new ExitStatus.Exited(0));
         assertThat(run(multibyte).outcome().exit()).isEqualTo(new ExitStatus.Exited(0));
         assertThat(server.execRequests().snapshot()).containsExactly(ascii, multibyte);
+    }
+
+    @Test
+    @DisplayName("U20 / SSH_PORTAL-D-0091: cancelling a Windows execution invokes ProcessTreeKill on a separate SSH channel and observes COMPLETE cleanup")
+    void windowsCancelRunsProcessTreeKillAndObservesCleanup() throws Exception {
+        RemoteScripts scripts = new RemoteScripts();
+        WindowsTargetPlatform platform = new WindowsTargetPlatform(
+            new WindowsCommandLineGrammar(),
+            new WindowsCommandWrapper(scripts),
+            new PythonSourceReceiver(scripts, new io.github.jaeseongs95.opermand.domain.id.Sha256Digester()));
+        PreparedCommand prepared = platform.prepareCommand(new CommandText("ping.exe -n 30 127.0.0.1"), new WorkingDirectory.Default(), "win-tag-1");
+        RemoteStopPolicy.ProcessTreeKill stopPolicy = (RemoteStopPolicy.ProcessTreeKill) platform.stopPolicy(prepared, "win-tag-1");
+
+        startAll(serverBuilder()
+            .script(prepared.commandLine(), ScriptedCommand.hangs())
+            .script(stopPolicy.cleanupCommand().commandLine(), ScriptedCommand.exits(0, "", "")));
+
+        CancelSource cancel = new CancelSource();
+        CompletableFuture<ExecutionReport> running = CompletableFuture.supplyAsync(
+            () -> adapter.executor().run(
+                AdapterFixture.execution(ALIAS, prepared, limits(60_000, 1500), ExecReply.AWAITED, stopPolicy),
+                CollectingSink.accepting(),
+                AdapterFixture.control(cancel)),
+            adapter.async());
+
+        server.startedCommands().await(1, WAIT);
+        cancel.cancel();
+
+        ExecutionOutcome outcome = running.get(WAIT.toSeconds(), TimeUnit.SECONDS).outcome();
+        assertThat(outcome.reason()).isEqualTo(ExecutionReason.CANCEL);
+        assertThat(outcome.cleanup()).isEqualTo(CleanupState.COMPLETE);
+        assertThat(server.execRequests().snapshot()).containsExactly(prepared.commandLine(), stopPolicy.cleanupCommand().commandLine());
+
+        PreparedCommand taggedSource = platform.prepareSource(
+            new SourceText("print('hi')"),
+            new SourceArguments(List.of()),
+            new WorkingDirectory.Default(),
+            new SourceRuntime.WindowsPython(new WindowsPythonExecutable("C:\\Python311\\python.exe")),
+            io.github.jaeseongs95.opermand.domain.operation.Elevation.NONE,
+            "win-src-1");
+        assertThat(platform.stopPolicy(taggedSource, "win-src-1")).isInstanceOf(RemoteStopPolicy.ProcessTreeKill.class);
+    }
+
+    @Test
+    @DisplayName("U20 / SSH_PORTAL-D-0091: when remote ProcessTreeKill fails with non-zero exit code, cleanup stays INCOMPLETE")
+    void windowsCancelCleanupFailureReportsIncomplete() throws Exception {
+        RemoteScripts scripts = new RemoteScripts();
+        WindowsTargetPlatform platform = new WindowsTargetPlatform(
+            new WindowsCommandLineGrammar(),
+            new WindowsCommandWrapper(scripts),
+            new PythonSourceReceiver(scripts, new io.github.jaeseongs95.opermand.domain.id.Sha256Digester()));
+        PreparedCommand prepared = platform.prepareCommand(new CommandText("ping.exe -n 30 127.0.0.1"), new WorkingDirectory.Default(), "win-fail-1");
+        RemoteStopPolicy.ProcessTreeKill stopPolicy = (RemoteStopPolicy.ProcessTreeKill) platform.stopPolicy(prepared, "win-fail-1");
+
+        startAll(serverBuilder()
+            .script(prepared.commandLine(), ScriptedCommand.hangs())
+            .script(stopPolicy.cleanupCommand().commandLine(), ScriptedCommand.exits(5, "", "access denied")));
+
+        CancelSource cancel = new CancelSource();
+        CompletableFuture<ExecutionReport> running = CompletableFuture.supplyAsync(
+            () -> adapter.executor().run(
+                AdapterFixture.execution(ALIAS, prepared, limits(60_000, 1500), ExecReply.AWAITED, stopPolicy),
+                CollectingSink.accepting(),
+                AdapterFixture.control(cancel)),
+            adapter.async());
+
+        server.startedCommands().await(1, WAIT);
+        cancel.cancel();
+
+        ExecutionOutcome outcome = running.get(WAIT.toSeconds(), TimeUnit.SECONDS).outcome();
+        assertThat(outcome.reason()).isEqualTo(ExecutionReason.CANCEL);
+        assertThat(outcome.cleanup()).isEqualTo(CleanupState.INCOMPLETE);
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0135: OpenSSH certificate attached to a private key credential is presented and accepted by the SSH server")
+    void opensshCertificateAuthenticatesAgainstServer() throws Exception {
+        KeyPair caKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
+        KeyPair userKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
+        String certLine = buildSignedEd25519Cert(caKey, userKey, USER);
+
+        ByteArrayOutputStream pemOut = new ByteArrayOutputStream();
+        OpenSSHKeyPairResourceWriter.INSTANCE.writePrivateKey(userKey, "test", null, pemOut);
+        String pem = pemOut.toString(StandardCharsets.UTF_8);
+
+        AtomicInteger certAccepted = new AtomicInteger();
+        server = EmbeddedSshServer.builder()
+            .customize(sshd -> sshd.setPublickeyAuthenticator((username, key, session) -> {
+                if (USER.equals(username) && key instanceof OpenSshCertificate cert
+                    && cert.getPrincipals().contains(username)) {
+                    certAccepted.incrementAndGet();
+                    return true;
+                }
+                return false;
+            }))
+            .script("echo cert-ok", ScriptedCommand.exits(0, "cert-ok\n", ""))
+            .start();
+
+        adapter = AdapterFixture.start(AdapterFixture.defaultSettings());
+        ConnectionProfile keyProfile = new ConnectionProfile(server.host(), server.port(), USER, Setting.unset(), Setting.unset(),
+            AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
+        adapter.profiles().put(ALIAS, keyProfile);
+        adapter.credentials().put(ALIAS, new SshCredential.PrivateKey(SecretValue.of(pem), Setting.unset(), Setting.given("# test cert\n\n" + certLine)));
+
+        CollectingSink sink = CollectingSink.accepting();
+        ExecutionOutcome outcome = adapter.executor().run(
+            AdapterFixture.execution(ALIAS, "echo cert-ok", ExecutionLimits.defaults(), ExecReply.AWAITED),
+            sink,
+            AdapterFixture.control()).outcome();
+
+        assertThat(certAccepted.get()).isGreaterThanOrEqualTo(1);
+        assertThat(outcome.exit()).isEqualTo(new ExitStatus.Exited(0));
+        assertThat(sink.stdout()).isEqualTo("cert-ok\n");
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0135: non-certificate entry supplied as certificate is rejected by HopIdentities without fallback")
+    void nonCertificateEntryIsRejected() throws Exception {
+        KeyPair userKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
+        ByteArrayOutputStream pemOut = new ByteArrayOutputStream();
+        OpenSSHKeyPairResourceWriter.INSTANCE.writePrivateKey(userKey, "test", null, pemOut);
+        String pem = pemOut.toString(StandardCharsets.UTF_8);
+
+        ByteArrayOutputStream pubOut = new ByteArrayOutputStream();
+        OpenSSHKeyPairResourceWriter.INSTANCE.writePublicKey(userKey.getPublic(), "test", pubOut);
+        String rawPub = pubOut.toString(StandardCharsets.UTF_8);
+
+        server = EmbeddedSshServer.builder()
+            .publicKey(USER, userKey.getPublic())
+            .script("echo should-not-run", ScriptedCommand.exits(0, "no\n", ""))
+            .start();
+
+        adapter = AdapterFixture.start(AdapterFixture.defaultSettings());
+        ConnectionProfile keyProfile = new ConnectionProfile(server.host(), server.port(), USER, Setting.unset(), Setting.unset(),
+            AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
+        adapter.profiles().put(ALIAS, keyProfile);
+        adapter.credentials().put(ALIAS, new SshCredential.PrivateKey(SecretValue.of(pem), Setting.unset(), Setting.given(rawPub)));
+
+        ExecutionOutcome outcome = adapter.executor().run(
+            AdapterFixture.execution(ALIAS, "echo should-not-run", ExecutionLimits.defaults(), ExecReply.AWAITED),
+            CollectingSink.accepting(),
+            AdapterFixture.control()).outcome();
+
+        assertThat(outcome.verdict()).isEqualTo(OperationState.FAILED);
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0143: KeyAndPassword tries private key first and falls back cleanly to password auth when server rejects the key")
+    void keyAndPasswordFallsBackToPasswordOnKeyRejection() throws Exception {
+        KeyPair userKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
+        ByteArrayOutputStream pemOut = new ByteArrayOutputStream();
+        OpenSSHKeyPairResourceWriter.INSTANCE.writePrivateKey(userKey, "test", null, pemOut);
+        String pem = pemOut.toString(StandardCharsets.UTF_8);
+
+        AtomicInteger keyTries = new AtomicInteger();
+        server = EmbeddedSshServer.builder()
+            .password(USER, PASSWORD)
+            .customize(sshd -> sshd.setPublickeyAuthenticator((username, key, session) -> {
+                keyTries.incrementAndGet();
+                return false;
+            }))
+            .script("echo fallback-ok", ScriptedCommand.exits(0, "fallback-ok\n", ""))
+            .start();
+
+        adapter = AdapterFixture.start(AdapterFixture.defaultSettings());
+        ConnectionProfile agentProfile = new ConnectionProfile(server.host(), server.port(), USER, Setting.unset(), Setting.unset(),
+            AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
+        adapter.profiles().put(ALIAS, agentProfile);
+        SshCredential.PrivateKey privateKey = new SshCredential.PrivateKey(SecretValue.of(pem), Setting.unset(), Setting.unset());
+        adapter.credentials().put(ALIAS, new SshCredential.KeyAndPassword(privateKey, new SshCredential.Password(SecretValue.of(PASSWORD))));
+
+        CollectingSink sink = CollectingSink.accepting();
+        ExecutionOutcome outcome = adapter.executor().run(
+            AdapterFixture.execution(ALIAS, "echo fallback-ok", ExecutionLimits.defaults(), ExecReply.AWAITED),
+            sink,
+            AdapterFixture.control()).outcome();
+
+        assertThat(keyTries.get()).isGreaterThanOrEqualTo(1);
+        assertThat(outcome.exit()).isEqualTo(new ExitStatus.Exited(0));
+        assertThat(sink.stdout()).isEqualTo("fallback-ok\n");
+    }
+
+    private static String buildSignedEd25519Cert(KeyPair caKey, KeyPair userKey, String principal) throws Exception {
+        ByteArrayBuffer userPkBuf = new ByteArrayBuffer();
+        userPkBuf.putRawPublicKey(userKey.getPublic());
+        userPkBuf.getString();
+        byte[] rawUserPub = userPkBuf.getBytes();
+
+        ByteArrayBuffer principalsBuf = new ByteArrayBuffer();
+        principalsBuf.putString(principal);
+
+        ByteArrayBuffer caBuf = new ByteArrayBuffer();
+        caBuf.putRawPublicKey(caKey.getPublic());
+
+        ByteArrayBuffer certBuf = new ByteArrayBuffer();
+        String certType = "ssh-ed25519-cert-v01@openssh.com";
+        certBuf.putString(certType);
+        certBuf.putBytes(new byte[32]);
+        certBuf.putBytes(rawUserPub);
+        certBuf.putLong(1L);
+        certBuf.putInt(OpenSshCertificate.Type.USER.getCode());
+        certBuf.putString("test-cert-1");
+        certBuf.putBytes(principalsBuf.getCompactData());
+        certBuf.putLong(0L);
+        certBuf.putLong(OpenSshCertificate.INFINITY);
+        certBuf.putBytes(new byte[0]);
+        certBuf.putBytes(new byte[0]);
+        certBuf.putBytes(new byte[0]);
+        certBuf.putBytes(caBuf.getCompactData());
+
+        Signature signer = BuiltinSignatures.ed25519.create();
+        signer.initSigner(null, caKey.getPrivate());
+        signer.update(null, certBuf.getCompactData());
+        byte[] rawSig = signer.sign(null);
+        ByteArrayBuffer sigBuf = new ByteArrayBuffer();
+        sigBuf.putString("ssh-ed25519");
+        sigBuf.putBytes(rawSig);
+        certBuf.putBytes(sigBuf.getCompactData());
+
+        return certType + " " + Base64.getEncoder().encodeToString(certBuf.getCompactData()) + " test@opermand";
     }
 }

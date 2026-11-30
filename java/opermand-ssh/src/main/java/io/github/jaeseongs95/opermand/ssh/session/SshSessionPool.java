@@ -235,6 +235,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean {
         try {
             executor.execute(pooled::stop);
         } catch (RuntimeException e) {
+            LOG.debug("Executor rejected async session stop for profile {}; stopping inline", alias.value(), e);
             pooled.stop();
         }
     }

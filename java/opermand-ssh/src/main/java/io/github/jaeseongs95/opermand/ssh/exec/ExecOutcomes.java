@@ -39,7 +39,12 @@ public final class ExecOutcomes {
 
     /** What the supervisor knows when a dispatched execution ends. */
     record Facts(ExitStatus exit, StopReason stop, boolean channelClosed, boolean outputDrained, boolean outputReadFailed, SignalDelivery signals, StreamCapture stdout, StreamCapture stderr,
-                 boolean captureFailed, Duration deadline, boolean sessionLost) {
+                 boolean captureFailed, Duration deadline, boolean sessionLost, boolean processTreeCleanupConfirmed) {
+
+        Facts(ExitStatus exit, StopReason stop, boolean channelClosed, boolean outputDrained, boolean outputReadFailed, SignalDelivery signals, StreamCapture stdout,
+              StreamCapture stderr, boolean captureFailed, Duration deadline, boolean sessionLost) {
+            this(exit, stop, channelClosed, outputDrained, outputReadFailed, signals, stdout, stderr, captureFailed, deadline, sessionLost, false);
+        }
     }
 
     /** Nothing was sent and the owner's stop (or the deadline) came first (P0). */
@@ -85,8 +90,10 @@ public final class ExecOutcomes {
         };
         boolean transportLost = reason == ExecutionReason.TRANSPORT_LOST;
         RemoteState remote = exited ? RemoteState.EXITED : RemoteState.UNKNOWN;
-        // A channel that closed proves the cleanup of a lost transport (nothing is left to close) and of an execution whose end was seen; a stop without evidence leaves it open.
-        CleanupState cleanup = facts.channelClosed() && (exited || transportLost) ? CleanupState.COMPLETE : CleanupState.INCOMPLETE;
+        // A channel that closed proves the cleanup of a lost transport (nothing is left to close), an execution whose end was seen,
+        // or a target whose remote process-tree termination succeeded (SSH_PORTAL-D-0091).
+        CleanupState cleanup = facts.channelClosed() && (exited || transportLost || facts.processTreeCleanupConfirmed())
+            ? CleanupState.COMPLETE : CleanupState.INCOMPLETE;
         Reconciliation reconciliation = remote == RemoteState.UNKNOWN || cleanup == CleanupState.INCOMPLETE ? Reconciliation.REQUIRED : Reconciliation.NOT_REQUIRED;
         boolean truncated = isTruncated(facts.stdout()) || isTruncated(facts.stderr());
         OutputState outputState = exited && cleanup == CleanupState.COMPLETE && facts.outputDrained() && !truncated && !facts.captureFailed() ? OutputState.COMPLETE
@@ -104,6 +111,9 @@ public final class ExecOutcomes {
         CompletionEvidence evidence = facts.exit() instanceof ExitStatus.Exited status ? new CompletionEvidence.CommandExited(status.code()) : new CompletionEvidence.NoEvidence();
         List<String> texts = new ArrayList<>();
         texts.add(describe(reason, exited, stopped));
+        if (facts.processTreeCleanupConfirmed() && !exited) {
+            texts.add("The remote process tree cleanup completed.");
+        }
         if (truncated) {
             texts.add("The output was cut at the limit.");
         }

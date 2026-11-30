@@ -9,6 +9,7 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -27,13 +28,17 @@ import io.github.jaeseongs95.opermand.app.agentcli.TarballResult;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
+import io.github.jaeseongs95.opermand.app.policy.ConfiguredFilePathPolicy;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
 import io.github.jaeseongs95.opermand.app.remote.FilePathPolicy;
-import io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
+import io.github.jaeseongs95.opermand.domain.command.CommandPolicyDocument;
+import io.github.jaeseongs95.opermand.domain.command.PolicySnapshot;
+import io.github.jaeseongs95.opermand.domain.command.TargetPolicy;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
@@ -212,8 +217,26 @@ public class SettingsAssembly {
 
     @Bean
     @ConditionalOnMissingBean
-    public FilePathPolicy filePathPolicy() {
-        return (target, path) -> new PathPolicyDecision.Unconfirmed();
+    public FilePathPolicy filePathPolicy(TargetSource targets, ObjectProvider<CommandPolicyStore> policyProvider) {
+        CommandPolicyStore policies = policyProvider.getIfAvailable(EmptyPolicyStore::new);
+        return new ConfiguredFilePathPolicy(targets, policies);
+    }
+
+    private static final class EmptyPolicyStore implements CommandPolicyStore {
+        @Override
+        public PolicySnapshot current() {
+            return new PolicySnapshot(0L, CommandPolicyDocument.empty());
+        }
+
+        @Override
+        public TargetPolicy targetPolicy(io.github.jaeseongs95.opermand.domain.id.TargetId targetId) {
+            return TargetPolicy.none();
+        }
+
+        @Override
+        public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+            return new PolicySnapshot(expectedRevision + 1, next);
+        }
     }
 
     @Bean

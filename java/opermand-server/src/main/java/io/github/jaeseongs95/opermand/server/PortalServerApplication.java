@@ -112,6 +112,7 @@ public final class PortalServerApplication {
             mcpProps.put("management.endpoints.web.exposure.include", "health");
             mcpProps.put("management.endpoint.health.show-details", "never");
             mcpProps.put("management.endpoint.health.show-components", "never");
+            mcpProps.put("management.health.defaults.enabled", "false");
             mcpProps.put("spring.autoconfigure.exclude", MCP_EXCLUDES);
             if (mcpOverrides != null) {
                 mcpProps.putAll(mcpOverrides);

@@ -21,6 +21,7 @@ import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 
@@ -75,6 +76,20 @@ public class OperationsService {
      */
     public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
         Operation first = require(id);
+        return observeLoaded(id, first, wait, cancel);
+    }
+
+    /**
+     * Caller-scoped variant of {@link #observe(OperationId, Duration, CancelToken)} (SSH_PORTAL-D-0074):
+     * refuses operations owned by another caller with {@link RequestErrorCode#OPERATION_NOT_FOUND}.
+     */
+    public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel, OwnerId caller) {
+        Objects.requireNonNull(caller, "caller");
+        Operation first = requireOwned(id, caller);
+        return observeLoaded(id, first, wait, cancel);
+    }
+
+    private CompletionStage<Observation> observeLoaded(OperationId id, Operation first, Duration wait, CancelToken cancel) {
         targets.requireAt(first.targetId(), first.targetRevision());
         boolean waits = !wait.isZero() && !wait.isNegative() && !first.state().isTerminal();
         if (!waits) {
@@ -96,6 +111,20 @@ public class OperationsService {
      */
     public Operation cancel(OperationId id) {
         Operation operation = require(id);
+        return cancelLoaded(id, operation);
+    }
+
+    /**
+     * Caller-scoped variant of {@link #cancel(OperationId)} (SSH_PORTAL-D-0074):
+     * refuses operations owned by another caller with {@link RequestErrorCode#OPERATION_NOT_FOUND}.
+     */
+    public Operation cancel(OperationId id, OwnerId caller) {
+        Objects.requireNonNull(caller, "caller");
+        Operation operation = requireOwned(id, caller);
+        return cancelLoaded(id, operation);
+    }
+
+    private Operation cancelLoaded(OperationId id, Operation operation) {
         targets.requireAt(operation.targetId(), operation.targetRevision());
         Operation next = operation.requestCancel(clock.instant());
         if (next.version() == operation.version()) {
@@ -113,6 +142,14 @@ public class OperationsService {
     private Observation observed(Operation operation, long seen) {
         targets.requireAt(operation.targetId(), operation.targetRevision());
         return new Observation(operation, operation.version() == seen && !operation.state().isTerminal());
+    }
+
+    private Operation requireOwned(OperationId id, OwnerId caller) {
+        Operation operation = require(id);
+        if (!operation.owner().equals(caller)) {
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+        }
+        return operation;
     }
 
     private Operation require(OperationId id) {

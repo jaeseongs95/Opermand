@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.admission.AdmissionGate;
+import io.github.jaeseongs95.opermand.app.admission.IntakeRateLimiter;
 import io.github.jaeseongs95.opermand.app.attachment.OperationAttachmentPreparer;
 import io.github.jaeseongs95.opermand.app.attachment.PreparedOperationAttachments;
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
@@ -78,6 +79,7 @@ public class OperationIntake {
     private final OutcomeAudit outcomes;
     private final OperationWrites writes;
     private final OperationAttachmentPreparer attachments;
+    private final IntakeRateLimiter rateLimiter;
     private final Clock clock;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
@@ -85,9 +87,9 @@ public class OperationIntake {
     @Autowired
     public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimits limits, AdmissionGate gate, AuditGate audit,
-                           OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, Clock clock,
+                           OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, IntakeRateLimiter rateLimiter, Clock clock,
                            PlatformTransactionManager transactionManager) {
-        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limits, gate, audit, outcomes, writes, attachments, clock,
+        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limits, gate, audit, outcomes, writes, attachments, rateLimiter, clock,
             readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
@@ -95,13 +97,21 @@ public class OperationIntake {
                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimits limits, AdmissionGate gate, AuditGate audit,
                            OutcomeAudit outcomes, OperationWrites writes, Clock clock) {
         this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limits, gate, audit, outcomes, writes,
-            OperationAttachmentPreparer.none(), clock, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
+            IntakeRateLimiter.unlimited(clock), clock);
+    }
+
+    public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
+                           ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimits limits, AdmissionGate gate, AuditGate audit,
+                           OutcomeAudit outcomes, OperationWrites writes, IntakeRateLimiter rateLimiter, Clock clock) {
+        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limits, gate, audit, outcomes, writes,
+            OperationAttachmentPreparer.none(), rateLimiter, clock, TransactionOperations.withoutTransaction(),
+            TransactionOperations.withoutTransaction());
     }
 
     private OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
                             ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimits limits, AdmissionGate gate, AuditGate audit,
-                            OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, Clock clock, TransactionOperations readTx,
-                            TransactionOperations writeTx) {
+                            OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, IntakeRateLimiter rateLimiter, Clock clock,
+                            TransactionOperations readTx, TransactionOperations writeTx) {
         this.journal = journal;
         this.queueView = queueView;
         this.maintenance = maintenance;
@@ -116,6 +126,7 @@ public class OperationIntake {
         this.outcomes = outcomes;
         this.writes = writes;
         this.attachments = Objects.requireNonNull(attachments, "attachments");
+        this.rateLimiter = Objects.requireNonNull(rateLimiter, "rateLimiter");
         this.clock = clock;
         this.readTx = readTx;
         this.writeTx = writeTx;
@@ -170,6 +181,7 @@ public class OperationIntake {
             }
             return known.orElseThrow();
         }
+        rateLimiter.acquire();
         readTx.executeWithoutResult(status -> gate.require(approvalPolicy.admit(maintenance.state(), queueView.counts())));
         Admission admission = judge.judge(spec, target);
         Runnable room = admission instanceof Admission.Queue ? () -> requireRoomInQueue(spec.targetId()) : () -> { };
@@ -230,7 +242,7 @@ public class OperationIntake {
      * {@code not-stored} line is tried once; if it fails too, that failure is added to the refusal as suppressed and the refusal of the first failure is the one thrown.
      */
     private void auditBeforeStoring(OperationId id, NewOperation spec, Admission admission) {
-        audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.SUBMITTED, id, "kind " + spec.kind().wire()));
+        audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.SUBMITTED, id, "kind " + spec.kind().wire() + " createdBy=" + spec.owner().value()));
         try {
             switch (admission) {
                 case Admission.Queue queue ->

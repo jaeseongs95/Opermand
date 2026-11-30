@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -36,6 +38,24 @@ import org.springframework.stereotype.Component;
 public final class AclPrivateStorage implements PrivateStorage {
 
     private static final String ACL_VIEW = "acl";
+
+    /** Reads the {@link AclFileAttributeView} for an existing file (abstraction for testing ACL verification on any OS). */
+    @FunctionalInterface
+    public interface AclViewReader {
+
+        AclFileAttributeView viewOf(Path path) throws IOException;
+    }
+
+    private final AclViewReader aclViewReader;
+
+    @Autowired
+    public AclPrivateStorage() {
+        this(path -> Files.getFileAttributeView(path, AclFileAttributeView.class));
+    }
+
+    public AclPrivateStorage(AclViewReader aclViewReader) {
+        this.aclViewReader = Objects.requireNonNull(aclViewReader, "aclViewReader");
+    }
 
     @Override
     public boolean supports(FileStore store) {
@@ -88,6 +108,35 @@ public final class AclPrivateStorage implements PrivateStorage {
             throw refusal(file, e, removeAll(List.of(file), e));
         }
         return channel;
+    }
+
+    /** Enforces strict owner-only ACLs on existing private key files: every ALLOW entry must match the file owner (SSH_PORTAL-D-0084). */
+    @Override
+    public void verifyOwnerOnly(Path file) throws IOException {
+        if (!Files.isRegularFile(file)) {
+            throw new UnsafeStorageException(file.toString(), "not a regular file");
+        }
+        AclFileAttributeView aclView = aclViewReader.viewOf(file);
+        if (aclView == null) {
+            throw new UnsafeStorageException(file.toString(), "the file store has no access control list view");
+        }
+        UserPrincipal owner = aclView.getOwner();
+        List<AclEntry> entries = aclView.getAcl();
+        if (entries == null || entries.isEmpty()) {
+            throw new UnsafeStorageException(file.toString(), "the file has no access control list entries");
+        }
+        boolean hasOwnerAllow = false;
+        for (AclEntry entry : entries) {
+            if (entry.type() == AclEntryType.ALLOW) {
+                if (!entry.principal().equals(owner)) {
+                    throw new UnsafeStorageException(file.toString(), "private file grants access beyond its owner");
+                }
+                hasOwnerAllow = true;
+            }
+        }
+        if (!hasOwnerAllow) {
+            throw new UnsafeStorageException(file.toString(), "private file has no owner allow access control entry");
+        }
     }
 
     private UnsafeStorageException refusal(Path path, Exception cause, List<Path> left) {

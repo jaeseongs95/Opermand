@@ -1,0 +1,211 @@
+package io.github.jaeseongs95.opermand.app.storage;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.file.FileStore;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.FileStoreAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserPrincipal;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class PrivateStoragesPolicyTest {
+
+    private static FileStore fakeStore(String type, boolean posix, boolean acl) {
+        return new FileStore() {
+            @Override
+            public String name() {
+                return "fake-" + type;
+            }
+
+            @Override
+            public String type() {
+                return type;
+            }
+
+            @Override
+            public boolean isReadOnly() {
+                return false;
+            }
+
+            @Override
+            public long getTotalSpace() {
+                return 0;
+            }
+
+            @Override
+            public long getUsableSpace() {
+                return 0;
+            }
+
+            @Override
+            public long getUnallocatedSpace() {
+                return 0;
+            }
+
+            @Override
+            public boolean supportsFileAttributeView(Class<? extends java.nio.file.attribute.FileAttributeView> v) {
+                return false;
+            }
+
+            @Override
+            public boolean supportsFileAttributeView(String name) {
+                return ("posix".equals(name) && posix) || ("acl".equals(name) && acl);
+            }
+
+            @Override
+            public <V extends FileStoreAttributeView> V getFileStoreAttributeView(Class<V> typeClass) {
+                return null;
+            }
+
+            @Override
+            public Object getAttribute(String attribute) {
+                return null;
+            }
+
+            @Override
+            public String toString() {
+                return "fake-" + type;
+            }
+        };
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0145: FAT/exFAT and unprotected stores return structured StoreCapability diagnostics and throw UnsafeStorageException")
+    void handlesUnprotectedAndFatExfatStoresExplicitly(@TempDir Path dir) throws IOException {
+        Path key = Files.writeString(dir.resolve("id_ed25519"), "key");
+
+        PrivateStorages fatStorages = new PrivateStorages(
+            List.of(new PosixPrivateStorage(), new AclPrivateStorage()),
+            ignored -> fakeStore("exFAT", false, false));
+
+        PrivateStorages.StoreCapability exfat = fatStorages.inspectStore(key);
+        assertThat(exfat).isInstanceOfSatisfying(PrivateStorages.StoreCapability.Unsupported.class, unsupported -> {
+            assertThat(unsupported.storeType()).isEqualTo("exFAT");
+            assertThat(unsupported.removableFatFamily()).isTrue();
+            assertThat(unsupported.reason()).contains("FAT/exFAT").contains("supports neither permission bits (posix) nor an access control list (acl)");
+        });
+        assertThatThrownBy(() -> fatStorages.ruleFor(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("FAT/exFAT");
+
+        PrivateStorages unknownStorages = new PrivateStorages(
+            List.of(new PosixPrivateStorage(), new AclPrivateStorage()),
+            ignored -> fakeStore("tmpfs-noacl", false, false));
+        assertThat(unknownStorages.inspectStore(key)).isInstanceOfSatisfying(PrivateStorages.StoreCapability.Unsupported.class, unsupported -> {
+            assertThat(unsupported.removableFatFamily()).isFalse();
+            assertThat(unsupported.reason()).contains("supports neither permission bits (posix) nor an access control list (acl)");
+        });
+
+        PrivateStorages supportedStorages = new PrivateStorages(
+            List.of(new PosixPrivateStorage()),
+            ignored -> fakeStore("ext4", true, false));
+        assertThat(supportedStorages.inspectStore(key)).isInstanceOfSatisfying(PrivateStorages.StoreCapability.Supported.class,
+            supported -> assertThat(supported.storeType()).isEqualTo("ext4"));
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0084: PosixPrivateStorage and AclPrivateStorage enforce strict owner-only permissions on private key files")
+    void enforcesOwnerOnlyPermissionsOnPosixAndAcl(@TempDir Path dir) throws IOException {
+        Path key = Files.writeString(dir.resolve("id_key"), "key-material");
+
+        PosixPrivateStorage strict0600 = new PosixPrivateStorage(p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        assertThatCode(() -> strict0600.verifyOwnerOnly(key)).doesNotThrowAnyException();
+
+        PosixPrivateStorage strict0400 = new PosixPrivateStorage(p -> Set.of(PosixFilePermission.OWNER_READ));
+        assertThatCode(() -> strict0400.verifyOwnerOnly(key)).doesNotThrowAnyException();
+
+        PosixPrivateStorage wideGroup = new PosixPrivateStorage(p -> Set.of(
+            PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.GROUP_READ));
+        assertThatThrownBy(() -> wideGroup.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("not restricted to owner");
+
+        PosixPrivateStorage executable = new PosixPrivateStorage(p -> Set.of(
+            PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE));
+        assertThatThrownBy(() -> executable.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class);
+
+        assertThatThrownBy(() -> strict0600.verifyOwnerOnly(dir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("not a regular file");
+
+        UserPrincipal owner = () -> "alice";
+        UserPrincipal everyone = () -> "Everyone";
+
+        AclPrivateStorage ownerOnlyAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+            AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())));
+        assertThatCode(() -> ownerOnlyAcl.verifyOwnerOnly(key)).doesNotThrowAnyException();
+
+        AclPrivateStorage sharedAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+            AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build(),
+            AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(everyone)
+                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())));
+        assertThatThrownBy(() -> sharedAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("beyond its owner");
+
+        AclPrivateStorage emptyAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of()));
+        assertThatThrownBy(() -> emptyAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("no access control list entries");
+
+        AclPrivateStorage noOwnerAllowAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+            AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(everyone)
+                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())));
+        assertThatThrownBy(() -> noOwnerAllowAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("no owner allow");
+
+        AclPrivateStorage missingView = new AclPrivateStorage(p -> null);
+        assertThatThrownBy(() -> missingView.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("no access control list view");
+
+        PrivateStorages enforcedPosix = new PrivateStorages(List.of(wideGroup), p -> fakeStore("ext4", true, false));
+        assertThatThrownBy(() -> enforcedPosix.requireOwnerOnlyFile(key)).isInstanceOf(UnsafeStorageException.class);
+    }
+
+    private static AclFileAttributeView fakeAclView(UserPrincipal owner, List<AclEntry> entries) {
+        return new AclFileAttributeView() {
+            @Override
+            public String name() {
+                return "acl";
+            }
+
+            @Override
+            public UserPrincipal getOwner() {
+                return owner;
+            }
+
+            @Override
+            public void setOwner(UserPrincipal newOwner) {
+            }
+
+            @Override
+            public List<AclEntry> getAcl() {
+                return entries;
+            }
+
+            @Override
+            public void setAcl(List<AclEntry> acl) {
+            }
+        };
+    }
+}
