@@ -38,6 +38,7 @@ import org.springframework.core.env.Environment;
 import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
 import io.github.jaeseongs95.opermand.server.health.AdmissionHealthIndicator;
 import io.github.jaeseongs95.opermand.server.health.StorageHealthIndicator;
+import io.github.jaeseongs95.opermand.web.mcp.McpServerConfiguration;
 import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 
 /**
@@ -71,7 +72,7 @@ import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
     McpServerJsonMapperAutoConfiguration.class,
     McpServerStreamableHttpWebMvcAutoConfiguration.class
 })
-@Import(McpSecurityConfiguration.class)
+@Import({McpSecurityConfiguration.class, McpServerConfiguration.class})
 public class McpWebConfiguration {
 
     public static final String PORT_OVERRIDE_PROPERTY = "opermand.server.mcp.port-override";

@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.app.operation;
 import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,7 +12,10 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
+import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
@@ -26,12 +28,9 @@ import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 
 /**
- * {@link OwnerReconciliation} over the journal. The domain decides the move ({@code Operation.reconcile}: the only way out of {@code UNKNOWN}, the recorded result stays);
- * this class reads, asks, stores through {@link OperationWrites} (which announces the change, so the dispatcher wakes and the waiters and listeners hear of it) and writes the
- * audit line of the owner's decision after it is stored. A lost audit line never undoes the reconciliation: it marks the operation like any outcome audit does.
- *
- * <p>An operation that is not unknown, or one that another writer changed first, is an answer ({@link ReconcileOutcome}), not an error, and a version conflict is not tried
- * again: the owner looks at what is stored now and decides again.
+ * {@link OwnerReconciliation} over the journal (defects D-0153, B-10a, B-12). The domain decides the transition ({@code Operation.reconcile}: the only way out of
+ * {@code UNKNOWN}, keeping the recorded result); this service persists the transition and {@code OPERATION_RECONCILED} audit record in one transaction (audit failure
+ * rolls back the reconciliation), then announces the committed state via {@link OperationWrites#announce(Operation)}.
  */
 @Service
 public class OwnerReconciliationService implements OwnerReconciliation {
@@ -40,30 +39,32 @@ public class OwnerReconciliationService implements OwnerReconciliation {
     private final OperationQueueView queueView;
     private final ConcurrencyLimits limits;
     private final OperationWrites writes;
-    private final OutcomeAudit outcomes;
+    private final AuditLog auditLog;
     private final Clock clock;
     private final TransactionOperations readTx;
+    private final TransactionOperations writeTx;
 
     @Autowired
-    public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, OutcomeAudit outcomes,
+    public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, AuditLog auditLog,
                                       Clock clock, PlatformTransactionManager transactionManager) {
-        this(journal, queueView, limits, writes, outcomes, clock, readOnly(transactionManager));
+        this(journal, queueView, limits, writes, auditLog, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
-    public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, OutcomeAudit outcomes,
+    public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, AuditLog auditLog,
                                       Clock clock) {
-        this(journal, queueView, limits, writes, outcomes, clock, TransactionOperations.withoutTransaction());
+        this(journal, queueView, limits, writes, auditLog, clock, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
-    private OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, OutcomeAudit outcomes,
-                                       Clock clock, TransactionOperations readTx) {
+    private OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, AuditLog auditLog,
+                                       Clock clock, TransactionOperations readTx, TransactionOperations writeTx) {
         this.journal = journal;
         this.queueView = queueView;
         this.limits = limits;
         this.writes = writes;
-        this.outcomes = outcomes;
+        this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.clock = clock;
         this.readTx = readTx;
+        this.writeTx = writeTx;
     }
 
     private static TransactionOperations readOnly(PlatformTransactionManager transactionManager) {
@@ -95,9 +96,15 @@ public class OwnerReconciliationService implements OwnerReconciliation {
         if (current.state() != OperationState.UNKNOWN) {
             return new ReconcileOutcome.NotWaiting(current);
         }
+        Operation next = current.reconcile(evidence, clock.instant());
         Operation stored;
         try {
-            stored = writes.store(current.reconcile(evidence, clock.instant()), current.version());
+            stored = Objects.requireNonNull(writeTx.execute(status -> {
+                Operation saved = journal.save(next, current.version());
+                auditLog.append(new AuditEvent(AuditAction.OPERATION_RECONCILED, new AuditSubject.OperationSubject(id), AuditActorKind.OWNER, null,
+                    "evidence " + nameOf(evidence) + " state " + saved.state().wire()));
+                return saved;
+            }), "stored");
         } catch (RequestRefusedException e) {
             if (e.code() != OperationErrorCode.OPERATION_VERSION_CONFLICT) {
                 throw e;
@@ -105,7 +112,7 @@ public class OwnerReconciliationService implements OwnerReconciliation {
             Operation latest = Objects.requireNonNull(readTx.execute(status -> journal.find(id).orElseThrow()), "latest");
             return new ReconcileOutcome.Conflicted(latest);
         }
-        outcomes.recordEvent(stored, new AuditEvent(AuditAction.RECONCILED, id, "evidence " + nameOf(evidence) + " state " + stored.state().wire()));
+        writes.announce(stored);
         return new ReconcileOutcome.Reconciled(stored, backlog());
     }
 

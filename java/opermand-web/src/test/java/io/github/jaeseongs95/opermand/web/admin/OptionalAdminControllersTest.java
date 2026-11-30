@@ -1,0 +1,157 @@
+package io.github.jaeseongs95.opermand.web.admin;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
+import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
+import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
+import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
+import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+
+/**
+ * Unit tests for optional conditional controllers ({@link DesktopAdminController}, {@link EnvironmentAdminController})
+ * and {@link AdminExceptionHandler}'s {@code AdminApiException} translation.
+ */
+class OptionalAdminControllersTest {
+
+    private final JsonMapper mapper = JsonMapper.builder().build();
+    private final Digester digester = new Sha256Digester();
+
+    @Test
+    @DisplayName("DesktopAdminController derives ownerId server-side, rejects caller ownerId, and forwards actions")
+    void desktopControllerValidatesAndForwards() throws Exception {
+        AdminRequestHelper helper = minimalHelper();
+        DesktopAdminPort stubPort = (action, payload, derivedOwnerId) ->
+            new DesktopAdminPort.DesktopActionView(action, "sess-1", 1L, "open", "default", "rev", 1000L, derivedOwnerId);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DesktopAdminController(stubPort, digester, helper))
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        TestingAuthenticationToken auth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
+        auth.setAuthenticated(true);
+
+        mvc.perform(post("/api/desktop/open")
+                .principal(auth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"default\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.action").value("open"))
+            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("sub-1").hex()));
+
+        mvc.perform(post("/api/desktop/open")
+                .principal(auth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ownerId\":\"spoofed\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("DESKTOP_INVALID_INPUT"));
+
+        mvc.perform(post("/api/desktop/status")
+                .principal(auth)
+                .contentType(MediaType.TEXT_PLAIN)
+                .content("{}"))
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
+    }
+
+    @Test
+    @DisplayName("EnvironmentAdminController serves GET, save, and restart when EnvironmentEditorPort is present")
+    void environmentControllerServesGetSaveRestart() throws Exception {
+        AdminRequestHelper helper = minimalHelper();
+        EnvironmentEditorPort stubEditor = new EnvironmentEditorPort() {
+            @Override
+            public EnvironmentStateView get() {
+                return new EnvironmentStateView(true, "rev-1", List.of(new EnvironmentEntryView("BRIDGE_MCP_PORT", "39124", false, true, true)));
+            }
+
+            @Override
+            public EnvironmentMutationView save(String rawJsonBody) {
+                return new EnvironmentMutationView(true, false, "rev-2", "saved:" + rawJsonBody.length());
+            }
+
+            @Override
+            public EnvironmentMutationView restart(String rawJsonBody) {
+                return new EnvironmentMutationView(true, true, "rev-3", "restarting");
+            }
+        };
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new EnvironmentAdminController(stubEditor, helper))
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        mvc.perform(get("/api/environment"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.revision").value("rev-1"));
+
+        mvc.perform(post("/api/environment")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"values\":{}}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.saved").value(true))
+            .andExpect(jsonPath("$.restartRequested").value(false));
+
+        mvc.perform(post("/api/environment/restart")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"values\":{}}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.restartRequested").value(true));
+
+        assertThat(new AdminApiConfiguration().defaultReleaseCheckPort(java.time.Clock.systemUTC()).check(false).currentVersion())
+            .isEqualTo("3.0.0");
+    }
+
+    private AdminRequestHelper minimalHelper() {
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "https://admin.opermand.test", "", "", null, "", null, "", "", false
+        );
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(java.time.Clock.systemUTC());
+        DeviceTokenService noopDevices = new DeviceTokenService(
+            new io.github.jaeseongs95.opermand.app.device.DeviceTokenStore() {
+                @Override
+                public void insert(io.github.jaeseongs95.opermand.domain.device.DeviceToken token) {
+                }
+
+                @Override
+                public java.util.Optional<io.github.jaeseongs95.opermand.domain.device.DeviceToken> findById(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id) {
+                    return java.util.Optional.empty();
+                }
+
+                @Override
+                public List<io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary> listAll() {
+                    return List.of();
+                }
+
+                @Override
+                public boolean appendRevocationIfAbsent(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id, java.time.Instant revokedAt, String revokedBy) {
+                    return false;
+                }
+            },
+            event -> { },
+            digester,
+            java.time.Clock.systemUTC()
+        );
+        ConfiguredTargets targets = List::of;
+        TargetSource source = id -> new TargetLookup.NotRegistered(id);
+        return new AdminRequestHelper(mapper, noopDevices, sessionAdapter, settings, targets, source);
+    }
+}

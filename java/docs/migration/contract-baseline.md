@@ -288,6 +288,7 @@ hook에서 `portal-files.mjs`가 받는 하위 명령·인자 (hooks JSON에서 
 | `settings/settings-contract.json` `defaults` | `BRIDGE_SOURCE_URL` 없음, `BRIDGE_COMMAND_AUTOMATION`·`BRIDGE_JEV_*`(3) 있음 | `"BRIDGE_SOURCE_URL": ""` 추가, `BRIDGE_COMMAND_AUTOMATION`·`BRIDGE_JEV_*`(3) 제거 | B-1.6, B-9, B1(`T4`·`U8`) |
 | `settings/settings-contract.json` `adminAuthModes` | 없음(2.x 값 token·access·oidc) | `["token","oidc"]` | B-1.6 |
 | `settings/settings-contract.json` `keyPrefix`·`unknownKeyPolicy`·`removedKeys` | 없음 | `BRIDGE_`, 옛 키 가드의 규칙, 뺀 12개 키와 교체 이유(허용 키 40 → 32) | A.1(`LegacyKeyGuard`), 검토 N16, B1(`T4`·`U8`) |
+| `mcp/tools/submit.json` `description`·`properties.elevate` | `elevate`의 적용 `kind` 설명 없음 | `command`는 `sudo` 사용(`elevate`는 `source`·`download` 전용) 및 `elevate.description` 명시 | SSH_PORTAL-D-0049, U5 |
 | hooks 비교 규칙 | 플러그인 매니페스트 전 필드 비교 | 매니페스트 `version` 제외(JSON은 그대로) | B-1.7 |
 
 ### 9.2 `auth30` 범주

@@ -4,6 +4,7 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
+import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
 
 /**
@@ -13,7 +14,7 @@ import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
  * scheduler: a test supplies them and {@link SettingsAssembly} binds them from {@code bridge.*}.
  */
 @Configuration(proxyBeanMethods = false)
-@Import(OperationUploadAdmission.class)
+@Import({OperationUploadAdmission.class, DirectTransferService.class})
 @ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.event", "io.github.jaeseongs95.opermand.app.admission", "io.github.jaeseongs95.opermand.app.operation",
     "io.github.jaeseongs95.opermand.app.execution", "io.github.jaeseongs95.opermand.app.recovery", "io.github.jaeseongs95.opermand.app.target"})
 public class ExecutionAssembly {

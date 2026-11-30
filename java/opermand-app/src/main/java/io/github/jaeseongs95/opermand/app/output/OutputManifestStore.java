@@ -2,8 +2,10 @@ package io.github.jaeseongs95.opermand.app.output;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
  * The metadata and the budget of the command outputs (2.x {@code manifest.sqlite}, table {@code outputs}). The payload bytes are {@link OutputPayloadStore}'s and are
@@ -12,6 +14,11 @@ import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
 public interface OutputManifestStore {
 
     OutputLookup find(OutputId id, Instant now);
+
+    /** Finds the stored output manifest bound to an operation/execution id, if any. */
+    default Optional<OutputManifest> findByOperation(OperationId operationId) {
+        return Optional.empty();
+    }
 
     /** Reserves {@code expectedBytes} of the budget and creates a {@code PENDING} row using pre-measured {@code disk} space (measured outside the transaction). */
     OutputReservation reserve(OutputBinding binding, long expectedBytes, Instant at, DiskSpace disk);

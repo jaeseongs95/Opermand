@@ -85,8 +85,8 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-04: a step that was not reached has no instant: a connection that failed leaves the later ones empty, a second record replaces the first")
-    void anUnreachedStepHasNoInstantAndTheLastRecordWins() {
+    @DisplayName("D3-04 / D-0098: execution timeline is append-only: unreached phases stay empty, missing phases append idempotently, conflicting timestamps are refused, and operation_result is never updated")
+    void anUnreachedStepHasNoInstantAndTimelineIsAppendOnly() {
         Operation settled = settledAfterRunning("partial", ExecutionOutcome.exited(0, List.of("ok")));
 
         timelines.record(settled.id(), ExecutionTimeline.empty().marked(ExecutionPhase.CONNECT_STARTED, T.plusSeconds(10)));
@@ -95,9 +95,16 @@ class JdbcExecutionTimelineStoreTest {
         timelines.record(settled.id(), ExecutionTimeline.empty().marked(ExecutionPhase.CONNECTED, T.plusSeconds(11)));
         assertThat(timelines.timelineOf(settled.id()).marks()).hasSize(1);
 
-        timelines.record(settled.id(), ExecutionTimeline.empty().marked(ExecutionPhase.CONNECTED, T.plusSeconds(12)).marked(ExecutionPhase.CLOSED, T.plusSeconds(13)));
-        assertThat(timelines.timelineOf(settled.id()).at(ExecutionPhase.CONNECTED)).contains(T.plusSeconds(12));
+        timelines.record(settled.id(), ExecutionTimeline.empty().marked(ExecutionPhase.CONNECTED, T.plusSeconds(11)).marked(ExecutionPhase.CLOSED, T.plusSeconds(13)));
+        assertThat(timelines.timelineOf(settled.id()).at(ExecutionPhase.CONNECTED)).contains(T.plusSeconds(11));
         assertThat(timelines.timelineOf(settled.id()).at(ExecutionPhase.REQUEST_SENT)).isEmpty();
+        assertThat(timelines.timelineOf(settled.id()).at(ExecutionPhase.CLOSED)).contains(T.plusSeconds(13));
+
+        assertThatThrownBy(() -> savepoints.run(() -> timelines.record(settled.id(),
+            ExecutionTimeline.empty().marked(ExecutionPhase.CONNECTED, T.plusSeconds(12)))))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
+        assertThat(timelines.timelineOf(settled.id()).at(ExecutionPhase.CONNECTED)).contains(T.plusSeconds(11));
+        assertThat(journal.find(settled.id()).orElseThrow().snapshot()).isEqualTo(settled.snapshot());
     }
 
     @Test

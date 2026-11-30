@@ -11,12 +11,18 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.github.jaeseongs95.opermand.app.audit.AuditAction;
+import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
+import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDirection;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactImporter;
@@ -39,6 +45,9 @@ import io.github.jaeseongs95.opermand.app.artifact.ReleaseReason;
 import io.github.jaeseongs95.opermand.app.artifact.StagedAction;
 import io.github.jaeseongs95.opermand.app.artifact.StagedActionKind;
 import io.github.jaeseongs95.opermand.app.artifact.StagedActionState;
+import io.github.jaeseongs95.opermand.app.artifact.StagedRemoveRecord;
+import io.github.jaeseongs95.opermand.app.artifact.StagedRemoveState;
+import io.github.jaeseongs95.opermand.app.artifact.StagedRemoveStore;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
@@ -102,26 +111,28 @@ public class StagedFileService {
     private final OperationIdGenerator operationIds;
     private final Digester digester;
     private final Clock clock;
+    private final StagedRemoveStore stagedRemoves;
+    private final AuditLog auditLog;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
     @Autowired
     public StagedFileService(ArtifactRegistry registry, ArtifactPayloadStore payloads, ArtifactImporter importer, MaintenanceStore maintenance, UploadAdmission admission,
                              OperationJournal journal, StagingTimes times, ArtifactUuidGenerator uuids, OperationIdGenerator operationIds, Digester digester, Clock clock,
-                             PlatformTransactionManager transactionManager) {
+                             ObjectProvider<StagedRemoveStore> stagedRemoves, ObjectProvider<AuditLog> auditLog, PlatformTransactionManager transactionManager) {
         this(registry, payloads, importer, maintenance, admission, journal, times, uuids, operationIds, digester, clock,
-            readOnly(transactionManager), new TransactionTemplate(transactionManager));
+            stagedRemoves.getIfAvailable(), auditLog.getIfAvailable(), readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
     public StagedFileService(ArtifactRegistry registry, ArtifactPayloadStore payloads, ArtifactImporter importer, MaintenanceStore maintenance, UploadAdmission admission,
                              OperationJournal journal, StagingTimes times, ArtifactUuidGenerator uuids, OperationIdGenerator operationIds, Digester digester, Clock clock) {
         this(registry, payloads, importer, maintenance, admission, journal, times, uuids, operationIds, digester, clock,
-            TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
+            null, null, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
     private StagedFileService(ArtifactRegistry registry, ArtifactPayloadStore payloads, ArtifactImporter importer, MaintenanceStore maintenance, UploadAdmission admission,
                               OperationJournal journal, StagingTimes times, ArtifactUuidGenerator uuids, OperationIdGenerator operationIds, Digester digester, Clock clock,
-                              TransactionOperations readTx, TransactionOperations writeTx) {
+                              StagedRemoveStore stagedRemoves, AuditLog auditLog, TransactionOperations readTx, TransactionOperations writeTx) {
         this.registry = registry;
         this.payloads = payloads;
         this.importer = importer;
@@ -133,6 +144,8 @@ public class StagedFileService {
         this.operationIds = operationIds;
         this.digester = digester;
         this.clock = clock;
+        this.stagedRemoves = stagedRemoves;
+        this.auditLog = auditLog;
         this.readTx = readTx;
         this.writeTx = writeTx;
     }
@@ -147,6 +160,11 @@ public class StagedFileService {
 
     /** Starts a staged upload, or answers the one that the same owner and key started before (RC-B-091: the retry of a begin gets the same UUID). */
     public StagedBegin begin(OwnerId owner, String operationKey, FileName fileName, long sizeBytes) {
+        return begin(owner, operationKey, fileName, sizeBytes, null);
+    }
+
+    /** Same as {@link #begin(OwnerId, String, FileName, long)}, optionally binding {@code expectedSha256} for end-to-end verification on completion (D-0094). */
+    public StagedBegin begin(OwnerId owner, String operationKey, FileName fileName, long sizeBytes, Digest expectedSha256) {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(fileName, "fileName");
         RequestKey key = requestKey(operationKey);
@@ -155,22 +173,35 @@ public class StagedFileService {
             return registry.findStagedByKey(owner, key.value()).orElse(null);
         });
         if (existing != null) {
-            return sameBegin(existing, fileName, sizeBytes);
+            return sameBegin(existing, fileName, sizeBytes, expectedSha256);
         }
-        return reserve(owner, key, fileName, sizeBytes);
+        return reserve(owner, key, fileName, sizeBytes, expectedSha256);
     }
 
-    private StagedBegin sameBegin(ArtifactRecord existing, FileName fileName, long sizeBytes) {
+    private StagedBegin sameBegin(ArtifactRecord existing, FileName fileName, long sizeBytes, Digest expectedSha256) {
         if (!existing.spec().fileName().equals(fileName) || existing.spec().sizeBytes() != sizeBytes) {
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
+        }
+        if (expectedSha256 != null) {
+            boolean matchesDeclared = existing.state() == ArtifactState.STAGING && expectedSha256.equals(existing.spec().expectedSha256());
+            boolean matchesSealed = existing.content() instanceof ContentDigest.Sealed sealed && sealed.sha256().equals(expectedSha256);
+            if (existing.spec().expectedSha256() != null && !matchesDeclared) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
+            }
+            if (existing.state() != ArtifactState.STAGING && !matchesSealed) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
+            }
+        } else if (existing.spec().expectedSha256() != null) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
         }
         return new StagedBegin.Begun(((ArtifactOrigin.Staged) existing.spec().origin()).publicUuid());
     }
 
-    private StagedBegin reserve(OwnerId owner, RequestKey key, FileName fileName, long sizeBytes) {
+    private StagedBegin reserve(OwnerId owner, RequestKey key, FileName fileName, long sizeBytes, Digest expectedSha256) {
         ArtifactUuid uuid = uuids.next();
-        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, fileName, sizeBytes, new ArtifactOrigin.Staged(uuid, owner, key.value()), new ArtifactDestination.Unassigned(),
-            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, times.upload());
+        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, fileName, sizeBytes, new ArtifactOrigin.Staged(uuid, owner, key.value()),
+            new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE,
+            times.upload(), expectedSha256);
         DiskCheck disk = DiskCheck.measure(payloads::usable);
         ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
         if (reservation instanceof ArtifactReservation.Reserved) {
@@ -180,8 +211,8 @@ public class StagedFileService {
     }
 
     /**
-     * Takes the next chunk: its digest must be the one the client gave (a wrong one changes nothing, RC-B-137), its number the next one, and the file must still be
-     * staging and not expired. The bytes are written and forced to disk outside any transaction before the registry acknowledges them in a short write transaction.
+     * Takes the next chunk, or returns idempotently on an identical duplicate chunk (defect D-0094); extends the staging expiry while actively uploading.
+     * The bytes are written and forced to disk outside any transaction before the registry acknowledges them in a short write transaction.
      */
     public void append(OwnerId owner, ArtifactUuid uuid, int sequence, byte[] bytes, Digest claimed) {
         Objects.requireNonNull(bytes, "bytes");
@@ -201,6 +232,15 @@ public class StagedFileService {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
         }
         requireNotExpired(record, ArtifactErrorCode.ARTIFACT_EXPIRED);
+        ChunkDigest chunk = new ChunkDigest(bytes.length, actual);
+        if (sequence < record.chunkCount()) {
+            List<ChunkDigest> priorChunks = readTx.execute(status -> registry.chunks(record.id()));
+            if (priorChunks == null || sequence >= priorChunks.size() || !priorChunks.get(sequence).equals(chunk)) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
+            }
+            writeTx.executeWithoutResult(status -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
+            return;
+        }
         if (sequence != record.chunkCount()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
         }
@@ -208,7 +248,7 @@ public class StagedFileService {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
         }
         payloads.append(record.id(), record.receivedBytes(), bytes);
-        writeTx.executeWithoutResult(status -> registry.append(record.id(), sequence, new ChunkDigest(bytes.length, actual)));
+        writeTx.executeWithoutResult(status -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
     }
 
     /** Ends the upload: every byte must be there; the whole file is hashed outside any transaction and marked {@code READY} in a short write transaction. */
@@ -236,6 +276,22 @@ public class StagedFileService {
         }), "view");
     }
 
+    /**
+     * Reads staged file metadata and records {@link AuditAction#FILES_STAT} with the caller {@code operationKey} as correlation key (stage 4 design B-12 / B-14).
+     */
+    public StagedFileView stat(OwnerId owner, ArtifactUuid uuid, String operationKey) {
+        RequestKey key = requestKey(operationKey);
+        return Objects.requireNonNull(writeTx.execute(status -> {
+            ArtifactRecord record = owned(owner, uuid);
+            List<StagedAction> actions = registry.actions(record.id());
+            if (auditLog != null) {
+                auditLog.append(new AuditEvent(AuditAction.FILES_STAT, new AuditSubject.NoSubject(), AuditActorKind.OWNER, key.value(),
+                    "Stat staged file " + uuid.text()));
+            }
+            return new StagedFileView(record, actions);
+        }), "view");
+    }
+
     // ---- remove ----
 
     /**
@@ -243,9 +299,46 @@ public class StagedFileService {
      * tombstone ({@code CONSUMED(REMOVED)}).
      */
     public ArtifactRecord remove(OwnerId owner, ArtifactUuid uuid) {
+        return removeInternal(owner, uuid, null);
+    }
+
+    /**
+     * Idempotent {@code files remove} keyed by {@code (uuid, operationKey)} via {@code staged_remove} (V13, stage 4 design B-14).
+     * Conflicts with an existing {@code copy}/{@code move} key on the same artifact as {@code OPERATION_INPUT_CONFLICT}.
+     */
+    public ArtifactRecord remove(OwnerId owner, ArtifactUuid uuid, String operationKey) {
+        RequestKey key = requestKey(operationKey);
+        return removeInternal(owner, uuid, key);
+    }
+
+    private ArtifactRecord removeInternal(OwnerId owner, ArtifactUuid uuid, RequestKey operationKey) {
+        Digest removeDigest = operationKey == null ? null : new CanonicalForm().field("uuid", uuid.text()).field("action", "REMOVE").digest(digester);
         ArtifactRecord prepared = Objects.requireNonNull(writeTx.execute(status -> {
             requireOpen();
             ArtifactRecord record = owned(owner, uuid);
+            if (operationKey != null) {
+                if (registry.actions(record.id()).stream().anyMatch(action -> action.operationKey().equals(operationKey.value()))) {
+                    throw new RequestRefusedException(RequestErrorCode.OPERATION_INPUT_CONFLICT);
+                }
+                if (stagedRemoves != null) {
+                    Optional<StagedRemoveRecord> existingRemove = stagedRemoves.find(record.id(), operationKey.value());
+                    if (existingRemove.isPresent()) {
+                        if (!existingRemove.orElseThrow().inputDigest().equals(removeDigest)) {
+                            throw new RequestRefusedException(RequestErrorCode.OPERATION_INPUT_CONFLICT);
+                        }
+                        if (record.consumption() instanceof ConsumeState.ConsumedBecause) {
+                            return record;
+                        }
+                        if (record.state() == ArtifactState.CONSUMING && record.consumption() instanceof ConsumeState.Consuming c && c.reason() == ConsumeReason.REMOVED) {
+                            return record;
+                        }
+                        if (record.state() == ArtifactState.READY || record.state() == ArtifactState.STAGING) {
+                            return registry.beginConsume(record.id(), ConsumeReason.REMOVED);
+                        }
+                        return record;
+                    }
+                }
+            }
             if (record.consumption() instanceof ConsumeState.ConsumedBecause done) {
                 if (done.reason() == ConsumeReason.REMOVED) {
                     return record;
@@ -256,6 +349,9 @@ public class StagedFileService {
                 || record.consumption() instanceof ConsumeState.Consuming consuming && consuming.reason() == ConsumeReason.MOVED) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY);
             }
+            if (operationKey != null && stagedRemoves != null) {
+                stagedRemoves.reserve(new StagedRemoveRecord(record.id(), operationKey.value(), removeDigest, StagedRemoveState.RESERVED, null));
+            }
             if (record.state() == ArtifactState.READY || record.state() == ArtifactState.STAGING) {
                 return registry.beginConsume(record.id(), ConsumeReason.REMOVED);
             }
@@ -265,7 +361,13 @@ public class StagedFileService {
             return prepared;
         }
         payloads.delete(prepared.id());
-        return Objects.requireNonNull(writeTx.execute(status -> registry.completeConsume(prepared.id(), ConsumeReason.REMOVED)), "removed");
+        return Objects.requireNonNull(writeTx.execute(status -> {
+            ArtifactRecord completed = registry.completeConsume(prepared.id(), ConsumeReason.REMOVED);
+            if (operationKey != null && stagedRemoves != null) {
+                stagedRemoves.markSettled(prepared.id(), operationKey.value(), clock.instant());
+            }
+            return completed;
+        }), "removed");
     }
 
     private boolean dependsOnTheFile(StagedAction action) {
@@ -282,6 +384,9 @@ public class StagedFileService {
         PlaceLookup lookup = Objects.requireNonNull(readTx.execute(status -> {
             requireOpen();
             ArtifactRecord source = owned(request.owner(), request.uuid());
+            if (stagedRemoves != null && stagedRemoves.find(source.id(), key.value()).isPresent()) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_INPUT_CONFLICT);
+            }
             StagedAction earlier = registry.actions(source.id()).stream().filter(action -> action.operationKey().equals(key.value())).findFirst().orElse(null);
             return new PlaceLookup(source, earlier);
         }), "lookup");
@@ -558,10 +663,18 @@ public class StagedFileService {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(uuid, "uuid");
         ArtifactRecord record = registry.findStaged(uuid).orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
-        if (!(record.spec().origin() instanceof ArtifactOrigin.Staged staged) || !staged.owner().equals(owner)) {
+        if (!(record.spec().origin() instanceof ArtifactOrigin.Staged staged) || !canAccessStaged(owner, staged.owner())) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
         }
         return record;
+    }
+
+    private boolean canAccessStaged(OwnerId caller, OwnerId stagedOwner) {
+        if (stagedOwner.equals(caller)) {
+            return true;
+        }
+        // Single-owner installation: MCP ("owner") may inspect and act on staged files uploaded by the owner's issued device tokens ("device:*").
+        return "owner".equals(caller.value()) && stagedOwner.value().startsWith("device:");
     }
 
     private void requireNotExpired(ArtifactRecord record, ArtifactErrorCode code) {

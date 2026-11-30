@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -16,6 +17,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
 import io.github.jaeseongs95.opermand.app.operation.OwnerReconciliation;
@@ -60,14 +62,17 @@ class OwnerReconciliationTest {
     private final RecordingAudit audit;
     private final FixedTargets targets;
     private final UseCaseKit kit;
+    private final Clock clock;
 
-    OwnerReconciliationTest(OperationIntake intake, OwnerReconciliation reconciliation, ScriptedExecutor executor, RecordingAudit audit, FixedTargets targets, UseCaseKit kit) {
+    OwnerReconciliationTest(OperationIntake intake, OwnerReconciliation reconciliation, ScriptedExecutor executor, RecordingAudit audit, FixedTargets targets,
+                            UseCaseKit kit, Clock clock) {
         this.intake = intake;
         this.reconciliation = reconciliation;
         this.executor = executor;
         this.audit = audit;
         this.targets = targets;
         this.kit = kit;
+        this.clock = clock;
     }
 
     @BeforeEach
@@ -118,10 +123,34 @@ class OwnerReconciliationTest {
         });
         assertThat(kit.find(first.id()).state()).isEqualTo(OperationState.CANCELLED);
         assertThat(executor.requestsSent()).as("reconciling sends nothing again").isEqualTo(2);
-        assertThat(audit.actionsOf(first.id())).endsWith(AuditAction.RECONCILED);
+        assertThat(audit.actionsOf(first.id())).endsWith(AuditAction.OPERATION_RECONCILED);
         intake.approve(third.id());
         assertThat(kit.awaitTerminal(third.id()).state()).isEqualTo(OperationState.COMPLETED);
         assertThat(executor.sentLines()).containsExactly("explodes one", "explodes two", "touch third");
+    }
+
+    @Test
+    @DisplayName("S4-RC-02 / B-12: owner reconciliation writes OwnerConfirmed evidence and OPERATION_RECONCILED atomically; an audit failure rolls back the reconciliation")
+    void auditFailureRollsBackOwnerReconciliation() throws Exception {
+        Operation unknown = unknownOperation("rollback");
+        audit.failOn(AuditAction.OPERATION_RECONCILED);
+
+        assertThatThrownBy(() -> reconciliation.reconcile(unknown.id(),
+            new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(clock.instant()))))
+            .isInstanceOf(AuditFailedException.class);
+        assertThat(kit.find(unknown.id()).state()).as("failed audit must roll back reconciliation").isEqualTo(OperationState.UNKNOWN);
+        assertThat(kit.find(unknown.id()).reconciledAs()).isEmpty();
+
+        audit.failNothing();
+        ReconcileOutcome resolved = reconciliation.reconcile(unknown.id(),
+            new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(clock.instant())));
+        assertThat(resolved).isInstanceOfSatisfying(ReconcileOutcome.Reconciled.class, r -> {
+            assertThat(r.operation().state()).isEqualTo(OperationState.COMPLETED);
+            assertThat(r.operation().reconciledAs()).isPresent();
+        });
+        Operation reloaded = kit.find(unknown.id());
+        assertThat(reloaded.reconciledAs()).isPresent();
+        assertThat(reloaded.reconciledAs().orElseThrow().evidence()).isInstanceOf(ReconciliationEvidence.Completed.class);
     }
 
     @Test
@@ -142,7 +171,7 @@ class OwnerReconciliationTest {
         assertThat(kit.find(completed.id()).version()).as("nothing was written").isEqualTo(version);
         assertThat(reconciliation.backlog().waiting()).isZero();
         assertThat(executor.requestsSent()).isEqualTo(2);
-        assertThat(audit.actionsOf(completed.id())).containsOnlyOnce(AuditAction.RECONCILED);
+        assertThat(audit.actionsOf(completed.id())).containsOnlyOnce(AuditAction.OPERATION_RECONCILED);
     }
 
     @Test

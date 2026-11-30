@@ -24,8 +24,16 @@ public interface ArtifactRegistry {
      */
     ArtifactReservation reserve(ArtifactSpec spec, Instant at, DiskCheck disk);
 
-    /** Acknowledges the next chunk ({@code chunkNo} is the count so far); a chunk number out of order throws {@code ARTIFACT_CHUNK_CONFLICT}. */
+    /** Acknowledges the next chunk ({@code chunkNo} is the count so far); a repeated or out-of-order chunk number throws {@code ARTIFACT_CHUNK_CONFLICT}. */
     ArtifactRecord append(ArtifactId id, int chunkNo, ChunkDigest chunk);
+
+    /**
+     * Acknowledges the next chunk or replays an identical already-acknowledged chunk idempotently (D-0094), extending {@code expiresAt} if {@code nextExpiresAt} is
+     * later. A mismatched duplicate or skipped sequence throws {@code ARTIFACT_CHUNK_CONFLICT}.
+     */
+    default ArtifactRecord appendIdempotent(ArtifactId id, int chunkNo, ChunkDigest chunk, Instant nextExpiresAt) {
+        return append(id, chunkNo, chunk);
+    }
 
     /** {@code STAGING} to {@code READY} once all bytes arrived and the whole-file digest is known. */
     ArtifactRecord markReady(ArtifactId id, Digest sha256);
@@ -71,6 +79,16 @@ public interface ArtifactRegistry {
 
     /** Records that an operation was made from the artifact. */
     ArtifactRecord submit(ArtifactId id, OperationId operationId);
+
+    /** Associates a completed {@code DOWNLOAD} artifact with its {@link OperationId} while keeping its {@code RELEASABLE} expiry. */
+    default ArtifactRecord attachDownload(ArtifactId id, OperationId operationId) {
+        return find(id).orElseThrow();
+    }
+
+    /** Finds an artifact associated with {@code operationId} via submission or download completion, if any. */
+    default Optional<ArtifactRecord> findByOperation(OperationId operationId) {
+        return Optional.empty();
+    }
 
     /**
      * Gives an artifact back to the expiry calculation: its retention goes from {@code PINNED} to {@code RELEASABLE}. The use case calls it when the operation that

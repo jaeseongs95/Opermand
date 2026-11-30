@@ -21,10 +21,6 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -65,47 +61,6 @@ class AdminAndMcpSecurityIntegrationTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
-    @RestController
-    static final class SecurityProbeController {
-        @GetMapping("/api/targets")
-        ProbeReply targets() {
-            return new ProbeReply("targets");
-        }
-
-        @PostMapping("/api/{id}/download")
-        ProbeReply download(@PathVariable("id") String id) {
-            return new ProbeReply("download:" + id);
-        }
-
-        @PostMapping("/api/artifacts")
-        ProbeReply artifacts() {
-            return new ProbeReply("artifacts");
-        }
-
-        @PostMapping("/api/{id}/approve")
-        ProbeReply approve(@PathVariable("id") String id) {
-            return new ProbeReply("approved:" + id);
-        }
-
-        @GetMapping("/api/devices")
-        ProbeReply devices() {
-            return new ProbeReply("devices");
-        }
-
-        @PostMapping("/api/maintenance/status")
-        ProbeReply maintenanceStatus() {
-            return new ProbeReply("maintenance");
-        }
-
-        @GetMapping("/downloads/{id}/{nonce}")
-        ProbeReply capabilityDownload(@PathVariable("id") String id, @PathVariable("nonce") String nonce) {
-            return new ProbeReply("dl:" + id + ":" + nonce);
-        }
-    }
-
-    record ProbeReply(String value) {
-    }
-
     @Configuration(proxyBeanMethods = false)
     static class OidcStubRegistrationConfig {
         @Bean
@@ -140,7 +95,7 @@ class AdminAndMcpSecurityIntegrationTest {
             Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
             Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
             new Class<?>[0],
-            new Class<?>[]{SecurityProbeController.class}
+            new Class<?>[0]
         )) {
             RestClient mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
             RestClient adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
@@ -158,9 +113,10 @@ class AdminAndMcpSecurityIntegrationTest {
             assertThat(mcpDeviceReject.status()).isEqualTo(401);
             assertThat(mcpDeviceReject.body()).isEmpty();
 
-            // S4-SE-02: Admin Bearer token accesses owner routes without setting a session cookie
+            // S4-SE-02: Admin Bearer token accesses owner routes without setting a session cookie (reaches controller: 404 OPERATION_NOT_FOUND, not 401/403)
             Reply ownerBearer = postJson(adminHttp, "/api/" + OP_ID + "/approve", "Bearer " + ADMIN_TOKEN, null, "{}");
-            assertThat(ownerBearer.status()).isEqualTo(200);
+            assertThat(ownerBearer.status()).isEqualTo(404);
+            assertThat(MAPPER.readTree(ownerBearer.body()).get("code").asString()).isEqualTo("OPERATION_NOT_FOUND");
             assertThat(ownerBearer.headers().get(HttpHeaders.SET_COOKIE)).isNull();
 
             // S4-SE-02 optional Origin mismatch rejected with 403 ORIGIN_REJECTED
@@ -170,9 +126,9 @@ class AdminAndMcpSecurityIntegrationTest {
 
             // S4-DT-02 & S4-DT-03: Device token allowed on owner-or-device + download-capability, forbidden on owner, 401 on maintenance
             assertThat(get(adminHttp, "/api/targets", "Bearer " + issued.token(), null).status()).isEqualTo(200);
-            assertThat(postJson(adminHttp, "/api/" + OP_ID + "/download", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(200);
-            assertThat(postJson(adminHttp, "/api/artifacts", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(200);
-            assertThat(get(adminHttp, "/downloads/" + OP_ID + "/" + NONCE, null, null).status()).isEqualTo(200);
+            assertThat(postJson(adminHttp, "/api/" + OP_ID + "/download", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(404);
+            assertThat(postJson(adminHttp, "/api/artifacts", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(400);
+            assertThat(get(adminHttp, "/downloads/" + OP_ID + "/" + NONCE, null, null).status()).isEqualTo(404);
 
             Reply deviceApprove = postJson(adminHttp, "/api/" + OP_ID + "/approve", "Bearer " + issued.token(), null, "{}");
             assertThat(deviceApprove.status()).isEqualTo(403);
@@ -237,9 +193,10 @@ class AdminAndMcpSecurityIntegrationTest {
             Reply noOrigin = postWithCookie(adminHttp, "/api/" + OP_ID + "/approve", cookiePair, null, csrfToken);
             assertThat(noOrigin.status()).isEqualTo(403);
 
-            // S4-SE-09: browser POST with CSRF + matching Origin -> 200
+            // S4-SE-09: browser POST with CSRF + matching Origin passes security and reaches controller (404 OPERATION_NOT_FOUND)
             Reply approved = postWithCookie(adminHttp, "/api/" + OP_ID + "/approve", cookiePair, ADMIN_ORIGIN, csrfToken);
-            assertThat(approved.status()).isEqualTo(200);
+            assertThat(approved.status()).isEqualTo(404);
+            assertThat(MAPPER.readTree(approved.body()).get("code").asString()).isEqualTo("OPERATION_NOT_FOUND");
 
             // S4-SE-12: browser session + CSRF + Origin on owner-token maintenance route -> 401 UNAUTHENTICATED
             Reply sessionMaint = postWithCookie(adminHttp, "/api/maintenance/status", cookiePair, ADMIN_ORIGIN, csrfToken);

@@ -12,6 +12,7 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * One operation, from the request to the end, in one type. It holds all eleven states and every transition is a method that returns the next operation; the
@@ -115,6 +116,10 @@ public final class Operation {
         if (s.state() == OperationState.TERMINATING && !(s.cancellation() instanceof CancellationRequest.RequestedAt)) {
             throw new IllegalArgumentException("A terminating operation has a recorded cancel request");
         }
+        if (s.reconciledAs() != null && (!s.state().isTerminal() || s.state() == OperationState.UNKNOWN
+            || (s.settlement() instanceof Settlement.Settled settled && settled.reconciliation() == Reconciliation.REQUIRED))) {
+            throw new IllegalArgumentException("Reconciliation evidence requires a settled non-unknown terminal state");
+        }
     }
 
     /** Every value of the operation, for the store. */
@@ -204,6 +209,11 @@ public final class Operation {
 
     public AuditState audit() {
         return snapshot.audit();
+    }
+
+    /** Owner reconciliation evidence recorded when settling an {@code UNKNOWN} operation (stage 4 design B-10a), if any. */
+    public Optional<ReconciledAs> reconciledAs() {
+        return Optional.ofNullable(snapshot.reconciledAs());
     }
 
     /** The history row of the last transition. */
@@ -335,7 +345,8 @@ public final class Operation {
         OutcomeCertainty certainty = to == OperationState.CANCELLED ? OutcomeCertainty.NOT_DISPATCHED : OutcomeCertainty.EXITED;
         requireMove(to);
         Settlement reconciled = new Settlement.Settled(previous.result(), certainty, Reconciliation.NOT_REQUIRED, previous.finishedAt());
-        return new Operation(snapshot.advanced(to, at).withSettlement(reconciled));
+        ReconciledAs record = new ReconciledAs(evidence, at);
+        return new Operation(snapshot.advanced(to, at).withSettlement(reconciled).withReconciledAs(record));
     }
 
     /** The final audit record could not be written. The state stays; the flag tells every later reader that the operation must not be retried automatically. */

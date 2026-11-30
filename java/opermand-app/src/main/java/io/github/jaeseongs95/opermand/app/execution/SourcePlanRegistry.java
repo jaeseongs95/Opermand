@@ -66,6 +66,14 @@ public class SourcePlanRegistry implements TerminalOperationListener {
         }
     }
 
+    /** Non-destructively reads the registered source text for {@code id}, or empty if absent (read-only admin inspection). */
+    public Optional<SourceText> peek(OperationId id) {
+        Objects.requireNonNull(id, "id");
+        synchronized (lock) {
+            return Optional.ofNullable(plans.get(id));
+        }
+    }
+
     /** Atomically removes and returns the registered source text for {@code id}, or empty if absent (e.g., after restart). */
     public Optional<SourceText> take(OperationId id) {
         Objects.requireNonNull(id, "id");

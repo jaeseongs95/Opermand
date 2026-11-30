@@ -1,0 +1,176 @@
+{
+  "name": "submit",
+  "description": "Submit command, Python source, or download with a stable operationKey and exact target revision. Preserve command/source bytes. Command takes command (put sudo inside command for elevation; elevate is for source and download only). Source requires source and cwd (optional argv, elevate); download requires remotePath (optional elevate). Context grants no permission. Returned id means accepted, not completed. Recover uncertainty with observe on the same id/key; never replay with a new key.",
+  "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "kind": { "enum": ["command", "source", "download"], "type": "string" },
+      "operationKey": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "target": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+      "expectedTargetRevision": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+      "command": { "type": "string", "minLength": 1, "maxLength": 32768 },
+      "source": { "type": "string", "minLength": 1, "maxLength": 16384 },
+      "argv": { "type": "array", "items": { "type": "string", "maxLength": 512 }, "maxItems": 16 },
+      "cwd": { "type": "string", "minLength": 1, "maxLength": 512 },
+      "remotePath": { "type": "string", "minLength": 1, "maxLength": 4096 },
+      "elevate": { "type": "boolean", "description": "Allowed only for kind=source or kind=download; for kind=command put sudo inside command." },
+      "context": { "type": "string", "maxLength": 8192 },
+      "displayContext": { "type": "string", "maxLength": 8192 }
+    },
+    "required": ["kind", "operationKey"],
+    "additionalProperties": false
+  },
+  "portalRules": {
+    "outputSchema": "public-contract.mjs:74-75 responseSchema(): .refine(value => value.ok ? value.data !== null && value.error === null : value.data === null && value.error !== null, 'Expected data or error'). Not expressed in the outputSchema (a Zod .refine is absent from the SDK-published JSON Schema); recorded here only.",
+    "outputSchema.$defs.executionData": "public-contract.mjs:34-40 presentExecution(): each field is parsed with its own schema and replaced by null when it fails; the whole execution object is null when the source value is not a plain object.",
+    "inputSchema.properties.command": "public-contract.mjs:14 textBytes(limit): z.string().min(1).max(limit).refine(value => utf8WithinLimit(value, limit), `Maximum ${limit} UTF-8 bytes`); ports.mjs:11-12 utf8WithinLimit = typeof value === 'string' && value.length <= maxBytes && value.isWellFormed() && new TextEncoder().encode(value).byteLength <= maxBytes. limit = COMMAND_MAX_BYTES = 32 * 1024 (ports.mjs:7). Not expressible in JSON Schema: UTF-8 byte length <= 32768 (maxLength counts code units/characters) and well-formed UTF-16.",
+    "inputSchema.properties.source": "public-contract.mjs:14 textBytes(PYTHON_SOURCE_MAX_BYTES) with PYTHON_SOURCE_MAX_BYTES = 16_384 (ports.mjs:9); same UTF-8 byte and well-formed refine as command.",
+    "inputSchema": "public-contract.mjs:103-110 validateSubmit(input), run in the handler (public-contract.mjs:198) after schema validation: allowed fields per kind are command=[command,context,displayContext], source=[source,argv,cwd,elevate,context,displayContext], download=[remotePath,elevate,context,displayContext], plus common [kind,operationKey,target,expectedTargetRevision]; any other present field => error code OPERATION_INPUT_CONFLICT. Required per kind: command needs command; source needs source and cwd; download needs remotePath; otherwise error code OPERATION_INPUT_REQUIRED. Both errors use executionAttempted=false. Returned as an ok=false envelope, not as a schema failure."
+  },
+  "outputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["contractVersion", "ok", "data", "error"],
+    "properties": {
+      "contractVersion": { "const": "3.0" },
+      "ok": { "type": "boolean" },
+      "data": { "anyOf": [{ "$ref": "#/$defs/operationData" }, { "type": "null" }] },
+      "error": { "anyOf": [{ "$ref": "#/$defs/errorData" }, { "type": "null" }] }
+    },
+    "$defs": {
+      "identifier": { "type": "string", "pattern": "^[a-f0-9]{48}$" },
+      "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+      "target": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+      "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "nint": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+      "errorData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "retryable", "executionAttempted"],
+        "properties": {
+          "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,95}$" },
+          "retryable": { "type": "boolean" },
+          "executionAttempted": { "anyOf": [{ "type": "boolean" }, { "const": "unknown" }] }
+        }
+      },
+      "streamMetadata": {
+        "type": "object", "additionalProperties": false,
+        "required": ["receivedBytes", "retainedBytes", "cursor", "truncated"],
+        "properties": { "receivedBytes": { "$ref": "#/$defs/nint" }, "retainedBytes": { "$ref": "#/$defs/nint" }, "cursor": { "$ref": "#/$defs/nint" }, "truncated": { "type": "boolean" } }
+      },
+      "executionData": {
+        "type": "object", "additionalProperties": false,
+        "required": ["phase", "reason", "remoteState", "exitCode", "signal", "automaticReplay", "signalDelivery", "timeoutMs", "cleanupComplete", "requiresReconciliation", "outputState", "captureFailed", "stdout", "stderr"],
+        "properties": {
+          "phase": { "enum": ["settled", null] },
+          "reason": { "enum": ["exit", "deadline", "cancel", "transport_lost", "channel_open_failed", "input_failed", null] },
+          "remoteState": { "enum": ["not_dispatched", "exited", "unknown", null] },
+          "exitCode": { "type": ["integer", "null"], "minimum": -9007199254740991, "maximum": 9007199254740991 },
+          "signal": { "type": ["string", "null"], "pattern": "^[A-Z0-9_-]{1,32}$" },
+          "automaticReplay": { "enum": [false, null] },
+          "signalDelivery": { "enum": ["requested", "unsupported", null] },
+          "timeoutMs": { "type": ["integer", "null"], "exclusiveMinimum": 0, "maximum": 9007199254740991 },
+          "cleanupComplete": { "type": ["boolean", "null"] },
+          "requiresReconciliation": { "type": ["boolean", "null"] },
+          "outputState": { "enum": ["partial", "complete", null] },
+          "captureFailed": { "type": ["boolean", "null"] },
+          "stdout": { "anyOf": [{ "$ref": "#/$defs/streamMetadata" }, { "type": "null" }] },
+          "stderr": { "anyOf": [{ "$ref": "#/$defs/streamMetadata" }, { "type": "null" }] }
+        }
+      },
+      "operationData": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "operationKey", "kind", "state", "targetId", "targetRevision", "approvalMode", "createdAt", "expiresAt", "finishedAt", "failed", "auditFailure", "failureCode", "remoteOutcome", "allowedRoot", "diagnostic", "remoteCleanup", "execution", "output", "artifact", "outputPage", "streamPage", "waitTimedOut"],
+        "properties": {
+          "id": { "$ref": "#/$defs/identifier" },
+          "operationKey": { "anyOf": [{ "$ref": "#/$defs/key" }, { "type": "null" }] },
+          "kind": { "enum": ["command", "source", "upload", "download"] },
+          "state": { "enum": ["pending", "queued", "starting", "running", "terminating", "completed", "failed", "cancelled", "denied", "expired", "unknown"] },
+          "targetId": { "anyOf": [{ "$ref": "#/$defs/target" }, { "type": "null" }] },
+          "targetRevision": { "anyOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+          "approvalMode": { "enum": ["owner", "automatic", null] },
+          "createdAt": { "$ref": "#/$defs/nint" },
+          "expiresAt": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+          "finishedAt": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+          "failed": { "type": ["boolean", "null"] },
+          "auditFailure": { "type": "boolean" },
+          "failureCode": { "type": ["string", "null"] },
+          "remoteOutcome": { "enum": ["not_started", "completed", "unknown", null] },
+          "allowedRoot": { "type": ["string", "null"] },
+          "diagnostic": {
+            "anyOf": [
+              {
+                "type": "object", "additionalProperties": false,
+                "required": ["origin", "policyReason", "nativeStep", "nativeError"],
+                "properties": {
+                  "origin": { "enum": ["policy", "os"] },
+                  "policyReason": { "type": ["string", "null"] },
+                  "nativeStep": { "type": ["string", "null"] },
+                  "nativeError": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
+          "remoteCleanup": { "enum": ["confirmed", "unconfirmed", null] },
+          "execution": { "anyOf": [{ "$ref": "#/$defs/executionData" }, { "type": "null" }] },
+          "output": {
+            "anyOf": [
+              {
+                "type": "object", "additionalProperties": false,
+                "required": ["version", "captureSource", "sshCompleteness", "id", "state", "bytes", "snapshotBytes", "sha256", "expiresAt"],
+                "properties": {
+                  "version": { "const": 1 },
+                  "captureSource": { "const": "redacted-adapter-outcome" },
+                  "sshCompleteness": { "const": "unknown" },
+                  "id": { "anyOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }] },
+                  "state": { "enum": ["pending", "ready", "unavailable", "expired"] },
+                  "bytes": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+                  "snapshotBytes": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+                  "sha256": { "anyOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+                  "expiresAt": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
+          "artifact": {
+            "anyOf": [
+              {
+                "type": "object", "additionalProperties": false,
+                "required": ["fileName", "size", "sha256"],
+                "properties": { "fileName": { "type": "string" }, "size": { "$ref": "#/$defs/nint" }, "sha256": { "$ref": "#/$defs/digest" } }
+              },
+              { "type": "null" }
+            ]
+          },
+          "outputPage": {
+            "anyOf": [
+              {
+                "type": "object", "additionalProperties": false,
+                "required": ["text", "cursor", "nextCursor", "bytes", "totalBytes", "sha256", "eof", "expiresAt"],
+                "properties": {
+                  "text": { "type": "string" },
+                  "cursor": { "$ref": "#/$defs/nint" },
+                  "nextCursor": { "$ref": "#/$defs/nint" },
+                  "bytes": { "$ref": "#/$defs/nint" },
+                  "totalBytes": { "$ref": "#/$defs/nint" },
+                  "sha256": { "$ref": "#/$defs/digest" },
+                  "eof": { "type": "boolean" },
+                  "expiresAt": { "$ref": "#/$defs/nint" }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
+          "streamPage": { "type": "null" },
+          "waitTimedOut": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false },
+  "visibility": "public"
+}

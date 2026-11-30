@@ -7,12 +7,15 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
 
 import io.github.jaeseongs95.opermand.app.event.OperationEvents;
 import io.github.jaeseongs95.opermand.app.execution.ExecutionDispatcher;
@@ -60,24 +63,32 @@ public class StartupRecovery implements StartupStep {
     private final ExecutionDispatcher dispatcher;
     private final ConcurrencyLimits limits;
     private final Clock clock;
+    private final DesktopLeaseService desktopLeases;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
     @Autowired
     public StartupRecovery(RestartRecovery recovery, OperationQueueView queueView, OperationEvents events, TerminalNotifier terminal, SettlementRecovery settlements,
+                           ExpiryTimers timers, ExecutionDispatcher dispatcher, ConcurrencyLimits limits, Clock clock,
+                           ObjectProvider<DesktopLeaseService> desktopLeases, PlatformTransactionManager transactionManager) {
+        this(recovery, queueView, events, terminal, settlements, timers, dispatcher, limits, clock, desktopLeases.getIfAvailable(),
+            readOnly(transactionManager), new TransactionTemplate(transactionManager));
+    }
+
+    public StartupRecovery(RestartRecovery recovery, OperationQueueView queueView, OperationEvents events, TerminalNotifier terminal, SettlementRecovery settlements,
                            ExpiryTimers timers, ExecutionDispatcher dispatcher, ConcurrencyLimits limits, Clock clock, PlatformTransactionManager transactionManager) {
-        this(recovery, queueView, events, terminal, settlements, timers, dispatcher, limits, clock,
+        this(recovery, queueView, events, terminal, settlements, timers, dispatcher, limits, clock, null,
             readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
     public StartupRecovery(RestartRecovery recovery, OperationQueueView queueView, OperationEvents events, TerminalNotifier terminal, SettlementRecovery settlements,
                            ExpiryTimers timers, ExecutionDispatcher dispatcher, ConcurrencyLimits limits, Clock clock) {
-        this(recovery, queueView, events, terminal, settlements, timers, dispatcher, limits, clock,
+        this(recovery, queueView, events, terminal, settlements, timers, dispatcher, limits, clock, null,
             TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
     private StartupRecovery(RestartRecovery recovery, OperationQueueView queueView, OperationEvents events, TerminalNotifier terminal, SettlementRecovery settlements,
-                            ExpiryTimers timers, ExecutionDispatcher dispatcher, ConcurrencyLimits limits, Clock clock,
+                            ExpiryTimers timers, ExecutionDispatcher dispatcher, ConcurrencyLimits limits, Clock clock, DesktopLeaseService desktopLeases,
                             TransactionOperations readTx, TransactionOperations writeTx) {
         this.recovery = recovery;
         this.queueView = queueView;
@@ -88,6 +99,7 @@ public class StartupRecovery implements StartupStep {
         this.dispatcher = dispatcher;
         this.limits = limits;
         this.clock = clock;
+        this.desktopLeases = desktopLeases;
         this.readTx = readTx;
         this.writeTx = writeTx;
     }
@@ -120,6 +132,9 @@ public class StartupRecovery implements StartupStep {
             }
         }
         settlements.settleAfterRestart();
+        if (desktopLeases != null) {
+            desktopLeases.expireAllOpenOnStartup();
+        }
         List<Operation> queued = Objects.requireNonNull(
             readTx.execute(status -> queueView.inStates(Set.of(OperationState.QUEUED), new TargetFilter.AnyTarget(), limits.queueCapacity().value())), "queued");
         for (Operation item : queued) {

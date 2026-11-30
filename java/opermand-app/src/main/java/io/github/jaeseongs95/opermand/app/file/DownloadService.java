@@ -42,6 +42,7 @@ import io.github.jaeseongs95.opermand.domain.file.FileBinding;
 import io.github.jaeseongs95.opermand.domain.file.FileName;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
@@ -143,7 +144,7 @@ public class DownloadService {
             throw e;
         }
         if (result instanceof DownloadResult.Fetched fetched) {
-            return stored(reserved.id(), sink, fetched);
+            return stored(reserved.id(), sink, fetched, job.operationId());
         }
         discard(reserved.id());
         if (sink.refusal().isPresent()) {
@@ -158,7 +159,7 @@ public class DownloadService {
     }
 
     /** The adapter says the file was read to the end; the use case checks what it stored before the artifact is delivered. */
-    private DownloadExecution stored(ArtifactId id, ArtifactSink sink, DownloadResult.Fetched fetched) {
+    private DownloadExecution stored(ArtifactId id, ArtifactSink sink, DownloadResult.Fetched fetched, OperationId operationId) {
         if (sink.status() instanceof SinkResult.Failed failed) {
             discard(id);
             return new DownloadExecution.NotStored(outcomes.localFailure(failed.cause()));
@@ -169,7 +170,10 @@ public class DownloadService {
             return new DownloadExecution.NotStored(outcomes.downloadNotStored("FILE_CHANGED", "The stored bytes are not what the target confirmed; nothing was delivered."));
         }
         try {
-            ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(status -> registry.completeDownload(id, actual)), "ready");
+            ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(status -> {
+                ArtifactRecord completed = registry.completeDownload(id, actual);
+                return operationId != null ? registry.attachDownload(id, operationId) : completed;
+            }), "ready");
             return new DownloadExecution.Stored(outcomes.downloaded(), ready);
         } catch (RequestRefusedException e) {
             discard(id);

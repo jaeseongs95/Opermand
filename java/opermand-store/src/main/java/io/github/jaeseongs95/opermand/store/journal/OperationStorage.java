@@ -33,6 +33,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
 import io.github.jaeseongs95.opermand.domain.operation.OperationSnapshot;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import io.github.jaeseongs95.opermand.domain.operation.ReconciledAs;
 import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
@@ -73,6 +74,7 @@ class OperationStorage {
     private final OperationDownloadRowRepository downloads;
     private final OperationDecisionRowRepository decisions;
     private final OperationResultRowRepository results;
+    private final OperationReconciliationRowRepository reconciliations;
     private final OperationSlotRowRepository slots;
     private final OperationFenceRowRepository fences;
     private final JdbcAggregateOperations aggregates;
@@ -82,8 +84,9 @@ class OperationStorage {
 
     OperationStorage(OperationRowRepository operations, OperationEventRowRepository events, OperationCommandRowRepository commands, OperationSourceRowRepository sources,
                      OperationUploadRowRepository uploads, OperationDownloadRowRepository downloads, OperationDecisionRowRepository decisions,
-                     OperationResultRowRepository results, OperationSlotRowRepository slots, OperationFenceRowRepository fences, JdbcAggregateOperations aggregates,
-                     OperationMapper mapper, AttachmentStore attachments, OperationAttachmentPreparer preparer) {
+                     OperationResultRowRepository results, OperationReconciliationRowRepository reconciliations, OperationSlotRowRepository slots,
+                     OperationFenceRowRepository fences, JdbcAggregateOperations aggregates, OperationMapper mapper, AttachmentStore attachments,
+                     OperationAttachmentPreparer preparer) {
         this.operations = operations;
         this.events = events;
         this.commands = commands;
@@ -92,6 +95,7 @@ class OperationStorage {
         this.downloads = downloads;
         this.decisions = decisions;
         this.results = results;
+        this.reconciliations = reconciliations;
         this.slots = slots;
         this.fences = fences;
         this.aggregates = aggregates;
@@ -102,7 +106,8 @@ class OperationStorage {
 
     /** DB-only snapshot of an operation and its attachment metadata rows; contains zero decrypted file contents. */
     record LoadedOperation(OperationRow row, OperationCommandRow command, OperationSourceRow source, OperationUploadRow upload, OperationDownloadRow download,
-                           OperationDecisionRow decision, OperationResultRow result, Map<AttachmentId, AttachmentMetadata> metadata) {
+                           OperationDecisionRow decision, OperationResultRow result, OperationReconciliationRow reconciliation,
+                           Map<AttachmentId, AttachmentMetadata> metadata) {
     }
 
     /** Reads only SQL rows and attachment metadata inside the caller's transaction (zero file/crypto I/O). */
@@ -142,8 +147,9 @@ class OperationStorage {
         if (result != null) {
             addAttachmentId(attachmentIds, result.resultTextsAttachmentId());
         }
+        OperationReconciliationRow reconciliation = reconciliations.findById(id).orElse(null);
         Map<AttachmentId, AttachmentMetadata> metadata = attachments.findMetadata(attachmentIds);
-        return new LoadedOperation(row, command, source, upload, download, decision, result, metadata);
+        return new LoadedOperation(row, command, source, upload, download, decision, result, reconciliation, metadata);
     }
 
     /** Decrypts and verifies all body attachments (fail-closed) outside any DB transaction. */
@@ -195,7 +201,7 @@ class OperationStorage {
         };
         DecisionRecord decision = raw.decision() == null ? new DecisionRecord.NoDecision() : mapper.decision(raw.decision());
         RecordedResult result = raw.result() == null ? new RecordedResult.NoResult() : readResult(raw.result(), raw.metadata(), maskUnreadable);
-        return Operation.restore(mapper.snapshot(row, input, decision, result));
+        return Operation.restore(mapper.snapshot(row, input, decision, result, raw.reconciliation()));
     }
 
     private RecordedResult readResult(OperationResultRow row, Map<AttachmentId, AttachmentMetadata> metadata, boolean maskUnreadable) {
@@ -311,6 +317,7 @@ class OperationStorage {
         aggregates.update(mapper.operationRow(s, readySequence, readyAt, startedAt));
         writeDecision(s);
         writeResult(s, supplied);
+        writeReconciliation(s);
         aggregates.insert(new OperationEventRow(s.id().value(), s.version(), s.state(), s.updatedAt()));
         if (before.state().isActive() && !s.state().isActive()) {
             slots.deleteByOperation(before.id());
@@ -327,10 +334,12 @@ class OperationStorage {
         }
         OperationDecisionRow row = mapper.decisionRow(s.id(), decided);
         Optional<OperationDecisionRow> stored = decisions.findById(s.id().value());
-        if (stored.filter(row::equals).isPresent()) {
-            return;
+        if (stored.isPresent()) {
+            if (stored.orElseThrow().equals(row)) {
+                return;
+            }
+            throw brokenRecord();
         }
-        stored.ifPresent(old -> decisions.deleteById(old.operationId()));
         aggregates.insert(row);
     }
 
@@ -377,11 +386,16 @@ class OperationStorage {
         }
         // The timeline of the execution is written after the outcome (ExecutionTimelineStore) and is not part of it: a result stored again keeps the instants it has.
         OperationResultRow candidate = stored.map(old -> row.withTimeline(old.execConnectedAt(), old.execDispatchedAt(), old.execClosedAt())).orElse(row);
-        if (stored.filter(candidate::equals).isPresent()) {
-            return;
+        if (stored.isPresent()) {
+            if (stored.orElseThrow().equals(candidate)) {
+                return;
+            }
+            if (locallyPrepared != null) {
+                preparer.discard(locallyPrepared);
+            }
+            throw brokenRecord();
         }
         try {
-            stored.ifPresent(old -> results.deleteById(old.operationId()));
             aggregates.insert(candidate);
         } catch (RuntimeException e) {
             if (locallyPrepared != null) {
@@ -389,6 +403,22 @@ class OperationStorage {
             }
             throw e;
         }
+    }
+
+    private void writeReconciliation(OperationSnapshot s) {
+        ReconciledAs reconciled = s.reconciledAs();
+        if (reconciled == null) {
+            return;
+        }
+        OperationReconciliationRow row = mapper.reconciliationRow(s.id(), reconciled);
+        Optional<OperationReconciliationRow> stored = reconciliations.findById(s.id().value());
+        if (stored.isPresent()) {
+            if (stored.orElseThrow().equals(row)) {
+                return;
+            }
+            throw brokenRecord();
+        }
+        aggregates.insert(row);
     }
 
     private static RequestRefusedException brokenRecord() {

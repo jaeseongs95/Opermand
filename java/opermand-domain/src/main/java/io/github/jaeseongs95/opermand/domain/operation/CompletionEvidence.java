@@ -10,7 +10,7 @@ import java.util.Objects;
  * confirming evidence into an unknown one, which the owner reconciles, never into a completed one.
  */
 public sealed interface CompletionEvidence permits CompletionEvidence.NoEvidence, CompletionEvidence.CommandExited, CompletionEvidence.FilePublished,
-    CompletionEvidence.FileRead {
+    CompletionEvidence.FileRead, CompletionEvidence.OwnerConfirmed {
 
     /** True when the evidence proves the operation completed. */
     boolean confirmsCompletion();
@@ -56,6 +56,19 @@ public sealed interface CompletionEvidence permits CompletionEvidence.NoEvidence
         @Override
         public boolean confirmsCompletion() {
             return verified;
+        }
+    }
+
+    /** The owner inspected the target out-of-band and confirmed the operation completed at {@code confirmedAt} (stage 4 design B-10a). */
+    record OwnerConfirmed(Instant confirmedAt) implements CompletionEvidence {
+
+        public OwnerConfirmed {
+            Objects.requireNonNull(confirmedAt, "confirmedAt");
+        }
+
+        @Override
+        public boolean confirmsCompletion() {
+            return true;
         }
     }
 }

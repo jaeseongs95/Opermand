@@ -24,6 +24,7 @@ import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRow;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
@@ -65,6 +66,12 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
     @Override
     public OutputLookup find(OutputId id, Instant now) {
         return outputs.findById(id.value()).map(row -> lookup(row, now)).orElseGet(OutputLookup.Missing::new);
+    }
+
+    @Override
+    public Optional<OutputManifest> findByOperation(OperationId operationId) {
+        Objects.requireNonNull(operationId, "operationId");
+        return outputs.findByExecutionId(operationId.value()).map(this::manifest);
     }
 
     @Override

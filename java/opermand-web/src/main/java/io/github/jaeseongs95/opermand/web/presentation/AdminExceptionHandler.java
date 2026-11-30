@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.web.presentation;
 
+import java.net.URI;
 import java.util.Objects;
 
 import org.slf4j.Logger;
@@ -16,8 +17,8 @@ import io.github.jaeseongs95.opermand.domain.error.PortalException;
 
 /**
  * Single admin HTTP exception handler extending {@link ResponseEntityExceptionHandler} (A-WEB, stage 4 design B-7, SSH_PORTAL-D-0102).
- * Translates {@link PortalException}, {@link ArtifactRefusedException}, and uncaught {@link DataAccessException} through {@link ResultPresenter}
- * into RFC 9457 {@code application/problem+json} responses.
+ * Translates {@link PortalException}, {@link ArtifactRefusedException}, {@link AdminApiException}, and uncaught {@link DataAccessException}
+ * through {@link ResultPresenter} into RFC 9457 {@code application/problem+json} responses.
  */
 @RestControllerAdvice
 public class AdminExceptionHandler extends ResponseEntityExceptionHandler {
@@ -38,6 +39,17 @@ public class AdminExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ArtifactRefusedException.class)
     public ResponseEntity<ProblemDetail> handleArtifactRefusal(ArtifactRefusedException ex) {
         return problemResponse(presenter.toProblemDetail(RefusalResult.from(ex.refusal())));
+    }
+
+    @ExceptionHandler(AdminApiException.class)
+    public ResponseEntity<ProblemDetail> handleAdminApiException(AdminApiException ex) {
+        ProblemDetail problem = ProblemDetail.forStatus(ex.status());
+        problem.setType(URI.create(ResultPresenter.ERROR_TYPE_PREFIX + ex.code()));
+        problem.setTitle(ex.code());
+        problem.setProperty("code", ex.code());
+        problem.setProperty("retryable", ex.retryable());
+        problem.setProperty("executionAttempted", ex.executionAttempted().wire());
+        return problemResponse(problem);
     }
 
     @ExceptionHandler(DataAccessException.class)

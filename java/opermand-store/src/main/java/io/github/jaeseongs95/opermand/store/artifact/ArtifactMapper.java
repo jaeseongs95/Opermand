@@ -77,8 +77,8 @@ public class ArtifactMapper {
             case ArtifactDestination.Assigned assigned -> assigned.binding();
         };
         return new ArtifactRow(id.value(), spec.direction(), purpose, ArtifactState.STAGING, publicUuid, ownerId, operationKey, spec.fileName().value(), remotePath,
-            spec.sizeBytes(), 0L, 0, null, targetId, targetRevision, binding, spec.protocol(), spec.overwrite(), spec.elevation(), spec.retention(),
-            at.plus(spec.timeToLive()), null, null, null, null, null, 0L, at);
+            spec.sizeBytes(), 0L, 0, spec.expectedSha256() == null ? null : spec.expectedSha256().hex(), targetId, targetRevision, binding, spec.protocol(), spec.overwrite(),
+            spec.elevation(), spec.retention(), at.plus(spec.timeToLive()), null, null, null, null, null, 0L, at);
     }
 
     public ArtifactRecord toRecord(ArtifactRow row) {
@@ -127,8 +127,9 @@ public class ArtifactMapper {
         if (timeToLive.isNegative() || timeToLive.isZero()) {
             throw new IllegalStateException("Artifact row " + row.id() + " does not expire after it was created");
         }
+        Digest expected = row.state() == ArtifactState.STAGING && row.sha256() != null ? new Digest(row.sha256()) : null;
         return new ArtifactSpec(row.direction(), new FileName(row.fileName()), row.sizeBytes(), toOrigin(row), toDestination(row), row.overwriteMode(),
-            row.elevation(), row.uploadProtocol(), row.retention(), timeToLive);
+            row.elevation(), row.uploadProtocol(), row.retention(), timeToLive, expected);
     }
 
     private ArtifactOrigin toOrigin(ArtifactRow row) {
@@ -153,7 +154,10 @@ public class ArtifactMapper {
     }
 
     private ContentDigest toContent(ArtifactRow row) {
-        return row.sha256() == null ? new ContentDigest.Pending() : new ContentDigest.Sealed(new Digest(row.sha256()));
+        if (row.state() == ArtifactState.STAGING || row.sha256() == null) {
+            return new ContentDigest.Pending();
+        }
+        return new ContentDigest.Sealed(new Digest(row.sha256()));
     }
 
     private ArtifactSubmission toSubmission(ArtifactRow row) {

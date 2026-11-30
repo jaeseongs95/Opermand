@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.store.output;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
@@ -32,6 +33,8 @@ interface CommandOutputRowRepository extends CrudRepository<CommandOutputRow, St
     List<CommandOutputRow> findByStateNotAndExpiresAtLessThanEqual(OutputState state, Instant now);
 
     List<CommandOutputRow> findByState(OutputState state);
+
+    Optional<CommandOutputRow> findByExecutionId(String executionId);
 
     @Modifying
     @Query("DELETE FROM command_output WHERE id = :id")

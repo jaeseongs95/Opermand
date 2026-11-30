@@ -53,6 +53,9 @@ public record ExecutionOutcome(ExecutionReason reason, RemoteState remoteState, 
         Objects.requireNonNull(failed, "failed");
         texts = List.copyOf(texts);
         Objects.requireNonNull(evidence, "evidence");
+        if (evidence instanceof CompletionEvidence.OwnerConfirmed) {
+            throw new IllegalArgumentException("An execution outcome cannot carry owner-confirmed reconciliation evidence");
+        }
         if (evidence instanceof CompletionEvidence.CommandExited exited && exit instanceof ExitStatus.Exited status && exited.exitCode() != status.code()) {
             throw new IllegalArgumentException("The exit evidence and the exit status name different codes");
         }

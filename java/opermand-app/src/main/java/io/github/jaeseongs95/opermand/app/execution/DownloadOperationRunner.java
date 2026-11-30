@@ -55,7 +55,7 @@ public class DownloadOperationRunner implements OperationRunner {
             throw new IllegalArgumentException("Not a download operation: " + operation.kind());
         }
         try {
-            DownloadJob job = new DownloadJob(targets.of(operation), operation.targetRevision(), input);
+            DownloadJob job = new DownloadJob(targets.of(operation), operation.targetRevision(), input, operation.id());
             return new ExecutionReport(downloads.download(job, control).outcome(), ExecutionTimeline.empty());
         } catch (DispatchRefusedException e) {
             if (control.guard() instanceof StartGuard startGuard && startGuard.started()) {

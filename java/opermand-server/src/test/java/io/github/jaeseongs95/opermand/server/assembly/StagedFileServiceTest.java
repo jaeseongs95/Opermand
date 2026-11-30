@@ -92,6 +92,7 @@ class StagedFileServiceTest {
         remote.reset();
         targets.reset();
         admission.reset();
+        jdbc.update("DELETE FROM staged_remove");
         jdbc.update("DELETE FROM staged_action");
         jdbc.update("DELETE FROM artifact_chunk");
         jdbc.update("DELETE FROM artifact");

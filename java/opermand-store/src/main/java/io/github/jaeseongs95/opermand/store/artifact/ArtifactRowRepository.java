@@ -62,6 +62,8 @@ interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
 
     Optional<ArtifactRow> findByOwnerIdAndOperationKey(String ownerId, String operationKey);
 
+    Optional<ArtifactRow> findBySubmissionId(String submissionId);
+
     /** The rows whose expiry has come and that the owner did not pin, oldest first (the order is by id inside one instant). */
     List<ArtifactRow> findByRetentionAndStateInAndExpiresAtLessThanEqualOrderByExpiresAtAscIdAsc(ArtifactRetention retention, Collection<ArtifactState> states,
                                                                                                   Instant now);

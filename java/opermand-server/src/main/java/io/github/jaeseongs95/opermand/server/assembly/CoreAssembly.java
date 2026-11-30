@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 import io.github.jaeseongs95.opermand.app.agentcli.AgentCliConfiguration;
 import io.github.jaeseongs95.opermand.app.config.DomainBeans;
+import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
 import io.github.jaeseongs95.opermand.store.StoreConfiguration;
 
@@ -22,12 +23,12 @@ import io.github.jaeseongs95.opermand.store.StoreConfiguration;
  */
 @Configuration(proxyBeanMethods = false)
 @Import({StoreConfiguration.class, DomainBeans.class, AgentCliConfiguration.class, StorageBeans.class, StorageStartup.class})
-@ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.artifact", "io.github.jaeseongs95.opermand.app.attachment", "io.github.jaeseongs95.opermand.app.device",
-    "io.github.jaeseongs95.opermand.app.file",
+@ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.artifact", "io.github.jaeseongs95.opermand.app.attachment", "io.github.jaeseongs95.opermand.app.desktop",
+    "io.github.jaeseongs95.opermand.app.device", "io.github.jaeseongs95.opermand.app.file",
     "io.github.jaeseongs95.opermand.app.output", "io.github.jaeseongs95.opermand.app.storage", "io.github.jaeseongs95.opermand.app.agentcli",
     "io.github.jaeseongs95.opermand.app.history", "io.github.jaeseongs95.opermand.app.capacity", "io.github.jaeseongs95.opermand.app.lifecycle",
-    "io.github.jaeseongs95.opermand.app.secret"},
-    excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OperationUploadAdmission.class))
+    "io.github.jaeseongs95.opermand.app.secret", "io.github.jaeseongs95.opermand.app.policy"},
+    excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {OperationUploadAdmission.class, DirectTransferService.class}))
 @EnableScheduling
 public class CoreAssembly {
 }

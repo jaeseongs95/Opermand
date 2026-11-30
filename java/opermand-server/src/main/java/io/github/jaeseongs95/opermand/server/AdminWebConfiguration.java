@@ -39,6 +39,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 
 import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
+import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
 import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
 import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
@@ -97,7 +98,8 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
     OidcAdminAuthMethod.class,
     AdminRouteMatchers.class,
     AdminSecurityConfiguration.class,
-    SessionProbeController.class
+    SessionProbeController.class,
+    AdminApiConfiguration.class
 })
 public class AdminWebConfiguration {
 

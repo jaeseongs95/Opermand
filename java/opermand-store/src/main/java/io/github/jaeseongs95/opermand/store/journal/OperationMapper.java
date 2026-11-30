@@ -32,6 +32,8 @@ import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
 import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
 import io.github.jaeseongs95.opermand.domain.operation.OperationSnapshot;
+import io.github.jaeseongs95.opermand.domain.operation.ReconciledAs;
+import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
@@ -188,6 +190,10 @@ class OperationMapper {
     // ----- rows -> snapshot -----
 
     OperationSnapshot snapshot(OperationRow row, OperationInput input, DecisionRecord decision, RecordedResult result) {
+        return snapshot(row, input, decision, result, null);
+    }
+
+    OperationSnapshot snapshot(OperationRow row, OperationInput input, DecisionRecord decision, RecordedResult result, OperationReconciliationRow recRow) {
         Deadline expiry = row.expiresAt() == null ? new Deadline.None() : new Deadline.At(row.expiresAt());
         ConflictKey conflictKey = row.conflictKey() == null ? new ConflictKey.None() : new ConflictKey.Of(row.conflictKey());
         CancellationRequest cancellation = row.cancellationRequestedAt() == null ? new CancellationRequest.NotRequested()
@@ -195,9 +201,41 @@ class OperationMapper {
         Settlement settlement = row.outcomeCertainty() == null ? new Settlement.Unsettled()
             : new Settlement.Settled(result, row.outcomeCertainty(), Objects.requireNonNull(row.reconciliation(), "reconciliation of a settled operation"),
                 Objects.requireNonNull(row.finishedAt(), "finishedAt of a settled operation"));
+        ReconciledAs reconciledAs = recRow == null ? null : reconciledAs(recRow);
         return new OperationSnapshot(new OperationId(row.id()), new RequestKey(row.requestKey()), new OwnerId(row.ownerId()), new TargetId(row.targetId()),
             targetRevision(row.targetRevision()), row.kind(), input, new Digest(row.contractDigest()), row.createdAt(), expiry, conflictKey, row.state(), row.version(),
-            row.updatedAt(), row.approvalMode(), decision, settlement, row.recoveryReason(), cancellation, new ProfileAlias(row.profile()), row.auditFailure());
+            row.updatedAt(), row.approvalMode(), decision, settlement, row.recoveryReason(), cancellation, new ProfileAlias(row.profile()), row.auditFailure(),
+            reconciledAs);
+    }
+
+    OperationReconciliationRow reconciliationRow(OperationId id, ReconciledAs reconciled) {
+        String outcome;
+        String evidenceKind;
+        switch (reconciled.evidence()) {
+            case ReconciliationEvidence.Completed completed -> {
+                outcome = "COMPLETED";
+                evidenceKind = "OWNER_CONFIRMED";
+            }
+            case ReconciliationEvidence.Failed failed -> {
+                outcome = "FAILED";
+                evidenceKind = null;
+            }
+            case ReconciliationEvidence.NeverRan neverRan -> {
+                outcome = "NEVER_RAN";
+                evidenceKind = null;
+            }
+        }
+        return new OperationReconciliationRow(id.value(), outcome, evidenceKind, reconciled.at(), "OWNER");
+    }
+
+    private ReconciledAs reconciledAs(OperationReconciliationRow row) {
+        ReconciliationEvidence evidence = switch (row.outcome()) {
+            case "COMPLETED" -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(row.confirmedAt()));
+            case "FAILED" -> new ReconciliationEvidence.Failed();
+            case "NEVER_RAN" -> new ReconciliationEvidence.NeverRan();
+            default -> throw new IllegalStateException("Unexpected reconciliation outcome: " + row.outcome());
+        };
+        return new ReconciledAs(evidence, row.confirmedAt());
     }
 
     private TargetRevision targetRevision(String stored) {
@@ -318,6 +356,8 @@ class OperationMapper {
                 published.sha256().hex(), null);
             case CompletionEvidence.FileRead read -> new EvidenceColumns(OperationResultRow.EvidenceKind.FILE_READ, null, null, null,
                 read.verified() ? OperationResultRow.EvidenceRead.VERIFIED : OperationResultRow.EvidenceRead.UNVERIFIED);
+            case CompletionEvidence.OwnerConfirmed ownerConfirmed ->
+                throw new IllegalStateException("OwnerConfirmed cannot be stored in operation_result");
         };
     }
 }

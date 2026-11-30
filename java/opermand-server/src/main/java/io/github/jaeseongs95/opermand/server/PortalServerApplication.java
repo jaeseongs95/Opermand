@@ -106,7 +106,6 @@ public final class PortalServerApplication {
             mcpProps.put("spring.lifecycle.timeout-per-shutdown-phase", "30s");
             mcpProps.put("spring.ai.mcp.server.enabled", "true");
             mcpProps.put("spring.ai.mcp.server.protocol", "STREAMABLE");
-            mcpProps.put("spring.ai.mcp.server.name", "Opermand");
             mcpProps.put("spring.ai.mcp.server.version", resolveVersion());
             mcpProps.put("spring.ai.mcp.server.streamable-http.mcp-endpoint", "/mcp");
             mcpProps.put("management.endpoints.web.base-path", "/");

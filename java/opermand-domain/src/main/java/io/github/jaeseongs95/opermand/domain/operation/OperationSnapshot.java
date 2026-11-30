@@ -44,7 +44,15 @@ import java.util.Objects;
 public record OperationSnapshot(OperationId id, RequestKey requestKey, OwnerId owner, TargetId targetId, TargetRevision targetRevision, OperationKind kind,
                                 OperationInput input, Digest contractDigest, Instant createdAt, Deadline expiry, ConflictKey conflictKey, OperationState state,
                                 long version, Instant updatedAt, ApprovalMode approvalMode, DecisionRecord decision, Settlement settlement, RecoveryReason recovery,
-                                CancellationRequest cancellation, ProfileAlias profile, AuditState audit) {
+                                CancellationRequest cancellation, ProfileAlias profile, AuditState audit, ReconciledAs reconciledAs) {
+
+    public OperationSnapshot(OperationId id, RequestKey requestKey, OwnerId owner, TargetId targetId, TargetRevision targetRevision, OperationKind kind,
+                             OperationInput input, Digest contractDigest, Instant createdAt, Deadline expiry, ConflictKey conflictKey, OperationState state,
+                             long version, Instant updatedAt, ApprovalMode approvalMode, DecisionRecord decision, Settlement settlement, RecoveryReason recovery,
+                             CancellationRequest cancellation, ProfileAlias profile, AuditState audit) {
+        this(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version, updatedAt, approvalMode,
+            decision, settlement, recovery, cancellation, profile, audit, null);
+    }
 
     public OperationSnapshot {
         Objects.requireNonNull(id, "id");
@@ -72,31 +80,36 @@ public record OperationSnapshot(OperationId id, RequestKey requestKey, OwnerId o
     /** The same operation one transition later: the new state, version plus one, the instant of the transition. */
     OperationSnapshot advanced(OperationState next, Instant at) {
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, next, version + 1, at,
-            approvalMode, decision, settlement, recovery, cancellation, profile, audit);
+            approvalMode, decision, settlement, recovery, cancellation, profile, audit, reconciledAs);
     }
 
     OperationSnapshot withApprovalMode(ApprovalMode mode) {
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version,
-            updatedAt, mode, decision, settlement, recovery, cancellation, profile, audit);
+            updatedAt, mode, decision, settlement, recovery, cancellation, profile, audit, reconciledAs);
     }
 
     OperationSnapshot withSettlement(Settlement settled) {
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version,
-            updatedAt, approvalMode, decision, settled, recovery, cancellation, profile, audit);
+            updatedAt, approvalMode, decision, settled, recovery, cancellation, profile, audit, reconciledAs);
     }
 
     OperationSnapshot withRecovery(RecoveryReason reason) {
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version,
-            updatedAt, approvalMode, decision, settlement, reason, cancellation, profile, audit);
+            updatedAt, approvalMode, decision, settlement, reason, cancellation, profile, audit, reconciledAs);
     }
 
     OperationSnapshot withCancellation(CancellationRequest request) {
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version,
-            updatedAt, approvalMode, decision, settlement, recovery, request, profile, audit);
+            updatedAt, approvalMode, decision, settlement, recovery, request, profile, audit, reconciledAs);
     }
 
     OperationSnapshot withAudit(AuditState auditState) {
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version,
-            updatedAt, approvalMode, decision, settlement, recovery, cancellation, profile, auditState);
+            updatedAt, approvalMode, decision, settlement, recovery, cancellation, profile, auditState, reconciledAs);
+    }
+
+    OperationSnapshot withReconciledAs(ReconciledAs reconciled) {
+        return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version,
+            updatedAt, approvalMode, decision, settlement, recovery, cancellation, profile, audit, reconciled);
     }
 }
