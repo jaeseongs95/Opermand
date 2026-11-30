@@ -1,0 +1,100 @@
+package io.github.jaeseongs95.opermand.desktop.runtime;
+
+import java.time.Clock;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
+import io.github.jaeseongs95.opermand.app.remote.ForwardOpenResult;
+import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
+import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
+import io.github.jaeseongs95.opermand.desktop.model.RfbClientFactory;
+import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
+import io.github.jaeseongs95.opermand.desktop.rfb.VernacularRfbClientFactory;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopRuntimeSettings;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
+import io.github.jaeseongs95.opermand.desktop.tunnel.OwnedForwardRegistry;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+
+/**
+ * Spring configuration exporting the {@code opermand-desktop} RFB runtime, X11 preflight checker,
+ * SSH forward ownership tracker, and {@link DesktopAdminHandler}.
+ */
+@Configuration(proxyBeanMethods = false)
+public class DesktopRuntimeConfiguration {
+
+    @Bean
+    public DesktopFailureClassifier desktopFailureClassifier() {
+        return new DesktopFailureClassifier();
+    }
+
+    @Bean
+    public DesktopRuntimeSettings desktopRuntimeSettings() {
+        return DesktopRuntimeSettings.defaults();
+    }
+
+    @Bean
+    public X11PreflightCheck x11PreflightCheck(
+        DesktopRuntimeSettings settings,
+        DesktopFailureClassifier classifier
+    ) {
+        return new X11PreflightCheck(settings.preflightTmpDir(), classifier);
+    }
+
+    @Bean
+    public RfbClientFactory rfbClientFactory(DesktopFailureClassifier classifier) {
+        return new VernacularRfbClientFactory(classifier);
+    }
+
+    @Bean
+    public OwnedForwardRegistry ownedForwardRegistry(
+        DesktopFailureClassifier classifier,
+        Clock clock
+    ) {
+        return new OwnedForwardRegistry(classifier, clock);
+    }
+
+    @Bean(destroyMethod = "closeAll")
+    public DesktopSessionCoordinator desktopSessionCoordinator(
+        DesktopLeaseService leaseService,
+        TargetSource targetSource,
+        ObjectProvider<RemoteForwarder> remoteForwarderProvider,
+        RfbClientFactory rfbClientFactory,
+        OwnedForwardRegistry ownedForwardRegistry,
+        X11PreflightCheck x11PreflightCheck,
+        DesktopFailureClassifier classifier,
+        Digester digester,
+        Clock clock,
+        DesktopRuntimeSettings settings
+    ) {
+        RemoteForwarder forwarder = remoteForwarderProvider.getIfAvailable(
+            () -> (request, control) -> new ForwardOpenResult.Refused(TransferFailureCause.CONNECT_FAILED)
+        );
+        return new DesktopSessionCoordinator(
+            leaseService,
+            targetSource,
+            forwarder,
+            rfbClientFactory,
+            ownedForwardRegistry,
+            x11PreflightCheck,
+            classifier,
+            digester,
+            clock,
+            settings
+        );
+    }
+
+    @Bean
+    public DesktopAdminHandler desktopAdminHandler(
+        DesktopSessionCoordinator coordinator,
+        DesktopFailureClassifier classifier,
+        JsonMapper jsonMapper
+    ) {
+        return new DesktopAdminHandler(coordinator, classifier, jsonMapper);
+    }
+}
