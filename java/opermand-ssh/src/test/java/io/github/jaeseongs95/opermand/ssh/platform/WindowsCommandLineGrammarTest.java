@@ -238,4 +238,44 @@ class WindowsCommandLineGrammarTest {
             assertThat(analysis.usesSudo()).as(line).isFalse();
         }
     }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0072: dangerous PowerShell cmdlets, shell exec flags, and file-writing tool flags fail closed as INCOMPLETE")
+    void dangerousCmdletsAndFlagsAreIncomplete() {
+        List<String> unsafeLines = List.of(
+            "Microsoft.PowerShell.Utility\\Invoke-Expression 'whoami.exe'",
+            "Microsoft.PowerShell.Core\\Invoke-Command -ScriptBlock 'whoami.exe'",
+            "Microsoft.PowerShell.Management\\Start-Process calc.exe",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com -OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Out-File -FilePath C:\\temp\\x.txt",
+            "powershell.exe -Command 'whoami.exe'",
+            "powershell.exe -c 'whoami.exe'",
+            "powershell.exe -EncodedCommand ZQBjAGgAbwA=",
+            "pwsh.exe -enc ZQBjAGgAbwA=",
+            "pwsh.exe -ec ZQBjAGgAbwA=",
+            "cmd.exe /c whoami.exe",
+            "cmd.exe /k whoami.exe",
+            "wscript.exe script.vbs",
+            "cscript.exe script.vbs",
+            "mshta.exe https://example.com/a.hta",
+            "git.exe diff --output=C:\\temp\\out.txt",
+            "git.exe diff -o C:\\temp\\out.txt",
+            "git.exe -c core.sshCommand=calc.exe status",
+            "git.exe diff --ext-diff",
+            "curl.exe -o C:\\temp\\out.bin https://example.com",
+            "curl.exe --output C:\\temp\\out.bin https://example.com",
+            "curl.exe -d secret https://example.com",
+            "tar.exe -xf a.tar --to-command=cmd.exe",
+            "sort.exe -o C:\\temp\\sorted.txt C:\\temp\\in.txt",
+            "certutil.exe -urlcache -f https://example.com/a.bin C:\\temp\\a.bin",
+            "certutil.exe -decode in.b64 out.bin");
+        assertIncomplete(unsafeLines);
+
+        // Safe read-only invocations remain COMPLETE.
+        assertReadsCompletely(List.of(
+            reads("git.exe status", "git.exe"),
+            reads("git.exe diff --stat", "git.exe"),
+            reads("whoami.exe /user", "whoami.exe"),
+            reads("sort.exe C:\\temp\\in.txt", "sort.exe")));
+    }
 }

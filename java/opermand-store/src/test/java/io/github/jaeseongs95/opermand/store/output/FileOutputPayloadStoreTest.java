@@ -76,8 +76,9 @@ class FileOutputPayloadStoreTest {
         assertThat(store.append(id, new StreamFrame(StreamKind.STDERR, AC_FF_00))).isEqualTo(15L);
 
         byte[] expected = {0, 0, 0, 0, 2, (byte) 0xe2, (byte) 0x82, 1, 0, 0, 0, 3, (byte) 0xac, (byte) 0xff, 0};
-        byte[] rawSpool = Files.readAllBytes(folder.resolve(id.value() + ".stream"));
+        byte[] rawSpool = Files.readAllBytes(folder.resolve(id.value() + "01"));
         assertThat(new String(rawSpool, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
+        assertThat(Files.exists(folder.resolve(id.value() + ".stream"))).as("D-0093: no type-exposing .stream extension on disk").isFalse();
         FileOutputPayloadStore restarted = store(folder, 1024);
         assertThat(readAll(restarted.openStream(id))).isEqualTo(expected);
         assertThat(restarted.retainedBytes(id)).isEqualTo(15L);
@@ -88,7 +89,7 @@ class FileOutputPayloadStoreTest {
     void truncationBoundsTheSpool(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 128);
         OutputId id = id("2");
-        Path spool = folder.resolve(id.value() + ".stream");
+        Path spool = folder.resolve(id.value() + "01");
 
         assertThat(store.append(id, new StreamFrame(StreamKind.STDOUT, "a".repeat(200).getBytes(StandardCharsets.US_ASCII)))).isEqualTo(128L);
         assertThat(store.retainedBytes(id)).isEqualTo(128L);
@@ -101,8 +102,8 @@ class FileOutputPayloadStoreTest {
 
         assertThatThrownBy(() -> store.finish(id, utf8("{}"), utf8("x".repeat(200)))).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPACITY));
-        assertThat(Files.exists(folder.resolve(id.value() + ".out"))).isFalse();
-        assertThat(Files.exists(folder.resolve(id.value() + ".part"))).isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + "00"))).isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + "02"))).isFalse();
         byte[] kept = readAll(store.openStream(id));
         assertThat(kept).hasSize(128);
         assertThat(kept[5]).isEqualTo((byte) 'a');
@@ -132,11 +133,13 @@ class FileOutputPayloadStoreTest {
         assertThat(jsonSpan.pageDigests()).hasSize((json.length + 16383) / 16384);
         assertThat(textSpan.pageDigests()).hasSize((text.length + 16383) / 16384).hasSizeGreaterThan(1);
         assertThat(textSpan.sha256()).isEqualTo(digester.digest(text));
-        byte[] rawOut = Files.readAllBytes(folder.resolve(id.value() + ".out"));
+        byte[] rawOut = Files.readAllBytes(folder.resolve(id.value() + "00"));
         assertThat(new String(rawOut, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
         assertThat(new String(rawOut, StandardCharsets.UTF_8)).doesNotContain("SENTINEL");
         assertThat(store.retainedBytes(id)).isEqualTo((long) json.length + text.length);
-        assertThat(Files.exists(folder.resolve(id.value() + ".part"))).isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + "02"))).isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + ".out"))).as("D-0093: no type-exposing .out extension on disk").isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + ".part"))).as("D-0093: no type-exposing .part extension on disk").isFalse();
 
         FileOutputPayloadStore restarted = store(folder, 4 * 1024 * 1024);
         assertThat(readAll(restarted.openFormat(id, OutputFormat.JSON, jsonSpan))).isEqualTo(json);
@@ -155,7 +158,7 @@ class FileOutputPayloadStoreTest {
         assertThatThrownBy(() -> new FormatSpan(-1L, 0L, new Digest("a".repeat(64)), List.of())).isInstanceOf(IllegalArgumentException.class);
         store.delete(id);
         assertThat(store.retainedBytes(id)).isZero();
-        assertThat(Files.exists(folder.resolve(id.value() + ".out"))).isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + "00"))).isFalse();
     }
 
     @Test
@@ -168,7 +171,7 @@ class FileOutputPayloadStoreTest {
         OutputFormats finished = store.finish(id, json, utf8("SAFE ".repeat(20000)));
         FormatSpan span = finished.spans().get(OutputFormat.JSON);
         FormatSpan textSpan = finished.spans().get(OutputFormat.TEXT);
-        Path out = folder.resolve(id.value() + ".out");
+        Path out = folder.resolve(id.value() + "00");
         assertThat(readAll(store.openFormat(id, OutputFormat.JSON, span))).isEqualTo(json);
 
         byte[] original = Files.readAllBytes(out);
@@ -204,10 +207,10 @@ class FileOutputPayloadStoreTest {
     void orphansAreListedAndQuarantined(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 1024);
         OutputId orphan = id("f");
-        Files.write(folder.resolve(orphan.value() + ".part"), new byte[0]);
+        Files.write(folder.resolve(orphan.value() + "02"), new byte[0]);
         store.append(orphan, new StreamFrame(StreamKind.STDOUT, utf8("x")));
         Files.write(folder.resolve("manifest.sqlite"), utf8("not a payload"));
-        Files.write(folder.resolve("e".repeat(47) + ".out"), utf8("short name"));
+        Files.write(folder.resolve("e".repeat(47) + "00"), utf8("short name"));
         Files.write(folder.resolve(orphan.value() + ".txt"), utf8("other suffix"));
 
         assertThat(store.stored()).containsExactly(orphan);
@@ -217,12 +220,12 @@ class FileOutputPayloadStoreTest {
 
         assertThat(store.stored()).isEmpty();
         Path quarantine = folder.resolve("quarantine");
-        assertThat(Files.exists(quarantine.resolve(orphan.value() + ".part"))).isTrue();
-        assertThat(Files.exists(quarantine.resolve(orphan.value() + ".stream"))).isTrue();
+        assertThat(Files.exists(quarantine.resolve(orphan.value() + "02"))).isTrue();
+        assertThat(Files.exists(quarantine.resolve(orphan.value() + "01"))).isTrue();
 
-        Files.write(folder.resolve(orphan.value() + ".part"), utf8("again"));
+        Files.write(folder.resolve(orphan.value() + "02"), utf8("again"));
         store.quarantine(orphan);
-        assertThat(Files.exists(quarantine.resolve(orphan.value() + ".part.1"))).isTrue();
+        assertThat(Files.exists(quarantine.resolve(orphan.value() + "02-1"))).isTrue();
         store.delete(orphan);
     }
 
@@ -237,7 +240,7 @@ class FileOutputPayloadStoreTest {
         byte[] streamed = readAll(store.openStream(id));
         Digest digest = store.streamDigest(id);
 
-        byte[] rawSpool = Files.readAllBytes(folder.resolve(id.value() + ".stream"));
+        byte[] rawSpool = Files.readAllBytes(folder.resolve(id.value() + "01"));
         assertThat(new String(rawSpool, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
         assertThat(new String(rawSpool, StandardCharsets.UTF_8)).doesNotContain("hello");
         assertThat(streamed).hasSize(5 + 6 + 5 + 4);
@@ -246,7 +249,7 @@ class FileOutputPayloadStoreTest {
 
         byte[] changed = rawSpool.clone();
         changed[changed.length - 1] = (byte) (changed[changed.length - 1] ^ 0x01);
-        Files.write(folder.resolve(id.value() + ".stream"), changed);
+        Files.write(folder.resolve(id.value() + "01"), changed);
 
         assertThatThrownBy(() -> store.streamDigest(id)).as("a tampered encrypted spool fails closed").isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
@@ -282,8 +285,8 @@ class FileOutputPayloadStoreTest {
             assertThat(options).containsExactly(StandardCopyOption.REPLACE_EXISTING);
             Files.move(src, dst, options);
         }, dir -> { });
-        Path part = folder.resolve("a".repeat(48) + ".part");
-        Path target = folder.resolve("a".repeat(48) + ".out");
+        Path part = folder.resolve("a".repeat(48) + "02");
+        Path target = folder.resolve("a".repeat(48) + "00");
         Files.writeString(target, "stale");
         Files.writeString(part, "fresh");
 
@@ -307,8 +310,8 @@ class FileOutputPayloadStoreTest {
                 }
                 throw failure.unsupported;
             });
-            Path part = sub.resolve("b".repeat(48) + ".part");
-            Path target = sub.resolve("b".repeat(48) + ".out");
+            Path part = sub.resolve("b".repeat(48) + "02");
+            Path target = sub.resolve("b".repeat(48) + "00");
             Files.writeString(part, "payload");
 
             files.moveIntoPlace(part, target);

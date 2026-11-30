@@ -252,7 +252,7 @@ class ArtifactStartupCheckTest {
 
         assertThat(report.quarantined()).containsExactly(legacy);
         assertThat(payloads.stored()).isEmpty();
-        assertThat(Files.readAllBytes(roots.artifacts().resolve("orphans").resolve(legacy.value() + ".part"))).isEqualTo(rawEncrypted);
+        assertThat(Files.readAllBytes(roots.artifacts().resolve("orphans").resolve(legacy.value()))).isEqualTo(rawEncrypted);
         assertThat(startup.reconcile().quarantined()).isEmpty();
         assertThat(registry.budget().retainedBytes()).as("the quarantined bytes are shown to the owner").isEqualTo(48);
         assertThat(registry.budget().chargedBytes()).as("and are not charged to the staging budget (D-0012)").isZero();
@@ -369,7 +369,7 @@ class ArtifactStartupCheckTest {
         payloads.stored();
         Path target = Files.write(roots.artifacts().getParent().resolve("symlink-target.bin"), new byte[] {9, 9});
         ArtifactId id = new ArtifactId("e".repeat(48));
-        TestStorage.requireOrSkip("links", canLink(roots.artifacts().resolve(id.value() + ".part"), target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
+        TestStorage.requireOrSkip("links", canLink(roots.artifacts().resolve(id.value()), target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
         ArtifactReconciliation report = startup.reconcile();
 
@@ -393,7 +393,7 @@ class ArtifactStartupCheckTest {
     }
 
     private Path file(ArtifactId id) {
-        return roots.artifacts().resolve(id.value() + ".part");
+        return roots.artifacts().resolve(id.value());
     }
 
     private boolean canLink(Path link, Path target) {

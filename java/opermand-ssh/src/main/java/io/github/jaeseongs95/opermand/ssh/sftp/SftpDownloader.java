@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Objects;
-import java.util.Optional;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -167,9 +166,8 @@ public class SftpDownloader {
             if (read < 0) {
                 break;
             }
-            Optional<TransferFailureCause> stopped = watch.stopRequested();
-            if (stopped.isPresent()) {
-                return new DownloadResult.Failed(stopped.orElseThrow());
+            if (watch.stopState() instanceof TransferWatch.StopState.Stopped(TransferFailureCause cause)) {
+                return new DownloadResult.Failed(cause);
             }
             offset += read;
             digest.update(block, 0, read);

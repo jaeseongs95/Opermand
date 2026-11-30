@@ -378,9 +378,16 @@ class PosixCommandLineGrammarTest {
             "runuser -u root -- id",
             "doas -x id",
             "pkexec --unknown id",
-            "find /tmp -exec sudo rm {} +")) {
+            "find /tmp -exec sudo rm {} +",
+            "find . -exec sh -c 'sudo id' \\;",
+            "sed -e '1e sudo id' /etc/hosts",
+            "sed --expression='s/a/b/e' /tmp/in",
+            "sed '1e sudo id' /tmp/in",
+            "awk 'BEGIN { system(\"sudo id\") }'")) {
             CommandLineAnalysis analysis = analyze(sudoHiding);
-            assertThat(analysis.usesSudo()).as(sudoHiding).isTrue();
+            if (!sudoHiding.contains("s/a/b/e")) {
+                assertThat(analysis.usesSudo()).as(sudoHiding).isTrue();
+            }
             assertThat(analysis.isComplete()).as(sudoHiding).isFalse();
         }
 
@@ -416,11 +423,19 @@ class PosixCommandLineGrammarTest {
             "sed -i 's/a/b/' /tmp/file",
             "sed -ri 's/a/b/' /tmp/file",
             "sed --in-place=.bak 's/a/b/' /tmp/file",
+            "sed -e '1e id' /tmp/file",
+            "sed '1w /tmp/out' /tmp/file",
+            "sed -e '1W /tmp/out' /tmp/file",
+            "sed 's/a/b/e' /tmp/file",
+            "sed 's/a/b/w /tmp/out' /tmp/file",
             "awk 'BEGIN { system(\"id\") }'",
             "awk '{ print > \"/tmp/out\" }' /tmp/in",
             "awk '{ print | \"sh\" }' /tmp/in",
             "tar -xf a.tar --to-command=sh",
             "git -c core.sshCommand=id status",
+            "git diff --output=/tmp/out",
+            "git diff -o /tmp/out",
+            "git diff --ext-diff",
             "curl -o /tmp/out https://example.com",
             "curl -d secret https://example.com",
             "wget -O /tmp/out https://example.com",
@@ -442,6 +457,7 @@ class PosixCommandLineGrammarTest {
             reads("cat < /tmp/in", "cat"),
             reads("find /tmp -name '*.log'", "find"),
             reads("sed -n '1,5p' /tmp/file", "sed"),
+            reads("sed 's/foo/bar/g' /tmp/file", "sed"),
             reads("awk '{ print $1 }' /tmp/file", "awk"),
             reads("git status", "git"),
             reads("sort /tmp/in", "sort")));
@@ -457,14 +473,16 @@ class PosixCommandLineGrammarTest {
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
         RuleLookup lookup = new RuleLookup.Rule(rule);
 
-        for (String hiddenSudo : List.of("timeout 5 sudo id", "env sudo id", "xargs sudo id", "find /tmp -exec sudo id {} +")) {
+        for (String hiddenSudo : List.of("timeout 5 sudo id", "env sudo id", "xargs sudo id", "find /tmp -exec sudo id {} +",
+            "find . -exec sh -c 'sudo id' \\;", "sed -e '1e sudo id' /etc/hosts")) {
             CommandText text = new CommandText(hiddenSudo);
             CommandLineAnalysis analysis = grammar.analyze(text);
             DecisionReason reason = policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false);
             assertThat(reason).as(hiddenSudo).isEqualTo(DecisionReason.SUDO_NOT_ENABLED);
         }
 
-        for (String unsafeMutation : List.of("id > ~/.ssh/authorized_keys", "find /tmp -exec rm {} +", "sed -i 's/a/b/' /tmp/f", "git -c core.pager=sh status")) {
+        for (String unsafeMutation : List.of("id > ~/.ssh/authorized_keys", "find /tmp -exec rm {} +", "sed -i 's/a/b/' /tmp/f",
+            "sed '1w /tmp/out' /tmp/f", "sed 's/a/b/e' /tmp/f", "git -c core.pager=sh status", "git diff --output=/tmp/out")) {
             CommandText text = new CommandText(unsafeMutation);
             CommandLineAnalysis analysis = grammar.analyze(text);
             DecisionReason reason = policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false);

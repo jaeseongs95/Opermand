@@ -54,7 +54,7 @@ class PrivateStorageStoresTest {
 
         TestStorage.assertOwnerOnly(root);
         TestStorage.assertOwnerOnly(root.getParent());
-        TestStorage.assertOwnerOnly(root.resolve(ARTIFACT.value() + ".part"));
+        TestStorage.assertOwnerOnly(root.resolve(ARTIFACT.value()));
         assertThat(store.length(ARTIFACT)).isEqualTo(3);
     }
 
@@ -66,7 +66,7 @@ class PrivateStorageStoresTest {
         FileArtifactPayloadStore store = new FileArtifactPayloadStore(new StorageRoots(root, directory.resolve("outputs")), TestStorage.rules());
 
         store.append(ARTIFACT, 0, new byte[] {1, 2, 3});
-        Path file = root.resolve(ARTIFACT.value() + ".part");
+        Path file = root.resolve(ARTIFACT.value());
         TestStorage.openUp(file);
 
         assertThat(store.append(ARTIFACT, 3, new byte[] {4}).storedBytes()).isEqualTo(4);
@@ -87,7 +87,7 @@ class PrivateStorageStoresTest {
     @DisplayName("S-D0117-04: the artifact store refuses a folder in place of a payload and a plain file in place of its root with ARTIFACT_STORAGE_UNSAFE, and keeps both as they are")
     void theArtifactStoreRefusesWhatIsNotAFileOrAFolder(@TempDir Path directory) throws IOException {
         Path root = Files.createDirectory(directory.resolve("artifacts"));
-        Path folderInPlace = Files.createDirectory(root.resolve(ARTIFACT.value() + ".part"));
+        Path folderInPlace = Files.createDirectory(root.resolve(ARTIFACT.value()));
         FileArtifactPayloadStore store = new FileArtifactPayloadStore(new StorageRoots(root, directory.resolve("outputs")), TestStorage.rules());
 
         assertThatThrownBy(() -> store.length(ARTIFACT)).isInstanceOfSatisfying(RequestRefusedException.class,

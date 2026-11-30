@@ -71,7 +71,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> FIND_EXEC_FLAGS = Set.of("-exec", "-execdir", "-ok", "-okdir");
     private static final Set<String> FIND_MUTATING_FLAGS = Set.of("-delete", "-fprint", "-fprint0", "-fprintf", "-fls");
     private static final Set<String> TAR_UNSAFE_FLAGS = Set.of("--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command");
-    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of("-c", "--config-env", "--exec-path", "--upload-pack", "--receive-pack");
+    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of("-c", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff");
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of("-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config", "-D", "--dump-header", "-c", "--cookie-jar",
         "--trace", "--trace-ascii");
@@ -631,20 +631,19 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         if (next < words.size()) {
                             Word execHead = words.get(next);
                             String execText = execHead.text();
-                            String execBase = basename(execText);
-                            if (PRIVILEGE_WRAPPERS.contains(execBase)) {
+                            if (containsPrivilegeWrapper(execText)) {
                                 usesSudo = true;
                             }
                             if (!execHead.dynamic() && PROGRAM_NAME.matcher(execText).matches() && !RESERVED.contains(execText)) {
                                 names.add(execText);
                             }
-                            // Also scan remaining tokens in the -exec block up to `;` or `+` for privilege wrappers and inner command after sudo.
+                            // Also scan remaining tokens in the -exec block up to `;` or `+` (including quoted shell -c payloads) for privilege wrappers (D-0071).
                             for (int j = next + 1; j < words.size(); j++) {
                                 String tok = words.get(j).text();
                                 if (";".equals(tok) || "+".equals(tok)) {
                                     break;
                                 }
-                                if (PRIVILEGE_WRAPPERS.contains(basename(tok))) {
+                                if (containsPrivilegeWrapper(tok)) {
                                     usesSudo = true;
                                 }
                             }
@@ -654,15 +653,43 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return;
             }
             if ("sed".equals(headText)) {
+                boolean hasExplicitExpression = false;
+                boolean endOfFlags = false;
+                boolean positionalScriptChecked = false;
                 for (int i = 1; i < words.size(); i++) {
                     String arg = words.get(i).text();
-                    if ("--".equals(arg)) {
-                        break;
+                    if (!endOfFlags && "--".equals(arg)) {
+                        endOfFlags = true;
+                        continue;
                     }
-                    if ("--in-place".equals(arg) || arg.startsWith("--in-place=") || "-i".equals(arg) || arg.startsWith("-i")
-                        || SED_IN_PLACE_SHORT.matcher(arg).matches() || "-f".equals(arg) || "--file".equals(arg) || arg.startsWith("--file=")) {
-                        unsafeEffect = true;
-                        return;
+                    if (!endOfFlags && arg.startsWith("-") && arg.length() > 1) {
+                        if ("--in-place".equals(arg) || arg.startsWith("--in-place=") || "-i".equals(arg) || arg.startsWith("-i")
+                            || SED_IN_PLACE_SHORT.matcher(arg).matches() || "-f".equals(arg) || "--file".equals(arg) || arg.startsWith("--file=")) {
+                            unsafeEffect = true;
+                            continue;
+                        }
+                        if ("-e".equals(arg) || "--expression".equals(arg)) {
+                            hasExplicitExpression = true;
+                            if (i + 1 < words.size()) {
+                                inspectSedScript(words.get(++i).text());
+                            }
+                            continue;
+                        }
+                        if (arg.startsWith("--expression=")) {
+                            hasExplicitExpression = true;
+                            inspectSedScript(arg.substring("--expression=".length()));
+                            continue;
+                        }
+                        if (arg.startsWith("-e") && arg.length() > 2) {
+                            hasExplicitExpression = true;
+                            inspectSedScript(arg.substring(2));
+                            continue;
+                        }
+                        continue;
+                    }
+                    if (!hasExplicitExpression && !positionalScriptChecked) {
+                        positionalScriptChecked = true;
+                        inspectSedScript(arg);
                     }
                 }
                 return;
@@ -673,7 +700,9 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     if ("-i".equals(arg) || "--include".equals(arg) || arg.startsWith("--include=") || "-f".equals(arg) || "--file".equals(arg)
                         || arg.startsWith("--file=") || arg.contains("system") || arg.contains("getline") || arg.contains(">") || arg.contains("|")) {
                         unsafeEffect = true;
-                        return;
+                        if (containsPrivilegeWrapper(arg)) {
+                            usesSudo = true;
+                        }
                     }
                 }
                 return;
@@ -713,6 +742,125 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     unsafeEffect = true;
                 }
             }
+        }
+
+        /**
+         * Inspects a sed script expression for GNU sed arbitrary command execution ({@code e}, {@code s/.../.../e}) and file-write commands
+         * ({@code w}, {@code W}, {@code s/.../.../w}), flagging {@code unsafeEffect} (D-0072) and {@code usesSudo} when a privilege wrapper appears inside (D-0071).
+         */
+        private void inspectSedScript(String script) {
+            if (isDangerousSedScript(script)) {
+                unsafeEffect = true;
+                if (containsPrivilegeWrapper(script)) {
+                    usesSudo = true;
+                }
+            }
+        }
+
+        private static boolean isDangerousSedScript(String script) {
+            int pos = 0;
+            int len = script.length();
+            while (pos < len) {
+                pos = skipSedAddressAndSpace(script, pos);
+                if (pos >= len) {
+                    break;
+                }
+                char cmd = script.charAt(pos);
+                if (cmd == ';' || cmd == '\n' || cmd == '{' || cmd == '}') {
+                    pos++;
+                    continue;
+                }
+                if (cmd == '#') {
+                    int nl = script.indexOf('\n', pos);
+                    if (nl < 0) {
+                        break;
+                    }
+                    pos = nl + 1;
+                    continue;
+                }
+                if (cmd == 'e' || cmd == 'w' || cmd == 'W') {
+                    return true;
+                }
+                if (cmd == 's' && pos + 1 < len) {
+                    char delim = script.charAt(pos + 1);
+                    int afterPat = advanceDelimited(script, pos + 2, delim);
+                    if (afterPat < 0) {
+                        return true;
+                    }
+                    int afterRep = advanceDelimited(script, afterPat, delim);
+                    if (afterRep < 0) {
+                        return true;
+                    }
+                    pos = afterRep;
+                    while (pos < len) {
+                        char f = script.charAt(pos);
+                        if (f == ';' || f == '\n' || f == '}') {
+                            break;
+                        }
+                        if (f == 'e' || f == 'w' || f == 'W') {
+                            return true;
+                        }
+                        pos++;
+                    }
+                    continue;
+                }
+                if (cmd == 'y' && pos + 1 < len) {
+                    char delim = script.charAt(pos + 1);
+                    int afterSrc = advanceDelimited(script, pos + 2, delim);
+                    if (afterSrc < 0) {
+                        return true;
+                    }
+                    int afterDst = advanceDelimited(script, afterSrc, delim);
+                    if (afterDst < 0) {
+                        return true;
+                    }
+                    pos = afterDst;
+                    continue;
+                }
+                while (pos < len && script.charAt(pos) != ';' && script.charAt(pos) != '\n' && script.charAt(pos) != '}') {
+                    pos++;
+                }
+            }
+            return false;
+        }
+
+        private static int skipSedAddressAndSpace(String script, int start) {
+            int pos = start;
+            int len = script.length();
+            while (pos < len) {
+                char c = script.charAt(pos);
+                if (c == ' ' || c == '\t' || c == ',' || c == '!' || c == '$' || c == '~' || c == '+' || (c >= '0' && c <= '9')) {
+                    pos++;
+                    continue;
+                }
+                if (c == '/') {
+                    int next = advanceDelimited(script, pos + 1, '/');
+                    pos = next < 0 ? len : next;
+                    continue;
+                }
+                if (c == '\\' && pos + 1 < len) {
+                    char delim = script.charAt(pos + 1);
+                    int next = advanceDelimited(script, pos + 2, delim);
+                    pos = next < 0 ? len : next;
+                    continue;
+                }
+                break;
+            }
+            return pos;
+        }
+
+        private static int advanceDelimited(String text, int start, char delim) {
+            for (int i = start; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (c == '\\' && i + 1 < text.length()) {
+                    i++;
+                    continue;
+                }
+                if (c == delim) {
+                    return i + 1;
+                }
+            }
+            return -1;
         }
 
         private static boolean hasAnyFlag(List<Word> words, Set<String> flags) {

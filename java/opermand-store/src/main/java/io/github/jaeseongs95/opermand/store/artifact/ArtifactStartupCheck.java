@@ -113,7 +113,8 @@ public class ArtifactStartupCheck {
             payloads.delete(record.id());
             return true;
         } catch (RuntimeException e) {
-            LOG.warn("The bytes of the artifact " + record.id().value() + " (" + record.state() + ") could not be deleted at the start; the row stays and the reap tries again", e);
+            LOG.warn("The bytes of the artifact {} ({}) could not be deleted at the start; the row stays and the reap tries again",
+                record.id().value(), record.state(), e);
             return false;
         }
     }

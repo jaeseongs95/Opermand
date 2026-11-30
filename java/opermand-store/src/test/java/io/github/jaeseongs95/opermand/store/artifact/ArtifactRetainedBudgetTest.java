@@ -107,7 +107,7 @@ class ArtifactRetainedBudgetTest {
         ArtifactId legacy = new ArtifactId("1".repeat(48));
         byte[] bytes = fixtures.bytes(33, 'L');
         payloads.append(legacy, 0, bytes);
-        byte[] rawLegacy = Files.readAllBytes(roots.artifacts().resolve(legacy.value() + ".part"));
+        byte[] rawLegacy = Files.readAllBytes(roots.artifacts().resolve(legacy.value()));
 
         assertThat(startup.reconcile().quarantined()).containsExactly(legacy);
 
@@ -118,7 +118,7 @@ class ArtifactRetainedBudgetTest {
         assertThat(registry.budget().chargedBytes()).as("only the new transfer is charged").isEqualTo(1);
         registry.release(live, ReleaseReason.REFUSED);
         assertThat(registry.expired(ArtifactFixtures.T0.plus(Duration.ofHours(2)))).isEmpty();
-        assertThat(Files.readAllBytes(orphans().resolve(legacy.value() + ".part"))).as("the reap does not touch the bytes").isEqualTo(rawLegacy);
+        assertThat(Files.readAllBytes(orphans().resolve(legacy.value()))).as("the reap does not touch the bytes").isEqualTo(rawLegacy);
         assertThat(startup.reconcile().quarantined()).as("a second start finds nothing new").isEmpty();
         assertThat(registry.budget().retainedBytes()).as("and still holds 33").isEqualTo(33);
     }
@@ -132,12 +132,12 @@ class ArtifactRetainedBudgetTest {
             ArtifactId id = new ArtifactId(String.format("%048x", i));
             legacy.add(id);
             payloads.append(id, 0, new byte[] {(byte) i});
-            rawLegacy.add(Files.readAllBytes(roots.artifacts().resolve(id.value() + ".part")));
+            rawLegacy.add(Files.readAllBytes(roots.artifacts().resolve(id.value())));
         }
         assertThat(startup.reconcile().quarantined()).containsExactlyInAnyOrderElementsOf(legacy);
         List<FileTime> modified = new ArrayList<>();
         for (ArtifactId id : legacy) {
-            modified.add(Files.getLastModifiedTime(orphans().resolve(id.value() + ".part")));
+            modified.add(Files.getLastModifiedTime(orphans().resolve(id.value())));
         }
 
         assertThat(registry.budget().retainedBytes()).as("retained").isEqualTo(8);
@@ -159,7 +159,7 @@ class ArtifactRetainedBudgetTest {
         assertThat(expired).isEmpty();
         assertThat(registry.budget().retainedBytes()).as("a reap keeps the held bytes").isEqualTo(8);
         for (int i = 0; i < legacy.size(); i++) {
-            Path file = orphans().resolve(legacy.get(i).value() + ".part");
+            Path file = orphans().resolve(legacy.get(i).value());
             assertThat(Files.readAllBytes(file)).isEqualTo(rawLegacy.get(i));
             assertThat(Files.getLastModifiedTime(file)).as("modification time of " + file.getFileName()).isEqualTo(modified.get(i));
         }

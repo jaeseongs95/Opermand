@@ -492,7 +492,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     private Path quarantined(ArtifactId id) {
-        return roots.artifacts().resolve("orphans").resolve(id.value() + ".part");
+        return roots.artifacts().resolve("orphans").resolve(id.value());
     }
 
     private ArtifactSpec uploadSpec(long size) {

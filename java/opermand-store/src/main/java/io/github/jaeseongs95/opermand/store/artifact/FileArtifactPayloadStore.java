@@ -47,8 +47,9 @@ import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayload
 @Component
 public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedPayloads {
 
-    private static final String SUFFIX = ".part";
-    private static final Pattern STORED_NAME = Pattern.compile("[a-f0-9]{48}\\.part");
+    /** Opaque 48-hex filename with no extension so file kind/purpose is not exposed on disk (SSH_PORTAL-D-0093). */
+    private static final Pattern STORED_NAME = Pattern.compile("[a-f0-9]{48}");
+    private static final Pattern QUARANTINED_NAME = Pattern.compile("[a-f0-9]{48}(?:-[1-9][0-9]*)?");
     private static final String QUARANTINE_FOLDER = "orphans";
     private static final SecureRandom DEFAULT_RANDOM = new SecureRandom();
 
@@ -192,7 +193,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             Path quarantine = folder.resolve(QUARANTINE_FOLDER);
             storages.createFolder(quarantine);
             for (int attempt = 0; ; attempt++) {
-                Path candidate = attempt == 0 ? quarantine.resolve(id.value() + SUFFIX) : quarantine.resolve(id.value() + "." + attempt + SUFFIX);
+                Path candidate = attempt == 0 ? quarantine.resolve(id.value()) : quarantine.resolve(id.value() + "-" + attempt);
                 try {
                     Files.move(file, candidate);
                     return;
@@ -211,12 +212,12 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     public Set<ArtifactId> stored() {
         Path folder = preparedRoot();
         Set<ArtifactId> found = new HashSet<>();
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder, "*" + SUFFIX)) {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder)) {
             for (Path entry : entries) {
                 String name = entry.getFileName().toString();
                 if (STORED_NAME.matcher(name).matches()) {
                     storages.requireRegularFile(entry);
-                    found.add(new ArtifactId(name.substring(0, name.length() - SUFFIX.length())));
+                    found.add(new ArtifactId(name));
                 }
             }
         } catch (UnsafeStorageException e) {
@@ -236,13 +237,16 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         }
         long files = 0L;
         long total = 0L;
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(quarantine, "*" + SUFFIX)) {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(quarantine)) {
             for (Path entry : entries) {
+                String name = entry.getFileName().toString();
+                if (!QUARANTINED_NAME.matcher(name).matches()) {
+                    continue;
+                }
                 BasicFileAttributes attributes = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (attributes.isRegularFile()) {
                     files++;
-                    String name = entry.getFileName().toString();
-                    String idPart = name.length() >= 48 ? name.substring(0, 48) : name;
+                    String idPart = name.substring(0, 48);
                     total += codec.plaintextLengthOrRawSize(entry, ChunkedAeadCodec.Scope.ARTIFACT, idPart);
                 }
             }
@@ -300,7 +304,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     }
 
     private Path fileOf(Path folder, ArtifactId id) {
-        return folder.resolve(id.value() + SUFFIX);
+        return folder.resolve(id.value());
     }
 
     private FileChannel openForWrite(Path file, boolean create) throws IOException {

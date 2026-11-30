@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,40 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     /** The characters an unquoted word may not contain: quoting, expansion, grouping, redirection, call and comment syntax. */
     private static final String UNQUOTED_FORBIDDEN = "'\"`$@(){}[],&<>#~";
     private static final String STOP_PARSING = "--%";
+
+    /** PowerShell parameters that redirect output to files or run arbitrary code (SSH_PORTAL-D-0072). */
+    private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
+        "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec"
+    );
+    /** PowerShell cmdlets that execute arbitrary scripts or launch processes unconditionally. */
+    private static final Set<String> ALWAYS_UNSAFE_CMDLETS = Set.of(
+        "invoke-expression", "invoke-command", "start-process", "microsoft.powershell.utility\\invoke-expression",
+        "microsoft.powershell.core\\invoke-command", "microsoft.powershell.management\\start-process"
+    );
+    /** Windows script-host executables that execute arbitrary scripts regardless of flags. */
+    private static final Set<String> ALWAYS_UNSAFE_EXECUTABLES = Set.of(
+        "wscript.exe", "cscript.exe", "mshta.exe"
+    );
+    /** Windows shell executables whose execution flags run arbitrary commands. */
+    private static final Set<String> WINDOWS_SHELL_EXES = Set.of(
+        "powershell.exe", "pwsh.exe", "cmd.exe"
+    );
+    private static final Set<String> SHELL_EXEC_FLAGS = Set.of(
+        "-c", "-command", "-f", "-file", "/c", "/k", "-enc", "-encodedcommand", "-ec", "-ep", "-executionpolicy"
+    );
+    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
+        "-c", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
+    );
+    private static final Set<String> CURL_UNSAFE_FLAGS = Set.of(
+        "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
+        "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config",
+        "-D", "--dump-header", "-c", "--cookie-jar", "--trace", "--trace-ascii"
+    );
+    private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
+        "--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command"
+    );
+    private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o");
+    private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of("-urlcache", "-decode", "-encode", "-decodehex", "-f", "/urlcache", "/decode", "/encode");
 
     @Override
     public CommandLineAnalysis analyze(CommandText command) {
@@ -141,12 +176,15 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 if (!(WindowsPolicyName.parse(head.text()) instanceof NormalizedName.Accepted accepted) || (head.quoted() && !callOperator)) {
                     throw new Unknown();
                 }
-                names.add(accepted.name().key());
+                String key = accepted.name().key();
+                names.add(key);
+                List<Word> args = new ArrayList<>();
                 whitespace();
                 while (index < source.length() && source.charAt(index) != ';' && source.charAt(index) != '|') {
-                    word();
+                    args.add(word());
                     whitespace();
                 }
+                checkDangerousFlags(key, args);
                 if (index == source.length()) {
                     break;
                 }
@@ -204,6 +242,68 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 }
             }
             return new Word(text.toString(), quote != 0);
+        }
+
+        /**
+         * Flags known file-writing, code-execution, and interpreter flags on Windows PowerShell cmdlets and common executables
+         * as {@link Unknown} ({@code INCOMPLETE}) so {@code COMMAND_SET} cannot auto-approve arbitrary mutation or execution (SSH_PORTAL-D-0072).
+         */
+        private void checkDangerousFlags(String headKey, List<Word> args) {
+            String exe = executableBasename(headKey);
+            if (ALWAYS_UNSAFE_CMDLETS.contains(headKey) || ALWAYS_UNSAFE_EXECUTABLES.contains(exe)) {
+                throw new Unknown();
+            }
+            if (args.isEmpty()) {
+                return;
+            }
+            for (Word arg : args) {
+                String lower = arg.text().toLowerCase(Locale.ROOT);
+                String flagHead = stripFlagValue(lower);
+                if (UNIVERSAL_UNSAFE_FLAGS.contains(flagHead)) {
+                    throw new Unknown();
+                }
+                if (WINDOWS_SHELL_EXES.contains(exe) && SHELL_EXEC_FLAGS.contains(flagHead)) {
+                    throw new Unknown();
+                }
+                if ("git.exe".equals(exe) && matchesPosixFlag(arg.text(), GIT_UNSAFE_FLAGS)) {
+                    throw new Unknown();
+                }
+                if ("curl.exe".equals(exe) && matchesPosixFlag(arg.text(), CURL_UNSAFE_FLAGS)) {
+                    throw new Unknown();
+                }
+                if ("tar.exe".equals(exe) && matchesPosixFlag(arg.text(), TAR_UNSAFE_FLAGS)) {
+                    throw new Unknown();
+                }
+                if ("sort.exe".equals(exe) && (matchesPosixFlag(arg.text(), SORT_UNSAFE_FLAGS) || "/o".equals(flagHead))) {
+                    throw new Unknown();
+                }
+                if ("certutil.exe".equals(exe) && CERTUTIL_UNSAFE_FLAGS.contains(flagHead)) {
+                    throw new Unknown();
+                }
+            }
+        }
+
+        private static String executableBasename(String key) {
+            int slash = Math.max(key.lastIndexOf('\\'), key.lastIndexOf('/'));
+            return slash >= 0 ? key.substring(slash + 1) : key;
+        }
+
+        private static String stripFlagValue(String lowerArg) {
+            int sep = lowerArg.indexOf(':');
+            int eq = lowerArg.indexOf('=');
+            int cut = sep >= 0 && eq >= 0 ? Math.min(sep, eq) : Math.max(sep, eq);
+            return cut > 0 ? lowerArg.substring(0, cut) : lowerArg;
+        }
+
+        private static boolean matchesPosixFlag(String arg, Set<String> flags) {
+            if (flags.contains(arg)) {
+                return true;
+            }
+            int eq = arg.indexOf('=');
+            if (eq > 0 && flags.contains(arg.substring(0, eq))) {
+                return true;
+            }
+            return arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-' && flags.contains(arg.substring(0, 2));
         }
     }
 }

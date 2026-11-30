@@ -40,9 +40,12 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 @Component
 public class OutputFiles {
 
-    /** The payload files of one output: the spool of raw frames, the temporary file of {@code finish}, the finished renderings. */
+    /**
+     * The payload files of one output: stored with opaque 2-hex tags (no file extension) so the filesystem never reveals whether
+     * an encrypted blob is a raw spool, staging file, or finalized output (SSH_PORTAL-D-0093).
+     */
     public enum PayloadKind {
-        STREAM(".stream"), PART(".part"), OUT(".out");
+        STREAM("01"), PART("02"), OUT("00");
 
         private final String suffix;
 
@@ -56,7 +59,7 @@ public class OutputFiles {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(OutputFiles.class);
-    private static final Pattern STORED_NAME = Pattern.compile("([a-f0-9]{48})\\.(?:out|part|stream)");
+    private static final Pattern STORED_NAME = Pattern.compile("([a-f0-9]{48})(?:00|01|02)");
     private static final String QUARANTINE_FOLDER = "quarantine";
 
     @FunctionalInterface
@@ -225,7 +228,7 @@ public class OutputFiles {
             storages.createFolder(folder);
             Path target = folder.resolve(file.getFileName().toString());
             for (int copy = 1; Files.exists(target, LinkOption.NOFOLLOW_LINKS); copy++) {
-                target = folder.resolve(file.getFileName().toString() + "." + copy);
+                target = folder.resolve(file.getFileName().toString() + "-" + copy);
             }
             Files.move(file, target);
             LOG.warn("Moved the payload {} of an output without a manifest to the quarantine folder", file.getFileName());

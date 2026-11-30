@@ -90,7 +90,7 @@ class FileArtifactPayloadStoreTest {
         PayloadWrite written = store.append(id, 0, data);
 
         assertThat(written.storedBytes()).isEqualTo(1000);
-        byte[] rawOnDisk = Files.readAllBytes(dir.resolve("artifacts").resolve(id.value() + ".part"));
+        byte[] rawOnDisk = Files.readAllBytes(dir.resolve("artifacts").resolve(id.value()));
         assertThat(new String(rawOnDisk, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
         assertThat(rawOnDisk.length).isGreaterThan(data.length);
         assertThat(read(storeIn(dir), id)).isEqualTo(data);
@@ -146,7 +146,7 @@ class FileArtifactPayloadStoreTest {
         store.append(id, 0, new byte[] {1, 2, 3, 4});
         if (Files.getFileStore(root).supportsFileAttributeView(POSIX_VIEW)) {
             assertThat(Files.getPosixFilePermissions(root)).isEqualTo(PosixFilePermissions.fromString("rwx------"));
-            assertThat(Files.getPosixFilePermissions(root.resolve(id.value() + ".part"))).isEqualTo(PosixFilePermissions.fromString("rw-------"));
+            assertThat(Files.getPosixFilePermissions(root.resolve(id.value()))).isEqualTo(PosixFilePermissions.fromString("rw-------"));
         }
     }
 
@@ -175,7 +175,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(store.append(id, 0, new byte[] {1, 2}).storedBytes()).isEqualTo(2);
 
         assertThat(Files.isSymbolicLink(root)).isTrue();
-        byte[] rawOnDisk = Files.readAllBytes(real.resolve(id.value() + ".part"));
+        byte[] rawOnDisk = Files.readAllBytes(real.resolve(id.value()));
         assertThat(new String(rawOnDisk, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
         assertThat(read(store, id)).isEqualTo(new byte[] {1, 2});
         assertThat(store.stored()).containsExactly(id);
@@ -187,7 +187,7 @@ class FileArtifactPayloadStoreTest {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
         store.append(id, 0, new byte[] {9, 9, 9});
-        Path link = dir.resolve("artifacts").resolve(id.value() + ".part");
+        Path link = dir.resolve("artifacts").resolve(id.value());
         Path target = dir.resolve("target.bin");
         Files.move(link, target);
         TestStorage.requireOrSkip("links", canLink(dir, link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
@@ -213,7 +213,7 @@ class FileArtifactPayloadStoreTest {
         byte[] evidence = fixtures.bytes(48, 'c');
         ArtifactId id = new ArtifactId("c".repeat(48));
         store.append(id, 0, evidence);
-        Path link = dir.resolve("artifacts").resolve(id.value() + ".part");
+        Path link = dir.resolve("artifacts").resolve(id.value());
         Path original = dir.resolve("evidence.bin");
         Files.move(link, original);
         Files.createLink(link, original);
@@ -236,14 +236,14 @@ class FileArtifactPayloadStoreTest {
         store.stored();
         Path artifacts = dir.resolve("artifacts");
         ArtifactId folderId = ids.next();
-        Files.createDirectory(artifacts.resolve(folderId.value() + ".part"));
+        Files.createDirectory(artifacts.resolve(folderId.value()));
 
         assertRefused(store::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.open(folderId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.length(folderId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.append(folderId, 0, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.truncate(folderId, 0), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
-        assertThat(artifacts.resolve(folderId.value() + ".part")).isDirectory();
+        assertThat(artifacts.resolve(folderId.value())).isDirectory();
     }
 
     @Test
@@ -252,7 +252,7 @@ class FileArtifactPayloadStoreTest {
         FileArtifactPayloadStore store = storeIn(dir);
         store.stored();
         ArtifactId id = ids.next();
-        Path dangling = dir.resolve("artifacts").resolve(id.value() + ".part");
+        Path dangling = dir.resolve("artifacts").resolve(id.value());
         TestStorage.requireOrSkip("links", canLink(dir, dangling, dir.resolve("no-such-target.bin")),
             "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
@@ -268,7 +268,7 @@ class FileArtifactPayloadStoreTest {
         ArtifactId id = ids.next();
         store.append(id, 0, new byte[] {1});
         Path root = dir.resolve("artifacts");
-        Path file = root.resolve(id.value() + ".part");
+        Path file = root.resolve(id.value());
         TestStorage.openUp(root);
         TestStorage.openUp(file);
 
@@ -286,19 +286,19 @@ class FileArtifactPayloadStoreTest {
         Path orphans = dir.resolve("artifacts").resolve("orphans");
 
         store.append(id, 0, legacy);
-        byte[] rawLegacy = Files.readAllBytes(dir.resolve("artifacts").resolve(id.value() + ".part"));
+        byte[] rawLegacy = Files.readAllBytes(dir.resolve("artifacts").resolve(id.value()));
         store.quarantine(id);
 
         assertThat(store.stored()).isEmpty();
-        assertThat(Files.readAllBytes(orphans.resolve(id.value() + ".part"))).isEqualTo(rawLegacy);
+        assertThat(Files.readAllBytes(orphans.resolve(id.value()))).isEqualTo(rawLegacy);
 
         byte[] second = fixtures.bytes(10, 'g');
         store.append(id, 0, second);
-        byte[] rawSecond = Files.readAllBytes(dir.resolve("artifacts").resolve(id.value() + ".part"));
+        byte[] rawSecond = Files.readAllBytes(dir.resolve("artifacts").resolve(id.value()));
         store.quarantine(id);
         store.delete(id);
-        assertThat(Files.readAllBytes(orphans.resolve(id.value() + ".part"))).isEqualTo(rawLegacy);
-        assertThat(Files.readAllBytes(orphans.resolve(id.value() + ".1.part"))).isEqualTo(rawSecond);
+        assertThat(Files.readAllBytes(orphans.resolve(id.value()))).isEqualTo(rawLegacy);
+        assertThat(Files.readAllBytes(orphans.resolve(id.value() + "-1"))).isEqualTo(rawSecond);
     }
 
     @Test
@@ -309,7 +309,7 @@ class FileArtifactPayloadStoreTest {
         ArtifactId other = ids.next();
         store.append(orphan, 0, new byte[] {1});
         store.quarantine(orphan);
-        Path kept = dir.resolve("artifacts").resolve("orphans").resolve(orphan.value() + ".part");
+        Path kept = dir.resolve("artifacts").resolve("orphans").resolve(orphan.value());
         byte[] before = Files.readAllBytes(kept);
         var modified = Files.getLastModifiedTime(kept);
 
@@ -367,7 +367,7 @@ class FileArtifactPayloadStoreTest {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
         store.append(id, 0, new byte[] {1, 2});
-        Path file = dir.resolve("artifacts").resolve(id.value() + ".part");
+        Path file = dir.resolve("artifacts").resolve(id.value());
 
         try (FileChannel holder = FileChannel.open(file, StandardOpenOption.WRITE); FileLock lock = holder.lock()) {
             assertThat(lock.isValid()).isTrue();

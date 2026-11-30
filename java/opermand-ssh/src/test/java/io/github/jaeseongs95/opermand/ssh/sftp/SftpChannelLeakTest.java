@@ -100,6 +100,7 @@ class SftpChannelLeakTest {
             assertThatThrownBy(() -> new SftpChannels().open(session, watch)).isInstanceOf(IOException.class);
 
             assertThat(Duration.ofNanos(System.nanoTime() - started)).as("the wait ended with the cancel, not with the 20 second time limit").isLessThan(Duration.ofSeconds(10));
+            cancelled.get(WAIT.toSeconds(), TimeUnit.SECONDS);
             assertThat(cancelled).isCompleted();
             assertThat(watch.fired()).contains(TransferFailureCause.CANCELLED);
             release.complete(null);

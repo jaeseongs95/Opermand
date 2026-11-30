@@ -76,6 +76,18 @@ public final class TransferWatch implements AutoCloseable {
         }
     }
 
+    /** Sealed checkpoint state so transfer loops can pattern-match without Optional.isPresent()/orElseThrow() (SSH_PORTAL-D-0110). */
+    public sealed interface StopState permits StopState.Running, StopState.Stopped {
+        record Running() implements StopState {
+        }
+
+        record Stopped(TransferFailureCause cause) implements StopState {
+            public Stopped {
+                Objects.requireNonNull(cause, "cause");
+            }
+        }
+    }
+
     /** Why the transfer was stopped from outside, if it was. */
     public Optional<TransferFailureCause> fired() {
         return Optional.ofNullable(fired.get());
@@ -87,6 +99,11 @@ public final class TransferWatch implements AutoCloseable {
             fire(TransferFailureCause.CANCELLED);
         }
         return fired();
+    }
+
+    /** Pattern-matchable loop checkpoint returning {@link StopState.Running} or {@link StopState.Stopped}. */
+    public StopState stopState() {
+        return stopRequested().<StopState>map(StopState.Stopped::new).orElseGet(StopState.Running::new);
     }
 
     /** From now on nothing stops the transfer from outside. */

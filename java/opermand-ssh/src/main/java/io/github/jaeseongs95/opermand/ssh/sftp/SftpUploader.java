@@ -103,17 +103,14 @@ public class SftpUploader {
         SftpLocation location = new SftpLocation(request.path());
         PathInspection original = checker.inspect(client, location);
         return switch (original) {
-            case PathInspection.Lost lost -> {
+            case PathInspection.Lost lost -> watch.fired().<UploadResult>map(UploadResult.NotDispatched::new).orElseGet(() -> {
                 // Nothing was written yet. A time limit or a cancel that fires while the channel is opened or the path is first looked at closes the channel, and the look
                 // then fails as a lost connection: the cause stays what stopped the upload and the live session is kept. Only a loss that nobody caused is a lost connection
                 // (cases S-D0013-10 and S-D0013-11).
-                if (watch.fired().isPresent()) {
-                    yield new UploadResult.NotDispatched(watch.fired().orElseThrow());
-                }
                 LOG.warn("An upload was judged a lost connection before anything was written (TRANSPORT_LOST); the session is discarded", lost.cause());
                 lease.discard();
-                yield new UploadResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
-            }
+                return new UploadResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
+            });
             case PathInspection.Refused refused -> new UploadResult.Refused(refused.code(), refused.diagnostic(), CleanupState.COMPLETE);
             case PathInspection.Absent absent -> write(client, lease, watch, request, source, location, original);
             case PathInspection.Present present -> request.overwrite() == OverwriteMode.FAIL_IF_EXISTS
@@ -136,9 +133,8 @@ public class SftpUploader {
 
     private UploadResult write(SftpClient client, SessionLease lease, TransferWatch watch, UploadRequest request, PayloadSource source, SftpLocation location,
                                PathInspection original) {
-        Optional<TransferFailureCause> stopped = watch.stopRequested();
-        if (stopped.isPresent()) {
-            return new UploadResult.NotDispatched(stopped.orElseThrow());
+        if (watch.stopState() instanceof TransferWatch.StopState.Stopped(TransferFailureCause cause)) {
+            return new UploadResult.NotDispatched(cause);
         }
         String tempName = replacer.newTempName();
         String tempPath = location.sibling(tempName);
@@ -191,13 +187,20 @@ public class SftpUploader {
             if (!matchesExpected(verified, request)) {
                 return new Staging.CopyIssue(verified);
             }
-            Optional<IOException> modeFailure = inheritMode(client, handle, request, original);
-            if (modeFailure.isPresent()) {
-                return new Staging.RemoteError(modeFailure.orElseThrow(), SftpFailureClassifier.Site.OWN_FILE);
+            if (inheritMode(client, handle, request, original) instanceof ModeOutcome.Failed(IOException modeFailure)) {
+                return new Staging.RemoteError(modeFailure, SftpFailureClassifier.Site.OWN_FILE);
             }
             return new Staging.Ready();
         } finally {
             channels.closeQuietly(handle);
+        }
+    }
+
+    private sealed interface ModeOutcome permits ModeOutcome.Applied, ModeOutcome.Failed {
+        record Applied() implements ModeOutcome {
+        }
+
+        record Failed(IOException cause) implements ModeOutcome {
         }
     }
 
@@ -219,9 +222,9 @@ public class SftpUploader {
      * A file that is replaced keeps the permission bits (and under elevation, numeric owner/group) it had: applied on the pinned temporary handle via {@code SSH_FXP_FSETSTAT}
      * before the file goes in place (defect SSH_PORTAL-D-0082). A path in Windows syntax has no POSIX mode.
      */
-    private Optional<IOException> inheritMode(SftpClient client, SftpClient.Handle handle, UploadRequest request, PathInspection original) {
+    private ModeOutcome inheritMode(SftpClient client, SftpClient.Handle handle, UploadRequest request, PathInspection original) {
         if (!(original instanceof PathInspection.Present present) || request.path() instanceof WindowsRemotePath) {
-            return Optional.empty();
+            return new ModeOutcome.Applied();
         }
         try {
             SftpClient.Attributes attributes = new SftpClient.Attributes().perms(present.state().permissions() & 0_777);
@@ -230,15 +233,15 @@ public class SftpUploader {
                 attributes.owner(present.state().userId(), present.state().groupId());
             }
             client.setStat(handle, attributes);
-            return Optional.empty();
+            return new ModeOutcome.Applied();
         } catch (IOException e) {
             SftpFailure.Kind kind = classifier.classify(e).kind();
             if (kind == SftpFailure.Kind.PLAIN_FAILURE || kind == SftpFailure.Kind.OTHER) {
                 // The new file is already private (protect ran first), so what is lost is that the replaced file's wider mode is not given back; the cause is logged, not hidden.
                 LOG.warn("The server did not give the mode (and owner) of the replaced file to the new file; the new file keeps the private mode it was made with", e);
-                return Optional.empty();
+                return new ModeOutcome.Applied();
             }
-            return Optional.of(e);
+            return new ModeOutcome.Failed(e);
         }
     }
 
@@ -265,9 +268,8 @@ public class SftpUploader {
                 if (read < 0) {
                     break;
                 }
-                Optional<TransferFailureCause> stopped = watch.stopRequested();
-                if (stopped.isPresent()) {
-                    return new Copy.Stopped(stopped.orElseThrow());
+                if (watch.stopState() instanceof TransferWatch.StopState.Stopped(TransferFailureCause cause)) {
+                    return new Copy.Stopped(cause);
                 }
                 digest.update(block, 0, read);
                 if (digest.count() > request.sizeBytes()) {
@@ -292,9 +294,8 @@ public class SftpUploader {
                 if (read < 0) {
                     break;
                 }
-                Optional<TransferFailureCause> stopped = watch.stopRequested();
-                if (stopped.isPresent()) {
-                    return new Copy.Stopped(stopped.orElseThrow());
+                if (watch.stopState() instanceof TransferWatch.StopState.Stopped(TransferFailureCause cause)) {
+                    return new Copy.Stopped(cause);
                 }
                 digest.update(block, 0, read);
                 offset += read;
@@ -329,24 +330,25 @@ public class SftpUploader {
      */
     private UploadResult failedRemotely(SftpClient client, SessionLease lease, TransferWatch watch, SftpLocation location, String tempName, String tempPath, IOException cause,
                                         SftpFailureClassifier.Site site) {
-        if (watch.fired().isPresent()) {
+        return watch.fired().map(firedCause -> {
             LOG.debug("The upload was stopped while its temporary file was being made or written", cause);
-            return stopped(lease, tempName, tempPath, watch.fired().orElseThrow());
-        }
-        SftpFailure failure = classifier.classify(cause);
-        return switch (classifier.verdict(failure, site)) {
-            case SftpFailureClassifier.Verdict.Lost lost -> {
-                LOG.warn("An upload was judged a lost connection after its temporary file was begun (TRANSPORT_LOST, outcome unconfirmed); the session is discarded", cause);
-                lease.discard();
-                yield new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
-            }
-            case SftpFailureClassifier.Verdict.Refusal refusal -> {
-                boolean noSpace = failure.kind() == SftpFailure.Kind.PLAIN_FAILURE && spaceProbe.exhausted(client, location.directory());
-                yield noSpace
-                    ? cleanedRefusal(client, tempName, tempPath, TransferErrorCode.STAGING_UNAVAILABLE, new FileDiagnostic.NoSpace())
-                    : cleanedRefusal(client, tempName, tempPath, refusal.code(), refusal.diagnostic());
-            }
-        };
+            return stopped(lease, tempName, tempPath, firedCause);
+        }).orElseGet(() -> {
+            SftpFailure failure = classifier.classify(cause);
+            return switch (classifier.verdict(failure, site)) {
+                case SftpFailureClassifier.Verdict.Lost lost -> {
+                    LOG.warn("An upload was judged a lost connection after its temporary file was begun (TRANSPORT_LOST, outcome unconfirmed); the session is discarded", cause);
+                    lease.discard();
+                    yield new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
+                }
+                case SftpFailureClassifier.Verdict.Refusal refusal -> {
+                    boolean noSpace = failure.kind() == SftpFailure.Kind.PLAIN_FAILURE && spaceProbe.exhausted(client, location.directory());
+                    yield noSpace
+                        ? cleanedRefusal(client, tempName, tempPath, TransferErrorCode.STAGING_UNAVAILABLE, new FileDiagnostic.NoSpace())
+                        : cleanedRefusal(client, tempName, tempPath, refusal.code(), refusal.diagnostic());
+                }
+            };
+        });
     }
 
     /** The upload is refused and the target is unchanged: the temporary file is removed, and the result says whether that is confirmed. */

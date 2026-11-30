@@ -452,7 +452,7 @@ class OutputAccountingTest {
 
         assertThat(restarted.manifests.find(orphan, T0)).isInstanceOf(OutputLookup.Missing.class);
         assertThat(restarted.payloads.stored()).containsExactly(known);
-        assertThat(Files.exists(folder.resolve("quarantine").resolve(orphan.value() + ".part"))).isTrue();
+        assertThat(Files.exists(folder.resolve("quarantine").resolve(orphan.value() + "02"))).isTrue();
         assertThat(Files.exists(restarted.file(known, PayloadKind.STREAM))).isTrue();
         assertThat(restarted.row(known).state()).isEqualTo(OutputState.UNAVAILABLE);
         assertThat(restarted.manifests.budget().count()).as("the orphan gets no row").isEqualTo(1);

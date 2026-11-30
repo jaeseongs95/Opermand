@@ -227,7 +227,8 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     /** The path of a file as the configuration spells it; a first name {@code ~} is the home folder when one is known. */
     private Path locate(String spelling) {
         Path path = Path.of(spelling);
-        if (path.getRoot() != null || path.getNameCount() == 0 || !HOME_NAME.equals(path.getName(0).toString())) {
+        if (path.isAbsolute() || spelling.startsWith("/") || spelling.startsWith("\\")
+            || path.getNameCount() == 0 || !HOME_NAME.equals(path.getName(0).toString())) {
             return path;
         }
         return homeFolder()
