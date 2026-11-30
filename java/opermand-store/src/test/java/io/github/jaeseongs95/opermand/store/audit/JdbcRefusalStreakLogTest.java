@@ -51,31 +51,34 @@ class JdbcRefusalStreakLogTest {
     void concurrentRefusalsAggregateIntoSingleStreak() throws Exception {
         JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbcClient, timestamps);
         int threads = 100;
-        CyclicBarrier barrier = new CyclicBarrier(threads);
-        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
-        try {
-            List<Future<Void>> futures = new ArrayList<>(threads);
-            for (int i = 0; i < threads; i++) {
-                final Instant at = T0.plusMillis(i);
-                futures.add(pool.submit(() -> {
-                    barrier.await();
-                    log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "198.51.100.10", "admin", at);
-                    return null;
-                }));
+        for (int round = 0; round < 5; round++) {
+            String source = "198.51.100." + (10 + round);
+            CyclicBarrier barrier = new CyclicBarrier(threads);
+            ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+            try {
+                List<Future<Void>> futures = new ArrayList<>(threads);
+                for (int i = 0; i < threads; i++) {
+                    final Instant at = T0.plusMillis(i);
+                    futures.add(pool.submit(() -> {
+                        barrier.await();
+                        log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, source, "admin", at);
+                        return null;
+                    }));
+                }
+                for (Future<Void> future : futures) {
+                    future.get();
+                }
+            } finally {
+                pool.shutdownNow();
             }
-            for (Future<Void> future : futures) {
-                future.get();
-            }
-        } finally {
-            pool.shutdownNow();
-        }
 
-        List<Map<String, Object>> rows = jdbc.queryForList(
-            "SELECT streak_no, attempt_count, state FROM audit_refusal_streak WHERE source_key = '198.51.100.10'");
-        assertThat(rows).hasSize(1);
-        assertThat(((Number) rows.get(0).get("STREAK_NO")).longValue()).isEqualTo(1L);
-        assertThat(((Number) rows.get(0).get("ATTEMPT_COUNT")).longValue()).isEqualTo(100L);
-        assertThat(rows.get(0).get("STATE")).isEqualTo("OPEN");
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT streak_no, attempt_count, state FROM audit_refusal_streak WHERE source_key = ?", source);
+            assertThat(rows).as("round %d", round).hasSize(1);
+            assertThat(((Number) rows.get(0).get("STREAK_NO")).longValue()).isEqualTo(1L);
+            assertThat(((Number) rows.get(0).get("ATTEMPT_COUNT")).longValue()).isEqualTo(100L);
+            assertThat(rows.get(0).get("STATE")).isEqualTo("OPEN");
+        }
     }
 
     @Test

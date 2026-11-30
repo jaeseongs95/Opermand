@@ -68,7 +68,9 @@ CREATE TABLE audit_refusal_streak (
     first_at      TIMESTAMP(6) NOT NULL,
     last_at       TIMESTAMP(6) NOT NULL,
     state         VARCHAR(4)   NOT NULL,
+    open_flag     SMALLINT,
     PRIMARY KEY (kind, source_key, subject_key, streak_no),
+    CONSTRAINT uq_audit_streak_one_open UNIQUE (kind, source_key, subject_key, open_flag),
     CONSTRAINT ck_audit_streak_kind CHECK (
         CASE kind
             WHEN 'ADMIN_LOGIN_REFUSED' THEN 1
@@ -84,6 +86,12 @@ CREATE TABLE audit_refusal_streak (
             WHEN 'OPEN' THEN 1
             WHEN 'DONE' THEN 1
             ELSE 0
+        END = 1
+    ),
+    CONSTRAINT ck_audit_streak_open_flag CHECK (
+        CASE state
+            WHEN 'OPEN' THEN CASE WHEN open_flag = 1 THEN 1 ELSE 0 END
+            ELSE CASE WHEN open_flag IS NULL THEN 1 ELSE 0 END
         END = 1
     )
 );

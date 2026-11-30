@@ -30,7 +30,7 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
 
     private static final int MAX_SOURCE_CHARS = 64;
     private static final int MAX_SUBJECT_CHARS = 255;
-    private static final int MAX_RACE_RETRIES = 16;
+    private static final int MAX_RACE_RETRIES = 32;
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcRefusalStreakLog.class);
 
@@ -47,7 +47,8 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
 
     private static final String CLOSE_EXPIRED_SQL = """
         UPDATE audit_refusal_streak
-        SET state = 'DONE'
+        SET state = 'DONE',
+            open_flag = NULL
         WHERE kind = :kind
           AND source_key = :sourceKey
           AND subject_key = :subjectKey
@@ -71,13 +72,14 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         """;
 
     private static final String INSERT_STREAK_SQL = """
-        INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state)
-        VALUES (:kind, :sourceKey, :subjectKey, :streakNo, 1, :at, :at, 'OPEN')
+        INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag)
+        VALUES (:kind, :sourceKey, :subjectKey, :streakNo, 1, :at, :at, 'OPEN', 1)
         """;
 
     private static final String CLOSE_OPEN_SQL = """
         UPDATE audit_refusal_streak
-        SET state = 'DONE'
+        SET state = 'DONE',
+            open_flag = NULL
         WHERE kind = :kind
           AND source_key = :sourceKey
           AND state = 'OPEN'
@@ -158,6 +160,9 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
 
     private void insertOrExtendOnRace(RefusalStreakKind kind, String sourceKey, String subjectKey, LocalDateTime at, LocalDateTime cutoff) {
         for (int attempt = 0; attempt < MAX_RACE_RETRIES; attempt++) {
+            if (tryExtendOpen(kind, sourceKey, subjectKey, at, cutoff)) {
+                return;
+            }
             jdbc.sql(CLOSE_EXPIRED_SQL)
                 .param("kind", kind.name())
                 .param("sourceKey", sourceKey)

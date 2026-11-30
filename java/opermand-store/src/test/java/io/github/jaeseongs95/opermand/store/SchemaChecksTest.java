@@ -105,8 +105,8 @@ class SchemaChecksTest {
             + " 'sha256:" + HEX + "', '" + HEX + "', 'sha256:" + HEX + "', " + STAMP + ", 'FAILED', 'INSTALL_FAILED')");
         jdbc.update("INSERT INTO audit_record (id, occurred_at, action, subject_kind, subject_id, correlation_key, actor_kind, note) VALUES ('" + "9".repeat(48) + "', " + STAMP
             + ", 'SUBMITTED', 'OPERATION', '" + OP + "', 'corr-1', 'OWNER', 'submitted')");
-        jdbc.update("INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state) VALUES ('ADMIN_LOGIN_REFUSED', '127.0.0.1',"
-            + " 'admin', 1, 1, " + STAMP + ", " + STAMP + ", 'OPEN')");
+        jdbc.update("INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) VALUES ('ADMIN_LOGIN_REFUSED', '127.0.0.1',"
+            + " 'admin', 1, 1, " + STAMP + ", " + STAMP + ", 'OPEN', 1)");
     }
 
     /** One enum column of the fixture: the table and the column. */
@@ -209,6 +209,12 @@ class SchemaChecksTest {
         assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET streak_no = 0")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET attempt_count = 0")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET last_at = TIMESTAMP '2026-11-11 23:59:59'"))
+            .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET open_flag = NULL"))
+            .as("OPEN streak requires open_flag = 1")
+            .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET state = 'DONE'"))
+            .as("DONE streak requires open_flag IS NULL")
             .isInstanceOf(DataIntegrityViolationException.class);
         inSavepoint("UPDATE agent_cli_request SET provider = 'custom-provider'");
     }
