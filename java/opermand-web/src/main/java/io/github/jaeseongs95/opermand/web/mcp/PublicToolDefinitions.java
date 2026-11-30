@@ -367,7 +367,7 @@ public class PublicToolDefinitions {
 
             Observation observation;
             try {
-                observation = operations.observe(targetOp.id(), Duration.ofMillis(waitMs), new CancelSource()).toCompletableFuture().join();
+                observation = operations.observe(targetOp.id(), Duration.ofMillis(waitMs), new CancelSource(), MCP_OWNER).toCompletableFuture().join();
             } catch (CompletionException ce) {
                 if (ce.getCause() instanceof RuntimeException re) {
                     throw re;
@@ -383,7 +383,7 @@ public class PublicToolDefinitions {
         return formatter.executePublic(() -> {
             Map<String, Object> args = safeArgs(request);
             OperationId id = parseOpId(requireString(args, "id", RequestErrorCode.OPERATION_LOOKUP_REQUIRED));
-            Operation cancelled = operations.cancel(id);
+            Operation cancelled = operations.cancel(id, MCP_OWNER);
             return presenter.presentOperation(cancelled, false, null);
         });
     }

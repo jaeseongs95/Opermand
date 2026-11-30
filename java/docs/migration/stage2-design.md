@@ -1524,7 +1524,7 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
   - 접근자 이름은 필드 이름과 같다(`state()`, `version()` …).
   - 구현 3의 `OperationMapper`는 이 두 메서드만 쓴다.
 - **`TargetRule#denies`**: 인자를 `CommandLineGrammar` 대신 `CommandLineAnalysis`와 `CommandText`로 받는다. 값만 받으면 도메인 시험에 가짜 문법이 필요 없다. 이렇게 해도 interface 소유(D-01)는 그대로다. `AutomaticApprovalPolicy`도 이미 분석 값을 받는다.
-- **AGS run-209의 수용 기준 문구**: `--max-workers=1 -Pportal.test.forks=1`은 그 뒤 사용자 지시(「이 피시 설정만」, 명령줄 덮어쓰기 금지)로 바뀌었다. 빌드는 전용 `GRADLE_USER_HOME=D:\codex\build\tools\gradle-home-ssh-portal`에서 명령줄 인자 없이 돌린다.
+- **AGS run-209의 수용 기준 문구**: `--max-workers=1 -Pportal.test.forks=1`은 그 뒤 사용자 지시(「이 피시 설정만」, 명령줄 덮어쓰기 금지)로 바뀌었다. 빌드는 전용 `GRADLE_USER_HOME`에서 명령줄 인자 없이 돌린다.
 
 ### 13.3a 외부 DBMS 연동(사용자 2026-11-12)
 - 사용자 원문: 「h2 기반이긴하지만 dbms 연동 가능하다. <- 이 정책 고수해.」, 「글고 dbms 연동을 적극 권장한다.」, 「이 pc에도 dbms설치되어있어.」
