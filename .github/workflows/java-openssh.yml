@@ -8,7 +8,12 @@ name: Java real OpenSSH
 
 on:
   push:
-    branches: [develop, 'feature/v300-**', 'feat/**', 'fix/**']
+    branches: [main, develop, 'feature/v300-**', 'feat/**', 'fix/**']
+    paths:
+      - 'java/**'
+      - '.github/workflows/java-openssh.yml'
+  pull_request:
+    branches: [main, develop]
     paths:
       - 'java/**'
       - '.github/workflows/java-openssh.yml'
@@ -27,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # Same pins as linux-regression.yml and windows-ssh.yml (the official actions/checkout and actions/upload-artifact repositories).
+      # Official pinned action commits (actions/checkout and actions/upload-artifact).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -58,8 +63,8 @@ jobs:
       # Case S-D0117-09: the unit tests of the file rules need permission bits and symbolic links, which this runner has and a Windows user token does not. The property says so:
       # a test that needs one of them and does not find it fails here instead of skipping (the build hands the property to the test JVM, the test code reads it). The property
       # is not one of the sizes of the test JVM (portal.test.cpus, heap, forks), so the step above is not affected. Every Java module (including full opermand-ssh, opermand-migrate,
-      # opermand-desktop and opermand-client) runs here so permission-bit assertions run on Linux as well as Windows (defect SSH_PORTAL-D-0174). The embedded SFTP server rename race
-      # (defect SSH_PORTAL-D-0131) is fixed in FaultInjectingSftpAccessor via createLink+delete.
+      # opermand-desktop and opermand-client) runs here so permission-bit assertions run on Linux as well as Windows. The embedded SFTP server rename race
+      # is handled in FaultInjectingSftpAccessor via createLink+delete.
       - name: Unit tests of all modules, with permission bits and symbolic links required
         working-directory: java
         run: >-

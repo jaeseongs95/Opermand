@@ -1,6 +1,0 @@
-{
-  "name": "ssh-completion-client",
-  "version": "2.4.2",
-  "description": "Local durable completion hooks for the existing SSH MCP connection.",
-  "hooks": "./hooks/codex.json"
-}

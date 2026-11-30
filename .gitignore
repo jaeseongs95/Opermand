@@ -1,12 +1,9 @@
-node_modules/
-ui/node_modules/
-dist/
+# Build outputs, caches, and local secrets: never committed.
+**/.gradle/
+**/build/
+**/.sonar/
 **/__pycache__/
 *.log
 .env
 *.pem
 *.key
-docker/*.env
-test/*-results.json
-ssh-approval-portal-0.3.0/
-ssh-approval-portal-1.0.0/
