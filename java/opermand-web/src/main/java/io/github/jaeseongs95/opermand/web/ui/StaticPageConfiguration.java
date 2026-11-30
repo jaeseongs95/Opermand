@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.web.ui;
 
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,8 +22,10 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Import(StaticPageController.class)
 public class StaticPageConfiguration implements WebMvcConfigurer {
 
-    private static final Pattern ALLOWED_ASSET_PATH = Pattern.compile(
-        "^/assets/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.(?:js|css|svg|png|ico|woff2|json)$"
+    private static final String ASSETS_PREFIX = "/assets/";
+    private static final Pattern ASSET_SEGMENT = Pattern.compile("^[A-Za-z0-9_-][A-Za-z0-9._-]*$");
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
+        ".js", ".css", ".svg", ".png", ".ico", ".woff2", ".json"
     );
 
     @Override
@@ -45,11 +48,26 @@ public class StaticPageConfiguration implements WebMvcConfigurer {
             response.setHeader("X-Content-Type-Options", "nosniff");
             response.setHeader("Referrer-Policy", "no-referrer");
             String path = pathOf(request);
-            if (!ALLOWED_ASSET_PATH.matcher(path).matches()) {
+            if (!isAllowedAssetPath(path)) {
                 response.sendError(HttpServletResponse.SC_NOT_FOUND);
                 return false;
             }
             return true;
+        }
+
+        private static boolean isAllowedAssetPath(String path) {
+            if (path == null || !path.startsWith(ASSETS_PREFIX) || path.endsWith("/")) {
+                return false;
+            }
+            String relative = path.substring(ASSETS_PREFIX.length());
+            String[] segments = relative.split("/", -1);
+            for (String segment : segments) {
+                if (!ASSET_SEGMENT.matcher(segment).matches()) {
+                    return false;
+                }
+            }
+            String fileName = segments[segments.length - 1];
+            return ALLOWED_EXTENSIONS.stream().anyMatch(fileName::endsWith);
         }
 
         private static String pathOf(HttpServletRequest request) {

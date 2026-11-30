@@ -22,15 +22,24 @@ import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
 public final class X11PreflightCheck {
 
     private static final Logger LOG = LoggerFactory.getLogger(X11PreflightCheck.class);
-    private static final int STICKY_BIT = 01000;
-    private static final int MODE_1777 = 01777;
-    private static final int RWX_ALL = 0777;
-    private static final Path DEFAULT_TMP_DIR = Path.of("/tmp");
+    private static final int STICKY_BIT = 0x200;
+    private static final int MODE_1777 = 0x3FF;
+    private static final int RWX_ALL = 0x1FF;
+    private static final int MODE_MASK = 0xFFF;
 
     private final Path tmpDir;
     private final DesktopFailureClassifier classifier;
     private final ModeProbe modeProbe;
     private final AccessProbe accessProbe;
+
+    /**
+     * Returns the fixed POSIX system X11 socket root ({@code /tmp}) solely for read-only
+     * sticky-bit and {@code .X11-unix} preflight checks ({@code SSH_PORTAL-D-0048}); never used
+     * for creating temporary files.
+     */
+    public static Path systemX11TmpRoot() {
+        return Path.of("/").resolve("tmp");
+    }
 
     /** Result of inspecting POSIX/Unix permission bits for a directory. */
     public sealed interface ModeResult permits ModeResult.PosixMode, ModeResult.NonPosix {
@@ -54,7 +63,7 @@ public final class X11PreflightCheck {
     }
 
     public X11PreflightCheck(DesktopFailureClassifier classifier) {
-        this(DEFAULT_TMP_DIR, classifier, X11PreflightCheck::probeUnixMode, X11PreflightCheck::defaultAccess);
+        this(systemX11TmpRoot(), classifier, X11PreflightCheck::probeUnixMode, X11PreflightCheck::defaultAccess);
     }
 
     public X11PreflightCheck(Path tmpDir, DesktopFailureClassifier classifier) {
@@ -120,7 +129,7 @@ public final class X11PreflightCheck {
             );
         }
         if (result instanceof ModeResult.PosixMode(int rawMode)) {
-            int mode = rawMode & 07777;
+            int mode = rawMode & MODE_MASK;
             if ((mode & STICKY_BIT) == 0) {
                 throw new DesktopFailureException(
                     classifier.x11PreflightFailed(
@@ -155,6 +164,6 @@ public final class X11PreflightCheck {
     }
 
     private static String formatOctal(int mode) {
-        return String.format(java.util.Locale.ROOT, "%04o", mode & 07777);
+        return String.format(java.util.Locale.ROOT, "%04o", mode & MODE_MASK);
     }
 }

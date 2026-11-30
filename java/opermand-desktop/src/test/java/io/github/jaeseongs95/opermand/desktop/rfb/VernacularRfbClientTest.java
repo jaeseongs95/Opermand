@@ -62,6 +62,11 @@ class VernacularRfbClientTest {
                 assertThat(client.isClosed()).isFalse();
 
                 DesktopFrame frame = client.observe(Duration.ofSeconds(5));
+                DesktopFrame sameCopy = new DesktopFrame(frame.width(), frame.height(), frame.geometryRevision(), frame.pngBytes());
+                assertThat(frame)
+                    .isEqualTo(sameCopy)
+                    .hasSameHashCodeAs(sameCopy);
+                assertThat(frame.toString()).contains("DesktopFrame[width=4, height=3");
                 assertThat(frame.width()).isEqualTo(4);
                 assertThat(frame.height()).isEqualTo(3);
                 assertThat(frame.geometryRevision()).isEqualTo(1L);

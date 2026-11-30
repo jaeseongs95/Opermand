@@ -72,7 +72,34 @@ final class VernacularRfbClient implements RfbClientPort {
     private DesktopFailure fatalFailure;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private record RawSnapshot(int width, int height, long geometryRevision, int[] pixels) {
+    private static final class RawSnapshot {
+        private final int width;
+        private final int height;
+        private final long geometryRevision;
+        private final int[] pixels;
+
+        private RawSnapshot(int width, int height, long geometryRevision, int[] pixels) {
+            this.width = width;
+            this.height = height;
+            this.geometryRevision = geometryRevision;
+            this.pixels = pixels;
+        }
+
+        private int width() {
+            return width;
+        }
+
+        private int height() {
+            return height;
+        }
+
+        private long geometryRevision() {
+            return geometryRevision;
+        }
+
+        private int[] pixels() {
+            return pixels;
+        }
     }
 
     VernacularRfbClient(DesktopFailureClassifier classifier, RfbSessionOptions options) {

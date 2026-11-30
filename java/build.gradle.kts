@@ -28,7 +28,6 @@ sonar {
         property("sonar.sourceEncoding", "UTF-8")
         property("sonar.verbose", "false")
         property("sonar.log.level", "INFO")
-        property("sonar.coverage.jacoco.xmlReportPaths", layout.buildDirectory.file("reports/jacoco/root/jacocoRootReport.xml").get().asFile.absolutePath)
     }
 }
 
@@ -251,6 +250,17 @@ subprojects {
         reports {
             xml.required.set(true)
             html.required.set(false)
+        }
+    }
+
+    if (name != "opermand-arch-checks") {
+        extensions.configure<org.sonarqube.gradle.SonarExtension> {
+            properties {
+                property(
+                    "sonar.coverage.jacoco.xmlReportPaths",
+                    rootProject.layout.buildDirectory.file("reports/jacoco/root/jacocoRootReport.xml").get().asFile.absolutePath
+                )
+            }
         }
     }
 }

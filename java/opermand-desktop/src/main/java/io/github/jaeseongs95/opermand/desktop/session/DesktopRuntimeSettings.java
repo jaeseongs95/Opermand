@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
 
+import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
 import io.github.jaeseongs95.opermand.domain.target.DesktopGeometry;
 
 /**
@@ -60,7 +61,7 @@ public record DesktopRuntimeSettings(
             1,
             DesktopGeometry.MAX_PIXELS,
             true,
-            Path.of("/tmp")
+            X11PreflightCheck.systemX11TmpRoot()
         );
     }
 }

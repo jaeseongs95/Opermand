@@ -26,4 +26,30 @@ public record DesktopFrame(int width, int height, long geometryRevision, byte[] 
     public byte[] pngBytes() {
         return Arrays.copyOf(pngBytes, pngBytes.length);
     }
+
+    @Override
+    public boolean equals(Object obj) {
+        return obj instanceof DesktopFrame other
+            && width == other.width
+            && height == other.height
+            && geometryRevision == other.geometryRevision
+            && Arrays.equals(pngBytes, other.pngBytes);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = Integer.hashCode(width);
+        result = 31 * result + Integer.hashCode(height);
+        result = 31 * result + Long.hashCode(geometryRevision);
+        result = 31 * result + Arrays.hashCode(pngBytes);
+        return result;
+    }
+
+    @Override
+    public String toString() {
+        return "DesktopFrame[width=" + width
+            + ", height=" + height
+            + ", geometryRevision=" + geometryRevision
+            + ", pngBytes=" + pngBytes.length + " bytes]";
+    }
 }
