@@ -236,9 +236,8 @@ class UseCaseWiring {
         });
     }
 
-    @SuppressWarnings("unchecked")
     private static <T extends Statement> T proxyStatement(T statement, Class<T> iface, Connection connection, boolean[] aborted, Set<String> executors) {
-        return (T) Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
+        return iface.cast(Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
             if (executors.contains(method.getName())) {
                 if (aborted[0]) {
                     throw aborted25P02();
@@ -251,7 +250,7 @@ class UseCaseWiring {
                 }
             }
             return invoke(statement, method, args);
-        });
+        }));
     }
 
     private static void markAborted(Connection connection, boolean[] aborted) {

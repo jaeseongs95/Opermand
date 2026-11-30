@@ -54,12 +54,13 @@ class ResultPresenterTest {
         assertThat(problem.getProperties()).containsEntry("code", "ARTIFACT_QUOTA")
             .containsEntry("retryable", true)
             .containsEntry("executionAttempted", false);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> detail = (Map<String, Object>) problem.getProperties().get("detail");
-        assertThat(detail).containsEntry("kind", "budget")
-            .containsEntry("requestedBytes", 1024L)
-            .containsEntry("liveBytes", 4000L)
-            .containsEntry("budgetBytes", 4096L);
+        Object rawDetail = problem.getProperties().get("detail");
+        assertThat(rawDetail).isInstanceOf(Map.class);
+        Map<?, ?> detail = (Map<?, ?>) rawDetail;
+        assertThat(detail.get("kind")).isEqualTo("budget");
+        assertThat(detail.get("requestedBytes")).isEqualTo(1024L);
+        assertThat(detail.get("liveBytes")).isEqualTo(4000L);
+        assertThat(detail.get("budgetBytes")).isEqualTo(4096L);
 
         ProblemDetail disk = presenter.toProblemDetail(RefusalResult.from(ArtifactRefusal.of(new ArtifactReservation.DiskSpaceInsufficient(500L, 100L, 256L))));
         assertThat(disk.getStatus()).isEqualTo(507);

@@ -202,7 +202,6 @@ public class UiToolDefinitions {
         });
     }
 
-    @SuppressWarnings("unchecked")
     private CallToolResult handleUiUploadBegin(CallToolRequest request) {
         return formatter.executeUi(() -> {
             Map<String, Object> args = safeArgs(request);
@@ -210,7 +209,12 @@ public class UiToolDefinitions {
             if (!(transferObj instanceof Map<?, ?> rawTransfer)) {
                 throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
             }
-            Map<String, Object> transfer = (Map<String, Object>) rawTransfer;
+            Map<String, Object> transfer = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : rawTransfer.entrySet()) {
+                if (entry.getKey() instanceof String key) {
+                    transfer.put(key, entry.getValue());
+                }
+            }
             String ticket = requireString(args, "ticket");
             String remotePathRaw = requireString(transfer, "remotePath");
             boolean elevate = Boolean.TRUE.equals(transfer.get("elevate"));

@@ -86,19 +86,19 @@ public class McpToolCatalog {
         return builder.build();
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> replaceCardUri(Map<String, Object> raw) {
+    private Map<String, Object> replaceCardUri(Map<?, ?> raw) {
         Map<String, Object> copy = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+        for (Map.Entry<?, ?> entry : raw.entrySet()) {
+            String key = String.valueOf(entry.getKey());
             Object val = entry.getValue();
             if (val instanceof String s && CARD_URI_PLACEHOLDER.equals(s)) {
-                copy.put(entry.getKey(), cardResource.uri());
+                copy.put(key, cardResource.uri());
             } else if (val instanceof Map<?, ?> nested) {
-                copy.put(entry.getKey(), replaceCardUri((Map<String, Object>) nested));
+                copy.put(key, replaceCardUri(nested));
             } else if (val instanceof List<?> list) {
-                copy.put(entry.getKey(), list.stream().map(item -> CARD_URI_PLACEHOLDER.equals(item) ? cardResource.uri() : item).toList());
+                copy.put(key, list.stream().map(item -> CARD_URI_PLACEHOLDER.equals(item) ? cardResource.uri() : item).toList());
             } else {
-                copy.put(entry.getKey(), val);
+                copy.put(key, val);
             }
         }
         return Map.copyOf(copy);

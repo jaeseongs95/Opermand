@@ -142,8 +142,7 @@ public class PgAbortedTransactionDataSource implements BeanPostProcessor {
         }
 
         private <T extends Statement> T proxyStatement(T statement, Class<T> iface) {
-            @SuppressWarnings("unchecked")
-            T proxied = (T) Proxy.newProxyInstance(PgAbortedTransactionDataSource.class.getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
+            return iface.cast(Proxy.newProxyInstance(PgAbortedTransactionDataSource.class.getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
                 if (STATEMENT_EXECUTORS.contains(method.getName())) {
                     if (aborted) {
                         throw abortedException();
@@ -156,8 +155,7 @@ public class PgAbortedTransactionDataSource implements BeanPostProcessor {
                     }
                 }
                 return invokeUnwrapped(statement, method, args);
-            });
-            return proxied;
+            }));
         }
 
         private static SQLException abortedException() {
