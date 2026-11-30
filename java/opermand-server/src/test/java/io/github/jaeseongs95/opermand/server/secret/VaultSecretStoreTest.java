@@ -1,0 +1,189 @@
+package io.github.jaeseongs95.opermand.server.secret;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.sun.net.httpserver.HttpServer;
+
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.secret.SecretResolutionException;
+import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+
+class VaultSecretStoreTest {
+
+    @Test
+    @DisplayName("S4-RK-05: resolves KV v2 secrets over HTTP using X-Vault-Token loaded from LocalFileSecretStore")
+    void resolvesKvV2SecretsOverHttp(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("vault-token"), "hvs.test-token-123\n", StandardCharsets.UTF_8);
+        LocalFileSecretStore tokenStore = new LocalFileSecretStore(dir);
+        AtomicReference<String> receivedToken = new AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/kv/data/ssh-key", exchange -> {
+            receivedToken.set(exchange.getRequestHeaders().getFirst("X-Vault-Token"));
+            byte[] body = "{\"data\":{\"data\":{\"value\":\"vault-ssh-secret\"},\"metadata\":{\"version\":1}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/kv/data/named-key", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{\"named-key\":\"by-name-secret\"}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/kv/data/single-key", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{\"only\":\"single-entry-secret\"}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            VaultSecretStore vault = new VaultSecretStore(url, "/kv/", "secret://file/vault-token", tokenStore);
+
+            assertThat(vault.provider()).isEqualTo("vault");
+            assertThat(vault.resolve(SecretReference.parse("secret://vault/ssh-key"))).isEqualTo(SecretValue.of("vault-ssh-secret"));
+            assertThat(receivedToken.get()).isEqualTo("hvs.test-token-123");
+            assertThat(vault.resolve(SecretReference.parse("secret://vault/named-key"))).isEqualTo(SecretValue.of("by-name-secret"));
+            assertThat(vault.resolve(SecretReference.parse("secret://vault/single-key"))).isEqualTo(SecretValue.of("single-entry-secret"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("S4-RK-05: fails closed on HTTP errors, bad JSON, missing data, or bad config without fallback or token leakage")
+    void failsClosedOnErrorsWithoutFallbackOrTokenLeak(@TempDir Path dir) throws Exception {
+        String token = "hvs.do-not-leak-me";
+        Files.writeString(dir.resolve("vault-token"), token, StandardCharsets.UTF_8);
+        // Even if a local file with the same name exists, Vault must NEVER fall back to it
+        Files.writeString(dir.resolve("denied-key"), "local-fallback-must-not-be-used", StandardCharsets.UTF_8);
+        LocalFileSecretStore tokenStore = new LocalFileSecretStore(dir);
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/secret/data/denied-key", exchange -> {
+            byte[] body = "{\"errors\":[\"permission denied\"]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(403, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/secret/data/bad-json", exchange -> {
+            byte[] body = "{not-json".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/secret/data/empty-data", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/secret/data/empty-body", exchange -> {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.createContext("/v1/secret/data/array-json", exchange -> {
+            byte[] body = "[]".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/secret/data/no-data-field", exchange -> {
+            byte[] body = "{\"request_id\":\"123\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/secret/data/ambiguous", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{\"k1\":\"v1\",\"k2\":\"v2\",\"num\":42}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            VaultSecretStore vault = new VaultSecretStore(url, "", "secret://file/vault-token", tokenStore);
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/denied-key")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("HTTP 403")
+                .hasMessageNotContaining(token)
+                .hasMessageNotContaining("local-fallback");
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/bad-json")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid JSON");
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/empty-data")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("no secret data");
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/empty-body")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("empty response body");
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/array-json")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("not a JSON object");
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/no-data-field")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("no secret data");
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/ambiguous")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("non-empty secret value");
+
+            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://file/wrong")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("Expected provider 'vault'");
+        } finally {
+            server.stop(0);
+        }
+
+        // Unreachable endpoint (transport failure)
+        VaultSecretStore unreachable = new VaultSecretStore("http://127.0.0.1:1", "secret", "secret://file/vault-token", tokenStore);
+        assertThatThrownBy(() -> unreachable.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Vault request failed")
+            .hasMessageNotContaining(token);
+
+        // Configuration error paths
+        VaultSecretStore noUrl = new VaultSecretStore("", "secret", "secret://file/vault-token", tokenStore);
+        assertThatThrownBy(() -> noUrl.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("BRIDGE_VAULT_URL");
+
+        VaultSecretStore noTokenRef = new VaultSecretStore("http://127.0.0.1:1", "secret", "", tokenStore);
+        assertThatThrownBy(() -> noTokenRef.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("BRIDGE_VAULT_TOKEN_REF");
+
+        VaultSecretStore nonFileToken = new VaultSecretStore("http://127.0.0.1:1", "secret", "secret://vault/other", tokenStore);
+        assertThatThrownBy(() -> nonFileToken.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("'file' provider");
+
+        VaultSecretStore invalidTokenRef = new VaultSecretStore("http://127.0.0.1:1", "secret", "not-a-ref", tokenStore);
+        assertThatThrownBy(() -> invalidTokenRef.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("valid secret reference");
+    }
+}

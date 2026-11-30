@@ -1,0 +1,58 @@
+package io.github.jaeseongs95.opermand.server.lifecycle.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+
+import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
+
+class SystemdUnitFileTest {
+
+    private final SystemdEntry entry = new SystemdEntry();
+
+    @Test
+    @DisplayName("S4-RS-04: detects systemd supervision via Spring Environment INVOCATION_ID without System.getenv")
+    void detectsSupervisionFromEnvironment() {
+        StandardEnvironment none = cleanEnv(Map.of());
+        assertThat(entry.isSupervised(none)).isFalse();
+        assertThat(entry.detectSupervisor(none, false)).isEqualTo(SupervisorKind.NONE);
+        assertThat(entry.detectSupervisor(none, true)).isEqualTo(SupervisorKind.WINDOWS_SERVICE);
+
+        StandardEnvironment systemd = cleanEnv(Map.of("INVOCATION_ID", "abc123def456"));
+        assertThat(entry.isSupervised(systemd)).isTrue();
+        assertThat(entry.detectSupervisor(systemd, false)).isEqualTo(SupervisorKind.SYSTEMD);
+    }
+
+    @Test
+    @DisplayName("S4-RS-04: renders canonical systemd unit file with Restart=on-failure, SuccessExitStatus=143, RestartPreventExitStatus=78, TimeoutStopSec=60")
+    void rendersCanonicalUnitFile() {
+        String unit = entry.renderUnitFile(SystemdEntry.UnitOptions.standard());
+
+        assertThat(unit)
+            .contains("[Unit]")
+            .contains("[Service]")
+            .contains("Type=simple")
+            .contains("Restart=on-failure")
+            .contains("RestartSec=2s")
+            .contains("SuccessExitStatus=143")
+            .contains("RestartPreventExitStatus=78")
+            .contains("TimeoutStopSec=60")
+            .contains("EnvironmentFile=/etc/opermand/opermand.env")
+            .contains("ExecStart=/usr/bin/java -jar /usr/share/opermand/opermand-server.jar")
+            .contains("[Install]");
+    }
+
+    private static StandardEnvironment cleanEnv(Map<String, Object> props) {
+        StandardEnvironment env = new StandardEnvironment();
+        for (String name : env.getPropertySources().stream().map(ps -> ps.getName()).toList()) {
+            env.getPropertySources().remove(name);
+        }
+        env.getPropertySources().addFirst(new MapPropertySource("test", props));
+        return env;
+    }
+}

@@ -74,7 +74,7 @@ import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
  * The completion condition of the assembly: an operation that is submitted in the assembled context is dispatched by the real {@code ExecutionDispatcher}, runs through the
  * real SSH adapter against a real SSH server in this JVM, and ends as the journal, the output store and the timeline store say. Nothing is faked on the way: the stores are the
  * real adapters over the embedded H2 database and real files, the connection is a real MINA connection with the password and the pinned host key of the profile file, and the
- * file transfers use the real SFTP subsystem of the server. The values of the assembly (limits, executors) are the defaults of {@link AssemblyDefaults}.
+ * file transfers use the real SFTP subsystem of the server. The values of the assembly (limits, executors) are bound by {@link SettingsAssembly}.
  */
 @FullAssemblyTest
 class FullAssemblyFlowTest {

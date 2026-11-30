@@ -65,8 +65,8 @@ val testRequire: String? = providers.gradleProperty("portal.test.require").orNul
     }
 }
 
-/** The variables the host agents set in their session (a test must not see them): the agent hosts' own, the governance suite's, and this product's BRIDGE_* / PORTAL_* / OPERMAND_* settings. */
-val hostSessionVariable = Regex("(AGENT_GOVERNANCE|AGS_|CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_).*", RegexOption.IGNORE_CASE)
+/** The variables the host agents set in their session (a test must not see them): the agent hosts' own, the governance suite's, and this product's BRIDGE_* / PORTAL_* / OPERMAND_* / legacy JEV_* settings. */
+val hostSessionVariable = Regex("(AGENT_GOVERNANCE|AGS_|CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_|JEV_).*", RegexOption.IGNORE_CASE)
 
 subprojects {
     apply(plugin = "java-library")

@@ -11,9 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
@@ -25,27 +22,19 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import io.github.jaeseongs95.opermand.app.audit.AuditAction;
+import io.github.jaeseongs95.opermand.app.output.OutputId;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
-import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
-import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
-import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
-import io.github.jaeseongs95.opermand.domain.id.OperationId;
-import io.github.jaeseongs95.opermand.app.output.OutputId;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.artifact.FileArtifactPayloadStore;
-import io.github.jaeseongs95.opermand.store.audit.AuditFileLocation;
-import io.github.jaeseongs95.opermand.store.audit.JsonlAuditLog;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
- * S-D0117, S2-DB-10: the three stores that write sensitive bytes (artifacts, command outputs, the audit file) use one rule. They create their folders and files private to
+ * S-D0117, S2-DB-10: the stores that write sensitive bytes (artifacts, command outputs) use one rule. They create their folders and files private to
  * their owner, they use what exists as it is, whoever else may use it (a folder or a file that others can use is accepted), they refuse what is not a folder or not a
  * regular file, and they refuse a file store on which nothing can be made private. The tests run on whatever file store the machine has (no skip): the folder is opened up
  * with the means of that file store ({@code TestStorage#openUp}), so on a Windows PC they change real NTFS ACLs.
@@ -54,10 +43,6 @@ class PrivateStorageStoresTest {
 
     private static final ArtifactId ARTIFACT = new ArtifactId("a".repeat(48));
     private static final OutputId OUTPUT = new OutputId("c".repeat(48));
-    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-12T00:00:00Z"), ZoneOffset.UTC);
-    private static final OperationId OPERATION = new OperationId("b".repeat(48));
-
-    private final JsonMapper mapper = JsonMapper.builder().build();
 
     @Test
     @DisplayName("S-D0117-06, RC-A-178: the artifact store makes its folder and its files private on this file store, and uses them")
@@ -175,26 +160,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06, S-D0117-01: the audit file is created private, and an audit file that others can use is opened as it is and its lines are kept")
-    void theAuditFileIsCreatedPrivateAndUsedAsItIs(@TempDir Path directory) throws IOException {
-        Path created = directory.resolve("logs").resolve("audit.jsonl");
-        try (JsonlAuditLog log = new JsonlAuditLog(new AuditFileLocation(created), CLOCK, mapper, TestStorage.rules())) {
-            log.append(new AuditEvent(AuditAction.SUBMITTED, OPERATION, "kept"));
-        }
-        TestStorage.assertOwnerOnly(created);
-        TestStorage.assertOwnerOnly(created.getParent());
-
-        TestStorage.openUp(created);
-        try (JsonlAuditLog log = new JsonlAuditLog(new AuditFileLocation(created), CLOCK, mapper, TestStorage.rules())) {
-            log.append(new AuditEvent(AuditAction.SUBMITTED, OPERATION, "and more"));
-        }
-
-        String text = Files.readString(created, StandardCharsets.UTF_8);
-        assertThat(text).contains("\"note\":\"kept\"").contains("\"note\":\"and more\"");
-    }
-
-    @Test
-    @DisplayName("S-D0117-11: several first opens of the same new output file and of the same new audit file at the same moment all succeed; the file system decides who created each, and each file is owner only")
+    @DisplayName("S-D0117-11: several first opens of the same new output file at the same moment all succeed; the file system decides who created each, and each file is owner only")
     void severalFirstOpensOfOneFileAllSucceed(@TempDir Path directory) throws Exception {
         OutputFiles files = new OutputFiles(new StorageRoots(directory, directory.resolve("outputs")), TestStorage.rules());
         int threads = 8;
@@ -202,7 +168,6 @@ class PrivateStorageStoresTest {
         try {
             for (int round = 0; round < 15; round++) {
                 Path output = files.path(new OutputId(Integer.toHexString(round).repeat(48).substring(0, 48)), OutputFiles.PayloadKind.STREAM);
-                Path audit = directory.resolve("audit-" + round).resolve("audit.jsonl");
                 CyclicBarrier together = new CyclicBarrier(threads);
                 List<Future<Void>> results = new ArrayList<>();
                 for (int thread = 0; thread < threads; thread++) {
@@ -211,33 +176,17 @@ class PrivateStorageStoresTest {
                         try (FileChannel channel = files.openAppend(output)) {
                             channel.write(java.nio.ByteBuffer.wrap(new byte[] {1}));
                         }
-                        try (JsonlAuditLog log = new JsonlAuditLog(new AuditFileLocation(audit), CLOCK, mapper, TestStorage.rules())) {
-                            log.append(new AuditEvent(AuditAction.SUBMITTED, OPERATION, "x"));
-                        }
                         return null;
                     }));
                 }
                 for (Future<Void> result : results) {
-                    result.get(); // an ExecutionException here is an open that failed
+                    result.get();
                 }
                 assertThat(Files.size(output)).isEqualTo(threads);
                 TestStorage.assertOwnerOnly(output);
-                TestStorage.assertOwnerOnly(audit);
-                assertThat(Files.readAllLines(audit)).hasSize(threads);
             }
         } finally {
             pool.shutdownNow();
         }
-    }
-
-    @Test
-    @DisplayName("S-D0117-04, S-D0117-07: a folder in place of the audit file is refused, and so is a file store without a rule; nothing is created")
-    void theAuditFileRefusesWhatCannotBeUsed(@TempDir Path directory) throws IOException {
-        Path folderInPlace = Files.createDirectory(directory.resolve("audit.jsonl"));
-        assertThatThrownBy(() -> new JsonlAuditLog(new AuditFileLocation(folderInPlace), CLOCK, mapper, TestStorage.rules())).isInstanceOf(AuditFailedException.class);
-
-        Path file = directory.resolve("other").resolve("audit.jsonl");
-        assertThatThrownBy(() -> new JsonlAuditLog(new AuditFileLocation(file), CLOCK, mapper, new PrivateStorages(List.of()))).isInstanceOf(AuditFailedException.class);
-        assertThat(Files.exists(file.getParent(), LinkOption.NOFOLLOW_LINKS)).isFalse();
     }
 }

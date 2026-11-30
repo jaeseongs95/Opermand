@@ -29,7 +29,7 @@ class AssemblyTestApplication {
     @Bean
     StorageSettings storageSettings() throws IOException {
         Path base = Files.createTempDirectory("portal-assembly");
-        return new StorageSettings(base.resolve("artifacts"), base.resolve("outputs"), base.resolve("audit").resolve("audit.jsonl"),
+        return new StorageSettings(base.resolve("artifacts"), base.resolve("outputs"),
             new ArtifactLimits(100_000L, 10_000L, ArtifactLimits.CHUNK_BYTES, ArtifactLimits.UPLOAD_TTL, 0L), new StagingTimes(Duration.ofMinutes(10), Duration.ofHours(1)));
     }
 

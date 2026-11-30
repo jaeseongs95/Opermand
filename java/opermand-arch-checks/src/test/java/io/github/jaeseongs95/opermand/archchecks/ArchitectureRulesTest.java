@@ -282,6 +282,31 @@ class ArchitectureRulesTest {
         check(PortalRules.transactionBoundary(TABLE));
     }
 
+    @Test
+    @DisplayName("S4-AS-02 (D-0115): audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, or TRUNCATE against audit_record")
+    void s4_as_02_auditRecordIsAppendOnly() throws IOException {
+        java.util.regex.Pattern mutation = java.util.regex.Pattern.compile("(?i)\\b(?:UPDATE\\s+audit_record|DELETE\\s+FROM\\s+audit_record|TRUNCATE\\s+(?:TABLE\\s+)?audit_record)\\b");
+        List<String> violations = new ArrayList<>();
+        for (String module : modules) {
+            Path mainDir = root.resolve(module).resolve("src").resolve("main");
+            if (!Files.isDirectory(mainDir)) {
+                continue;
+            }
+            try (Stream<Path> walk = Files.walk(mainDir)) {
+                List<Path> files = walk.filter(Files::isRegularFile)
+                    .filter(p -> p.toString().endsWith(".java") || p.toString().endsWith(".sql"))
+                    .toList();
+                for (Path file : files) {
+                    String text = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
+                    if (mutation.matcher(text).find()) {
+                        violations.add(root.relativize(file).toString());
+                    }
+                }
+            }
+        }
+        assertThat(violations).as("audit_record must remain strictly append-only across all src/main Java and SQL files").isEmpty();
+    }
+
     private void check(List<ArchRule> rules) {
         // A module whose package holds only package-info has no class yet; that is not a failure of the rule.
         rules.forEach(rule -> rule.allowEmptyShould(true).check(product));

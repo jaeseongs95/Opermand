@@ -65,9 +65,9 @@ import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
-import io.github.jaeseongs95.opermand.store.audit.AuditFileLocation;
 
 /**
  * S3-UC-08: the minimal assembly of the server. The store and the use cases are in one context; the four values that the store asks for are made from the settings; the
@@ -85,7 +85,7 @@ class AssemblyContextTest {
     private final StorageSettings settings;
     private final StorageRoots roots;
     private final ArtifactLimits artifactLimits;
-    private final AuditFileLocation audit;
+    private final AuditLog audit;
     private final TransferLimits transferLimits;
     private final AgentCliCatalog providers;
     private final StorageProtection protection;
@@ -106,7 +106,7 @@ class AssemblyContextTest {
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
-    AssemblyContextTest(StorageSettings settings, StorageRoots roots, ArtifactLimits artifactLimits, AuditFileLocation audit, TransferLimits transferLimits,
+    AssemblyContextTest(StorageSettings settings, StorageRoots roots, ArtifactLimits artifactLimits, AuditLog audit, TransferLimits transferLimits,
                         AgentCliCatalog providers, StorageProtection protection, ArtifactPayloadStore artifactPayloads, OutputPayloadStore outputPayloads, ArtifactReaper reaper,
                         StagedFileService staged, UploadService uploads, DownloadService downloads, ArtifactRegistry registry, ArtifactPinning pinning, OperationJournal journal,
                         ClaimStore claims, ExecutionTimelineStore timelines, FakeAdmission admission, FakeRemote remote, FakeTargets targets,
@@ -148,12 +148,12 @@ class AssemblyContextTest {
     }
 
     @Test
-    @DisplayName("S3-UC-08: StorageRoots, ArtifactLimits and AuditFileLocation are made from the settings, the transfer limit is the artifact limit, both providers are in the catalog, and the folders are protected")
+    @DisplayName("S3-UC-08: StorageRoots and ArtifactLimits are made from the settings, the DB AuditLog bean is wired, the transfer limit is the artifact limit, both providers are in the catalog, and the folders are protected")
     void theValueBeansAreMadeFromTheSettings() {
         assertThat(roots.artifacts()).isEqualTo(settings.artifactsFolder());
         assertThat(roots.outputs()).isEqualTo(settings.outputsFolder());
         assertThat(artifactLimits).isSameAs(settings.artifactLimits());
-        assertThat(audit.file()).isEqualTo(settings.auditFile());
+        assertThat(audit).isNotNull();
         assertThat(transferLimits.maxFileSize().toBytes()).isEqualTo(artifactLimits.maxFileBytes());
         assertThat(providers.providers()).extracting(AgentCliProvider::id).containsExactlyInAnyOrder(AgentCliProviderId.parse("codex"), AgentCliProviderId.parse("claude"));
         assertThat(protection.check()).isEqualTo(new ProtectionCheck.Protected());

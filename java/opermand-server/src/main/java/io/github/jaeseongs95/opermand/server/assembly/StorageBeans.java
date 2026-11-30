@@ -13,11 +13,10 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyLocation;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
-import io.github.jaeseongs95.opermand.store.audit.AuditFileLocation;
 
 /**
  * The value beans that opermand-store and opermand-app ask for and cannot make themselves: {@link StorageRoots}, {@link AttachmentKeyLocation}, {@link ArtifactLimits},
- * {@link AuditFileLocation}, {@link TransferLimits}, and {@link StagingTimes}.
+ * {@link TransferLimits}, and {@link StagingTimes}.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(PortalStorageProperties.class)
@@ -45,11 +44,6 @@ public class StorageBeans {
     @Bean
     public ArtifactLimits artifactLimits() {
         return settings.artifactLimits();
-    }
-
-    @Bean
-    public AuditFileLocation auditFileLocation() {
-        return new AuditFileLocation(settings.auditFile());
     }
 
     @Bean

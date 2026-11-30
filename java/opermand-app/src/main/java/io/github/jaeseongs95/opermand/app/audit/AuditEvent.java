@@ -5,19 +5,40 @@ import java.util.Objects;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * One audit fact. Only allow-listed metadata reaches the file (2.x {@code jsonl.mjs}): the action, the operation it is about and a short note that the caller has
- * already redacted. The time is added by the audit log from the one {@code Clock}. Stage 3 adds the fields its use cases need (target, command class, hash).
+ * One audit fact stored in the append-only {@code audit_record} table (stage 4 design B-12). Only allow-listed metadata is stored: the action, its typed subject,
+ * actor kind, optional correlation key, and a short note that the caller has already redacted. The timestamp is assigned by the audit store from the injected {@code Clock}.
  */
-public record AuditEvent(AuditAction action, OperationId operationId, String note) {
+public record AuditEvent(AuditAction action, AuditSubject subject, AuditActorKind actor, String correlationKey, String note) {
 
     public static final int MAX_NOTE_CHARS = 512;
+    public static final int MAX_CORRELATION_KEY_CHARS = 128;
 
     public AuditEvent {
         Objects.requireNonNull(action, "action");
-        Objects.requireNonNull(operationId, "operationId");
+        Objects.requireNonNull(subject, "subject");
+        Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(note, "note");
+        if (action.subjectKind() != subject.kind()) {
+            throw new IllegalArgumentException("Audit action " + action + " requires subject kind " + action.subjectKind() + " but got " + subject.kind());
+        }
+        if (correlationKey != null && (correlationKey.isEmpty() || correlationKey.length() > MAX_CORRELATION_KEY_CHARS)) {
+            throw new IllegalArgumentException("correlationKey must be 1.." + MAX_CORRELATION_KEY_CHARS + " characters when present");
+        }
         if (note.length() > MAX_NOTE_CHARS) {
             throw new IllegalArgumentException("note is longer than " + MAX_NOTE_CHARS + " characters");
         }
+    }
+
+    /** Convenience constructor for operation-scoped events without a correlation key. */
+    public AuditEvent(AuditAction action, OperationId operationId, String note) {
+        this(action, new AuditSubject.OperationSubject(operationId), AuditActorKind.SYSTEM, null, note);
+    }
+
+    /** Convenience accessor for operation-scoped events; throws {@link IllegalStateException} when the subject is not an operation. */
+    public OperationId operationId() {
+        if (subject instanceof AuditSubject.OperationSubject op) {
+            return op.operationId();
+        }
+        throw new IllegalStateException("AuditEvent " + action + " has subject kind " + subject.kind() + ", not OPERATION");
     }
 }

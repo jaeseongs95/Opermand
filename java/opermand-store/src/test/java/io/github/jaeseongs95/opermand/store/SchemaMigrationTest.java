@@ -22,12 +22,12 @@ import io.github.jaeseongs95.opermand.store.migration.Migrations;
 @StoreTest
 class SchemaMigrationTest {
 
-    /** The 25 tables after adding encrypted body attachment metadata in V1 (D-0092, stage 4 design B-15) and storage_budget in V8 (D-0058): V1 11, V2 3, V3 3, V4 3, V5 1, V6 3, V8 1. */
+    /** The 27 tables after V1..V9 (V9 adds audit_record and audit_refusal_streak, D-0115): V1 11, V2 3, V3 3, V4 3, V5 1, V6 3, V8 1, V9 2. */
     static final Set<String> TABLES = Set.of("operation", "operation_event", "attachment", "operation_command", "operation_source", "operation_upload", "operation_download",
         "operation_decision", "operation_result", "operation_slot", "operation_fence",
         "artifact", "artifact_chunk", "staged_action", "command_output", "command_output_format", "command_output_page", "command_policy", "command_policy_rule",
         "command_policy_name", "agent_cli_request", "maintenance_reservation", "runtime_capacity",
-        "runtime_capacity_target", "storage_budget");
+        "runtime_capacity_target", "storage_budget", "audit_record", "audit_refusal_streak");
 
     private final JdbcTemplate jdbc;
     private final DataSource dataSource;
@@ -38,25 +38,26 @@ class SchemaMigrationTest {
     }
 
     @Test
-    @DisplayName("S2-DB-01: the migration of an empty database creates exactly the 25 tables")
-    void createsTheTwentyFiveTables() {
+    @DisplayName("S2-DB-01: the migration of an empty database creates exactly the 27 tables")
+    void createsTheTwentySevenTables() {
         List<String> names = jdbc.queryForList(
             "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = CURRENT_SCHEMA AND TABLE_TYPE = 'BASE TABLE'", String.class);
         Set<String> product = new TreeSet<>(names);
 
-        assertThat(TABLES).hasSize(25);
+        assertThat(TABLES).hasSize(27);
         assertThat(product).isEqualTo(new TreeSet<>(TABLES));
     }
 
     @Test
-    @DisplayName("S2-DB-01 / D3-04: the applied scripts are V1 to V8 (V7 is the execution timeline, V8 the budget gate), each once as attempt 1, and a second migration runs nothing")
+    @DisplayName("S2-DB-01 / D3-04 / D-0115: the applied scripts are V1 to V9 (V9 is DB audit), each once as attempt 1, and a second migration runs nothing")
     void aSecondRunChangesNothing() {
         List<String> applied = jdbc.query("SELECT version, attempt, outcome FROM portal_meta.expand_history ORDER BY version, attempt",
             (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
-        assertThat(applied).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED", "7/1/SUCCEEDED", "8/1/SUCCEEDED");
+        assertThat(applied).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED", "7/1/SUCCEEDED", "8/1/SUCCEEDED",
+            "9/1/SUCCEEDED");
 
         assertThat(new Migrations(Clock.systemUTC(), dataSource).expand()).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(8L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(9L);
     }
 
     @Test

@@ -22,15 +22,15 @@ import io.github.jaeseongs95.opermand.ssh.testkit.ScriptedCommand;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 
 /**
- * The context of the full assembly tests: {@link DefaultAssembly} as the product has it (the real storage adapters over the embedded H2 database and real files, the real use
- * cases, the real dispatcher, the real SSH adapter, and every default value of {@link AssemblyDefaults}) with only the world around it made by the test: a MINA SSH server
+ * The context of the full assembly tests: {@link SettingsAssembly} as the product has it (the real storage adapters over the embedded H2 database and real files, the real use
+ * cases, the real dispatcher, the real SSH adapter, and every bound value of {@link SettingsAssembly}) with only the world around it made by the test: a MINA SSH server
  * in this JVM on a free loopback port with an SFTP root, the profile file that names it, the storage settings below a temporary folder, one target, and the path policy of the
- * test-server mode. The beans of the test are {@code @Primary} where {@link AssemblyDefaults} has a bean of the same type (the targets, the path policy), so no bean is
+ * test-server mode. The beans of the test are {@code @Primary} where {@link SettingsAssembly} has a bean of the same type (the targets, the path policy), so no bean is
  * overridden by name. The limits of the storage are small numbers a test can reach: a 100,000 byte budget, files of at most 10,000 bytes.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import(DefaultAssembly.class)
+@Import({FullAssemblyApplication.TestEnvironmentBeans.class, SettingsAssembly.class})
 class FullAssemblyApplication {
 
     /** The login of the embedded server and the value of {@code SSH_MCP_PASSWORD} that {@code EnvironmentCredentialSource} reads (set in {@link FullAssemblyTest}). */
@@ -41,27 +41,31 @@ class FullAssemblyApplication {
     static final String COMMAND = "touch ok";
     static final String COMMAND_OUTPUT = "ok\n";
 
-    @Bean
-    EmbeddedSshServer sshServer() throws IOException {
-        Path root = Files.createTempDirectory("portal-full-sftp");
-        return EmbeddedSshServer.builder().password(USER, PASSWORD).script(COMMAND, new ScriptedCommand.Exits(0, COMMAND_OUTPUT, "")).sftp(root).start();
-    }
+    @Configuration(proxyBeanMethods = false)
+    static class TestEnvironmentBeans {
 
-    @Bean
-    StorageSettings storageSettings() throws IOException {
-        Path base = Files.createTempDirectory("portal-full");
-        return new StorageSettings(base.resolve("artifacts"), base.resolve("outputs"), base.resolve("audit").resolve("audit.jsonl"),
-            new ArtifactLimits(100_000L, 10_000L, ArtifactLimits.CHUNK_BYTES, ArtifactLimits.UPLOAD_TTL, 0L), new StagingTimes(Duration.ofMinutes(10), Duration.ofHours(1)));
-    }
+        @Bean
+        EmbeddedSshServer sshServer() throws IOException {
+            Path root = Files.createTempDirectory("portal-full-sftp");
+            return EmbeddedSshServer.builder().password(USER, PASSWORD).script(COMMAND, new ScriptedCommand.Exits(0, COMMAND_OUTPUT, "")).sftp(root).start();
+        }
 
-    /**
-     * The two profiles of the embedded server, in a profile file (the loader does not look at who may use it): the read-only one and the read-write one, both pinned to the host key of the server, both logging in with the password.
-     */
-    @Bean
-    ConnectionFiles connectionFiles(EmbeddedSshServer server) throws IOException {
-        Path folder = Files.createTempDirectory("portal-full-config");
-        Path profiles = Files.writeString(folder.resolve("profiles.toml"), profileFile(server), StandardCharsets.UTF_8);
-        return new ConnectionFiles(profiles, folder.resolve("known_hosts"));
+        @Bean
+        StorageSettings testStorageSettings() throws IOException {
+            Path base = Files.createTempDirectory("portal-full");
+            return new StorageSettings(base.resolve("artifacts"), base.resolve("outputs"),
+                new ArtifactLimits(100_000L, 10_000L, ArtifactLimits.CHUNK_BYTES, ArtifactLimits.UPLOAD_TTL, 0L), new StagingTimes(Duration.ofMinutes(10), Duration.ofHours(1)));
+        }
+
+        /**
+         * The two profiles of the embedded server, in a profile file (the loader does not look at who may use it): the read-only one and the read-write one, both pinned to the host key of the server, both logging in with the password.
+         */
+        @Bean
+        ConnectionFiles testConnectionFiles(EmbeddedSshServer server) throws IOException {
+            Path folder = Files.createTempDirectory("portal-full-config");
+            Path profiles = Files.writeString(folder.resolve("profiles.toml"), profileFile(server), StandardCharsets.UTF_8);
+            return new ConnectionFiles(profiles, folder.resolve("known_hosts"));
+        }
     }
 
     @Bean

@@ -14,6 +14,9 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import io.github.jaeseongs95.opermand.app.audit.AuditAction;
+import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
+import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
@@ -100,6 +103,10 @@ class SchemaChecksTest {
         jdbc.update("INSERT INTO agent_cli_request (operation_id, provider, action, package_name, release_version, release_tarball, release_integrity, release_digest,"
             + " expected_installation_revision, intent_digest, plan_expires_at, remote_state, remote_error) VALUES ('" + OP + "', 'CODEX', 'INSTALL', 'p', '1.0.0', 'https://x', 'sha512-x',"
             + " 'sha256:" + HEX + "', '" + HEX + "', 'sha256:" + HEX + "', " + STAMP + ", 'FAILED', 'INSTALL_FAILED')");
+        jdbc.update("INSERT INTO audit_record (id, occurred_at, action, subject_kind, subject_id, correlation_key, actor_kind, note) VALUES ('" + "9".repeat(48) + "', " + STAMP
+            + ", 'SUBMITTED', 'OPERATION', '" + OP + "', 'corr-1', 'OWNER', 'submitted')");
+        jdbc.update("INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state) VALUES ('ADMIN_LOGIN_REFUSED', '127.0.0.1',"
+            + " 'admin', 1, 1, " + STAMP + ", " + STAMP + ", 'OPEN')");
     }
 
     /** One enum column of the fixture: the table and the column. */
@@ -128,7 +135,9 @@ class SchemaChecksTest {
             new Column("command_policy_rule", "automatic_downloads"), new Column("command_policy_rule", "automatic_sudo"), new Column("command_policy_rule", "test_server"),
             new Column("command_policy_rule", "source_contract"), new Column("command_policy_name", "list_kind"),
             new Column("agent_cli_request", "action"), new Column("agent_cli_request", "remote_state"),
-            new Column("agent_cli_request", "remote_error"));
+            new Column("agent_cli_request", "remote_error"), new Column("audit_record", "action"),
+            new Column("audit_record", "subject_kind"), new Column("audit_record", "actor_kind"),
+            new Column("audit_refusal_streak", "kind"), new Column("audit_refusal_streak", "state"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -156,6 +165,9 @@ class SchemaChecksTest {
         acceptAll("operation_decision", "reason_code", Stream.of(DecisionReason.values()).map(Enum::name).toList());
         acceptAll("operation_result", "exec_reason", Stream.of(ExecutionReason.values()).map(Enum::name).toList());
         acceptAll("operation_result", "remote_state", Stream.of(RemoteState.values()).map(Enum::name).toList());
+        acceptAll("audit_record", "action", Stream.of(AuditAction.values()).map(Enum::name).toList());
+        acceptAll("audit_record", "actor_kind", Stream.of(AuditActorKind.values()).map(Enum::name).toList());
+        acceptAll("audit_refusal_streak", "kind", Stream.of(RefusalStreakKind.values()).map(Enum::name).toList());
     }
 
     @Test
@@ -190,6 +202,14 @@ class SchemaChecksTest {
             .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE attachment SET size_bytes = -1")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE attachment SET size_bytes = 1048577")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE audit_record SET subject_kind = 'NONE'")).as("NONE subject forbids non-null subject_id")
+            .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE audit_record SET subject_id = NULL")).as("OPERATION subject requires subject_id")
+            .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET streak_no = 0")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET attempt_count = 0")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET last_at = TIMESTAMP '2026-11-11 23:59:59'"))
+            .isInstanceOf(DataIntegrityViolationException.class);
         inSavepoint("UPDATE agent_cli_request SET provider = 'custom-provider'");
     }
 
