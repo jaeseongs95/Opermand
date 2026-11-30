@@ -370,6 +370,11 @@ public class DirectTransferService {
 
     /** Reads one Base64 page of a completed download operation's artifact. */
     public ArtifactPage readDownloadPage(OperationId operationId, long offsetBytes, int maxBytes) {
+        return readDownloadPage(operationId, offsetBytes, maxBytes, null);
+    }
+
+    /** Reads one Base64 page of a completed download operation's artifact, enforcing {@code requiredOwner} when non-null (W6-SEC-02). */
+    public ArtifactPage readDownloadPage(OperationId operationId, long offsetBytes, int maxBytes, OwnerId requiredOwner) {
         Objects.requireNonNull(operationId, "operationId");
         if (offsetBytes < 0 || maxBytes < 1 || maxBytes > ChunkDigest.MAX_CHUNK_BYTES) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
@@ -379,6 +384,9 @@ public class DirectTransferService {
         DownloadSnapshot snapshot = Objects.requireNonNull(readTx.execute(status -> {
             Operation op = requireJournal().find(operationId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+            if (requiredOwner != null && !requiredOwner.equals(op.owner())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
             if (op.kind() != OperationKind.DOWNLOAD || op.state() != OperationState.COMPLETED) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
             }

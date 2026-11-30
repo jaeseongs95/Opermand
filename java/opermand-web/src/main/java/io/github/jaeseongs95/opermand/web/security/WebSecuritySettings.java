@@ -29,6 +29,8 @@ public record WebSecuritySettings(
     boolean uiEnabled
 ) {
 
+    public static final int MIN_TOKEN_LENGTH = 16;
+
     public WebSecuritySettings(
         AdminAuthMode authMode,
         SecretValue mcpToken,
@@ -62,12 +64,46 @@ public record WebSecuritySettings(
 
     public WebSecuritySettings {
         Objects.requireNonNull(authMode, "authMode");
+        if (mcpToken != null && mcpToken.length() < MIN_TOKEN_LENGTH) {
+            throw new IllegalArgumentException("BRIDGE_MCP_TOKEN must be at least " + MIN_TOKEN_LENGTH + " characters");
+        }
+        if (adminToken != null && adminToken.length() < MIN_TOKEN_LENGTH) {
+            throw new IllegalArgumentException("BRIDGE_ADMIN_TOKEN must be at least " + MIN_TOKEN_LENGTH + " characters");
+        }
+        if (mcpToken != null && adminToken != null && constantTimeEquals(mcpToken, adminToken)) {
+            throw new IllegalArgumentException("BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN must be distinct");
+        }
         adminOrigin = adminOrigin == null ? "" : adminOrigin.trim();
         oidcIssuer = oidcIssuer == null ? "" : oidcIssuer.trim();
         oidcClientId = oidcClientId == null ? "" : oidcClientId.trim();
         oidcOwnerSubject = oidcOwnerSubject == null ? "" : oidcOwnerSubject.trim();
         bridgeDisplayName = bridgeDisplayName == null ? "" : bridgeDisplayName;
         targetDisplayName = targetDisplayName == null ? "" : targetDisplayName;
+    }
+
+    private static boolean constantTimeEquals(SecretValue first, SecretValue second) {
+        char[] c1 = first.reveal();
+        char[] c2 = second.reveal();
+        try {
+            byte[] b1 = encodeUtf8(c1);
+            byte[] b2 = encodeUtf8(c2);
+            try {
+                return MessageDigest.isEqual(b1, b2);
+            } finally {
+                Arrays.fill(b1, (byte) 0);
+                Arrays.fill(b2, (byte) 0);
+            }
+        } finally {
+            Arrays.fill(c1, '\0');
+            Arrays.fill(c2, '\0');
+        }
+    }
+
+    private static byte[] encodeUtf8(char[] chars) {
+        ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
+        byte[] bytes = new byte[buf.remaining()];
+        buf.get(bytes);
+        return bytes;
     }
 
     /** Fixed OIDC callback redirect URI derived strictly from {@code BRIDGE_ADMIN_ORIGIN}, never from request headers (B-8a). */

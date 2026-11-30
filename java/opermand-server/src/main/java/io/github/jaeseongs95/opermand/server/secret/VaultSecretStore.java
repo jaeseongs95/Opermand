@@ -1,9 +1,13 @@
 package io.github.jaeseongs95.opermand.server.secret;
 
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -28,6 +32,7 @@ public class VaultSecretStore implements SecretProvider {
 
     public static final String SCHEME = "vault";
 
+    private static final Pattern VAULT_MOUNT_PATTERN = Pattern.compile("^[A-Za-z0-9._-]+$");
     private static final JsonFactory JSON = new JsonFactory();
 
     private final String vaultUrl;
@@ -35,17 +40,34 @@ public class VaultSecretStore implements SecretProvider {
     private final String tokenRef;
     private final LocalFileSecretStore tokenStore;
     private final RestClient.Builder restClientBuilder;
+    private final boolean allowLoopbackHttp;
 
     public VaultSecretStore(String vaultUrl, String mount, String tokenRef, LocalFileSecretStore tokenStore) {
-        this(vaultUrl, mount, tokenRef, tokenStore, RestClient.builder());
+        this(vaultUrl, mount, tokenRef, tokenStore, RestClient.builder(), false);
     }
 
     public VaultSecretStore(String vaultUrl, String mount, String tokenRef, LocalFileSecretStore tokenStore, RestClient.Builder restClientBuilder) {
+        this(vaultUrl, mount, tokenRef, tokenStore, restClientBuilder, false);
+    }
+
+    private VaultSecretStore(
+        String vaultUrl,
+        String mount,
+        String tokenRef,
+        LocalFileSecretStore tokenStore,
+        RestClient.Builder restClientBuilder,
+        boolean allowLoopbackHttp
+    ) {
         this.vaultUrl = vaultUrl != null ? vaultUrl.trim() : "";
         this.mount = (mount == null || mount.isBlank()) ? "secret" : trimSlashes(mount.trim());
         this.tokenRef = tokenRef != null ? tokenRef.trim() : "";
         this.tokenStore = Objects.requireNonNull(tokenStore, "tokenStore");
         this.restClientBuilder = Objects.requireNonNull(restClientBuilder, "restClientBuilder");
+        this.allowLoopbackHttp = allowLoopbackHttp;
+    }
+
+    static VaultSecretStore forLoopbackHttpTest(String vaultUrl, String mount, String tokenRef, LocalFileSecretStore tokenStore) {
+        return new VaultSecretStore(vaultUrl, mount, tokenRef, tokenStore, RestClient.builder(), true);
     }
 
     @Override
@@ -62,6 +84,7 @@ public class VaultSecretStore implements SecretProvider {
         if (vaultUrl.isEmpty()) {
             throw new SecretResolutionException(reference, "BRIDGE_VAULT_URL is not configured");
         }
+        validateVaultConfig(reference);
         if (tokenRef.isEmpty()) {
             throw new SecretResolutionException(reference, "BRIDGE_VAULT_TOKEN_REF is not configured");
         }
@@ -165,6 +188,40 @@ public class VaultSecretStore implements SecretProvider {
             end--;
         }
         return url.substring(0, end);
+    }
+
+    private void validateVaultConfig(SecretReference reference) {
+        if (!VAULT_MOUNT_PATTERN.matcher(mount).matches()) {
+            throw new SecretResolutionException(reference, "BRIDGE_VAULT_MOUNT must be a single flat mount segment");
+        }
+        URI uri;
+        try {
+            uri = URI.create(vaultUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new SecretResolutionException(reference, "BRIDGE_VAULT_URL must use https://", ex);
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (host == null || host.isBlank() || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new SecretResolutionException(reference, "BRIDGE_VAULT_URL must use https://");
+        }
+        boolean https = "https".equalsIgnoreCase(scheme);
+        boolean testLoopbackHttp = allowLoopbackHttp && "http".equalsIgnoreCase(scheme) && isLoopbackHost(host);
+        if (!https && !testLoopbackHttp) {
+            throw new SecretResolutionException(reference, "BRIDGE_VAULT_URL must use https://");
+        }
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        String unwrapped = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+        if ("localhost".equalsIgnoreCase(unwrapped)) {
+            return true;
+        }
+        try {
+            return InetAddress.getByName(unwrapped).isLoopbackAddress();
+        } catch (UnknownHostException ex) {
+            return false;
+        }
     }
 
     private static String trimSlashes(String value) {

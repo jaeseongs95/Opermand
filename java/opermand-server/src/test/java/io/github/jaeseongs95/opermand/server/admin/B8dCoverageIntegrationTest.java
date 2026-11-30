@@ -39,6 +39,8 @@ import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
@@ -771,12 +773,114 @@ class B8dCoverageIntegrationTest {
                 .path("_meta").path("sshApproval").path("ticket").asString();
             assertThat(validTicket).isNotBlank();
 
+            // W6-SEC-02: MCP artifact-read & desktop-status/close refuse resources owned by admin or device principals
+            OperationIntake intake = portal.parent().getBean(OperationIntake.class);
+            OperationJournal journal = portal.parent().getBean(OperationJournal.class);
+            ClaimStore claimStore = portal.parent().getBean(ClaimStore.class);
+            ConcurrencyLimits limits = portal.parent().getBean(ConcurrencyLimits.class);
+            ArtifactRegistry artifactRegistry = portal.parent().getBean(ArtifactRegistry.class);
+            ArtifactPayloadStore artifactPayloads = portal.parent().getBean(ArtifactPayloadStore.class);
+            Digester digester = portal.parent().getBean(Digester.class);
+            DirectTransferService directTransfer = portal.parent().getBean(DirectTransferService.class);
+            DesktopLeaseService desktopLeases = portal.parent().getBean(DesktopLeaseService.class);
+            TransactionTemplate writeTx = new TransactionTemplate(portal.parent().getBean(PlatformTransactionManager.class));
+
+            byte[] dlBytes = "admin-private-download".getBytes(StandardCharsets.UTF_8);
+            Operation adminOwnedDl = seedCompletedDownloadWithOwner(
+                intake, journal, claimStore, limits, artifactRegistry, artifactPayloads, digester, clock, writeTx,
+                directTransfer, resolved, new OwnerId("admin:owner"), "dl-w6-admin-key-0001", dlBytes
+            );
+            JsonNode readOtherDl = mcpCallRaw(mcpHttp, mcpSessionId, "artifact-read", Map.of(
+                "id", adminOwnedDl.id().value(), "offsetBytes", 0, "maxBytes", 1024
+            ));
+            assertThat(readOtherDl.path("ok").asBoolean()).isFalse();
+            assertThat(readOtherDl.path("error").path("code").asString()).isEqualTo("OPERATION_NOT_FOUND");
+
+            DesktopLeaseRecord adminLease = desktopLeases.open(
+                new RequestKey("desk-w6-admin-key-001"),
+                new OwnerId("admin:other"),
+                resolved.target().id(),
+                resolved.revision(),
+                DesktopLeaseBackend.RFB
+            );
+            JsonNode statusOther = mcpCallRaw(mcpHttp, mcpSessionId, "desktop-status", Map.of(
+                "sessionId", adminLease.sessionId(), "epoch", adminLease.epoch()
+            ));
+            assertThat(statusOther.path("ok").asBoolean()).isFalse();
+            assertThat(statusOther.path("error").path("code").asString()).isEqualTo("DESKTOP_NOT_FOUND");
+
+            JsonNode closeOther = mcpCallRaw(mcpHttp, mcpSessionId, "desktop-close", Map.of(
+                "sessionId", adminLease.sessionId(), "epoch", adminLease.epoch()
+            ));
+            assertThat(closeOther.path("ok").asBoolean()).isFalse();
+            assertThat(closeOther.path("error").path("code").asString()).isEqualTo("DESKTOP_NOT_FOUND");
+
+            // W6-SEC-06: 64->32-bit overflowing numeric arguments fail closed cleanly (rejected rather than truncated to 4)
+            JsonNode observeOverflow = mcpCallRpc(mcpHttp, mcpSessionId, "observe", Map.of(
+                "id", opId, "includeOutput", true, "maxBytes", 4_294_967_300L
+            ));
+            assertThat(observeOverflow.path("isError").asBoolean()).isTrue();
+
             maintenance.reserve(clock.instant());
             JsonNode duringMaint = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", opId));
             assertThat(duringMaint.path("_meta").path("sshApproval").path("uiEnabled").asBoolean()).isFalse();
             assertThat(duringMaint.path("_meta").path("sshApproval").has("ticket")).isFalse();
             assertRefusedUi(mcpHttp, mcpSessionId, "ui-decide-request", Map.of("id", opId, "action", "approve", "ticket", validTicket));
         }
+    }
+
+    private static Operation seedCompletedDownloadWithOwner(
+        OperationIntake intake,
+        OperationJournal journal,
+        ClaimStore claimStore,
+        ConcurrencyLimits limits,
+        ArtifactRegistry registry,
+        ArtifactPayloadStore payloadStore,
+        Digester digester,
+        Clock clock,
+        TransactionTemplate writeTx,
+        DirectTransferService directTransfer,
+        ResolvedTarget resolved,
+        OwnerId owner,
+        String requestKey,
+        byte[] bytes
+    ) {
+        RemotePath remotePath = directTransfer.parseRemotePath(resolved, "/tmp/admin-dl-secret.bin");
+        DownloadInput input = new DownloadInput(
+            remotePath,
+            Elevation.NONE,
+            new FileBinding.Bound(new FileTargetBinding(resolved.target().id(), resolved.revision())),
+            new Utf8Text(""),
+            new Utf8Text("")
+        );
+        Operation op = intake.submit(NewOperation.of(
+            digester, new RequestKey(requestKey), owner, resolved.target().id(), resolved.revision(),
+            resolved.target().writeProfile(), input, new ConflictKey.None(), new Deadline.None()
+        ));
+        Digest sha256 = digester.digest(bytes);
+        Instant now = clock.instant();
+        ExecutionOutcome completed = ExecutionOutcome.exited(0, List.of());
+        ArtifactSpec artSpec = new ArtifactSpec(
+            ArtifactDirection.DOWNLOAD, new FileName("admin-dl-secret.bin"), bytes.length,
+            new ArtifactOrigin.Transfer(owner),
+            new ArtifactDestination.Assigned(remotePath, resolved.target().id(), resolved.revision(), BindingKind.BOUND),
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.UNSPECIFIED,
+            ArtifactRetention.RELEASABLE, StagingTimes.defaults().download()
+        );
+        ArtifactReservation.Reserved res = writeTx.execute(tx -> {
+            Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
+            Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
+            Operation s3 = journal.save(s2.markRunning(now), s2.version());
+            journal.save(s3.settle(completed, now), s3.version());
+            return (ArtifactReservation.Reserved) registry.reserve(artSpec, now, DiskCheck.measure(payloadStore::usable));
+        });
+        payloadStore.append(res.id(), 0L, bytes);
+        writeTx.executeWithoutResult(tx -> {
+            registry.append(res.id(), 0, new ChunkDigest(bytes.length, sha256));
+            registry.completeDownload(res.id(), sha256);
+            registry.attachDownload(res.id(), op.id());
+        });
+        return journal.find(op.id()).orElseThrow();
     }
 
     private static void assertRefusedUi(RestClient mcpHttp, String sessionId, String tool, Map<String, Object> args) {

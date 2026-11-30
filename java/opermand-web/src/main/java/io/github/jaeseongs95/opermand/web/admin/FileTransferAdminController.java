@@ -243,7 +243,8 @@ public class FileTransferAdminController {
             new Utf8Text(""),
             new Utf8Text("")
         );
-        OwnerId owner = helper.ownerIdOf(authentication);
+        OwnerId deviceOwner = helper.deviceOwnerOrNull(authentication);
+        OwnerId owner = deviceOwner != null ? deviceOwner : new OwnerId("admin:owner");
         RequestKey key = new RequestKey("dl_" + UUID.randomUUID().toString().replace("-", ""));
         NewOperation spec = NewOperation.of(
             digester,

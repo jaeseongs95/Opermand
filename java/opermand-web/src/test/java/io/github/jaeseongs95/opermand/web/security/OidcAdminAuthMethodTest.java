@@ -446,8 +446,8 @@ class OidcAdminAuthMethodTest {
         WebSecuritySettings webSecuritySettings(String idpBaseUrl) {
             return new WebSecuritySettings(
                 AdminAuthMode.OIDC,
-                SecretValue.of("mcp-oidc-test"),
-                SecretValue.of("adm-oidc-test"),
+                SecretValue.of("mcp-oidc-test-token-01"),
+                SecretValue.of("adm-oidc-test-token-01"),
                 "https://admin.opermand.test",
                 idpBaseUrl,
                 CLIENT_ID,

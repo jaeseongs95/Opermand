@@ -1,6 +1,12 @@
 package io.github.jaeseongs95.opermand.server.config;
 
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -41,12 +47,18 @@ public record BridgeProperties(
     @DefaultValue Source source
 ) {
 
+    public static final int MIN_TOKEN_LENGTH = 16;
+
     private static final Pattern ORIGIN_PATTERN = Pattern.compile("^https://(?:\\[[0-9a-f:]+\\]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?$");
+    private static final Pattern VAULT_MOUNT_PATTERN = Pattern.compile("^[A-Za-z0-9._-]+$");
     private static final int MAX_ORIGIN_BYTES = 4096;
 
     public BridgeProperties {
         mcp = mcp != null ? mcp : new Mcp(39124, null);
         admin = admin != null ? admin : new Admin(39125, null, "", new Admin.Auth("token"));
+        if (mcp.token() != null && admin.token() != null && secretEquals(mcp.token(), admin.token())) {
+            throw new IllegalArgumentException("BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN must be distinct");
+        }
         ui = ui != null ? ui : new Ui(false, new Ui.Tool("opermand_"), new Ui.Ticket(null));
         host = host != null ? host : new Host(new Host.Key("tofu"));
         transfer = transfer != null ? transfer : new Transfer(new Transfer.Max(67_108_864L), new Transfer.Budget(536_870_912L));
@@ -71,6 +83,7 @@ public record BridgeProperties(
     public record Mcp(@DefaultValue("39124") int port, SecretValue token) {
         public Mcp {
             validatePort("BRIDGE_MCP_PORT", port);
+            validateSecretTokenLength("BRIDGE_MCP_TOKEN", token);
         }
     }
 
@@ -78,6 +91,7 @@ public record BridgeProperties(
     public record Admin(@DefaultValue("39125") int port, SecretValue token, @DefaultValue("") String origin, @DefaultValue Auth auth) {
         public Admin {
             validatePort("BRIDGE_ADMIN_PORT", port);
+            validateSecretTokenLength("BRIDGE_ADMIN_TOKEN", token);
             origin = origin != null ? origin : "";
             auth = auth != null ? auth : new Auth("token");
             if (!origin.isEmpty()) {
@@ -303,8 +317,15 @@ public record BridgeProperties(
     /** {@code BRIDGE_VAULT_URL}, {@code BRIDGE_VAULT_MOUNT}, {@code BRIDGE_VAULT_TOKEN_REF}. */
     public record Vault(@DefaultValue("") String url, @DefaultValue("secret") String mount, @DefaultValue Token token) {
         public Vault {
-            url = url != null ? url : "";
-            mount = (mount == null || mount.isBlank()) ? "secret" : mount;
+            url = url != null ? url.trim() : "";
+            if (!url.isEmpty()) {
+                validateHttpsUrl("BRIDGE_VAULT_URL", url);
+            }
+            String trimmedMount = mount != null ? trimSlashes(mount.trim()) : "";
+            mount = trimmedMount.isEmpty() ? "secret" : trimmedMount;
+            if (!VAULT_MOUNT_PATTERN.matcher(mount).matches()) {
+                throw new IllegalArgumentException("BRIDGE_VAULT_MOUNT must be a single flat mount segment");
+            }
             token = token != null ? token : new Token("");
         }
 
@@ -329,5 +350,62 @@ public record BridgeProperties(
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(key + " must be between 1 and 65535");
         }
+    }
+
+    private static void validateSecretTokenLength(String key, SecretValue token) {
+        if (token != null && token.length() < MIN_TOKEN_LENGTH) {
+            throw new IllegalArgumentException(key + " must be at least " + MIN_TOKEN_LENGTH + " characters");
+        }
+    }
+
+    private static void validateHttpsUrl(String key, String rawUrl) {
+        URI uri;
+        try {
+            uri = URI.create(rawUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException(key + " must be a valid https:// URL", ex);
+        }
+        if (uri.getScheme() == null || !"https".equalsIgnoreCase(uri.getScheme())
+            || uri.getHost() == null || uri.getHost().isBlank()
+            || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new IllegalArgumentException(key + " must be a valid https:// URL");
+        }
+    }
+
+    private static String trimSlashes(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) == '/') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) == '/') {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static boolean secretEquals(SecretValue first, SecretValue second) {
+        char[] c1 = first.reveal();
+        char[] c2 = second.reveal();
+        try {
+            byte[] b1 = encodeUtf8(c1);
+            byte[] b2 = encodeUtf8(c2);
+            try {
+                return MessageDigest.isEqual(b1, b2);
+            } finally {
+                Arrays.fill(b1, (byte) 0);
+                Arrays.fill(b2, (byte) 0);
+            }
+        } finally {
+            Arrays.fill(c1, '\0');
+            Arrays.fill(c2, '\0');
+        }
+    }
+
+    private static byte[] encodeUtf8(char[] chars) {
+        ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
+        byte[] bytes = new byte[buf.remaining()];
+        buf.get(bytes);
+        return bytes;
     }
 }

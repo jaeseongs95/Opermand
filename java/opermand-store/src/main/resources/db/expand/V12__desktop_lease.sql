@@ -4,6 +4,7 @@
 CREATE TABLE desktop_lease (
     session_id      CHAR(36)     NOT NULL,
     operation_key   VARCHAR(128) NOT NULL,
+    owner_id        VARCHAR(128) NOT NULL,
     input_digest    CHAR(64)     NOT NULL,
     target_id       VARCHAR(32)  NOT NULL,
     target_revision CHAR(64)     NOT NULL,

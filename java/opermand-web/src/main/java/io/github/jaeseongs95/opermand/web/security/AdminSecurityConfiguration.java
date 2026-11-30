@@ -54,6 +54,7 @@ public class AdminSecurityConfiguration {
         AdminRouteMatchers routes,
         BearerTokenAuthenticationProvider bearerProvider,
         AdminRequestPolicy requestPolicy,
+        LoginThrottle loginThrottle,
         SecurityRefusal securityRefusal
     ) throws ServletException {
         AuthenticationManager authManager = new ProviderManager(bearerProvider);
@@ -61,7 +62,7 @@ public class AdminSecurityConfiguration {
             routes.maintenance(),
             new StandardHeadersFilter(requestPolicy),
             new OptionalOriginFilter(requestPolicy, securityRefusal),
-            new BearerAuthFilter(authManager, routes, securityRefusal, true),
+            new BearerAuthFilter(authManager, routes, loginThrottle, securityRefusal, true),
             initializedAwareRequestFilter()
         );
     }
@@ -72,6 +73,7 @@ public class AdminSecurityConfiguration {
         AdminRouteMatchers routes,
         BearerTokenAuthenticationProvider bearerProvider,
         AdminRequestPolicy requestPolicy,
+        LoginThrottle loginThrottle,
         SecurityRefusal securityRefusal
     ) throws ServletException {
         AuthenticationManager authManager = new ProviderManager(bearerProvider);
@@ -79,7 +81,7 @@ public class AdminSecurityConfiguration {
             routes.bearerApi(),
             new StandardHeadersFilter(requestPolicy),
             new OptionalOriginFilter(requestPolicy, securityRefusal),
-            new BearerAuthFilter(authManager, routes, securityRefusal, false),
+            new BearerAuthFilter(authManager, routes, loginThrottle, securityRefusal, false),
             initializedAwareRequestFilter()
         );
     }
@@ -254,17 +256,20 @@ public class AdminSecurityConfiguration {
     private static final class BearerAuthFilter extends OncePerRequestFilter {
         private final AuthenticationManager authenticationManager;
         private final AdminRouteMatchers routes;
+        private final LoginThrottle loginThrottle;
         private final SecurityRefusal securityRefusal;
         private final boolean requireOwnerTokenOnly;
 
         private BearerAuthFilter(
             AuthenticationManager authenticationManager,
             AdminRouteMatchers routes,
+            LoginThrottle loginThrottle,
             SecurityRefusal securityRefusal,
             boolean requireOwnerTokenOnly
         ) {
             this.authenticationManager = Objects.requireNonNull(authenticationManager, "authenticationManager");
             this.routes = Objects.requireNonNull(routes, "routes");
+            this.loginThrottle = Objects.requireNonNull(loginThrottle, "loginThrottle");
             this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
             this.requireOwnerTokenOnly = requireOwnerTokenOnly;
         }
@@ -272,32 +277,36 @@ public class AdminSecurityConfiguration {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-            if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+            SourceAddressKey clientSource = SourceAddressKey.fromRequest(request);
+            SourceAddressKey throttleKey = clientSource.scoped("bearer");
+            long throttledSeconds = loginThrottle.checkRetryAfterSeconds(throttleKey);
+            if (throttledSeconds > 0) {
+                long updatedDelay = loginThrottle.recordFailure(throttleKey);
+                securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, Math.max(throttledSeconds, updatedDelay));
                 return;
             }
-            String rawToken = header.substring(7).trim();
-            if (rawToken.isEmpty()) {
+            String rawToken = extractBearerToken(request);
+            if (rawToken == null) {
                 securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
                 return;
             }
             Authentication auth;
             try {
                 auth = authenticationManager.authenticate(
-                    BearerTokenAuthenticationToken.unauthenticated(rawToken, SourceAddressKey.fromRemoteAddr(request.getRemoteAddr()))
+                    BearerTokenAuthenticationToken.unauthenticated(rawToken, clientSource)
                 );
             } catch (AuthenticationException ex) {
                 SecurityContextHolder.clearContext();
-                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                writeBearerFailure(response, throttleKey);
                 return;
             }
             Object principal = auth.getPrincipal();
             if (requireOwnerTokenOnly && !(principal instanceof AdminPrincipal.OwnerToken)) {
                 SecurityContextHolder.clearContext();
-                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                writeBearerFailure(response, throttleKey);
                 return;
             }
+            loginThrottle.recordSuccess(throttleKey);
             if (!requireOwnerTokenOnly && principal instanceof AdminPrincipal.Device && !isAllowedForDevice(request)) {
                 SecurityContextHolder.clearContext();
                 securityRefusal.write(response, WebLayerErrorCode.FORBIDDEN);
@@ -310,6 +319,24 @@ public class AdminSecurityConfiguration {
                 filterChain.doFilter(request, response);
             } finally {
                 SecurityContextHolder.clearContext();
+            }
+        }
+
+        private static String extractBearerToken(HttpServletRequest request) {
+            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+            if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                return null;
+            }
+            String rawToken = header.substring(7).trim();
+            return rawToken.isEmpty() ? null : rawToken;
+        }
+
+        private void writeBearerFailure(HttpServletResponse response, SourceAddressKey throttleKey) throws IOException {
+            long delay = loginThrottle.recordFailure(throttleKey);
+            if (delay > 0) {
+                securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, delay);
+            } else {
+                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
             }
         }
 

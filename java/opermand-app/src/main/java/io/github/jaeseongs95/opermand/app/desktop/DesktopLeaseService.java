@@ -21,6 +21,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.CanonicalForm;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
@@ -33,6 +34,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 public class DesktopLeaseService {
 
     public static final Duration DEFAULT_LEASE_TTL = Duration.ofMinutes(15);
+    private static final OwnerId DEFAULT_OWNER = new OwnerId("owner");
 
     private final DesktopLeaseStore store;
     private final Digester digester;
@@ -64,12 +66,23 @@ public class DesktopLeaseService {
     }
 
     public DesktopLeaseRecord open(RequestKey operationKey, TargetId targetId, TargetRevision targetRevision, DesktopLeaseBackend backend) {
-        return open(operationKey, targetId, targetRevision, backend, DEFAULT_LEASE_TTL);
+        return open(operationKey, DEFAULT_OWNER, targetId, targetRevision, backend, DEFAULT_LEASE_TTL);
+    }
+
+    /** Opens a lease owned by {@code owner} with the default lease TTL (W6-SEC-02). */
+    public DesktopLeaseRecord open(RequestKey operationKey, OwnerId owner, TargetId targetId, TargetRevision targetRevision, DesktopLeaseBackend backend) {
+        return open(operationKey, owner, targetId, targetRevision, backend, DEFAULT_LEASE_TTL);
     }
 
     /** Opens a lease or returns the existing open lease for {@code operationKey}; closed/expired leases are never reopened. */
     public DesktopLeaseRecord open(RequestKey operationKey, TargetId targetId, TargetRevision targetRevision, DesktopLeaseBackend backend, Duration ttl) {
+        return open(operationKey, DEFAULT_OWNER, targetId, targetRevision, backend, ttl);
+    }
+
+    /** Opens a lease owned by {@code owner} or returns the existing open lease for {@code operationKey}; closed/expired leases are never reopened. */
+    public DesktopLeaseRecord open(RequestKey operationKey, OwnerId owner, TargetId targetId, TargetRevision targetRevision, DesktopLeaseBackend backend, Duration ttl) {
         Objects.requireNonNull(operationKey, "operationKey");
+        Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(targetId, "targetId");
         Objects.requireNonNull(targetRevision, "targetRevision");
         Objects.requireNonNull(backend, "backend");
@@ -85,7 +98,7 @@ public class DesktopLeaseService {
 
         DesktopLeaseRecord existing = readTx.execute(status -> store.findByOperationKey(operationKey).orElse(null));
         if (existing != null) {
-            return handleExisting(existing, inputDigest);
+            return handleExisting(existing, owner, inputDigest);
         }
 
         Instant now = clock.instant();
@@ -101,7 +114,8 @@ public class DesktopLeaseService {
             now,
             now.plus(ttl),
             null,
-            1L
+            1L,
+            owner
         );
         try {
             writeTx.executeWithoutResult(status -> store.insert(fresh));
@@ -109,7 +123,7 @@ public class DesktopLeaseService {
         } catch (DuplicateKeyException e) {
             DesktopLeaseRecord winner = readTx.execute(status -> store.findByOperationKey(operationKey).orElse(null));
             if (winner != null) {
-                return handleExisting(winner, inputDigest);
+                return handleExisting(winner, owner, inputDigest);
             }
             throw e;
         }
@@ -117,9 +131,14 @@ public class DesktopLeaseService {
 
     /** Closes an open lease, or returns idempotently if already {@code CLOSED} at the same epoch. */
     public DesktopLeaseRecord close(String sessionId, long expectedEpoch) {
+        return close(sessionId, expectedEpoch, null);
+    }
+
+    /** Closes an open lease enforcing {@code requiredOwner} when non-null (W6-SEC-02). */
+    public DesktopLeaseRecord close(String sessionId, long expectedEpoch, OwnerId requiredOwner) {
         Objects.requireNonNull(sessionId, "sessionId");
         DesktopLeaseRecord current = readTx.execute(status -> store.findBySessionId(sessionId).orElse(null));
-        if (current == null) {
+        if (current == null || (requiredOwner != null && !requiredOwner.equals(current.owner()))) {
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND);
         }
         if (current.epoch() != expectedEpoch) {
@@ -149,6 +168,13 @@ public class DesktopLeaseService {
         return readTx.execute(status -> store.findBySessionId(sessionId));
     }
 
+    /** Finds a lease by session id only when owned by {@code requiredOwner} (W6-SEC-02). */
+    public Optional<DesktopLeaseRecord> findOwned(String sessionId, OwnerId requiredOwner) {
+        Objects.requireNonNull(sessionId, "sessionId");
+        Objects.requireNonNull(requiredOwner, "requiredOwner");
+        return readTx.execute(status -> store.findBySessionId(sessionId).filter(record -> requiredOwner.equals(record.owner())));
+    }
+
     /** Returns all currently open leases (expired ones whose deadline passed stay hidden until transitioned). */
     public List<DesktopLeaseRecord> listOpen() {
         return Objects.requireNonNull(readTx.execute(status -> store.listOpen()), "openLeases");
@@ -164,7 +190,10 @@ public class DesktopLeaseService {
         return Objects.requireNonNull(writeTx.execute(status -> store.expireAllOpen(now)), "expiredCount");
     }
 
-    private DesktopLeaseRecord handleExisting(DesktopLeaseRecord existing, Digest inputDigest) {
+    private DesktopLeaseRecord handleExisting(DesktopLeaseRecord existing, OwnerId owner, Digest inputDigest) {
+        if (!owner.equals(existing.owner())) {
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
+        }
         if (!existing.inputDigest().equals(inputDigest)) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_INPUT_CONFLICT);
         }

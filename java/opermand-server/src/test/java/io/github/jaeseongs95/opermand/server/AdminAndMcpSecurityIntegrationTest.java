@@ -268,6 +268,60 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @Test
+    @DisplayName("W6-SEC-04: throttles Bearer brute force (429 + Retry-After) and isolates throttle buckets via loopback reverse-proxy X-Forwarded-For")
+    void throttlesBearerBruteForceAndIsolatesForwardedClientIps(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data-throttle");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
+
+        PortalServerApplication app = new PortalServerApplication();
+        try (PortalServerApplication.RunningPortal portal = app.start(
+            new String[0],
+            baseProps(dataDir, profiles, "token"),
+            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            new Class<?>[0],
+            new Class<?>[0]
+        )) {
+            RestClient mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
+            RestClient adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
+            String attackerIp = "203.0.113.10";
+            String ownerIp = "198.51.100.5";
+
+            // Admin Bearer brute force from attacker IP -> 429 LOGIN_THROTTLED on 5th failure
+            for (int i = 1; i <= 4; i++) {
+                Reply fail = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-token-" + i, attackerIp);
+                assertThat(fail.status()).isEqualTo(401);
+            }
+            Reply adminThrottled = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-token-5", attackerIp);
+            assertThat(adminThrottled.status()).isEqualTo(429);
+            assertThat(adminThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+            assertThat(MAPPER.readTree(adminThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
+
+            // MCP Bearer brute force from attacker IP -> 429 on 5th failure
+            String initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
+            for (int i = 1; i <= 4; i++) {
+                Reply fail = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-token-" + i, attackerIp, initBody);
+                assertThat(fail.status()).isEqualTo(401);
+            }
+            Reply mcpThrottled = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-token-5", attackerIp, initBody);
+            assertThat(mcpThrottled.status()).isEqualTo(429);
+            assertThat(mcpThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+
+            // Owner behind same loopback reverse proxy with distinct X-Forwarded-For IP must NOT be locked out
+            for (int i = 1; i <= 5; i++) {
+                Reply attackerLoginFail = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, ownerIp + ", " + attackerIp, "token=wrong-" + i);
+                assertThat(attackerLoginFail.status()).isEqualTo(i < 5 ? 401 : 429);
+            }
+            Reply ownerLoginOk = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, ownerIp, "token=" + ADMIN_TOKEN);
+            assertThat(ownerLoginOk.status()).isEqualTo(302);
+            Reply ownerBearerOk = getWithForwarded(adminHttp, "/api/targets", "Bearer " + ADMIN_TOKEN, ownerIp);
+            assertThat(ownerBearerOk.status()).isEqualTo(200);
+            Reply ownerMcpOk = postJsonForwarded(mcpHttp, "/mcp", "Bearer " + MCP_TOKEN, ownerIp, initBody);
+            assertThat(ownerMcpOk.status()).isEqualTo(200);
+        }
+    }
+
     private static Map<String, Object> baseProps(Path dataDir, Path profiles, String authMode) {
         Map<String, Object> props = new LinkedHashMap<>();
         props.put("bridge.data.dir", dataDir.toString());
@@ -330,6 +384,44 @@ class AdminAndMcpSecurityIntegrationTest {
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
         ), true);
+    }
+
+    private static Reply getWithForwarded(RestClient client, String path, String authorization, String forwardedFor) {
+        return client.get().uri(path)
+            .header(HttpHeaders.AUTHORIZATION, authorization)
+            .header("X-Forwarded-For", forwardedFor)
+            .exchange((request, response) -> new Reply(
+                response.getStatusCode().value(),
+                response.getHeaders(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
+            ), true);
+    }
+
+    private static Reply postJsonForwarded(RestClient client, String path, String authorization, String forwardedFor, String body) {
+        return client.post().uri(path)
+            .contentType(MediaType.APPLICATION_JSON)
+            .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+            .header(HttpHeaders.AUTHORIZATION, authorization)
+            .header("X-Forwarded-For", forwardedFor)
+            .body(body)
+            .exchange((request, response) -> new Reply(
+                response.getStatusCode().value(),
+                response.getHeaders(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
+            ), true);
+    }
+
+    private static Reply postFormForwarded(RestClient client, String path, String origin, String forwardedFor, String formBody) {
+        return client.post().uri(path)
+            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+            .header(HttpHeaders.ORIGIN, origin)
+            .header("X-Forwarded-For", forwardedFor)
+            .body(formBody)
+            .exchange((request, response) -> new Reply(
+                response.getStatusCode().value(),
+                response.getHeaders(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
+            ), true);
     }
 
     private static Reply postWithCookie(RestClient client, String path, String cookie, String origin, String csrf) {

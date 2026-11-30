@@ -61,9 +61,9 @@ class SettingsContractTest {
         SettingsKeys catalog = SettingsKeys.loadDefault();
         Map<String, Object> env = new LinkedHashMap<>();
         env.put("BRIDGE_MCP_PORT", "39124");
-        env.put("BRIDGE_MCP_TOKEN", "mcp-secret");
+        env.put("BRIDGE_MCP_TOKEN", "mcp-secret-token-012345");
         env.put("BRIDGE_ADMIN_PORT", "39125");
-        env.put("BRIDGE_ADMIN_TOKEN", "admin-secret");
+        env.put("BRIDGE_ADMIN_TOKEN", "admin-secret-token-012345");
         env.put("BRIDGE_ADMIN_ORIGIN", "https://opermand.example");
         env.put("BRIDGE_ADMIN_AUTH_MODE", "oidc");
         env.put("BRIDGE_UI_ENABLED", "true");

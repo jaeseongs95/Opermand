@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.server.config;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -7,11 +8,13 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
+import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -22,6 +25,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
 import org.springframework.http.HttpStatus;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -31,6 +37,7 @@ import tools.jackson.core.json.JsonFactory;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRefusalReason;
@@ -70,6 +77,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         "BRIDGE_SOURCE_URL"
     );
 
+    static final int MAX_ENV_FILE_BYTES = 262_144;
     private static final int MAX_VALUE_BYTES = 8192;
     private static final JsonFactory JSON = new JsonFactory();
 
@@ -88,6 +96,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     private final Clock clock;
     private final PortalMessages messages;
     private final FileReplacer fileReplacer;
+    private final SecureRandom secureRandom = new SecureRandom();
+    private final byte[] revisionHmacKey = randomKey32(secureRandom);
     private final Object envLock = new Object();
 
     public EnvironmentFileEditor(
@@ -139,7 +149,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     public EnvironmentStateView get() {
         synchronized (envLock) {
             byte[] raw = readCurrentBytes();
-            String revision = sha256Hex(raw);
+            String revision = revisionMacHex(raw);
             Map<String, String> values = parseEnv(new String(raw, StandardCharsets.UTF_8));
             List<EnvironmentEntryView> entries = new ArrayList<>();
             for (String key : settingsKeys.allowedKeys()) {
@@ -167,7 +177,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
 
         synchronized (envLock) {
             byte[] currentBytes = readCurrentBytes();
-            String currentRevision = sha256Hex(currentBytes);
+            String currentRevision = revisionMacHex(currentBytes);
             if (!currentRevision.equals(req.expectedRevision())) {
                 throw new AdminApiException(HttpStatus.CONFLICT, "ENV_REVISION_CONFLICT");
             }
@@ -188,7 +198,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
                 startupFailureGuard.writePending(envFile, backupFile);
             }
             writeEnvAtomically(nextBytes);
-            String newRevision = sha256Hex(nextBytes);
+            String newRevision = revisionMacHex(nextBytes);
             return new EnvironmentMutationView(
                 true,
                 false,
@@ -207,7 +217,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         String currentRevision;
         synchronized (envLock) {
             byte[] currentBytes = readCurrentBytes();
-            currentRevision = sha256Hex(currentBytes);
+            currentRevision = revisionMacHex(currentBytes);
             if (!currentRevision.equals(req.expectedRevision())) {
                 throw new AdminApiException(HttpStatus.CONFLICT, "ENV_REVISION_CONFLICT");
             }
@@ -316,13 +326,40 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     }
 
     private byte[] readCurrentBytes() {
-        if (!Files.exists(envFile)) {
+        if (!Files.exists(envFile, LinkOption.NOFOLLOW_LINKS)) {
             return new byte[0];
         }
+        if (Files.isSymbolicLink(envFile) || !Files.isRegularFile(envFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UncheckedIOException(new IOException("Environment file must be a regular non-symlink file"));
+        }
         try {
-            return Files.readAllBytes(envFile);
+            privateStorages.requireOwnerOnlyFile(envFile);
+            try (FileChannel channel = FileChannel.open(envFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                if (channel.size() > MAX_ENV_FILE_BYTES) {
+                    throw new IOException("Environment file exceeds maximum size of " + MAX_ENV_FILE_BYTES + " bytes");
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(channel.size(), MAX_ENV_FILE_BYTES));
+                byte[] buf = new byte[4096];
+                ByteBuffer bb = ByteBuffer.wrap(buf);
+                int total = 0;
+                while (true) {
+                    bb.clear();
+                    int read = channel.read(bb);
+                    if (read < 0) {
+                        break;
+                    }
+                    total += read;
+                    if (total > MAX_ENV_FILE_BYTES) {
+                        throw new IOException("Environment file exceeds maximum size of " + MAX_ENV_FILE_BYTES + " bytes");
+                    }
+                    out.write(buf, 0, read);
+                }
+                return out.toByteArray();
+            }
+        } catch (UnsafeStorageException ex) {
+            throw new UncheckedIOException(new IOException("Environment file permissions must be owner-only", ex));
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to read environment file: " + envFile, ex);
+            throw new UncheckedIOException("Failed to read environment file", ex);
         }
     }
 
@@ -346,17 +383,19 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             }
             return backupFile;
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to create environment backup under " + backupDir, ex);
+            throw new UncheckedIOException("Failed to create environment backup", ex);
         }
     }
 
     private void writeEnvAtomically(byte[] content) {
         Path parent = envFile.getParent();
-        Path tempFile = parent.resolve(envFile.getFileName() + ".tmp-" + clock.instant().toEpochMilli());
+        Path tempFile = parent.resolve(envFile.getFileName() + ".tmp-" + randomHex16());
         boolean moved = false;
         try {
             privateStorages.createFolder(parent);
-            Files.deleteIfExists(tempFile);
+            if (Files.isSymbolicLink(envFile)) {
+                throw new IOException("Environment file must not be a symbolic link");
+            }
             try (FileChannel channel = privateStorages.open(
                 tempFile,
                 Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
@@ -367,7 +406,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             fileReplacer.replace(tempFile, envFile);
             moved = true;
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to write environment file atomically: " + envFile, ex);
+            throw new UncheckedIOException("Failed to write environment file atomically", ex);
         } finally {
             if (!moved) {
                 try {
@@ -550,12 +589,26 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         return new RestartRequest(expectedRevision, acknowledged);
     }
 
-    private static String sha256Hex(byte[] bytes) {
+    private String revisionMacHex(byte[] bytes) {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 algorithm unavailable", ex);
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(revisionHmacKey, "HmacSHA256"));
+            return HexFormat.of().formatHex(mac.doFinal(bytes));
+        } catch (NoSuchAlgorithmException | InvalidKeyException ex) {
+            throw new IllegalStateException("HmacSHA256 algorithm unavailable", ex);
         }
+    }
+
+    private static byte[] randomKey32(SecureRandom random) {
+        byte[] key = new byte[32];
+        random.nextBytes(key);
+        return key;
+    }
+
+    private String randomHex16() {
+        byte[] bytes = new byte[16];
+        secureRandom.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
     }
 
     private record SaveRequest(String expectedRevision, boolean acknowledged, Map<String, String> changes) {

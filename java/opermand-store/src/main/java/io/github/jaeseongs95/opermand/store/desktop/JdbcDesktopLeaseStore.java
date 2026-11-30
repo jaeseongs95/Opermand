@@ -12,6 +12,7 @@ import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
@@ -79,12 +80,13 @@ public class JdbcDesktopLeaseStore implements DesktopLeaseStore {
     }
 
     private static DesktopLeaseRow toRow(DesktopLeaseRecord r) {
-        return new DesktopLeaseRow(r.sessionId(), r.operationKey().value(), r.inputDigest().hex(), r.targetId().value(), r.targetRevision().hex(),
+        return new DesktopLeaseRow(r.sessionId(), r.operationKey().value(), r.owner().value(), r.inputDigest().hex(), r.targetId().value(), r.targetRevision().hex(),
             r.backend(), r.epoch(), r.state(), r.openedAt(), r.expiresAt(), r.closedAt(), r.version());
     }
 
     private static DesktopLeaseRecord toRecord(DesktopLeaseRow row) {
         return new DesktopLeaseRecord(row.sessionId(), new RequestKey(row.operationKey()), new Digest(row.inputDigest()), new TargetId(row.targetId()),
-            TargetRevision.of(row.targetRevision()), row.backend(), row.epoch(), row.state(), row.openedAt(), row.expiresAt(), row.closedAt(), row.version());
+            TargetRevision.of(row.targetRevision()), row.backend(), row.epoch(), row.state(), row.openedAt(), row.expiresAt(), row.closedAt(), row.version(),
+            new OwnerId(row.ownerId()));
     }
 }

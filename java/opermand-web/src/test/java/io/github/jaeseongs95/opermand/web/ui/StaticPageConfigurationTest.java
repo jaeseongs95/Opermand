@@ -297,7 +297,7 @@ class StaticPageConfigurationTest {
         WebSecuritySettings webSecuritySettings() {
             return new WebSecuritySettings(
                 AdminAuthMode.TOKEN,
-                SecretValue.of("mcp-ui-secret"),
+                SecretValue.of("mcp-ui-secret-token-01"),
                 SecretValue.of("admin-ui-secret-token"),
                 "https://admin.opermand.test",
                 "",

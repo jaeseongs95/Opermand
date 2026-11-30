@@ -5,15 +5,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +29,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.web.client.RestClient;
@@ -68,7 +77,7 @@ class EnvironmentFileEditorTest {
             BRIDGE_DISPLAY_NAME="Prod Bridge"
             BRIDGE_REQUEST_CAPACITY=100
             """;
-        Files.writeString(envFile, initialEnv, StandardCharsets.UTF_8);
+        writePrivateEnvFile(envFile, initialEnv);
 
         StartupFailureGuard guard = new StartupFailureGuard(dataDir);
         AtomicInteger exitStatus = new AtomicInteger(-1);
@@ -164,7 +173,7 @@ class EnvironmentFileEditorTest {
         Path backupDir = root.resolve("backups");
         Path dataDir = root.resolve("data");
         String original = "BRIDGE_DISPLAY_NAME=Alpha\nBRIDGE_TRANSFER_BUDGET_BYTES=536870912\n";
-        Files.writeString(envFile, original, StandardCharsets.UTF_8);
+        writePrivateEnvFile(envFile, original);
 
         StartupFailureGuard guard = new StartupFailureGuard(dataDir);
         EnvironmentFileEditor editor = new EnvironmentFileEditor(
@@ -257,7 +266,8 @@ class EnvironmentFileEditorTest {
             CLOCK,
             MESSAGES
         );
-        EnvironmentEditorPort.EnvironmentMutationView busy = busyEditor.restart("{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true}");
+        String busyRev = busyEditor.get().revision();
+        EnvironmentEditorPort.EnvironmentMutationView busy = busyEditor.restart("{\"expectedRevision\":\"" + busyRev + "\",\"acknowledged\":true}");
         assertThat(busy.restartRequested()).isFalse();
         assertThat(busy.message()).contains("maintenance");
 
@@ -275,8 +285,9 @@ class EnvironmentFileEditorTest {
                 throw new IOException("simulated disk failure during rename");
             }
         );
+        String failRev = failingReplacerEditor.get().revision();
         assertThatThrownBy(() -> failingReplacerEditor.save(
-            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"ShouldNotWrite\"}}"
+            "{\"expectedRevision\":\"" + failRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"ShouldNotWrite\"}}"
         )).isInstanceOf(UncheckedIOException.class);
         assertThat(Files.readString(envFile, StandardCharsets.UTF_8)).isEqualTo(original);
         try (var files = Files.list(root)) {
@@ -298,7 +309,8 @@ class EnvironmentFileEditorTest {
             trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
             readOnly = true
             """, StandardCharsets.UTF_8);
-        Path envFile = Files.writeString(root.resolve("bridge.env"), "BRIDGE_DISPLAY_NAME=LiveTest\n", StandardCharsets.UTF_8);
+        Path envFile = root.resolve("bridge.env");
+        writePrivateEnvFile(envFile, "BRIDGE_DISPLAY_NAME=LiveTest\n");
 
         Map<String, Object> props = new LinkedHashMap<>();
         props.put("bridge.data.dir", dataDir.toString());
@@ -328,6 +340,97 @@ class EnvironmentFileEditorTest {
                 .retrieve()
                 .body(String.class);
             assertThat(body).contains("\"editable\":true").contains("\"BRIDGE_DISPLAY_NAME\"").contains("LiveTest");
+        }
+    }
+
+    @Test
+    @DisplayName("W6-SEC-05: uses keyed HMAC revisions, rejects oversized or wide-permission env files")
+    void enforcesHmacRevisionSizeCapAndOwnerOnlyPermissions(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("hmac.env");
+        String content = "BRIDGE_DISPLAY_NAME=Alpha\nBRIDGE_ADMIN_TOKEN=token-value-123456\n";
+        writePrivateEnvFile(envFile, content);
+
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            envFile,
+            root.resolve("backups"),
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        String unkeyedSha = HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8))
+        );
+        String rev = editor.get().revision();
+        assertThat(rev).hasSize(64).isNotEqualTo(unkeyedSha);
+
+        Path bigEnv = root.resolve("big.env");
+        writePrivateEnvFile(bigEnv, "BRIDGE_DISPLAY_NAME=" + "X".repeat(EnvironmentFileEditor.MAX_ENV_FILE_BYTES + 32) + "\n");
+        EnvironmentFileEditor bigEditor = new EnvironmentFileEditor(
+            bigEnv,
+            root.resolve("backups"),
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-big")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        assertThatThrownBy(bigEditor::get).isInstanceOf(UncheckedIOException.class);
+
+        Path wideEnv = Files.writeString(root.resolve("wide.env"), "BRIDGE_DISPLAY_NAME=Wide\n", StandardCharsets.UTF_8);
+        PosixFileAttributeView posix = Files.getFileAttributeView(wideEnv, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        if (posix != null) {
+            posix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
+        }
+        EnvironmentFileEditor wideEditor = new EnvironmentFileEditor(
+            wideEnv,
+            root.resolve("backups"),
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-wide")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        assertThatThrownBy(wideEditor::get).isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("W6-SEC-05: rejects symbolic-link env files")
+    void rejectsSymlinkEnvFile(@TempDir Path root) throws Exception {
+        Path realTarget = root.resolve("real.env");
+        writePrivateEnvFile(realTarget, "BRIDGE_DISPLAY_NAME=Real\n");
+        Path linkEnv = root.resolve("link.env");
+        Files.createSymbolicLink(linkEnv, realTarget);
+
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            linkEnv,
+            root.resolve("backups"),
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-sym")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
+    }
+
+    private static void writePrivateEnvFile(Path file, String text) throws IOException {
+        Path parent = file.getParent();
+        if (parent != null) {
+            PRIVATE_STORAGES.createFolder(parent);
+        }
+        Files.deleteIfExists(file);
+        try (FileChannel channel = PRIVATE_STORAGES.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ByteBuffer buf = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+            while (buf.hasRemaining()) {
+                channel.write(buf);
+            }
         }
     }
 

@@ -65,11 +65,12 @@ public class TokenLoginFilter extends OncePerRequestFilter {
             securityRefusal.write(response, WebLayerErrorCode.ORIGIN_REJECTED);
             return;
         }
-        SourceAddressKey source = SourceAddressKey.fromRemoteAddr(request.getRemoteAddr());
-        long throttledSeconds = loginThrottle.checkRetryAfterSeconds(source);
+        SourceAddressKey source = SourceAddressKey.fromRequest(request);
+        SourceAddressKey throttleKey = source.scoped("login");
+        long throttledSeconds = loginThrottle.checkRetryAfterSeconds(throttleKey);
         if (throttledSeconds > 0) {
             refusalRecorder.recordTokenMismatch(source);
-            long updatedDelay = loginThrottle.recordFailure(source);
+            long updatedDelay = loginThrottle.recordFailure(throttleKey);
             securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, Math.max(throttledSeconds, updatedDelay));
             return;
         }
@@ -92,7 +93,7 @@ public class TokenLoginFilter extends OncePerRequestFilter {
             SecurityContextHolder.setContext(context);
             securityContextRepository.saveContext(context, request, response);
 
-            loginThrottle.recordSuccess(source);
+            loginThrottle.recordSuccess(throttleKey);
             refusalRecorder.recordLoginSuccess(source);
             response.setStatus(HttpServletResponse.SC_FOUND);
             response.setHeader(HttpHeaders.LOCATION, "/");
@@ -100,7 +101,7 @@ public class TokenLoginFilter extends OncePerRequestFilter {
         }
 
         refusalRecorder.recordTokenMismatch(source);
-        long retryAfter = loginThrottle.recordFailure(source);
+        long retryAfter = loginThrottle.recordFailure(throttleKey);
         if (retryAfter > 0) {
             securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, retryAfter);
         } else {

@@ -73,6 +73,24 @@ class BridgePropertiesValidationTest {
         assertThatThrownBy(() -> new BridgeProperties.Queue(0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new BridgeProperties.Max(0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new BridgeProperties.Source("http://github.com/example/repo")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Mcp(39124, new SecretValueConverter().convert("short-token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, new SecretValueConverter().convert("short-token"), "", new BridgeProperties.Admin.Auth("token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Vault("http://vault.internal:8200", "secret", new BridgeProperties.Vault.Token("")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Vault("https://vault.internal:8200", "../sys", new BridgeProperties.Vault.Token("")))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        DefaultConversionService conversion = new DefaultConversionService();
+        conversion.addConverter(new SecretValueConverter());
+        conversion.addConverter(new BridgeTargetsConverter());
+        Binder identicalBinder = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", Map.of(
+            "BRIDGE_MCP_TOKEN", "identical-shared-token-12345",
+            "BRIDGE_ADMIN_TOKEN", "identical-shared-token-12345"
+        ))), null, conversion);
+        assertThatThrownBy(() -> identicalBinder.bindOrCreate("bridge", BridgeProperties.class))
+            .hasRootCauseInstanceOf(IllegalArgumentException.class);
 
         assertThat(new BridgeProperties.Source("https://github.com/jaeseongs95/Opermand").url()).startsWith("https://");
         assertThat(new SecretValueConverter().convert("")).isNull();

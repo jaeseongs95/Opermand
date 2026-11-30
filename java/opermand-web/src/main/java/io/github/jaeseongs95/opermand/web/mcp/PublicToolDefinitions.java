@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
 import io.github.jaeseongs95.opermand.app.artifact.StagedActionKind;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
@@ -350,7 +351,7 @@ public class PublicToolDefinitions {
             }
             boolean includeOutput = optBoolean(args, "includeOutput", false);
             long cursor = optLong(args, "cursor", 0L);
-            int maxBytes = (int) optLong(args, "maxBytes", 4096L);
+            int maxBytes = optIntInRange(args, "maxBytes", 4096, 1, Integer.MAX_VALUE, RequestErrorCode.INVALID_OPERATION_INPUT);
             if (!includeOutput && (cursor != 0L || maxBytes != 4096)) {
                 throw new RequestRefusedException(RequestErrorCode.OUTPUT_READ_NOT_REQUESTED);
             }
@@ -460,7 +461,7 @@ public class PublicToolDefinitions {
             Elevation elevation = optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
 
             DirectTransferService.DirectBegin begun = directTransfers.beginUpload(
-                opKey, targetId, expectedRev, remotePath, fileName, size, sha256, overwrite, elevation, UploadProtocol.MCP_JSON_V1);
+                MCP_OWNER, opKey, targetId, expectedRev, remotePath, fileName, size, sha256, overwrite, elevation, UploadProtocol.MCP_JSON_V1);
             if (begun instanceof DirectTransferService.DirectBegin.Refused refused) {
                 throw new ArtifactRefusedException(refused.refusal());
             }
@@ -473,13 +474,10 @@ public class PublicToolDefinitions {
         return formatter.executePublic(() -> {
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = parseArtifactId(requireString(args, "id", ArtifactErrorCode.ARTIFACT_NOT_FOUND));
-            int sequence = (int) optLong(args, "sequence", -1L);
-            if (sequence < 0) {
-                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
-            }
+            int sequence = optIntInRange(args, "sequence", -1, 0, Integer.MAX_VALUE, ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
             String data = requireString(args, "data", ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
             byte[] decoded = chunkCodec.decodeCanonicalChunk(data);
-            ArtifactRecord updated = directTransfers.appendChunk(id, sequence, decoded, null, UploadProtocol.MCP_JSON_V1);
+            ArtifactRecord updated = directTransfers.appendChunk(id, sequence, decoded, null, UploadProtocol.MCP_JSON_V1, MCP_OWNER);
             return new ChunkData(sequence, updated.receivedBytes());
         });
     }
@@ -488,7 +486,7 @@ public class PublicToolDefinitions {
         return formatter.executePublic(() -> {
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = parseArtifactId(requireString(args, "id", ArtifactErrorCode.ARTIFACT_NOT_FOUND));
-            return presenter.presentTransferStatus(directTransfers.status(id));
+            return presenter.presentTransferStatus(directTransfers.status(id, MCP_OWNER));
         });
     }
 
@@ -496,7 +494,7 @@ public class PublicToolDefinitions {
         return formatter.executePublic(() -> {
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = parseArtifactId(requireString(args, "id", ArtifactErrorCode.ARTIFACT_NOT_FOUND));
-            Operation op = directTransfers.finishUpload(id, MCP_OWNER);
+            Operation op = directTransfers.finishUpload(id, MCP_OWNER, true);
             return presenter.presentOperation(op, false, null);
         });
     }
@@ -506,8 +504,8 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             OperationId id = parseOpId(requireString(args, "id", RequestErrorCode.OPERATION_LOOKUP_REQUIRED));
             long offsetBytes = optLong(args, "offsetBytes", 0L);
-            int maxBytes = (int) optLong(args, "maxBytes", 65536L);
-            return directTransfers.readDownloadPage(id, offsetBytes, maxBytes);
+            int maxBytes = optIntInRange(args, "maxBytes", 65536, 1, ChunkDigest.MAX_CHUNK_BYTES, ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
+            return directTransfers.readDownloadPage(id, offsetBytes, maxBytes, MCP_OWNER);
         });
     }
 
@@ -523,7 +521,7 @@ public class PublicToolDefinitions {
 
             ResolvedTarget resolved = currentTargets.requireAt(targetId, expectedRev);
             DesktopLeaseBackend backend = resolveDesktopBackend(resolved.target());
-            DesktopLeaseRecord lease = desktopLeases.open(opKey, targetId, expectedRev, backend);
+            DesktopLeaseRecord lease = desktopLeases.open(opKey, MCP_OWNER, targetId, expectedRev, backend);
             return presenter.presentDesktopSession(lease);
         });
     }
@@ -533,7 +531,7 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
-            DesktopLeaseRecord lease = desktopLeases.findBySessionId(sessionId)
+            DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
                 .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
             if (epoch != lease.epoch()) {
                 throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
@@ -553,7 +551,7 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
-            DesktopLeaseRecord lease = desktopLeases.findBySessionId(sessionId)
+            DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
                 .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
             if (epoch != lease.epoch() || lease.state() == DesktopLeaseState.CLOSED) {
                 throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
@@ -573,7 +571,7 @@ public class PublicToolDefinitions {
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
             requireString(args, "requestKey", RequestErrorCode.INVALID_OPERATION_INPUT);
-            DesktopLeaseRecord lease = desktopLeases.findBySessionId(sessionId)
+            DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
                 .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
             if (epoch != lease.epoch() || lease.state() == DesktopLeaseState.CLOSED) {
                 throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
@@ -590,7 +588,7 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
-            DesktopLeaseRecord closed = desktopLeases.close(sessionId, epoch);
+            DesktopLeaseRecord closed = desktopLeases.close(sessionId, epoch, MCP_OWNER);
             return presenter.presentDesktopClose(closed);
         });
     }
@@ -648,14 +646,66 @@ public class PublicToolDefinitions {
     }
 
     private static long optLong(Map<String, Object> args, String key, long fallback) {
+        return optLong(args, key, fallback, RequestErrorCode.INVALID_OPERATION_INPUT);
+    }
+
+    private static long optLong(Map<String, Object> args, String key, long fallback, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
         Object val = args.get(key);
         if (val == null) {
             return fallback;
         }
-        if (val instanceof Number n) {
-            return n.longValue();
+        return switch (val) {
+            case Byte b -> b.longValue();
+            case Short s -> s.longValue();
+            case Integer i -> i.longValue();
+            case Long l -> l;
+            case java.math.BigInteger bi -> exactBigIntLong(bi, onError);
+            case java.math.BigDecimal bd -> exactBigDecimalLong(bd, onError);
+            case Double d -> exactDoubleLong(d, onError);
+            case Float f -> exactDoubleLong(f.doubleValue(), onError);
+            default -> throw new RequestRefusedException(onError);
+        };
+    }
+
+    private static int optIntInRange(
+        Map<String, Object> args,
+        String key,
+        int fallback,
+        int min,
+        int max,
+        io.github.jaeseongs95.opermand.domain.error.ErrorCode onError
+    ) {
+        if (args.get(key) == null) {
+            return fallback;
         }
-        throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+        long val = optLong(args, key, fallback, onError);
+        if (val < min || val > max) {
+            throw new RequestRefusedException(onError);
+        }
+        return (int) val;
+    }
+
+    private static long exactBigIntLong(java.math.BigInteger bi, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
+        try {
+            return bi.longValueExact();
+        } catch (ArithmeticException ex) {
+            throw new RequestRefusedException(onError, ex);
+        }
+    }
+
+    private static long exactBigDecimalLong(java.math.BigDecimal bd, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
+        try {
+            return bd.longValueExact();
+        } catch (ArithmeticException ex) {
+            throw new RequestRefusedException(onError, ex);
+        }
+    }
+
+    private static long exactDoubleLong(double d, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
+        if (!Double.isFinite(d) || Math.rint(d) != d || d < Long.MIN_VALUE || d >= 0x1p63) {
+            throw new RequestRefusedException(onError);
+        }
+        return (long) d;
     }
 
     private static List<String> parseStringList(Object val) {

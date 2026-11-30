@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.web.security;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
 
@@ -8,6 +9,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -24,7 +26,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * Stateless security configuration for the MCP child context (stage 4 design A.3, B-4, B-5, S4-SE-01, S4-DT-09).
  * Permits unauthenticated {@code GET /health} and requires {@code Authorization: Bearer <BRIDGE_MCP_TOKEN>} on all other paths,
- * rejecting admin tokens and device tokens with a bare 401 response body. Uses no session cookies or ambient credentials.
+ * rejecting admin tokens and device tokens with a bare 401 response body (and 429 + Retry-After on brute-force attempts, W6-SEC-04).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -33,12 +35,13 @@ public class McpSecurityConfiguration {
     public static final String ROLE_MCP = "ROLE_MCP";
 
     @Bean
-    public SecurityFilterChain mcpSecurityFilterChain(WebSecuritySettings settings) throws ServletException {
+    public SecurityFilterChain mcpSecurityFilterChain(WebSecuritySettings settings, ObjectProvider<Clock> clockProvider) throws ServletException {
+        Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
         SecurityContextHolderAwareRequestFilter awareFilter = new SecurityContextHolderAwareRequestFilter();
         awareFilter.afterPropertiesSet();
         return new DefaultSecurityFilterChain(
             request -> true,
-            new McpBearerFilter(settings),
+            new McpBearerFilter(settings, new LoginThrottle(clock)),
             awareFilter
         );
     }
@@ -50,11 +53,21 @@ public class McpSecurityConfiguration {
         response.setContentLength(0);
     }
 
+    private static void sendBareThrottled(HttpServletResponse response, long retryAfterSeconds) {
+        response.setStatus(429);
+        response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1L, retryAfterSeconds)));
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setContentLength(0);
+    }
+
     private static final class McpBearerFilter extends OncePerRequestFilter {
         private final WebSecuritySettings settings;
+        private final LoginThrottle throttle;
 
-        private McpBearerFilter(WebSecuritySettings settings) {
+        private McpBearerFilter(WebSecuritySettings settings, LoginThrottle throttle) {
             this.settings = Objects.requireNonNull(settings, "settings");
+            this.throttle = Objects.requireNonNull(throttle, "throttle");
         }
 
         @Override
@@ -66,16 +79,24 @@ public class McpSecurityConfiguration {
                 filterChain.doFilter(request, response);
                 return;
             }
-            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-            if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                sendBareUnauthorized(response);
+            SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request).scoped("mcp");
+            long throttledSeconds = throttle.checkRetryAfterSeconds(throttleKey);
+            if (throttledSeconds > 0) {
+                long updatedDelay = throttle.recordFailure(throttleKey);
+                sendBareThrottled(response, Math.max(throttledSeconds, updatedDelay));
                 return;
             }
-            String presented = header.substring(7).trim();
-            if (!settings.matchesMcpToken(presented)) {
-                sendBareUnauthorized(response);
+            String presented = extractBearerToken(request);
+            if (presented == null || !settings.matchesMcpToken(presented)) {
+                long delay = throttle.recordFailure(throttleKey);
+                if (delay > 0) {
+                    sendBareThrottled(response, delay);
+                } else {
+                    sendBareUnauthorized(response);
+                }
                 return;
             }
+            throttle.recordSuccess(throttleKey);
             UsernamePasswordAuthenticationToken auth = UsernamePasswordAuthenticationToken.authenticated(
                 "mcp-client",
                 null,
@@ -89,6 +110,15 @@ public class McpSecurityConfiguration {
             } finally {
                 SecurityContextHolder.clearContext();
             }
+        }
+
+        private static String extractBearerToken(HttpServletRequest request) {
+            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+            if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                return null;
+            }
+            String token = header.substring(7).trim();
+            return token.isEmpty() ? null : token;
         }
     }
 }
