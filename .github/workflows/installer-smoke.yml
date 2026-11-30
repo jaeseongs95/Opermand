@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/portal.py install --admin-origin https://approve.example.test --dry-run >/dev/null
-          python3 -m unittest test.test_portal_setup
+          python3 -m unittest test/test_portal_setup.py
 
   linux-native-node-smoke:
     name: Linux installer Node & systemd smoke
@@ -129,7 +129,7 @@ jobs:
             bash -n "$script"
           done
           node --test test/install-distro-detection.test.mjs
-          python3 -m unittest test.test_portal_setup
+          python3 -m unittest test/test_portal_setup.py
 
   windows-script-smoke:
     name: Windows script & client smoke
@@ -159,7 +159,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python scripts/portal.py install --admin-origin https://approve.example.test --dry-run | Out-Null
-          python -m unittest test.test_portal_setup
+          python -m unittest test/test_portal_setup.py
       - name: Run Java opermand-client autostart and upload tests
         shell: pwsh
         run: |

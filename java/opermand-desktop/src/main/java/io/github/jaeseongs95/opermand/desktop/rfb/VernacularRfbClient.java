@@ -388,6 +388,9 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     private void onVncError(VncException ex, boolean duringStartup) {
+        if (closed.get()) {
+            return;
+        }
         DesktopFailure failure = mapVncException(ex, duringStartup);
         failAsync(failure);
     }
@@ -444,11 +447,16 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     private void ensureOpen() {
+        if (closed.get()) {
+            throw new DesktopFailureException(
+                classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
+            );
+        }
         DesktopFailure failure = currentFatalFailure();
         if (failure != null) {
             throw new DesktopFailureException(failure);
         }
-        if (closed.get() || client == null || !client.isRunning()) {
+        if (client == null || !client.isRunning()) {
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
             );

@@ -14,7 +14,7 @@ read_os_release() {
   local os_file=${1:-/etc/os-release}
   ID=
   VERSION_ID=
-  [[ -f "$os_file" && ! -L "$os_file" ]] || { echo "Missing os-release file: $os_file" >&2; return 1; }
+  [[ -f "$os_file" && -r "$os_file" ]] || { echo "Missing os-release file: $os_file" >&2; return 1; }
   local key raw
   while IFS='=' read -r key raw || [[ -n "$key" ]]; do
     [[ -n "$key" && "$key" != \#* ]] || continue
