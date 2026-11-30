@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.store.output;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
@@ -14,6 +15,9 @@ import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -61,6 +65,8 @@ public class OutputFiles {
     private static final Logger LOG = LoggerFactory.getLogger(OutputFiles.class);
     private static final Pattern STORED_NAME = Pattern.compile("([a-f0-9]{48})(?:00|01|02)");
     private static final String QUARANTINE_FOLDER = "quarantine";
+    private static final int MAX_TRANSIENT_MOVE_ATTEMPTS = 5;
+    private static final long INITIAL_MOVE_RETRY_DELAY_MS = 10L;
 
     @FunctionalInterface
     interface FileMover {
@@ -76,17 +82,23 @@ public class OutputFiles {
     private final PrivateStorages storages;
     private final FileMover mover;
     private final DirectorySyncer syncer;
+    private final LongConsumer retryWait;
 
     @Autowired
     public OutputFiles(StorageRoots roots, PrivateStorages storages) {
-        this(roots, storages, Files::move, OutputFiles::defaultDirectorySync);
+        this(roots, storages, Files::move, OutputFiles::defaultDirectorySync, ms -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(ms)));
     }
 
     OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer) {
+        this(roots, storages, mover, syncer, ms -> { });
+    }
+
+    OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer, LongConsumer retryWait) {
         this.root = Objects.requireNonNull(roots, "roots").outputs().toAbsolutePath();
         this.storages = Objects.requireNonNull(storages, "storages");
         this.mover = Objects.requireNonNull(mover, "mover");
         this.syncer = Objects.requireNonNull(syncer, "syncer");
+        this.retryWait = Objects.requireNonNull(retryWait, "retryWait");
     }
 
     private static void defaultDirectorySync(Path directory) throws IOException {
@@ -182,16 +194,19 @@ public class OutputFiles {
 
     /**
      * Renames {@code part} to {@code target} with explicit {@code REPLACE_EXISTING} semantics across operating systems, falling back to a non-atomic replace when the
-     * file system does not support {@code ATOMIC_MOVE} (defect D-0150), and best-effort forces the folder entry to disk where supported.
+     * file system does not support {@code ATOMIC_MOVE} (defect D-0150), retrying boundedly on transient {@link AccessDeniedException} (defect D-0168),
+     * and best-effort forces the folder entry to disk where supported.
      */
     public void moveIntoPlace(Path part, Path target) {
         try {
-            try {
-                mover.move(part, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                LOG.warn("Atomic move not supported for {} -> {}; falling back to standard replace move", part.getFileName(), target.getFileName(), e);
-                mover.move(part, target, StandardCopyOption.REPLACE_EXISTING);
-            }
+            moveWithTransientRetry(() -> {
+                try {
+                    mover.move(part, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException e) {
+                    LOG.warn("Atomic move not supported for {} -> {}; falling back to standard replace move", part.getFileName(), target.getFileName(), e);
+                    mover.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            });
         } catch (IOException e) {
             throw failure(e);
         }
@@ -230,12 +245,34 @@ public class OutputFiles {
             for (int copy = 1; Files.exists(target, LinkOption.NOFOLLOW_LINKS); copy++) {
                 target = folder.resolve(file.getFileName().toString() + "-" + copy);
             }
-            Files.move(file, target);
+            final Path destination = target;
+            moveWithTransientRetry(() -> mover.move(file, destination));
             LOG.warn("Moved the payload {} of an output without a manifest to the quarantine folder", file.getFileName());
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         } catch (IOException e) {
             throw failure(e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface IoAction {
+        void run() throws IOException;
+    }
+
+    private void moveWithTransientRetry(IoAction action) throws IOException {
+        long delayMs = INITIAL_MOVE_RETRY_DELAY_MS;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                action.run();
+                return;
+            } catch (AccessDeniedException e) {
+                if (attempt >= MAX_TRANSIENT_MOVE_ATTEMPTS) {
+                    throw e;
+                }
+                retryWait.accept(delayMs);
+                delayMs = Math.min(delayMs * 2L, 80L);
+            }
         }
     }
 

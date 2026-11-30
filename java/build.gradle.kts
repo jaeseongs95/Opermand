@@ -64,6 +64,84 @@ val testRequire: String? = providers.gradleProperty("portal.test.require").orNul
         throw GradleException("-Pportal.test.require must be a comma separated list of ${allowed.sorted()} without blanks, but is '$value'")
     }
 }
+val requiredAbilities: Set<String> = testRequire?.split(',')?.toSet() ?: emptySet()
+
+// Detect file-system abilities once per build configuration so tests tagged for unsupported abilities are excluded via JUnit Platform tags instead of skipped via Assumptions.assumeTrue (SSH_PORTAL-D-0064).
+// Any ability explicitly requested through -Pportal.test.require is never excluded, so a runner lacking a required ability fails the test.
+val excludedFsTags: Set<String> = run {
+    val tags = mutableSetOf<String>()
+    val probeBase = layout.buildDirectory.asFile.get().toPath()
+    java.nio.file.Files.createDirectories(probeBase)
+    val store = java.nio.file.Files.getFileStore(probeBase)
+    val supportsPosix = store.supportsFileAttributeView("posix")
+    val supportsAcl = store.supportsFileAttributeView("acl")
+    val probeDir = java.nio.file.Files.createTempDirectory(probeBase, "fs-probe-")
+    var supportsLinks = false
+    var supportsAclDeleteBlocked = false
+    try {
+        val target = probeDir.resolve("t")
+        val link = probeDir.resolve("l")
+        java.nio.file.Files.writeString(target, "x")
+        try {
+            java.nio.file.Files.createSymbolicLink(link, target)
+            supportsLinks = true
+            java.nio.file.Files.deleteIfExists(link)
+        } catch (_: Exception) {
+            supportsLinks = false
+        }
+        if (supportsAcl) {
+            val aclDir = java.nio.file.Files.createDirectory(probeDir.resolve("acl"))
+            val view = java.nio.file.Files.getFileAttributeView(aclDir, java.nio.file.attribute.AclFileAttributeView::class.java)
+            if (view != null) {
+                val owner = view.owner
+                val withoutDelete = java.util.EnumSet.complementOf(
+                    java.util.EnumSet.of(
+                        java.nio.file.attribute.AclEntryPermission.DELETE,
+                        java.nio.file.attribute.AclEntryPermission.DELETE_CHILD
+                    )
+                )
+                view.acl = listOf(
+                    java.nio.file.attribute.AclEntry.newBuilder()
+                        .setType(java.nio.file.attribute.AclEntryType.ALLOW)
+                        .setPrincipal(owner)
+                        .setPermissions(withoutDelete)
+                        .setFlags(
+                            java.nio.file.attribute.AclEntryFlag.FILE_INHERIT,
+                            java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT
+                        )
+                        .build()
+                )
+                val probe = java.nio.file.Files.createFile(aclDir.resolve("p"))
+                supportsAclDeleteBlocked = try {
+                    java.nio.file.Files.delete(probe)
+                    false
+                } catch (_: java.io.IOException) {
+                    true
+                } finally {
+                    view.acl = listOf(
+                        java.nio.file.attribute.AclEntry.newBuilder()
+                            .setType(java.nio.file.attribute.AclEntryType.ALLOW)
+                            .setPrincipal(owner)
+                            .setPermissions(java.util.EnumSet.allOf(java.nio.file.attribute.AclEntryPermission::class.java))
+                            .setFlags(
+                                java.nio.file.attribute.AclEntryFlag.FILE_INHERIT,
+                                java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT
+                            )
+                            .build()
+                    )
+                    java.nio.file.Files.deleteIfExists(probe)
+                }
+            }
+        }
+    } finally {
+        probeDir.toFile().deleteRecursively()
+    }
+    if (!supportsPosix && "posix" !in requiredAbilities) tags.add("fs-posix")
+    if (!supportsAcl && "acl" !in requiredAbilities) tags.add("fs-acl")
+    if (!supportsLinks && "links" !in requiredAbilities) tags.add("fs-links")
+    if (!supportsAclDeleteBlocked) tags.add("fs-acl-delete-blocked")
+    tags.toSet()
+}
 
 /** The variables the host agents set in their session (a test must not see them): the agent hosts' own, the governance suite's, and this product's BRIDGE_* / PORTAL_* / OPERMAND_* / legacy JEV_* settings. */
 val hostSessionVariable = Regex("(AGENT_GOVERNANCE|AGS_|CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_|JEV_).*", RegexOption.IGNORE_CASE)
@@ -140,11 +218,18 @@ subprojects {
     }
 
     tasks.withType<Test>().configureEach {
-        useJUnitPlatform()
+        useJUnitPlatform {
+            if (excludedFsTags.isNotEmpty()) {
+                excludeTags(*excludedFsTags.toTypedArray())
+            }
+        }
         isolateFromHost()
         // A test run is run again and not replayed from the build cache (org.gradle.caching): the tests start real processes and read the machine, and their point is that they ran
         // here and now. Task.outputs.doNotCacheIf: https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskOutputs.html
         outputs.doNotCacheIf("a test run is run, not replayed: it starts processes and reads the machine") { true }
+        // Suppress JDK CDS bootstrap-classpath warnings caused by test/coverage agents (SSH_PORTAL-D-0087)
+        // and JDK 25 restricted-native-access warnings from sqlite-jdbc in opermand-migrate tests.
+        jvmArgs("-Xshare:off", "--enable-native-access=ALL-UNNAMED")
         // The sizes are the run's to state (see the top of this file); without a statement the JVM and Gradle defaults apply.
         testCpus?.let { jvmArgs("-XX:ActiveProcessorCount=$it") }
         testHeap?.let { maxHeapSize = it }

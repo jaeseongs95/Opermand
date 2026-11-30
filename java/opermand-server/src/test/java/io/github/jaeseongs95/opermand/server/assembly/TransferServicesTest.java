@@ -194,7 +194,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("S3-SF-12: an explicit mode on a Linux target is applied after the publication, and only a confirmed mode completes; a refused or unconfirmed one leaves the result unknown")
+    @DisplayName("S3-SF-12 / SSH_PORTAL-D-0054: an explicit mode on a Linux target is applied after the publication; Unsupported/Refused/NotDispatched settle as FAILED while only Unconfirmed settles as UNKNOWN")
     void anExplicitModeIsAppliedAfterThePublication() {
         byte[] bytes = bytes(100, 2);
 
@@ -203,13 +203,27 @@ class TransferServicesTest {
         assertThat(remote.permissions).hasSize(1);
         assertThat(remote.permissions.get(0).mode()).isEqualTo(new FileMode(0640));
 
+        for (PermissionResult deterministicFailure : new PermissionResult[] {
+            new PermissionResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3)),
+            new PermissionResult.Unsupported(io.github.jaeseongs95.opermand.app.remote.UnsupportedReason.WINDOWS_SFTP_CHMOD),
+            new PermissionResult.NotDispatched(TransferFailureCause.CANCELLED)
+        }) {
+            jdbc.update("DELETE FROM artifact_chunk");
+            jdbc.update("DELETE FROM artifact");
+            jdbc.update("UPDATE storage_budget SET charged_bytes = 0, item_count = 0 WHERE scope = 'ARTIFACT'");
+            remote.permissionAnswer = deterministicFailure;
+            ExecutionOutcome outcome = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()),
+                CONTROL);
+            assertThat(outcome.verdict()).as("deterministic permission failure (%s) settles as FAILED, not UNKNOWN (D-0054)", deterministicFailure).isEqualTo(OperationState.FAILED);
+        }
+
         jdbc.update("DELETE FROM artifact_chunk");
         jdbc.update("DELETE FROM artifact");
         jdbc.update("UPDATE storage_budget SET charged_bytes = 0, item_count = 0 WHERE scope = 'ARTIFACT'");
-        remote.permissionAnswer = new PermissionResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3));
-        ExecutionOutcome refused = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()),
+        remote.permissionAnswer = new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
+        ExecutionOutcome unconfirmed = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()),
             CONTROL);
-        assertThat(refused.verdict()).as("the file is published and its bits are not what was asked").isEqualTo(OperationState.UNKNOWN);
+        assertThat(unconfirmed.verdict()).as("only Unconfirmed settles as UNKNOWN").isEqualTo(OperationState.UNKNOWN);
     }
 
     @Test

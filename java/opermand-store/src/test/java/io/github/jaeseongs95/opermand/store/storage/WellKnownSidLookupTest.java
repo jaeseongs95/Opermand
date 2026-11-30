@@ -10,6 +10,7 @@ import java.nio.file.attribute.UserPrincipal;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -35,6 +36,7 @@ class WellKnownSidLookupTest {
     }
 
     @Test
+    @Tag("fs-acl")
     @DisplayName("TC-D0140-03: well-known Windows SIDs resolve to UserPrincipals on an ACL store and unknown SIDs fail fast without silent fallback or cache pollution")
     void resolvesWellKnownSidsAndFailsFastOnUnknownSid() throws IOException {
         TestStorage.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
@@ -59,6 +61,7 @@ class WellKnownSidLookupTest {
     }
 
     @Test
+    @Tag("fs-acl")
     @DisplayName("TC-D0140-03: stderr output from a subprocess never pollutes stdout in resolveWellKnownSid")
     void stderrIsIsolatedFromStdout() throws IOException {
         TestStorage.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),

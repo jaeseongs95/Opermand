@@ -17,6 +17,7 @@ import ch.qos.logback.core.read.ListAppender;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -364,6 +365,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("S-D0117-03, RC-A-166: a symbolic link in place of a payload without metadata does not refuse the start: the link is moved to quarantine and the link's target is not touched (runs where the file store allows symbolic links)")
     void aSymbolicLinkPayloadDoesNotRefuseTheStart() throws IOException {
         payloads.stored();

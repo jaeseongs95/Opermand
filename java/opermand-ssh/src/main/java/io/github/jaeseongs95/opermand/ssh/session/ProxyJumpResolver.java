@@ -12,6 +12,9 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -27,6 +30,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public final class ProxyJumpResolver {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ProxyJumpResolver.class);
 
     /** MINA's own limit for a chain ({@code CoreModuleProperties.MAX_PROXY_JUMPS}); the same number here so the adapter refuses a loop before MINA does. */
     static final int MAX_HOPS = 10;
@@ -54,7 +59,11 @@ public final class ProxyJumpResolver {
             }
             ConnectionProfile profile = found.profile();
             CredentialLookup credential = credentials.resolve(current, profile);
-            if (credential instanceof CredentialLookup.Missing) {
+            if (credential instanceof CredentialLookup.Missing missing) {
+                String searched = missing.misses().stream()
+                    .map(miss -> miss.part() + "@" + miss.place())
+                    .collect(Collectors.joining(", "));
+                LOG.warn("No SSH credential resolved for profile {}; searched: {}", current.value(), searched);
                 return failed(ConnectFailureCause.CREDENTIAL_MISSING, current);
             }
             if (!(credential instanceof CredentialLookup.Resolved resolved)) {

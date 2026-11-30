@@ -46,7 +46,8 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         }
         Hop hop = found.orElseThrow();
         attempt.credentialAsked(hop);
-        if (hop.credential() instanceof SshCredential.Password password) {
+        SshCredential.Password password = passwordOf(hop.credential());
+        if (password != null) {
             char[] characters = password.password().reveal();
             String text = String.valueOf(characters);
             Arrays.fill(characters, '\0');
@@ -64,7 +65,8 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         }
         Hop hop = found.orElseThrow();
         attempt.credentialAsked(hop);
-        if (!(hop.credential() instanceof SshCredential.PrivateKey key)) {
+        SshCredential.PrivateKey key = privateKeyOf(hop.credential());
+        if (key == null) {
             return List.of();
         }
         char[] pem = key.pem().reveal();
@@ -79,5 +81,23 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         Iterable<KeyPair> keys = SecurityUtils.loadKeyPairIdentities(session, NamedResource.ofName(hop.alias().value()), new ByteArrayInputStream(bytes), passphrase);
         Arrays.fill(bytes, (byte) 0);
         return keys == null ? List.of() : keys;
+    }
+
+    private static SshCredential.Password passwordOf(SshCredential credential) {
+        return switch (credential) {
+            case SshCredential.Password pw -> pw;
+            case SshCredential.KeyAndPassword both -> both.password();
+            case SshCredential.PrivateKey key -> null;
+            case SshCredential.Agent agent -> null;
+        };
+    }
+
+    private static SshCredential.PrivateKey privateKeyOf(SshCredential credential) {
+        return switch (credential) {
+            case SshCredential.PrivateKey key -> key;
+            case SshCredential.KeyAndPassword both -> both.privateKey();
+            case SshCredential.Password pw -> null;
+            case SshCredential.Agent agent -> null;
+        };
     }
 }

@@ -15,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -116,6 +117,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
+    @Tag("fs-posix")
     @DisplayName("S-D0117-07: a file store that ignores the mode of what is created: the new folders and the new file are removed and the answer is an IOException (the read-back is the value of the test, see the case)")
     void newPathsWithWideRightsAreRemoved() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
@@ -137,6 +139,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
+    @Tag("fs-acl")
     @DisplayName("S-D0117-07: when the list of a new folder or file cannot be set, what the call created is removed and the answer is an IOException (a real denial of the right to change the list)")
     void whatCannotBeMadePrivateOnAnAclStoreIsRemoved() throws IOException {
         TestFiles.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
@@ -160,6 +163,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
+    @Tag("fs-acl")
     @DisplayName("S-D0117-07: the folder that forbids changing the list is never locked itself: with the denial in place the account deletes it with what is below it; with the denial undone the same call works")
     void theAccountDeletesAFolderThatForbidsChangingTheList() throws IOException {
         TestFiles.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
@@ -184,6 +188,8 @@ class PrivateFileRuleTest {
     }
 
     @Test
+    @Tag("fs-acl")
+    @Tag("fs-acl-delete-blocked")
     @DisplayName("S-D0117-07: a folder and a file that cannot be removed again after the list could not be set are named in the message and stay; the owner gives the rights back and deletes them afterwards")
     void whatCannotBeRemovedAgainOnAnAclStoreIsNamed() throws IOException {
         TestFiles.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
@@ -203,6 +209,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
+    @Tag("fs-posix")
     @DisplayName("S-D0117-07: a file with wide rights that cannot be removed again (its folder is not writable) is named in the message and stays; nothing is claimed to be removed that was not")
     void aWideFileThatCannotBeRemovedIsNamed() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
@@ -225,6 +232,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
+    @Tag("fs-posix")
     @DisplayName("S-D0117-07, S-D0117-01: the read-back is of what the call created: a file and a folder that exist are not read at all, whatever their rights")
     void existingPathsAreNeverReadBack() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),

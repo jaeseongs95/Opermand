@@ -25,6 +25,9 @@ public record CallerContext(String value) {
         if (value.length() > MAX_CHARS) {
             throw new RequestRefusedException(RequestErrorCode.COMMAND_CONTEXT_TOO_LARGE);
         }
+        if (new Utf8Text(value).hasHiddenCharactersBesidesLayout()) {
+            throw new RequestRefusedException(RequestErrorCode.INVALID_COMMAND_CONTEXT);
+        }
         if (new SensitiveText(value).containsCredential()) {
             throw new RequestRefusedException(RequestErrorCode.COMMAND_CONTEXT_CONTAINS_SECRET);
         }

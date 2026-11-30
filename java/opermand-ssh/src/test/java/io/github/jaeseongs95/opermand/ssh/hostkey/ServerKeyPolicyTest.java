@@ -14,6 +14,7 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.config.keys.PublicKeyEntry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -395,6 +396,7 @@ class ServerKeyPolicyTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("SSH_PORTAL-D-0146 a link that points nowhere in place of the file of known hosts is refused when the policy is built as a path that is not a regular file (KNOWN_HOSTS_UNSAFE), not as an I/O failure")
     void aLinkToNowhereIsRefused() throws IOException {
         TestFiles.requireOrSkip("links", TestFiles.canLink(knownHosts, root.resolve("points-nowhere")),

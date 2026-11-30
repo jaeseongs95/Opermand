@@ -8,7 +8,7 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
  * What a connection profile proves itself with. The secret values are {@link SecretValue}s, so none of them is in the text of a credential, of a log line or of an
  * exception; the other parts (a public certificate) are not secret. Which variant a profile gets follows its {@code AuthMethod}.
  */
-public sealed interface SshCredential permits SshCredential.Agent, SshCredential.Password, SshCredential.PrivateKey {
+public sealed interface SshCredential permits SshCredential.Agent, SshCredential.Password, SshCredential.PrivateKey, SshCredential.KeyAndPassword {
 
     /** The SSH agent of the server's account answers; there is nothing to carry. */
     record Agent() implements SshCredential {
@@ -35,6 +35,18 @@ public sealed interface SshCredential permits SshCredential.Agent, SshCredential
             Objects.requireNonNull(pem, "pem");
             Objects.requireNonNull(passphrase, "passphrase");
             Objects.requireNonNull(certificate, "certificate");
+        }
+    }
+
+    /**
+     * Both a private key and a fallback password resolved for an {@code agent}/default profile so MINA can offer the key first
+     * and fall back to password authentication if the server rejects the key (SSH_PORTAL-D-0143).
+     */
+    record KeyAndPassword(PrivateKey privateKey, Password password) implements SshCredential {
+
+        public KeyAndPassword {
+            Objects.requireNonNull(privateKey, "privateKey");
+            Objects.requireNonNull(password, "password");
         }
     }
 }

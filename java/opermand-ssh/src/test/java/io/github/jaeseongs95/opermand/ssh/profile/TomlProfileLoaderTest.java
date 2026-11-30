@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -130,6 +131,7 @@ class TomlProfileLoaderTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("S-D0117-03: a profile path that is a symbolic link to the profile file is followed and the profiles load (runs where symbolic links can be made)")
     void aProfileFileReachedByALinkLoads() throws IOException {
         Path real = write(document(null, ""));
@@ -164,6 +166,7 @@ class TomlProfileLoaderTest {
     }
 
     @Test
+    @Tag("fs-posix")
     @DisplayName("S-D0117-05: a FIFO in place of the profile file is refused before any read starts (it would block); runs where permission bits exist, the FIFO made by mkfifo")
     void aFifoInPlaceOfTheFileIsRefusedBeforeReading() throws Exception {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),

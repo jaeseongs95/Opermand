@@ -42,11 +42,14 @@ class CommandTextTest {
     @Test
     @DisplayName("RC-B-074 the control characters and lone surrogates between two lines are refused, as are blank commands")
     void hiddenCharactersAreRefused() {
-        int[] codes = {0, '\r', 1, 8, 0x0b, 0x0c, 0x1b, 0x1f, 0x7f, 0x85, 0x202e, 0x2066, 0x200b, 0xfeff, 0xd800, 0xdc00};
+        int[] codes = {0, '\r', 1, 8, 0x0b, 0x0c, 0x1b, 0x1f, 0x7f, 0x85, 0x00ad, 0x034f, 0x200b, 0x200c, 0x200d, 0x202e, 0x2066, 0x3164, 0xfeff, 0xffa0, 0xd800, 0xdc00};
         for (int code : codes) {
             String command = "printf first\n" + (char) code + "printf second";
             assertThatThrownBy(() -> new CommandText(command)).as("code point %04x", code).isInstanceOf(IllegalArgumentException.class);
         }
+        assertThatThrownBy(() -> new CommandText("ls " + new String(Character.toChars(0xE0001))))
+            .as("Unicode Tag character U+E0001 (D-0073)")
+            .isInstanceOf(IllegalArgumentException.class);
         for (String blank : new String[] {"", " \n\t\r\n", " ", "﻿"}) {
             assertThatThrownBy(() -> new CommandText(blank)).as("blank command").isInstanceOf(IllegalArgumentException.class);
         }

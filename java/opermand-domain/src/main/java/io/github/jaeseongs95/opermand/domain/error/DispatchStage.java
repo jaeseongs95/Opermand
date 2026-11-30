@@ -17,10 +17,10 @@ public enum DispatchStage {
     AUTHORITY(DispatchReason.AUTHORITY),
     COMMAND_VALIDATION(DispatchReason.INVALID_COMMAND),
     COMMAND_GUARD(DispatchReason.UNKNOWN),
-    FILE_GUARD(DispatchReason.UNKNOWN, DispatchReason.AUTHORITY),
+    FILE_GUARD(DispatchReason.UNKNOWN, DispatchReason.AUTHORITY, DispatchReason.CAPABILITY_UNSUPPORTED, DispatchReason.INVALID_INPUT),
     SOURCE_PLAN(DispatchReason.PRIVATE_PLAN),
     TARGET_GUARD(DispatchReason.TARGET_CHANGED),
-    CLI_GUARD(DispatchReason.UNKNOWN, DispatchReason.PRIVATE_PLAN, DispatchReason.PLAN_EXPIRED),
+    CLI_GUARD(DispatchReason.UNKNOWN, DispatchReason.PRIVATE_PLAN, DispatchReason.PLAN_EXPIRED, DispatchReason.CAPABILITY_UNSUPPORTED, DispatchReason.INVALID_INPUT),
     POLICY_GUARD(DispatchReason.UNKNOWN, DispatchReason.POLICY_CHANGED, DispatchReason.POLICY_DENIED),
     BUSY_CHECK(DispatchReason.BUSY),
     EXECUTION_QUEUE(DispatchReason.QUEUE_FULL),
@@ -39,6 +39,23 @@ public enum DispatchStage {
     /** True when an operation can be stopped at this stage for the reason. */
     public boolean accepts(DispatchReason reason) {
         return reasons.contains(reason);
+    }
+
+    /**
+     * Maps a pre-dispatch {@link RequestRefusedException} {@link ErrorCode} to the specific {@link DispatchReason} allowed at this stage,
+     * never collapsing known capability, authority, or input refusals into {@link DispatchReason#UNKNOWN} (SSH_PORTAL-D-0054).
+     */
+    public DispatchReason reasonFor(ErrorCode code) {
+        if (code == RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED && accepts(DispatchReason.CAPABILITY_UNSUPPORTED)) {
+            return DispatchReason.CAPABILITY_UNSUPPORTED;
+        }
+        if (code instanceof ArtifactErrorCode && accepts(DispatchReason.AUTHORITY)) {
+            return DispatchReason.AUTHORITY;
+        }
+        if (accepts(DispatchReason.INVALID_INPUT)) {
+            return DispatchReason.INVALID_INPUT;
+        }
+        return DispatchReason.UNKNOWN;
     }
 
     @JsonValue

@@ -16,6 +16,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,6 +29,7 @@ import io.github.jaeseongs95.opermand.store.TestStorage;
  * modes (case S-D0117-07: the file store is a real one, and the read-back that it answers with is the value of the test, because a CI runner cannot mount a file system that
  * ignores modes; the limit is written in the case).
  */
+@Tag("fs-posix")
 class PosixPrivateStorageTest {
 
     private static final Set<PosixFilePermission> WIDE = PosixFilePermissions.fromString("rwxr-xr-x");

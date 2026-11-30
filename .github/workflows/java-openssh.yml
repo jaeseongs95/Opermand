@@ -73,7 +73,7 @@ jobs:
       - name: Summary of the tests and the skipped ones
         if: always()
         shell: bash
-        run: java java/ci/TestSummary.java --allow-skip='has no acl view (it is a posix store)' java/*/build/test-results
+        run: java java/ci/TestSummary.java java/*/build/test-results
       - name: Stop the OpenSSH server and remove the account
         if: always()
         run: sh java/ci/openssh-linux.sh stop
@@ -137,7 +137,7 @@ jobs:
       - name: Summary of the tests and the skipped ones
         if: always()
         shell: bash
-        run: java java/ci/TestSummary.java --allow-skip='has no posix view (it is an NTFS volume)' --allow-skip='this account could delete the probe' java/*/build/test-results
+        run: java java/ci/TestSummary.java java/*/build/test-results
       # Diagnostic: the server log (LogLevel VERBOSE, no command text) of the sshd the preparation script started.
       # It runs whatever the tests did and cannot fail the job (continue-on-error), so it never hides the result of the tests. First it prints, for reference only, how many ping commands
       # started after the prepared sshd are running and how many sshd processes exist. The ping count is not evidence for case S-D0038-02: a 15 s command ends by itself

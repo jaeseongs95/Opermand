@@ -181,7 +181,7 @@ class DownloadOperationRunnerFailureTest {
             throw request;
         });
         assertThatThrownBy(() -> second.run(operation(), CONTROL)).isInstanceOfSatisfying(DispatchRefusedException.class, refused -> {
-            assertThat(refused.failure()).isEqualTo(DispatchFailure.refused(DispatchReason.UNKNOWN, DispatchStage.FILE_GUARD));
+            assertThat(refused.failure()).isEqualTo(DispatchFailure.refused(DispatchReason.CAPABILITY_UNSUPPORTED, DispatchStage.FILE_GUARD));
             assertThat(refused.getCause()).isSameAs(request);
         });
         assertDiscarded();

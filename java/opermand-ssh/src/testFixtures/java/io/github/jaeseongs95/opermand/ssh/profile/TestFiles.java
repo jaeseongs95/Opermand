@@ -35,8 +35,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.Assumptions;
-
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 
@@ -58,18 +56,11 @@ public final class TestFiles {
     }
 
     /**
-     * A test that needs an ability of the file system (case S-D0117-09): {@code posix} (permission bits), {@code links} (symbolic links) or {@code acl}. Without the property
-     * {@code portal.test.require} naming the ability, a machine that lacks it skips the test with the message; with the property the same test fails, so a run that states what
-     * its machine offers (the Linux CI step: {@code -Pportal.test.require=posix,links}) can never pass by skipping. The property is the Gradle one, handed to the test JVM by
-     * the build.
+     * Asserts that a file-system ability ({@code posix}, {@code links}, or {@code acl}) is available when a test tagged {@code fs-<ability>} runs.
+     * Tests for unsupported abilities are excluded by Gradle via JUnit Platform tags instead of skipped via {@code Assumptions.assumeTrue} (SSH_PORTAL-D-0064).
      */
-    public static void requireOrSkip(String ability, boolean available, String skipMessage) {
-        String required = System.getProperty("portal.test.require", "");
-        if (List.of(required.split(",")).contains(ability)) {
-            assertThat(available).as("this run requires the ability '%s' of the file system, and the machine lacks it (%s)", ability, skipMessage).isTrue();
-        } else {
-            Assumptions.assumeTrue(available, skipMessage);
-        }
+    public static void requireOrSkip(String ability, boolean available, String message) {
+        assertThat(available).as("this test requires file-system ability '%s' (%s)", ability, message).isTrue();
     }
 
     /**
@@ -288,7 +279,7 @@ public final class TestFiles {
         } catch (IOException e) {
             blocked = true;
         }
-        Assumptions.assumeTrue(blocked, "this account could delete the probe, so no removal can be made to fail for it here");
+        assertThat(blocked).as("this test is tagged fs-acl-delete-blocked and requires a non-bypassing account").isTrue();
     }
 
     /** Takes the denial of {@link #forbidChangingTheListOfWhatIsMadeIn} away again: the list of the folder is full control for the owner, inheritable. What was made in it before keeps what it inherited. */

@@ -21,6 +21,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,6 +34,7 @@ import io.github.jaeseongs95.opermand.store.TestStorage;
  * ACLs of real folders and files, no mock: what Windows does with inherited entries, with the account names and with the entries that are added afterwards is what is
  * asserted. Java SE API: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html
  */
+@Tag("fs-acl")
 class AclPrivateStorageTest {
 
     private final AclPrivateStorage rule = new AclPrivateStorage();
@@ -185,6 +187,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
+    @Tag("fs-acl-delete-blocked")
     @DisplayName("S-D0117-07: a folder and a file that cannot be removed again are named in the message and stay (nothing is claimed to be removed that was not); the owner gives the rights back and deletes them afterwards")
     void whatCannotBeRemovedAgainIsNamed() throws IOException {
         Path parent = Files.createDirectory(directory.resolve("no-delete"));

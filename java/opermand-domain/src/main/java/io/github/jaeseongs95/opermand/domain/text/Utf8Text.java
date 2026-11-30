@@ -11,9 +11,6 @@ import java.util.regex.Pattern;
  */
 public record Utf8Text(String value) {
 
-    /** Controls, bidirectional marks, zero width characters, line and paragraph separators, the byte order mark (2.x validation.mjs:4). */
-    private static final Pattern HIDDEN = Pattern.compile(
-        "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]");
     /** The layout a shell command may contain: paired CR LF, LF and TAB. */
     private static final Pattern LAYOUT = Pattern.compile("\\r\\n|\\n|\\t");
 
@@ -55,14 +52,29 @@ public record Utf8Text(String value) {
         return new Utf8Text(value.substring(start, end));
     }
 
-    /** True when any hidden character is present. */
+    /** True when any hidden, control, bidirectional, invisible-filler, or format character is present (SSH_PORTAL-D-0073). */
     public boolean hasHiddenCharacters() {
-        return HIDDEN.matcher(value).find();
+        return value.codePoints().anyMatch(Utf8Text::isHiddenCodePoint);
     }
 
     /** True when a hidden character is present after the layout (paired CR LF, LF, TAB) is taken out. A lone CR is hidden. */
     public boolean hasHiddenCharactersBesidesLayout() {
-        return HIDDEN.matcher(LAYOUT.matcher(value).replaceAll("")).find();
+        return LAYOUT.matcher(value).replaceAll("").codePoints().anyMatch(Utf8Text::isHiddenCodePoint);
+    }
+
+    /**
+     * Rejects control (Cc), format (Cf — including BiDi marks/overrides, ZWSP/ZWNJ/ZWJ, soft hyphen, BOM, Unicode Tag block U+E0000..U+E007F),
+     * line/paragraph separators (Zl/Zp), and invisible filler code points that can disguise commands, contexts, or filenames in approval UIs (SSH_PORTAL-D-0073).
+     */
+    private static boolean isHiddenCodePoint(int cp) {
+        int type = Character.getType(cp);
+        if (type == Character.CONTROL || type == Character.FORMAT
+            || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
+            return true;
+        }
+        return cp == 0x034F || cp == 0x115F || cp == 0x1160 || cp == 0x17B4 || cp == 0x17B5
+            || cp == 0x180E || cp == 0x3164 || cp == 0xFFA0
+            || (cp >= 0xFFF0 && cp <= 0xFFFB);
     }
 
     private static boolean isEcmaWhitespace(int codePoint) {

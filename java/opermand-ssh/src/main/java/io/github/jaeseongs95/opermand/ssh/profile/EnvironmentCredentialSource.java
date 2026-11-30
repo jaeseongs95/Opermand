@@ -114,9 +114,13 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         };
     }
 
-    /** The agent method: a named key, else a password, else the agent socket. A key that is named but cannot be used is a miss; it does not fall through to the password. */
+    /**
+     * The agent method: when both a valid key and a password are configured, returns {@link SshCredential.KeyAndPassword} so MINA tries the key first
+     * and falls back to the password if the server rejects the key (SSH_PORTAL-D-0143). A key that is named but unreadable/missing still fails closed as a miss.
+     */
     private CredentialLookup agent(ProfileAlias alias, CredentialPrefix prefix, ConnectionProfile profile) {
-        return namedKey(profile, prefix).<CredentialLookup>map(key -> privateKeyAt(key, alias, prefix))
+        return namedKey(profile, prefix)
+            .map(named -> combineWithFallbackPassword(privateKeyAt(named, alias, prefix), prefix))
             .or(() -> ownOrGlobalPassword(prefix).map(password -> new CredentialLookup.Resolved(new SshCredential.Password(password))))
             .or(() -> text(AGENT_SOCKET).map(socket -> new CredentialLookup.Resolved(new SshCredential.Agent())))
             .orElseGet(() -> {
@@ -125,6 +129,16 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
                 misses.add(new CredentialMiss(CredentialPart.PRIVATE_KEY, AGENT_SOCKET));
                 return new CredentialLookup.Missing(misses);
             });
+    }
+
+    private CredentialLookup combineWithFallbackPassword(CredentialLookup keyLookup, CredentialPrefix prefix) {
+        if (keyLookup instanceof CredentialLookup.Resolved resolved
+            && resolved.credential() instanceof SshCredential.PrivateKey privateKey) {
+            return ownOrGlobalPassword(prefix)
+                .<CredentialLookup>map(pw -> new CredentialLookup.Resolved(new SshCredential.KeyAndPassword(privateKey, new SshCredential.Password(pw))))
+                .orElse(keyLookup);
+        }
+        return keyLookup;
     }
 
     private CredentialLookup password(CredentialPrefix prefix) {
@@ -265,7 +279,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         try {
             return new FileRead.Text(Files.readString(file, StandardCharsets.UTF_8));
         } catch (IOException e) {
-            LOG.warn("{} cannot be read ({})", source, e.getClass().getSimpleName());
+            LOG.warn("{} cannot be read ({})", source, e.getClass().getSimpleName(), e);
             return new FileRead.Unreadable();
         }
     }

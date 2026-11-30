@@ -17,6 +17,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -74,6 +75,7 @@ class OwnerOnlyFileTest {
     }
 
     @Test
+    @Tag("fs-links")
     void aBrokenSymbolicLinkAtThePathIsRefusedAndLeftAlone(@TempDir Path root) throws IOException {
         Path link = root.resolve("settings.env");
         boolean linked;
@@ -83,11 +85,7 @@ class OwnerOnlyFileTest {
         } catch (IOException | UnsupportedOperationException e) {
             linked = false;
         }
-        if (java.util.List.of(System.getProperty("portal.test.require", "").split(",")).contains("links")) {
-            assertThat(linked).as("this run requires 'links', and the machine could not create a symbolic link").isTrue();
-        } else {
-            org.junit.jupiter.api.Assumptions.assumeTrue(linked, "the file store or the account of the test cannot make a symbolic link");
-        }
+        assertThat(linked).as("this test is tagged fs-links and requires symbolic link creation support").isTrue();
 
         assertThatThrownBy(() -> files.createNew(link, CONTENT)).isInstanceOf(FileAlreadyExistsException.class);
 

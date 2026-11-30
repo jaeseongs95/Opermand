@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -286,6 +287,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("S-D0117-03: a key path that is a symbolic link to a key file is followed and the key is used (runs where symbolic links can be made)")
     void aKeyReachedByALinkIsUsed() throws IOException {
         Path real = file("keys/real", "key by link\n");
@@ -434,17 +436,25 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-03: an agent profile with a key and a password gets the key, with its passphrase (the keyRef wins over the variables)")
+    @DisplayName("S-D0137-03 / SSH_PORTAL-D-0143: an agent profile with both a key and a password returns KeyAndPassword so MINA tries the key first and falls back to the password")
     void theKeyComesBeforeThePassword() throws IOException {
         Path a = file("keys/a", "key a\n");
         Path b = file("keys/b", "key b\n");
 
-        SshCredential.PrivateKey byVariable = keyOf(resolve("aws-local", "", Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p", "SSH_MCP_PASSPHRASE", "f")));
-        SshCredential.PrivateKey byReference = keyOf(resolve("aws-local", "auth = \"agent\"\nkeyRef = " + literal(a), Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p")));
+        CredentialLookup byVariableLookup = resolve("aws-local", "", Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p", "SSH_MCP_PASSPHRASE", "f"));
+        CredentialLookup byReferenceLookup = resolve("aws-local", "auth = \"agent\"\nkeyRef = " + literal(a), Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p"));
 
-        assertThat(revealed(byVariable.pem())).isEqualTo("key b\n");
-        assertThat(byVariable.passphrase()).isEqualTo(Setting.given(SecretValue.of("f")));
-        assertThat(revealed(byReference.pem())).isEqualTo("key a\n");
+        assertThat(byVariableLookup).isInstanceOfSatisfying(CredentialLookup.Resolved.class, resolved ->
+            assertThat(resolved.credential()).isInstanceOfSatisfying(SshCredential.KeyAndPassword.class, both -> {
+                assertThat(revealed(both.privateKey().pem())).isEqualTo("key b\n");
+                assertThat(both.privateKey().passphrase()).isEqualTo(Setting.given(SecretValue.of("f")));
+                assertThat(revealed(both.password().password())).isEqualTo("p");
+            }));
+        assertThat(byReferenceLookup).isInstanceOfSatisfying(CredentialLookup.Resolved.class, resolved ->
+            assertThat(resolved.credential()).isInstanceOfSatisfying(SshCredential.KeyAndPassword.class, both -> {
+                assertThat(revealed(both.privateKey().pem())).isEqualTo("key a\n");
+                assertThat(revealed(both.password().password())).isEqualTo("p");
+            }));
     }
 
     @Test
@@ -535,6 +545,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("S-D0137-14: a broken symbolic link at the certificate or key path is refused as not a regular file, never silently treated as absent")
     void aBrokenSymlinkCertificateIsRefused() throws IOException {
         Path key = file("keys/id", "the key\n");
@@ -592,6 +603,33 @@ class EnvironmentCredentialSourceTest {
 
         assertThat(resolution).isInstanceOf(JumpResolution.Resolved.class);
         assertThat(((JumpResolution.Resolved) resolution).hops()).singleElement().satisfies(hop -> assertThat(hop.credential()).isInstanceOf(SshCredential.PrivateKey.class));
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0144: ProxyJumpResolver logs every searched credential place when credential lookup returns Missing")
+    void proxyJumpResolverLogsSearchedPlacesOnMissing() throws IOException {
+        Path config = Files.writeString(directory.resolve("config-missing-jump.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\nauth = \"password\"\n");
+        ProfileCatalog catalog = loader.load(config);
+        ProfileEntry entry = catalog.entries().get(0);
+        ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(entry.connection()),
+            new EnvironmentCredentialSource(environment(Map.of()), catalog));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ProxyJumpResolver.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            JumpResolution resolution = resolver.resolve(entry.alias());
+            assertThat(resolution).isInstanceOf(JumpResolution.Failed.class);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(appender.list).anySatisfy(event ->
+            assertThat(event.getFormattedMessage())
+                .contains("aws-local")
+                .contains("SSH_MCP_AWS_LOCAL_PASSWORD")
+                .contains("SSH_MCP_PASSWORD"));
     }
 
     @Test

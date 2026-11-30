@@ -9,7 +9,6 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionReport;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline;
 import io.github.jaeseongs95.opermand.domain.error.DispatchFailure;
-import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -48,7 +47,7 @@ public class UploadOperationRunner implements OperationRunner {
         try {
             return new ExecutionReport(uploads.upload(job, control), ExecutionTimeline.empty());
         } catch (RequestRefusedException e) {
-            throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.UNKNOWN, DispatchStage.FILE_GUARD), e);
+            throw new DispatchRefusedException(DispatchFailure.refused(DispatchStage.FILE_GUARD.reasonFor(e.code()), DispatchStage.FILE_GUARD), e);
         }
     }
 }

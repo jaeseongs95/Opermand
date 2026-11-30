@@ -11,7 +11,6 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionReport;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline;
 import io.github.jaeseongs95.opermand.domain.error.DispatchFailure;
-import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -69,7 +68,7 @@ public class DownloadOperationRunner implements OperationRunner {
                 LOG.error("A download refused a step after its execution had started; it is settled as a local failure of the portal and the target was only read", e);
                 return new ExecutionReport(outcomes.portalFailure(e), ExecutionTimeline.empty());
             }
-            throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.UNKNOWN, DispatchStage.FILE_GUARD), e);
+            throw new DispatchRefusedException(DispatchFailure.refused(DispatchStage.FILE_GUARD.reasonFor(e.code()), DispatchStage.FILE_GUARD), e);
         } catch (RuntimeException e) {
             LOG.error("A download failed with an exception that no result describes; it is settled as a local failure of the portal and the target was only read", e);
             return new ExecutionReport(outcomes.portalFailure(e), ExecutionTimeline.empty());

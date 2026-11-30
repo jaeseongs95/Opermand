@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -15,8 +16,12 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,21 +57,41 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     private static final Pattern QUARANTINED_NAME = Pattern.compile("[a-f0-9]{48}(?:-[1-9][0-9]*)?");
     private static final String QUARANTINE_FOLDER = "orphans";
     private static final SecureRandom DEFAULT_RANDOM = new SecureRandom();
+    /**
+     * Sentinel 1-byte lock offset past any real file content so writer serialization conflicts with other writers and full-file external locks
+     * without triggering Windows mandatory-lock read failures on data bytes {@code [0..fileSize)} (SSH_PORTAL-D-0167).
+     */
+    private static final long WRITE_LOCK_OFFSET = Long.MAX_VALUE - 1L;
+    private static final int MAX_TRANSIENT_MOVE_ATTEMPTS = 5;
+    private static final long INITIAL_MOVE_RETRY_DELAY_MS = 10L;
+
+    @FunctionalInterface
+    interface FileMover {
+        void move(Path source, Path target) throws IOException;
+    }
 
     private final Path root;
     private final PrivateStorages storages;
     private final ChunkedAeadCodec codec;
+    private final FileMover mover;
+    private final LongConsumer retryWait;
 
     @Autowired
     public FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec) {
-        this.root = Objects.requireNonNull(roots, "roots").artifacts();
-        this.storages = Objects.requireNonNull(storages, "storages");
-        this.codec = Objects.requireNonNull(codec, "codec");
+        this(roots, storages, codec, Files::move, ms -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(ms)));
     }
 
     /** Convenience constructor for unit tests without Spring: derives a keyring under {@code roots.keyring()}. */
     public FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages) {
         this(roots, storages, defaultCodec(roots, storages));
+    }
+
+    FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec, FileMover mover, LongConsumer retryWait) {
+        this.root = Objects.requireNonNull(roots, "roots").artifacts();
+        this.storages = Objects.requireNonNull(storages, "storages");
+        this.codec = Objects.requireNonNull(codec, "codec");
+        this.mover = Objects.requireNonNull(mover, "mover");
+        this.retryWait = Objects.requireNonNull(retryWait, "retryWait");
     }
 
     private static ChunkedAeadCodec defaultCodec(StorageRoots roots, PrivateStorages storages) {
@@ -92,7 +117,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
                 // A file is created by its first chunk only; creating it for a later one would leave an empty file behind a refusal.
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
             }
-            try (FileChannel channel = openForWrite(file, !exists); FileLock lock = channel.tryLock()) {
+            try (FileChannel channel = openForWrite(file, !exists); FileLock lock = channel.tryLock(WRITE_LOCK_OFFSET, 1L, false)) {
                 if (lock == null) {
                     throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY);
                 }
@@ -123,7 +148,8 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
         }
         Path file = existingFile(id);
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE); FileLock lock = channel.tryLock()) {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             FileLock lock = channel.tryLock(WRITE_LOCK_OFFSET, 1L, false)) {
             if (lock == null) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY);
             }
@@ -149,7 +175,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         } catch (CorruptedEncryptedPayloadException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
         } catch (IOException e) {
-            throw ioFailure(e);
+            throw readFailure(e);
         }
     }
 
@@ -163,7 +189,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         } catch (CorruptedEncryptedPayloadException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
         } catch (IOException e) {
-            throw ioFailure(e);
+            throw readFailure(e);
         }
     }
 
@@ -195,7 +221,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             for (int attempt = 0; ; attempt++) {
                 Path candidate = attempt == 0 ? quarantine.resolve(id.value()) : quarantine.resolve(id.value() + "-" + attempt);
                 try {
-                    Files.move(file, candidate);
+                    moveWithTransientRetry(file, candidate);
                     return;
                 } catch (FileAlreadyExistsException ignored) {
                     // Another file already holds this quarantine name; try the next suffix without overwriting.
@@ -312,6 +338,38 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             ? Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
             : Set.of(StandardOpenOption.READ, StandardOpenOption.WRITE);
         return storages.open(file, options);
+    }
+
+    private void moveWithTransientRetry(Path source, Path target) throws IOException {
+        long delayMs = INITIAL_MOVE_RETRY_DELAY_MS;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                mover.move(source, target);
+                return;
+            } catch (AccessDeniedException e) {
+                if (attempt >= MAX_TRANSIENT_MOVE_ATTEMPTS) {
+                    throw e;
+                }
+                retryWait.accept(delayMs);
+                delayMs = Math.min(delayMs * 2L, 80L);
+            }
+        }
+    }
+
+    private RequestRefusedException readFailure(IOException cause) {
+        if (isLockViolation(cause)) {
+            return new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY, cause);
+        }
+        return ioFailure(cause);
+    }
+
+    private static boolean isLockViolation(IOException cause) {
+        String message = cause.getMessage();
+        if (message == null) {
+            return false;
+        }
+        String lower = message.toLowerCase(Locale.ROOT);
+        return lower.contains("locked a portion") || lower.contains("lock violation") || message.contains("잠갔으므로");
     }
 
     private RequestRefusedException unsafe(UnsafeStorageException cause) {

@@ -61,6 +61,25 @@ class CallerContextTest {
     }
 
     @Test
+    @DisplayName("SSH_PORTAL-D-0073: hidden BiDi, zero-width, invisible-filler, and Unicode tag characters are refused in CallerContext and FileName")
+    void hiddenCharactersAreRefusedInContextAndFileName() {
+        List<String> disguised = List.of(
+            "safe\u202etxt.sh",
+            "safe\u200btext",
+            "safe\u00adtext",
+            "safe\u3164text",
+            "safe\u2066text",
+            "safe" + new String(Character.toChars(0xE0001)) + "text");
+        for (String sample : disguised) {
+            assertThat(codeOf(sample)).as("CallerContext(%s)", sample).isEqualTo(RequestErrorCode.INVALID_COMMAND_CONTEXT);
+            assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.file.FileName(sample))
+                .as("FileName(%s)", sample)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(new io.github.jaeseongs95.opermand.domain.file.FileName("report-2026_한글.txt").value()).isEqualTo("report-2026_한글.txt");
+    }
+
+    @Test
     @DisplayName("RC-A-753 the refusal is a contract answer: it is not retryable and nothing was attempted")
     void theRefusalIsAContractAnswer() {
         assertThatThrownBy(() -> new CallerContext("password=x")).isInstanceOfSatisfying(RequestRefusedException.class, refusal -> {

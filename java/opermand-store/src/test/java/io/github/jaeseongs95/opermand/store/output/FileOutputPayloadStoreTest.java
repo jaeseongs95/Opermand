@@ -321,6 +321,39 @@ class FileOutputPayloadStoreTest {
         }
     }
 
+    @Test
+    @DisplayName("SSH_PORTAL-D-0168: moveIntoPlace retries boundedly on transient AccessDeniedException and succeeds once the lock clears, or fails after the attempt cap")
+    void moveIntoPlaceRetriesOnTransientAccessDenied(@TempDir Path folder) throws IOException {
+        AtomicInteger attempts = new AtomicInteger();
+        OutputFiles transientOk = new OutputFiles(new StorageRoots(folder, folder), TestStorage.rules(), (src, dst, options) -> {
+            if (attempts.incrementAndGet() <= 2) {
+                throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "transient scanner lock");
+            }
+            Files.move(src, dst, options);
+        }, dir -> { });
+        Path part = folder.resolve("c".repeat(48) + "02");
+        Path target = folder.resolve("c".repeat(48) + "00");
+        Files.writeString(part, "recovered");
+
+        transientOk.moveIntoPlace(part, target);
+
+        assertThat(attempts).hasValue(3);
+        assertThat(Files.readString(target)).isEqualTo("recovered");
+
+        AtomicInteger alwaysDeniedCalls = new AtomicInteger();
+        OutputFiles alwaysDenied = new OutputFiles(new StorageRoots(folder, folder), TestStorage.rules(), (src, dst, options) -> {
+            alwaysDeniedCalls.incrementAndGet();
+            throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "permanent lock");
+        }, dir -> { });
+        Path stuckPart = folder.resolve("d".repeat(48) + "02");
+        Path stuckTarget = folder.resolve("d".repeat(48) + "00");
+        Files.writeString(stuckPart, "stuck");
+
+        assertThatThrownBy(() -> alwaysDenied.moveIntoPlace(stuckPart, stuckTarget))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+        assertThat(alwaysDeniedCalls).hasValue(5);
+    }
+
     private record RuntimeExceptionOrIo(IOException io, UnsupportedOperationException unsupported) {
     }
 }

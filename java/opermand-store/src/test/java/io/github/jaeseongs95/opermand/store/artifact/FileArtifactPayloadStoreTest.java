@@ -25,6 +25,7 @@ import java.util.stream.Stream;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
@@ -164,6 +165,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("S-D0117-03, RC-A-179: a symbolic link as the root folder is followed and stays a link (runs where the file store allows symbolic links)")
     void aSymbolicLinkAsRootIsFollowed(@TempDir Path dir) throws IOException {
         Path real = Files.createDirectory(dir.resolve("real"));
@@ -182,6 +184,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("S-D0117-03, RC-A-166: a symbolic link in place of a payload is followed by every operation, the target is the payload, and deleting removes the link only (runs where the file store allows symbolic links)")
     void aSymbolicLinkPayloadIsFollowed(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
@@ -247,6 +250,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
+    @Tag("fs-links")
     @DisplayName("S-D0117-04: a symbolic link whose target is missing is not a regular file: it is refused with ARTIFACT_STORAGE_UNSAFE and stays a link (runs where the file store allows symbolic links)")
     void aDanglingLinkIsRefused(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
@@ -377,6 +381,50 @@ class FileArtifactPayloadStoreTest {
 
         assertThat(store.length(id)).isEqualTo(2);
         assertThat(store.append(id, 2, new byte[] {3}).storedBytes()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0167: sentinel write lock at Long.MAX_VALUE - 1 blocks concurrent writes as ARTIFACT_BUSY without blocking reads of data bytes on Windows")
+    void sentinelWriteLockDoesNotBlockConcurrentReads(@TempDir Path dir) throws IOException {
+        FileArtifactPayloadStore store = storeIn(dir);
+        ArtifactId id = ids.next();
+        byte[] payload = fixtures.bytes(64, 0x55);
+        store.append(id, 0, payload);
+        Path file = dir.resolve("artifacts").resolve(id.value());
+
+        try (FileChannel writer = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             FileLock sentinel = writer.tryLock(Long.MAX_VALUE - 1L, 1L, false)) {
+            assertThat(sentinel).isNotNull();
+            assertRefused(() -> store.append(id, 64, new byte[] {1}), ArtifactErrorCode.ARTIFACT_BUSY);
+            assertThat(store.length(id)).isEqualTo(64L);
+            assertThat(read(store, id)).isEqualTo(payload);
+        }
+    }
+
+    @Test
+    @DisplayName("SSH_PORTAL-D-0168: quarantine retries boundedly on transient AccessDeniedException")
+    void quarantineRetriesOnTransientAccessDenied(@TempDir Path dir) throws IOException {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring keyring = new io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring(
+            roots.keyring().resolve(io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring.DEFAULT_FILE_NAME),
+            TestStorage.rules(), new SecureRandom(), java.time.Clock.systemUTC());
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(),
+            new io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec(keyring, new SecureRandom()),
+            (src, dst) -> {
+                if (attempts.incrementAndGet() <= 2) {
+                    throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "transient scanner lock");
+                }
+                Files.move(src, dst);
+            }, ms -> { });
+        ArtifactId id = ids.next();
+        store.append(id, 0, new byte[] {7, 8, 9});
+
+        store.quarantine(id);
+
+        assertThat(attempts).hasValue(3);
+        assertThat(store.stored()).isEmpty();
+        assertThat(Files.exists(roots.artifacts().resolve("orphans").resolve(id.value()))).isTrue();
     }
 
     @Test

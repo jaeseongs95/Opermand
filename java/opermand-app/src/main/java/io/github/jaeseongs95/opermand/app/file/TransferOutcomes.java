@@ -78,23 +78,31 @@ public class TransferOutcomes {
     }
 
     /**
-     * The outcome of an upload that was published and whose permission bits were then asked for. The file is in place either way; an explicit mode that could not be
-     * confirmed leaves the result in doubt, and the owner compares the target ({@code UNKNOWN}), as a failure after the replacement is never a plain completion.
+     * The outcome of an upload that was published and whose permission bits were then asked for. Only {@link PermissionResult.Applied} completes;
+     * deterministic post-publish permission failures ({@link PermissionResult.Unsupported}, {@link PermissionResult.Refused}, {@link PermissionResult.NotDispatched})
+     * settle as {@code FAILED} with clear cause, while only {@link PermissionResult.Unconfirmed} (lost transport) settles as {@code UNKNOWN} (SSH_PORTAL-D-0054).
      */
     public ExecutionOutcome uploadWithPermission(UploadResult.Published published, PermissionResult permission) {
         Objects.requireNonNull(published, "published");
         Objects.requireNonNull(permission, "permission");
         return switch (permission) {
             case PermissionResult.Applied applied -> published(published);
-            case PermissionResult.Unsupported unsupported -> unknown(ExecutionReason.EXIT, List.of(
-                "The file is published, but the target cannot set its permission bits; compare the target."));
-            case PermissionResult.Refused refused -> unknown(ExecutionReason.EXIT, texts(refused.code(), refused.diagnostic(),
-                "The file is published, but its permission bits were refused; compare the target."));
+            case PermissionResult.Unsupported unsupported -> failedAtKnownPoint(false,
+                "TARGET_CAPABILITY_UNSUPPORTED: The file is published, but the target cannot set its permission bits.");
+            case PermissionResult.Refused refused -> permissionFailed(texts(refused.code(), refused.diagnostic(),
+                "The file is published, but its permission bits were refused."));
             case PermissionResult.Unconfirmed unconfirmed -> unknown(ExecutionReason.TRANSPORT_LOST, List.of(
                 "The file is published, but the connection was lost before the permission bits were confirmed; compare the target."));
-            case PermissionResult.NotDispatched notDispatched -> unknown(ExecutionReason.EXIT, List.of(
-                "The file is published, but its permission bits were not sent (" + notDispatched.cause() + "); compare the target."));
+            case PermissionResult.NotDispatched notDispatched -> failedAtKnownPoint(false,
+                "The file is published, but its permission bits were not sent (" + notDispatched.cause() + ").");
         };
+    }
+
+    private ExecutionOutcome permissionFailed(List<String> texts) {
+        return new ExecutionOutcome(ExecutionReason.EXIT, RemoteState.EXITED, new ExitStatus.Exited(1), SignalDelivery.NOT_SENT, CleanupState.COMPLETE,
+            Reconciliation.NOT_REQUIRED, OutputState.NOT_REPORTED, CaptureState.NOT_REPORTED, new TimeoutMs.None(), new StreamCapture.NotCaptured(),
+            new StreamCapture.NotCaptured(), new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.OPERATION_FAILED, RemoteOutcome.COMPLETED),
+            ResultFlag.FAILED, texts, new CompletionEvidence.NoEvidence());
     }
 
     private ExecutionOutcome published(UploadResult.Published published) {
