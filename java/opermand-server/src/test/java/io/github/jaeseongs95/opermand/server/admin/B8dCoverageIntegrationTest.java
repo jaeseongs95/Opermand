@@ -455,7 +455,7 @@ class B8dCoverageIntegrationTest {
                 new CompletionEvidence.NoEvidence()
             );
             Operation settledRich = running.settle(richOutcome, now);
-            assertThat(presenter.presentAdminOperation(settledRich, false, null)).containsKey("execution");
+            assertThat(presenter.presentAdminOperationView(settledRich, false, null).execution()).isNotNull();
             assertThat(presenter.presentAdminOperationView(settledRich, false, null).execution().signal()).isEqualTo("TERM");
 
             Operation refusedOp = baseCmd.refuseBeforeDispatch(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD), now);

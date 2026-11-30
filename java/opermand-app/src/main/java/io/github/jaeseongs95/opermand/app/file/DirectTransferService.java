@@ -10,7 +10,6 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -171,9 +170,8 @@ public class DirectTransferService {
         if (operationKey != null) {
             ArtifactId knownId = transferByKey.get(operationKey.value());
             if (knownId != null) {
-                Optional<ArtifactRecord> existing = readTx.execute(status -> registry.find(knownId));
-                if (existing != null && existing.isPresent()) {
-                    ArtifactRecord rec = existing.orElseThrow();
+                ArtifactRecord rec = readTx.execute(status -> registry.find(knownId).orElse(null));
+                if (rec != null) {
                     if (!matchesTransferBegin(rec, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol)) {
                         throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
                     }

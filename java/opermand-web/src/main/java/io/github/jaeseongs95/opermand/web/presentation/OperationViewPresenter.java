@@ -9,9 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -453,69 +451,6 @@ public class OperationViewPresenter {
                 null
             );
         };
-    }
-
-    /** Presents an admin HTTP operation map, adding {@code reconciliation} when present ({@code S4-RC-02}) or supporting {@code AGENT_CLI}. */
-    public Map<String, Object> presentAdminOperation(Operation op, boolean waitTimedOut, OutputPage outputPage) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        if (op.kind() == OperationKind.AGENT_CLI) {
-            map.put("id", op.id().value());
-            map.put("operationKey", op.requestKey().value());
-            map.put("kind", op.kind().wire());
-            map.put("state", op.state().wire());
-            map.put("targetId", op.targetId().value());
-            map.put("targetRevision", op.targetRevision().hex());
-            map.put("createdAt", op.createdAt().toEpochMilli());
-            map.put("updatedAt", op.updatedAt().toEpochMilli());
-        } else {
-            OperationData data = presentOperation(op, waitTimedOut, outputPage);
-            map.put("id", data.id());
-            map.put("operationKey", data.operationKey());
-            map.put("kind", data.kind().wire());
-            map.put("state", data.state().wire());
-            map.put("targetId", data.targetId());
-            map.put("targetRevision", data.targetRevision());
-            map.put("approvalMode", data.approvalMode() != null ? data.approvalMode().wire() : null);
-            map.put("createdAt", data.createdAt());
-            map.put("expiresAt", data.expiresAt());
-            map.put("finishedAt", data.finishedAt());
-            map.put("failed", data.failed());
-            map.put("auditFailure", data.auditFailure());
-            map.put("failureCode", data.failureCode());
-            map.put("remoteOutcome", data.remoteOutcome() != null ? data.remoteOutcome().wire() : null);
-            map.put("allowedRoot", data.allowedRoot());
-            map.put("diagnostic", data.diagnostic());
-            map.put("remoteCleanup", data.remoteCleanup() != null ? data.remoteCleanup().wire() : null);
-            map.put("execution", data.execution());
-            map.put("output", data.output());
-            map.put("artifact", data.artifact());
-            map.put("outputPage", data.outputPage());
-            map.put("streamPage", data.streamPage());
-            map.put("waitTimedOut", data.waitTimedOut());
-        }
-        Optional<ReconciledAs> reconciled = op.reconciledAs();
-        map.put("reconciliation", reconciled.map(this::presentReconciliation).orElse(null));
-        return map;
-    }
-
-    private Map<String, Object> presentReconciliation(ReconciledAs rec) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("reconciledAt", rec.at().toEpochMilli());
-        switch (rec.evidence()) {
-            case ReconciliationEvidence.Completed c -> {
-                m.put("outcome", "completed");
-                m.put("evidenceKind", c.evidence() instanceof CompletionEvidence.OwnerConfirmed ? "owner_confirmed" : "verified");
-            }
-            case ReconciliationEvidence.Failed ignored -> {
-                m.put("outcome", "failed");
-                m.put("evidenceKind", null);
-            }
-            case ReconciliationEvidence.NeverRan ignored -> {
-                m.put("outcome", "never_ran");
-                m.put("evidenceKind", null);
-            }
-        }
-        return m;
     }
 
     /** Reads one {@link OutputPage} for MCP {@code observe(includeOutput=true)} (returns null if output is not yet ready). */
