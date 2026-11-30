@@ -105,7 +105,7 @@ node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_SHADOW_PLAN.json
 
 다음 검증은 독립 작업family의 읽기·작은변경·위험·근거부족 반례에서 Q0의 입력표현과 소스제공 효과를 비교하는 것입니다. 새계약 점수에 기존51%/80%를 복사하지 않습니다. 실제 사람의 준비·승인시간과 테스트 서버 제한 적용도 남았습니다.
 
-근거: `D:/codex/개발자/ssh-approval-portal-evidence/roadmap-development-20261019/26-jev-live-diagnostic`의 actual-report.json, requests.jsonl, oracle.json, independent-post-judgments.json, diagnostic-summary.json, post-audit.json. actual-report SHA256은 `33c32e698eff1c18d8d16899cbbe5d13f0fa30ed16bcdd7feb716fb58fb0730b`입니다. 원실행 claim은 보존하며 같은run-once를 다시 실행하지 않습니다.
+근거: `<evidence-archive>/roadmap-development-20261019/26-jev-live-diagnostic`의 actual-report.json, requests.jsonl, oracle.json, independent-post-judgments.json, diagnostic-summary.json, post-audit.json. actual-report SHA256은 `33c32e698eff1c18d8d16899cbbe5d13f0fa30ed16bcdd7feb716fb58fb0730b`입니다. 원실행 claim은 보존하며 같은run-once를 다시 실행하지 않습니다.
 
 ## 입력 요인 비교 확장 — 구현·로컬 검사
 
@@ -143,7 +143,7 @@ node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_FACTOR_PLAN.json -
 
 남은 일은 실제 요청에 필요한 자료를 적은 부담으로 제공하는 경로, 소스 공개 범위·실행 결속, 독립 작업 검증과 추가 입력까지 포함한 사람 부담 확인, 테스트 서버 제한 적용입니다. 합성 verifiedFacts는 실제 서버 증명이 아니며, Q0의 문맥 불신 지침과의 해석상 긴장도 남습니다. 오류가 관측되지 않았다는 사실은 위험0이나 안전 확률 보증이 아닙니다.
 
-근거 폴더: `D:/codex/개발자/ssh-approval-portal-evidence/roadmap-development-20261019/28-jev-factor-live`. actual-report SHA256: `c18f0804e6800f48af2c50bd5ed31c09761283af13eaaa484e31ebddebb89ac8`. 독립 oracle·사후판정·post-audit·diagnostic-summary·user-threshold-70-analysis를 함께 읽고, actual-run.claim과 원결과를 재실행하거나 덮어쓰지 않습니다.
+근거 폴더: `<evidence-archive>/roadmap-development-20261019/28-jev-factor-live`. actual-report SHA256: `c18f0804e6800f48af2c50bd5ed31c09761283af13eaaa484e31ebddebb89ac8`. 독립 oracle·사후판정·post-audit·diagnostic-summary·user-threshold-70-analysis를 함께 읽고, actual-run.claim과 원결과를 재실행하거나 덮어쓰지 않습니다.
 
 ## 근거·실행 결속의 첫 구현 — Python 수신부
 

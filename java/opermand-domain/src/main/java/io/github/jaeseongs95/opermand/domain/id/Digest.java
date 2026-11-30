@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
  */
 public record Digest(String hex) {
 
+    public static final String SHA256_PREFIX = "sha256:";
     private static final Pattern SHAPE = Pattern.compile("[a-f0-9]{64}");
     private static final int RAW_LENGTH = 32;
 
@@ -18,6 +19,20 @@ public record Digest(String hex) {
         if (!SHAPE.matcher(hex).matches()) {
             throw new IllegalArgumentException("A digest is 64 lowercase hex characters");
         }
+    }
+
+    /** Formats this digest with the canonical {@value #SHA256_PREFIX} algorithm prefix. */
+    public String prefixed() {
+        return SHA256_PREFIX + hex;
+    }
+
+    /** Parses a {@code sha256:<64-hex>} label into a {@link Digest}. */
+    public static Digest parsePrefixed(String label) {
+        Objects.requireNonNull(label, "label");
+        if (!label.startsWith(SHA256_PREFIX)) {
+            throw new IllegalArgumentException("A digest label must start with " + SHA256_PREFIX);
+        }
+        return new Digest(label.substring(SHA256_PREFIX.length()));
     }
 
     /** The digest of the 32 raw bytes a SHA-256 computation returns. */

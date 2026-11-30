@@ -4,16 +4,78 @@ set -euo pipefail
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$source_dir/scripts/maintenance-owner.sh"
 admin_origin=
-grant_sudo=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --admin-origin) admin_origin=${2:?}; shift 2 ;;
-    --grant-sudo-all) grant_sudo=1; shift ;;
-    *) echo 'Usage: sudo bash scripts/install.sh [--admin-origin https://your-admin-domain] [--grant-sudo-all]' >&2; exit 1 ;;
+    *) echo 'Usage: sudo bash scripts/install.sh [--admin-origin https://your-admin-domain]' >&2; exit 1 ;;
   esac
 done
-. /etc/os-release
-[[ "$ID" == ubuntu && "$VERSION_ID" =~ ^(22.04|24.04)$ ]] || { echo 'Supported Ubuntu versions: 22.04, 24.04' >&2; exit 1; }
+read_os_release() {
+  local os_file=${1:-/etc/os-release}
+  ID=
+  VERSION_ID=
+  [[ -f "$os_file" && ! -L "$os_file" ]] || { echo "Missing os-release file: $os_file" >&2; return 1; }
+  local key raw
+  while IFS='=' read -r key raw || [[ -n "$key" ]]; do
+    [[ -n "$key" && "$key" != \#* ]] || continue
+    raw=${raw%$'\r'}
+    if [[ "$raw" == \"*\" && "$raw" == *\" ]]; then
+      raw=${raw#\"}; raw=${raw%\"}
+    elif [[ "$raw" == \'*\' && "$raw" == *\' ]]; then
+      raw=${raw#\'}; raw=${raw%\'}
+    fi
+    case "$key" in
+      ID) ID=$raw ;;
+      VERSION_ID) VERSION_ID=$raw ;;
+    esac
+  done < "$os_file"
+  [[ "$ID" =~ ^[a-z0-9._-]+$ && "$VERSION_ID" =~ ^[A-Za-z0-9._-]+$ ]] || {
+    echo 'Unsupported or malformed /etc/os-release metadata' >&2; return 1
+  }
+}
+parse_safe_env_var() {
+  local env_path=$1 target_key=$2
+  [[ -f "$env_path" && ! -L "$env_path" && "$target_key" =~ ^BRIDGE_[A-Z0-9_]+$ ]] || return 1
+  local line key raw
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" && "$line" != \#* && "$line" == *=* ]] || continue
+    key=${line%%=*}
+    raw=${line#*=}
+    [[ "$key" == "$target_key" ]] || continue
+    raw=${raw%$'\r'}
+    if [[ "$raw" == \"*\" && "$raw" == *\" ]]; then
+      raw=${raw#\"}; raw=${raw%\"}
+    elif [[ "$raw" == \'*\' && "$raw" == *\' ]]; then
+      raw=${raw#\'}; raw=${raw%\'}
+    fi
+    [[ "$raw" != *$'\n'* && "$raw" != *$'\r'* ]] || return 1
+    printf '%s' "$raw"
+    return 0
+  done < "$env_path"
+  return 1
+}
+detect_distro() {
+  local major=${VERSION_ID%%.*}
+  case "$ID" in
+    ubuntu)
+      [[ "$VERSION_ID" =~ ^(22\.04|24\.04)$ ]] || { echo "Supported Ubuntu versions: 22.04, 24.04 (found $VERSION_ID)" >&2; return 1; }
+      PKG_MANAGER=apt ;;
+    debian)
+      [[ "$major" =~ ^(12|13)$ ]] || { echo "Supported Debian versions: 12, 13 (found $VERSION_ID)" >&2; return 1; }
+      PKG_MANAGER=apt ;;
+    rocky|rhel|almalinux)
+      [[ "$major" =~ ^(8|9)$ ]] || { echo "Supported RHEL-family major versions: 8, 9 (found $VERSION_ID)" >&2; return 1; }
+      PKG_MANAGER=dnf ;;
+    fedora)
+      [[ "$major" =~ ^[0-9]+$ && "$major" -ge 39 ]] || { echo "Supported Fedora versions: 39+ (found $VERSION_ID)" >&2; return 1; }
+      PKG_MANAGER=dnf ;;
+    *)
+      echo "Unsupported Linux distribution: $ID ($VERSION_ID). Supported: Ubuntu 22.04/24.04, Debian 12/13, Rocky/RHEL/Alma 8/9, Fedora 39+." >&2
+      return 1 ;;
+  esac
+}
+read_os_release /etc/os-release
+detect_distro
 case "$(uname -m)" in x86_64) architecture=x64;; aarch64) architecture=arm64;; *) echo 'Unsupported CPU' >&2; exit 1;; esac
 base=/var/lib/ssh-mcp
 app=$base/app
@@ -21,7 +83,6 @@ active=$app/approval-bridge
 env_file=/etc/ssh-mcp-approval-bridge.env
 unit=/etc/systemd/system/ssh-approval-bridge.service
 helper=/usr/local/libexec/ssh-approval-file-helper
-grant=/etc/sudoers.d/90-mcpops-approval-bridge
 runtime=/opt/ssh-approval/node
 origin_preflight_pending=0
 preflight_admin_origin() {
@@ -50,8 +111,12 @@ if ! systemctl is-active --quiet ssh-approval-bridge.service; then
 fi
 for executable in curl xz python3 ssh-keygen sshd sudo flock; do
   if ! command -v "$executable" >/dev/null; then
-    apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl xz-utils python3 openssh-server sudo util-linux
+    if [[ "$PKG_MANAGER" == apt ]]; then
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl xz-utils python3 openssh-server sudo util-linux
+    else
+      dnf install -y ca-certificates curl xz python3 openssh-server sudo util-linux
+    fi
     break
   fi
 done
@@ -111,7 +176,6 @@ elif [[ -e "$active" ]]; then echo 'Unexpected active path' >&2; exit 1; fi
 printf '%s\n' "$old_active" > "$backup/previous-active"
 systemctl is-enabled --quiet ssh-approval-bridge.service && touch "$backup/was-enabled" || true
 systemctl is-active --quiet ssh-approval-bridge.service && touch "$backup/was-running" || true
-grant_created=0
 activated=0
 wait_healthy() {
   local mcp_port
@@ -135,7 +199,6 @@ restore() {
     saved=$backup/$(basename "$path")
     if [[ -f "$saved" ]]; then cp -a -- "$saved" "$path" || failed=1; else rm -f -- "$path" || failed=1; fi
   done
-  if [[ "$grant_created" == 1 ]]; then rm -f -- "$grant" || failed=1; fi
   systemctl daemon-reload || failed=1
   if [[ -f "$backup/was-running" ]]; then
     if [[ -n "$old_active" && -f "$old_active/scripts/maintenance.mjs" ]] && grep -Fq 'durable-v1' "$old_active/scripts/maintenance.mjs"; then
@@ -178,10 +241,6 @@ if [[ ! -e "$config" ]]; then
   grep -Fqx -- "$public_key" "$auth_keys" || printf '%s\n' "$public_key" >> "$auth_keys"
 fi
 node "$source_dir/scripts/generate-secrets.mjs" "$env_file" "$admin_origin"
-if [[ "$grant_sudo" == 1 && ! -e "$grant" ]]; then
-  printf '%s\n' 'mcpops ALL=(ALL:ALL) NOPASSWD: ALL' > "$grant"
-  chmod 0440 "$grant"; visudo -cf "$grant" >/dev/null; grant_created=1
-fi
 prepare_private_gui() {
   local tree=$1 native missing
   python3 "$tree/scripts/prepare-freerdp-input.py"
@@ -225,7 +284,7 @@ if [[ -e "$unit" ]]; then
 else install -o root -g root -m 0644 "$source_dir/config/ssh-approval-bridge.service" "$unit"; fi
 systemd-analyze verify "$unit"
 systemctl daemon-reload
-systemctl enable --now ssh.service
+systemctl enable --now ssh.service 2>/dev/null || systemctl enable --now sshd.service
 systemctl enable ssh-approval-bridge.service
 systemctl restart ssh-approval-bridge.service
 wait_healthy

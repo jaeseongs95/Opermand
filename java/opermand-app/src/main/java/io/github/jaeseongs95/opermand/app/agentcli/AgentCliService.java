@@ -165,7 +165,7 @@ public class AgentCliService {
         } catch (IllegalArgumentException e) {
             throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.PRIVATE_PLAN, DispatchStage.CLI_GUARD), e);
         }
-        if (!("sha256:" + intent.intentDigest().hex()).equals(record.intentDigest())) {
+        if (!intent.intentDigest().prefixed().equals(record.intentDigest())) {
             throw refusal(DispatchReason.PRIVATE_PLAN, DispatchStage.CLI_GUARD);
         }
         return intent;

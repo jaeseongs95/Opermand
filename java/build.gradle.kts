@@ -277,3 +277,5 @@ tasks.named("sonar") {
     dependsOn(subprojects.map { it.tasks.named("testClasses") })
     mustRunAfter(jacocoRootReport)
 }
+
+apply(from = "gradle/license-check.gradle.kts")

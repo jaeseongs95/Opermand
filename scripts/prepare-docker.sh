@@ -3,15 +3,17 @@ set -euo pipefail
 [[ $(id -u) == 0 ]] || { echo 'Run as root' >&2; exit 1; }
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 origin=
-grant_sudo=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --admin-origin) origin=${2:?}; shift 2;;
-    --grant-sudo-all) grant_sudo=1; shift;;
-    *) echo 'Usage: sudo bash scripts/prepare-docker.sh [--admin-origin HTTPS_ORIGIN] [--grant-sudo-all]' >&2; exit 1;;
+    *) echo 'Usage: sudo bash scripts/prepare-docker.sh [--admin-origin HTTPS_ORIGIN]' >&2; exit 1;;
   esac
 done
-. /etc/os-release
+ID=; VERSION_ID=
+while IFS='=' read -r _k _v || [[ -n "$_k" ]]; do
+  _v=${_v%$'\r'}; _v=${_v#\"}; _v=${_v%\"}; _v=${_v#\'}; _v=${_v%\'}
+  case "$_k" in ID) ID=$_v ;; VERSION_ID) VERSION_ID=$_v ;; esac
+done < /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" =~ ^(22.04|24.04)$ ]] || { echo 'Ubuntu 22.04/24.04 required' >&2; exit 1; }
 for executable in python3 ssh-keygen sshd sudo flock curl xz; do
   if ! command -v "$executable" >/dev/null; then
@@ -52,10 +54,6 @@ if [[ -e "$helper" ]]; then
   [[ -f "$helper" && ! -L "$helper" ]] || { echo 'Unsafe existing helper' >&2; exit 1; }
   cmp -s -- "$helper" "$source_dir/helper/file-helper.py" || { echo 'Existing helper differs: use the verified native updater before migration' >&2; exit 1; }
 else install -o root -g root -m 0755 "$source_dir/helper/file-helper.py" "$helper"; fi
-grant=/etc/sudoers.d/90-mcpops-approval-bridge
-if [[ "$grant_sudo" == 1 && ! -e "$grant" ]]; then
-  printf '%s\n' 'mcpops ALL=(ALL:ALL) NOPASSWD: ALL' > "$grant"; chmod 0440 "$grant"; visudo -cf "$grant" >/dev/null
-fi
 install -d -o root -g mcpbridge -m 0750 /etc/ssh-approval-portal
 python3 "$source_dir/scripts/docker-secrets.py" "$origin"
 python3 "$source_dir/scripts/compose-env.py" /etc/ssh-approval-portal/compose.env "$(id -u mcpbridge)" "$(id -g mcpbridge)"

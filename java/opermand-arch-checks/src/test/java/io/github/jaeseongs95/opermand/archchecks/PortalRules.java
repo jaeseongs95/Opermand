@@ -510,12 +510,11 @@ final class PortalRules {
     }
 
     /**
-     * A-TX-BOUNDARY (SSH_PORTAL-D-0114), Principles 4.4: transaction boundaries belong to the service layer, never to opermand-store adapters. No class or method of
-     * {@code portal.store..} may be annotated with {@code @Transactional} (Spring or Jakarta) or depend on {@code TransactionTemplate}, {@code TransactionOperations},
-     * {@code PlatformTransactionManager}, or {@code TransactionManager}.
+     * A-TX-BOUNDARY (SSH_PORTAL-D-0114), Principles 4.4: transaction boundaries belong to the service layer ({@code app}), never to {@code store}, {@code web},
+     * {@code domain}, {@code ssh}, {@code desktop}, or {@code client}; {@code @Transactional} is also excluded from {@code server} and {@code migrate}, and no
+     * {@code @Transactional} class or method may perform direct file I/O inside a DB transaction.
      */
     static List<ArchRule> transactionBoundary(ModuleTable table) {
-        String store = table.packageOf("store") + "..";
         String springTx = "org.springframework.transaction.annotation.Transactional";
         String jakartaTx = "jakarta.transaction.Transactional";
         Set<String> txBoundaryTypes = Set.of(
@@ -523,24 +522,74 @@ final class PortalRules {
             "org.springframework.transaction.support.TransactionOperations",
             "org.springframework.transaction.PlatformTransactionManager",
             "org.springframework.transaction.TransactionManager");
+        Set<String> fileIoOwners = Set.of(
+            "java.nio.file.Files",
+            "java.io.FileInputStream",
+            "java.io.FileOutputStream",
+            "java.io.FileReader",
+            "java.io.FileWriter",
+            "java.nio.channels.FileChannel",
+            "java.io.RandomAccessFile");
         DescribedPredicate<JavaClass> isTxBoundaryType = DescribedPredicate.describe("are Spring transaction boundary types",
             type -> txBoundaryTypes.contains(type.getName()));
-        return List.of(
-            ArchRuleDefinition.noClasses().that().resideInAPackage(store)
+
+        List<String> noTransactionalPackages = table.mayUse().keySet().stream()
+            .filter(module -> !"app".equals(module))
+            .map(module -> table.packageOf(module) + "..")
+            .toList();
+        List<String> noTxTypePackages = List.of("domain", "store", "ssh", "desktop", "web", "client").stream()
+            .filter(module -> table.mayUse().containsKey(module))
+            .map(module -> table.packageOf(module) + "..")
+            .toList();
+
+        List<ArchRule> rules = new ArrayList<>();
+        if (!noTransactionalPackages.isEmpty()) {
+            String[] pkgArray = noTransactionalPackages.toArray(String[]::new);
+            rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(springTx)
-                .as("A-TX-BOUNDARY: no class of opermand-store is annotated with Spring @Transactional (Principles 4.4, D-0114)"),
-            ArchRuleDefinition.noClasses().that().resideInAPackage(store)
+                .allowEmptyShould(true)
+                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Spring @Transactional (Principles 4.4, D-0114)"));
+            rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(jakartaTx)
-                .as("A-TX-BOUNDARY: no class of opermand-store is annotated with Jakarta @Transactional (Principles 4.4, D-0114)"),
-            ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAPackage(store)
+                .allowEmptyShould(true)
+                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4, D-0114)"));
+            rules.add(ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(springTx)
-                .as("A-TX-BOUNDARY: no method of opermand-store is annotated with Spring @Transactional (Principles 4.4, D-0114)"),
-            ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAPackage(store)
+                .allowEmptyShould(true)
+                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Spring @Transactional (Principles 4.4, D-0114)"));
+            rules.add(ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(jakartaTx)
-                .as("A-TX-BOUNDARY: no method of opermand-store is annotated with Jakarta @Transactional (Principles 4.4, D-0114)"),
-            ArchRuleDefinition.noClasses().that().resideInAPackage(store)
+                .allowEmptyShould(true)
+                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4, D-0114)"));
+        }
+        if (!noTxTypePackages.isEmpty()) {
+            String[] pkgArray = noTxTypePackages.toArray(String[]::new);
+            rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().dependOnClassesThat(isTxBoundaryType)
-                .as("A-TX-BOUNDARY: no class of opermand-store depends on TransactionTemplate, TransactionOperations, or PlatformTransactionManager (Principles 4.4, D-0114)"));
+                .allowEmptyShould(true)
+                .as("A-TX-BOUNDARY: no non-service layer depends on TransactionTemplate, TransactionOperations, or PlatformTransactionManager (Principles 4.4, D-0114)"));
+        }
+        DescribedPredicate<JavaCall<?>> callsFileIo = call("performs direct file I/O", c -> fileIoOwners.contains(c.getTargetOwner().getName()));
+        ArchCondition<JavaMethod> noFileIoCall = new ArchCondition<>("not perform direct file I/O inside a DB transaction") {
+            @Override
+            public void check(JavaMethod method, ConditionEvents events) {
+                for (JavaCall<?> call : method.getCallsFromSelf()) {
+                    if (callsFileIo.test(call)) {
+                        events.add(SimpleConditionEvent.violated(method,
+                            method.getFullName() + " calls " + call.getTargetOwner().getSimpleName() + "." + call.getTarget().getName() + " inside @Transactional"));
+                    }
+                }
+            }
+        };
+        rules.add(ArchRuleDefinition.noClasses().that().areAnnotatedWith(springTx).or().areAnnotatedWith(jakartaTx)
+            .should().callCodeUnitWhere(callsFileIo)
+            .allowEmptyShould(true)
+            .as("A-TX-NO-FILE-IO: no @Transactional class performs direct file I/O inside a DB transaction (Principles 4.4, D-0114)"));
+        rules.add(ArchRuleDefinition.methods().that().areAnnotatedWith(springTx).or().areAnnotatedWith(jakartaTx)
+            .should(noFileIoCall)
+            .allowEmptyShould(true)
+            .as("A-TX-NO-FILE-IO: no @Transactional method performs direct file I/O inside a DB transaction (Principles 4.4, D-0114)"));
+        return List.copyOf(rules);
     }
 
     private static DescribedPredicate<JavaCall<?>> call(String description, Predicate<JavaCall<?>> predicate) {

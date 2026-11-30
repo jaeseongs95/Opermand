@@ -23,7 +23,7 @@ CMake/Ninja는 `cmake --build build --parallel 1 --target xfreerdp`를 실행했
 
 실제 TEST 호스트에서 DISPLAY·자격 없이 `/ags-input-capabilities`를 실행해 protocol `ags-native-input/1`, upstream/patch digest 일치를 확인했다(exit0). 호스트 `ldd`도 exit0이며 세 FreeRDP/WinPR family는 bundle private `lib/`를 사용하고 `not found`가 없었다. bundle의 모든 manifest size/SHA와 일반파일 조건을 검사했다. 전용 컨테이너만 `docker rm -f`로 정리했고 exit0, 같은 이름의 후속 조회는 exit0/잔존 없음이었다.
 
-원시 근거는 `/tmp/ags-native-input-child78-r1/evidence-r3.tgz`, 로컬 보관본은 `D:/codex/build/ssh-gui-rdp-input-20261104/evidence/evidence-r3.tgz`와 `final-r3/`다. 최종 build/proof/host probe 영수증은 `72a762c219f8e997101fdc4c5fe966599d2cc6f249e3c59a`, cleanup 영수증은 `f1a41b2273f44443cb9d400c096967e683389989e0cf28cd`다. candidate C 소스와 test는 proof의 SHA로 결속되어 있다.
+원시 근거는 `<build-container-tmp>/evidence-r3.tgz`, 로컬 보관본은 `<local-build-archive>/ssh-gui-rdp-input-20261104/evidence/evidence-r3.tgz`와 `final-r3/`다. 최종 build/proof/host probe 영수증은 `72a762c219f8e997101fdc4c5fe966599d2cc6f249e3c59a`, cleanup 영수증은 `f1a41b2273f44443cb9d400c096967e683389989e0cf28cd`다. candidate C 소스와 test는 proof의 SHA로 결속되어 있다.
 
 배포 archive의 최상위는 `runtime/`와 `source/`다. `runtime/manifest.json`의 files는 runtime 상대 경로 `bin/`, `lib/`, `licenses/`의 일반파일만 나열하며 자신은 제외한다. SONAME은 일반파일로 복사했다. `source/`는 upstream archive, license, 적용 patch, overlay, build script/options/cache 및 compiler/packages/protocol 로그를 포함하며 별도 manifest 없이 outer archive SHA로 결속된다.
 

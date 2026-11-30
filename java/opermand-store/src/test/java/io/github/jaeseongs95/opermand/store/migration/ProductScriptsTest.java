@@ -35,6 +35,7 @@ class ProductScriptsTest {
     private static final PathMatchingResourcePatternResolver RESOURCES = new PathMatchingResourcePatternResolver();
     private static final Pattern DIRECT_CHILD = Pattern.compile(".*/db/expand/V\\d+__[^/]+\\.sql");
     private static final Pattern VENDOR_TYPE = Pattern.compile("(?i)\\b(CLOB|MEDIUMTEXT|LONGTEXT|TEXT|BLOB|BYTEA|VARBINARY)\\b");
+    private static final Pattern NON_PORTABLE_LENGTH = Pattern.compile("(?i)(?<!CHAR_)\\bLENGTH\\s*\\(");
 
     private static String code(Resource script) throws IOException {
         String text = new String(script.getContentAsByteArray(), StandardCharsets.UTF_8);
@@ -78,7 +79,7 @@ class ProductScriptsTest {
         int placeholders = 0;
         for (Resource script : RESOURCES.getResources("classpath*:db/expand/**/*.sql")) {
             String code = code(script);
-            if (VENDOR_TYPE.matcher(code.replace("${long_text}", "")).find()) {
+            if (VENDOR_TYPE.matcher(code.replace("${long_text}", "")).find() || NON_PORTABLE_LENGTH.matcher(code).find()) {
                 offenders.add(script.getFilename());
             }
             placeholders += code.split(Pattern.quote("${long_text}"), -1).length - 1;

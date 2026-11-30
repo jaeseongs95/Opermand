@@ -1,14 +1,14 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncResourceSpecification;
 import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -43,7 +43,13 @@ public class CardResource {
     private final String resourceUri;
 
     public CardResource() {
-        this.resourceUri = "ui://opermand/card-" + sha256Hex(CARD_HTML) + ".html";
+        this(new Sha256Digester());
+    }
+
+    @Autowired
+    public CardResource(Digester digester) {
+        Objects.requireNonNull(digester, "digester");
+        this.resourceUri = "ui://opermand/card-" + digester.digestUtf8(CARD_HTML).hex() + ".html";
     }
 
     public String uri() {
@@ -65,14 +71,5 @@ public class CardResource {
                 .meta(CARD_META)
                 .build())
         ).build());
-    }
-
-    private static String sha256Hex(String text) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(md.digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 algorithm missing", ex);
-        }
     }
 }

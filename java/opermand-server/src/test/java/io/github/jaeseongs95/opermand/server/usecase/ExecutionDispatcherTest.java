@@ -220,7 +220,7 @@ class ExecutionDispatcherTest {
         Operation third = intake.submit(kit.command("third waits"));
         intake.approve(third.id());
         assertThat(kit.find(third.id()).state()).isEqualTo(OperationState.QUEUED);
-        Operation expiring = intake.submit(kit.command("expiring waits", new Deadline.At(Instant.now().plusMillis(800))));
+        Operation expiring = intake.submit(kit.command("expiring waits", new Deadline.At(Instant.now().plusMillis(1200))));
         intake.approve(expiring.id());
 
         assertThat(kit.awaitTerminal(expiring.id()).state()).isEqualTo(OperationState.EXPIRED);

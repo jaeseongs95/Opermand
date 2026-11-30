@@ -1,0 +1,29 @@
+package io.github.jaeseongs95.opermand.client;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class TerminalOperationStatesTest {
+
+    private final TerminalOperationStates states = new TerminalOperationStates();
+
+    @Test
+    @DisplayName("S-D0046-02: UNKNOWN and the five settled states are terminal; non-terminal states stay watchable")
+    void matchesDomainOperationStateTerminality() {
+        for (OperationState state : OperationState.values()) {
+            assertThat(states.isTerminal(state)).isEqualTo(state.isTerminal());
+            assertThat(states.isTerminalWire(state.name().toLowerCase(java.util.Locale.ROOT))).isEqualTo(state.isTerminal());
+        }
+        assertThat(states.isTerminalWire("unknown")).isTrue();
+        assertThat(states.isTerminalWire("completed")).isTrue();
+        assertThat(states.isTerminalWire("running")).isFalse();
+        assertThat(states.isTerminalWire("queued")).isFalse();
+
+        assertThatThrownBy(() -> states.isTerminal(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> states.isTerminalWire("not-a-state")).isInstanceOf(IllegalArgumentException.class);
+    }
+}

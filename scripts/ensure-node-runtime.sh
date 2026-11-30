@@ -29,7 +29,9 @@ set -euo pipefail
     node_archive=node-v${node_version}-linux-${architecture}.tar.xz
     curl -fsS --proto '=https' "https://nodejs.org/dist/v${node_version}/$node_archive" -o "$runtime_stage/$node_archive"
     curl -fsS --proto '=https' "https://nodejs.org/dist/v${node_version}/SHASUMS256.txt" -o "$runtime_stage/SHASUMS256.txt"
-    (cd "$runtime_stage"; grep "  $node_archive\$" SHASUMS256.txt | sha256sum -c -)
+    expected_hash_line=$(grep -E "^[0-9a-f]{64}  ${node_archive//./\\.}$" "$runtime_stage/SHASUMS256.txt" || true)
+    [[ -n "$expected_hash_line" && $(printf '%s\n' "$expected_hash_line" | wc -l) == 1 ]] || { echo 'Missing unique Node SHA-256 checksum entry' >&2; exit 1; }
+    (cd "$runtime_stage"; printf '%s\n' "$expected_hash_line" | sha256sum -c --strict -)
     tar --no-same-owner --no-same-permissions -xJf "$runtime_stage/$node_archive" -C "$runtime_stage"
     candidate=$runtime_stage/node-v${node_version}-linux-${architecture}
     python3 -I -B "$runtime_check" runtime "$candidate"

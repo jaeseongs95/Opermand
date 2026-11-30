@@ -123,7 +123,7 @@ class StagedFileServiceTest {
 
         assertThat(refused).isInstanceOfSatisfying(StagedBegin.Refused.class, r -> {
             assertThat(r.refusal().code()).isEqualTo(ArtifactErrorCode.FILE_TOO_LARGE);
-            assertThat(r.refusal().detail()).isEqualTo(new ArtifactRefusal.Detail.SizeLimit(20_000, 10_000));
+            assertThat(r.refusal().detail()).isEqualTo(new io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation.FileTooLarge(20_000, 10_000));
         });
         assertThat(registry.holding()).isEmpty();
     }

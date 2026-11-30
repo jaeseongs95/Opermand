@@ -1,6 +1,6 @@
 # 기능 목록표 (feature-map) — ssh-approval-portal 2.4.2 -> Java 25 / Spring Boot 3.0.0
 
-상태: 초안에 메인 판정 반영(Q3~Q13, C1~C5 판정 완료, Q1·Q2는 2026-11-12 사용자 결정 반영: Q1=API만 Java로, Q2=Spring Security 로그인). 기준 커밋 `a44c4d1`(브랜치 `feature/v300-prep`). 정본 계획: `C:/Users/Lenovo/.claude/plans/inherited-marinating-island.md`. 원자료: `java/docs/migration/feature-map.raw.md`.
+상태: 초안에 메인 판정 반영(Q3~Q13, C1~C5 판정 완료, Q1·Q2는 2026-11-12 사용자 결정 반영: Q1=API만 Java로, Q2=Spring Security 로그인). 기준 커밋 `a44c4d1`(브랜치 `feature/v300-prep`). 정본 계획: `<local-plan-archive>/inherited-marinating-island.md`. 원자료: `java/docs/migration/feature-map.raw.md`.
 
 ## 1. 범위와 읽는 법
 

@@ -53,10 +53,9 @@ class PortalWorkflow(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 portal.arguments(['update', option])
 
-    def test_sudo_is_explicit_and_passed_once(self):
-        work = portal.plan(portal.arguments(['install', '--grant-sudo-all']))
-        self.assertTrue(work['sudoGrantRequested'])
-        self.assertEqual(work['steps'][0]['argv'].count('--grant-sudo-all'), 1)
+    def test_grant_sudo_all_is_rejected_on_install(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            portal.arguments(['install', '--grant-sudo-all'])
 
     def test_origin_shapes_reject_credential_path_port_and_control_input(self):
         for origin in ['', 'http://example.test', 'https://user:secret@example.test',

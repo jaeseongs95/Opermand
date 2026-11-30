@@ -12,8 +12,11 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
  * space minus the file is below the margin. A disk that cannot be read is not a refusal at all: the registry throws {@code ARTIFACT_STORAGE_IO_ERROR}. Payloads in
  * quarantine are not looked at: they never refuse a file (see {@link ArtifactBudget}).
  */
-public sealed interface ArtifactReservation permits ArtifactReservation.Reserved, ArtifactReservation.BudgetExceeded, ArtifactReservation.DiskSpaceInsufficient,
-    ArtifactReservation.FileTooLarge {
+public sealed interface ArtifactReservation permits ArtifactReservation.Reserved, ArtifactReservation.Failure {
+
+    /** Marker sealed hierarchy for refused reservations carrying the diagnostic counts. */
+    sealed interface Failure extends ArtifactReservation permits BudgetExceeded, DiskSpaceInsufficient, FileTooLarge {
+    }
 
     /** The row exists in state {@code STAGING}; the bytes may now be appended. */
     record Reserved(ArtifactId id) implements ArtifactReservation {
@@ -30,7 +33,7 @@ public sealed interface ArtifactReservation permits ArtifactReservation.Reserved
      * @param liveBytes what the rows of the artifacts charge (reservations in flight, staged and consumed files); the bytes in quarantine are not part of it (defect D-0012)
      * @param budgetBytes the budget
      */
-    record BudgetExceeded(long requestedBytes, long liveBytes, long budgetBytes) implements ArtifactReservation {
+    record BudgetExceeded(long requestedBytes, long liveBytes, long budgetBytes) implements Failure {
 
         public BudgetExceeded {
             if (liveBytes < 0) {
@@ -46,7 +49,7 @@ public sealed interface ArtifactReservation permits ArtifactReservation.Reserved
      * @param usableBytes the usable space the disk reported
      * @param marginBytes the space that must remain after the file's bytes are set aside
      */
-    record DiskSpaceInsufficient(long requestedBytes, long usableBytes, long marginBytes) implements ArtifactReservation {
+    record DiskSpaceInsufficient(long requestedBytes, long usableBytes, long marginBytes) implements Failure {
     }
 
     /**
@@ -55,6 +58,6 @@ public sealed interface ArtifactReservation permits ArtifactReservation.Reserved
      * @param requestedBytes the declared size of the file
      * @param limitBytes the limit
      */
-    record FileTooLarge(long requestedBytes, long limitBytes) implements ArtifactReservation {
+    record FileTooLarge(long requestedBytes, long limitBytes) implements Failure {
     }
 }

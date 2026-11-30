@@ -455,3 +455,16 @@ test('AW21 Antigravity first observe completion without prior inbox seed suppres
   assert.deepEqual(f.db(inbox => inbox.pending({ bindingId: binding.bindingId })), { pending: 0, claimed: 0, acknowledged: 0 });
   assert.equal(f.db(inbox => inbox.hasOperationEvent({ bindingId: binding.bindingId, operationId: id })), true);
 });
+
+test('S-D0046-01: observe response in state unknown settles without starting duplicate auto-watch (contract 2.0 & 3.0)', async t => {
+  const f = await fixture(t);
+  for (const contractVersion of ['2.0', '3.0']) {
+    const result = await f.run(native({
+      tool_name: 'mcp__ssh_test_observe',
+      tool_input: { id },
+      tool_response: { structuredContent: { contractVersion, ok: true, error: null, data: operation({ state: 'unknown' }) } },
+    }));
+    assert.equal(result.state, 'settled');
+  }
+  assert.equal(f.calls.length, 0);
+});

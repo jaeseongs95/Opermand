@@ -15,8 +15,6 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 @Component
 class AgentCliMapper {
 
-    private static final String DIGEST_LABEL = "sha256:";
-
     /** The row of a new request, with the remote status of the record. */
     AgentCliRequestRow row(AgentCliInstallRecord record) {
         AgentRelease release = record.release();
@@ -41,7 +39,7 @@ class AgentCliMapper {
     AgentCliInstallRecord record(AgentCliRequestRow row) {
         AgentCliProviderId provider = AgentCliProviderId.parse(row.provider());
         AgentRelease release = new AgentRelease(provider, row.packageName(), row.releaseVersion(), row.releaseTarball(), row.releaseIntegrity(),
-            new Digest(digestHex(row.releaseDigest())));
+            Digest.parsePrefixed(row.releaseDigest()));
         return new AgentCliInstallRecord(new OperationId(row.operationId()), provider, row.action(), release, new Digest(row.expectedInstallationRevision()),
             row.intentDigest(), row.planExpiresAt(), remote(row));
     }
@@ -69,12 +67,5 @@ class AgentCliMapper {
 
     private Integer cleanupColumn(int cleanupFailures) {
         return cleanupFailures > 0 ? Integer.valueOf(cleanupFailures) : null;
-    }
-
-    private String digestHex(String label) {
-        if (!label.startsWith(DIGEST_LABEL)) {
-            throw new IllegalStateException("A stored release digest starts with " + DIGEST_LABEL);
-        }
-        return label.substring(DIGEST_LABEL.length());
     }
 }

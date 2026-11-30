@@ -49,4 +49,16 @@ class DigestAndGeneratorTest {
             assertThat(ArtifactUuid.parse(uuid.text())).isEqualTo(uuid);
         }
     }
+
+    @Test
+    @DisplayName("D-0097 / D-0062 Digest.prefixed and parsePrefixed format and validate canonical sha256: labels")
+    void digestPrefixedRoundTripAndValidation() {
+        Digest digest = digester.digestUtf8("card");
+        String label = digest.prefixed();
+        assertThat(label).startsWith(Digest.SHA256_PREFIX).hasSize(71);
+        assertThat(Digest.parsePrefixed(label)).isEqualTo(digest);
+        assertThatThrownBy(() -> Digest.parsePrefixed(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> Digest.parsePrefixed(digest.hex())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Digest.parsePrefixed("sha256:short")).isInstanceOf(IllegalArgumentException.class);
+    }
 }
