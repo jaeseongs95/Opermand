@@ -10,6 +10,7 @@ import io.github.jaeseongs95.opermand.app.remote.PayloadSink;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.app.storage.RunningDigest;
+import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
@@ -82,7 +83,7 @@ public final class ArtifactSink implements PayloadSink {
                 announced = totalBytes;
             } else {
                 refusal = answer;
-                state = new SinkResult.Failed(ArtifactRefusal.of(answer).toException());
+                state = new SinkResult.Failed(new RequestRefusedException(ArtifactRefusal.of(answer).code()));
             }
         } catch (RuntimeException e) {
             state = new SinkResult.Failed(e);

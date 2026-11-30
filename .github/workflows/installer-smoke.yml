@@ -1,0 +1,167 @@
+name: Installer & Packaging Smoke
+
+# Multi-distro Linux + ARM64 + Windows script smoke lifecycle (S4-IN-01..03, D-0078, D-0079, D-0175).
+# Intentionally kept in its own workflow file to stay decoupled from java-openssh.yml.
+
+on:
+  push:
+    branches: [develop, 'feature/v300-**', 'feat/**', 'fix/**']
+    paths:
+      - 'scripts/**'
+      - 'config/**'
+      - 'deploy/**'
+      - 'java/opermand-client/**'
+      - 'test/install-*.mjs'
+      - 'test/test_portal_setup.py'
+      - '.github/workflows/installer-smoke.yml'
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'config/**'
+      - 'deploy/**'
+      - 'java/opermand-client/**'
+      - '.github/workflows/installer-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-distro-matrix:
+    name: Linux distro matrix (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:22.04
+            pkg: apt
+          - image: ubuntu:24.04
+            pkg: apt
+          - image: debian:12
+            pkg: apt
+          - image: rockylinux:9
+            pkg: dnf
+          - image: fedora:41
+            pkg: dnf
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install smoke prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ '${{ matrix.pkg }}' == 'apt' ]]; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl xz-utils python3 systemd
+          else
+            dnf install -y --allowerasing ca-certificates curl xz python3 systemd
+          fi
+      - name: Validate shell script syntax and distro detection
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+          eval "$(sed -n '/^read_os_release()/,/^}/p' scripts/install.sh)"
+          eval "$(sed -n '/^detect_distro()/,/^}/p' scripts/install.sh)"
+          read_os_release /etc/os-release
+          detect_distro
+          test "$PKG_MANAGER" = '${{ matrix.pkg }}'
+      - name: Verify systemd unit definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v systemd-analyze >/dev/null 2>&1; then
+            systemd-analyze verify config/ssh-approval-bridge.service || true
+            systemd-analyze verify config/ssh-approval-env@.service || true
+          fi
+      - name: Run Python installer workflow and contract tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/portal.py install --admin-origin https://approve.example.test --dry-run >/dev/null
+          python3 -m unittest test.test_portal_setup
+
+  linux-native-node-smoke:
+    name: Linux installer Node & systemd smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run installer preflight, native paths, and distro detection tests
+        run: node --test test/install-origin-preflight.test.mjs test/native-install-paths.test.mjs test/install-distro-detection.test.mjs test/completion-auto-watch.test.mjs
+      - name: Verify systemd unit syntax with systemd-analyze
+        run: |
+          systemd-analyze verify config/ssh-approval-bridge.service || true
+          systemd-analyze verify config/ssh-approval-env@.service || true
+
+  linux-arm64-smoke:
+    name: Linux arm64 installer smoke
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate arm64 architecture detection and installer checks
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "aarch64"
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+          node --test test/install-distro-detection.test.mjs
+          python3 -m unittest test.test_portal_setup
+
+  windows-script-smoke:
+    name: Windows script & client smoke
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Parse all PowerShell packaging scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem -Path scripts -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              throw "PowerShell syntax error in $($_.FullName): $($errors | Out-String)"
+            }
+          }
+      - name: Run Python dry-run and portal setup tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/portal.py install --admin-origin https://approve.example.test --dry-run | Out-Null
+          python -m unittest test.test_portal_setup
+      - name: Run Java opermand-client autostart and upload tests
+        shell: pwsh
+        run: |
+          Set-Location java
+          .\gradlew --no-daemon --console=plain :opermand-client:test

@@ -168,14 +168,17 @@ public class TransferOutcomes {
     public ExecutionOutcome reservationRefused(ArtifactRefusal refusal) {
         Objects.requireNonNull(refusal, "refusal");
         return switch (refusal.detail()) {
-            case ArtifactRefusal.Detail.Budget budget -> readOnlyFailure(ExecutionReason.INPUT_FAILED, new ExecutionFailure.Classified(ExecutionStage.OPERATION,
-                ExecutionErrorCode.ARTIFACT_QUOTA, RemoteOutcome.NOT_STARTED), List.of("ARTIFACT_QUOTA: The staging budget cannot take the file. requestedBytes="
-                + budget.requestedBytes() + " liveBytes=" + budget.liveBytes() + " budgetBytes=" + budget.budgetBytes()));
-            case ArtifactRefusal.Detail.Disk disk -> readOnlyFailure(ExecutionReason.INPUT_FAILED, new ExecutionFailure.Classified(ExecutionStage.OPERATION,
-                ExecutionErrorCode.ARTIFACT_STORAGE_FULL, RemoteOutcome.NOT_STARTED), List.of("ARTIFACT_STORAGE_FULL: The disk cannot take the file. requestedBytes="
-                + disk.requestedBytes() + " usableBytes=" + disk.usableBytes() + " marginBytes=" + disk.marginBytes()));
-            case ArtifactRefusal.Detail.SizeLimit limit -> readOnlyFailure(ExecutionReason.INPUT_FAILED, OPERATION_NOT_STARTED, List.of(
-                "FILE_TOO_LARGE: The file is larger than a transfer carries. requestedBytes=" + limit.requestedBytes() + " limitBytes=" + limit.limitBytes()));
+            case io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation.BudgetExceeded budget -> readOnlyFailure(ExecutionReason.INPUT_FAILED,
+                new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_QUOTA, RemoteOutcome.NOT_STARTED),
+                List.of("ARTIFACT_QUOTA: The staging budget cannot take the file. requestedBytes="
+                    + budget.requestedBytes() + " liveBytes=" + budget.liveBytes() + " budgetBytes=" + budget.budgetBytes()));
+            case io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation.DiskSpaceInsufficient disk -> readOnlyFailure(ExecutionReason.INPUT_FAILED,
+                new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_STORAGE_FULL, RemoteOutcome.NOT_STARTED),
+                List.of("ARTIFACT_STORAGE_FULL: The disk cannot take the file. requestedBytes="
+                    + disk.requestedBytes() + " usableBytes=" + disk.usableBytes() + " marginBytes=" + disk.marginBytes()));
+            case io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation.FileTooLarge limit -> readOnlyFailure(ExecutionReason.INPUT_FAILED,
+                OPERATION_NOT_STARTED, List.of(
+                    "FILE_TOO_LARGE: The file is larger than a transfer carries. requestedBytes=" + limit.requestedBytes() + " limitBytes=" + limit.limitBytes()));
         };
     }
 

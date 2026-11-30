@@ -26,6 +26,7 @@ final class SourceRules {
     }
 
     private static final Pattern PROJECT_DEPENDENCY = Pattern.compile("project\\(\":opermand-([a-z-]+)\"\\)");
+    private static final Pattern SWALLOWED_CATCH = Pattern.compile("\\bcatch\\s*\\([^)]*\\)\\s*\\{\\s*\\}");
 
     private final ModuleTable table;
 
@@ -50,6 +51,9 @@ final class SourceRules {
                 }
                 if (Pattern.compile("\\blombok\\b").matcher(text).find()) {
                     violations.add(new Violation("A-LOMBOK", file, "refers to lombok (Principles 8.2)"));
+                }
+                if (SWALLOWED_CATCH.matcher(text).find()) {
+                    violations.add(new Violation("A-SWALLOWED-CATCH", file, "has an empty catch block (Principles 6, D-0114)"));
                 }
             }
         } catch (IOException e) {

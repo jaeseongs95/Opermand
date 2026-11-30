@@ -21,8 +21,6 @@ def arguments(argv=None):
         command.add_argument('--dry-run', action='store_true', help='실행 없이 계획만 JSON으로 표시')
         if action in ['install', 'policy']:
             command.add_argument('--admin-origin', required=action == 'policy')
-        if action == 'install':
-            command.add_argument('--grant-sudo-all', action='store_true', help='mcpops NOPASSWD ALL 명시적 선택')
         if action == 'connect':
             command.add_argument('component', choices=['access', 'oidc', 'upload-sources', 'env-editor', 'cloudflare'])
             command.add_argument('--config', help='Cloudflare 공개 연결 설정 JSON (비밀 제외)')
@@ -62,8 +60,6 @@ def plan(options, source=SOURCE):
         argv = script('install.sh')
         if origin:
             argv += ['--admin-origin', origin]
-        if getattr(options, 'grant_sudo_all', False):
-            argv += ['--grant-sudo-all']
         steps = [step(action, argv), *verify]
     elif action == 'connect':
         if options.component == 'cloudflare':

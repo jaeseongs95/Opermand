@@ -71,7 +71,7 @@ The administrator viewer supports clicks, shortcuts and text, but not dragging. 
 
 ## Administrator UI, authentication and localization
 
-Administrator authentication defaults to `token`. Owner login in `access` mode, file-download capabilities and maintenance tokens retain separate boundaries. `config/settings-contract.json` is the shared configuration contract. Default ports are 39124/39125, with the range 1–65535. JavaScript and Python use Node 24 WHATWG URL behavior as the common origin authority.
+Administrator authentication supports `token` (default) and single-owner `oidc` (`sub`) with Spring Security sessions; 2.x `access` mode and approval passkeys are removed in 3.0.0. Maintenance tokens remain server-local and `config/settings-contract.json` is the shared configuration contract. Default ports are 39124/39125, with the range 1–65535. JavaScript and Python use Node 24 WHATWG URL behavior as the common origin authority.
 
 File selection, drafts and progress belong to the current view. Earlier asynchronous results must not overwrite a later view, and periodic refresh must preserve focus, selection and scroll. Concurrent logout calls share one attempt; after a lost reply, session termination is retried only on an explicit user request.
 

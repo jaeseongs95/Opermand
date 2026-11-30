@@ -1,0 +1,71 @@
+package io.github.jaeseongs95.opermand.client.autostart;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class HookLauncherTest {
+
+    @Test
+    @DisplayName("S4-IN-06: HookLauncher spawns detached resident when PID missing/dead/corrupt and reuses live PID")
+    void ensureResidentStartsOnceAndReusesLiveInstance(@TempDir Path tempDir) throws Exception {
+        Path pidFile = tempDir.resolve("run/watcher.pid");
+        Path exe = tempDir.resolve("bin/node").toAbsolutePath();
+        AutostartConfig config = new AutostartConfig("opermand-watch", exe, List.of("watch.mjs"), tempDir.toAbsolutePath(), tempDir.toAbsolutePath());
+
+        AtomicInteger spawns = new AtomicInteger();
+        CommandRunner runner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                return new CommandResult(0, "", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workingDirectory) {
+                assertThat(workingDirectory).isEqualTo(config.workingDirectory());
+                return 5000L + spawns.incrementAndGet();
+            }
+        };
+
+        HookLauncher launcher = new HookLauncher(runner, pid -> pid == 5001L);
+
+        HookLauncher.LaunchOutcome first = launcher.ensureResident(config, pidFile);
+        assertThat(first.startedNew()).isTrue();
+        assertThat(first.pid()).isEqualTo(5001L);
+        assertThat(Files.readString(pidFile, StandardCharsets.UTF_8).trim()).isEqualTo("5001");
+
+        HookLauncher.LaunchOutcome reused = launcher.ensureResident(config, pidFile);
+        assertThat(reused.startedNew()).isFalse();
+        assertThat(reused.pid()).isEqualTo(5001L);
+        assertThat(spawns.get()).isEqualTo(1);
+
+        // Dead or corrupt PID restarts a fresh resident instance
+        Files.writeString(pidFile, "not-a-pid", StandardCharsets.UTF_8);
+        HookLauncher.LaunchOutcome restarted = launcher.ensureResident(config, pidFile);
+        assertThat(restarted.startedNew()).isTrue();
+        assertThat(restarted.pid()).isEqualTo(5002L);
+        assertThat(spawns.get()).isEqualTo(2);
+
+        HookLauncher badLauncher = new HookLauncher(new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                return new CommandResult(0, "", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workingDirectory) {
+                return 0L;
+            }
+        });
+        assertThatThrownBy(() -> badLauncher.ensureResident(config, tempDir.resolve("bad.pid")))
+            .isInstanceOf(IllegalStateException.class);
+    }
+}

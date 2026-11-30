@@ -277,9 +277,10 @@ class ArchitectureRulesTest {
     }
 
     @Test
-    @DisplayName("A-TX-BOUNDARY (D-0114): opermand-store declares no @Transactional and uses no TransactionTemplate, TransactionOperations, or PlatformTransactionManager")
+    @DisplayName("A-TX-BOUNDARY & A-SWALLOWED-CATCH (D-0114): TX boundaries belong only in app and no @Transactional method performs file I/O or swallows exceptions")
     void a_txBoundary_storeSetsNoTransactionBoundary() {
         check(PortalRules.transactionBoundary(TABLE));
+        assertThat(sourceViolations("A-SWALLOWED-CATCH")).isEmpty();
     }
 
     @Test

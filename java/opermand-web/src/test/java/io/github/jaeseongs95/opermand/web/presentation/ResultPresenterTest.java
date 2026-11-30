@@ -110,4 +110,28 @@ class ResultPresenterTest {
         assertThatThrownBy(() -> SourceOffer.resolve("http://insecure.example/opermand", "3.0.0"))
             .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    @DisplayName("RefusalResult maps every DispatchReason and RemoteOutcome variant deterministically")
+    void refusalResultMapsAllDispatchReasonsAndRemoteOutcomes() {
+        for (DispatchReason reason : DispatchReason.values()) {
+            DispatchFailure failure = reason == DispatchReason.UNKNOWN
+                ? new DispatchFailure.Unclassified()
+                : java.util.Arrays.stream(DispatchStage.values())
+                    .filter(s -> s != DispatchStage.UNKNOWN && s.accepts(reason))
+                    .findFirst()
+                    .map(s -> DispatchFailure.refused(reason, s))
+                    .orElseThrow();
+            RefusalResult mapped = RefusalResult.from(new DispatchRefusedException(failure));
+            assertThat(mapped.executionAttempted()).isEqualTo(ExecutionAttempt.NOT_ATTEMPTED);
+            assertThat(mapped.code()).isNotNull();
+        }
+        assertThat(RefusalResult.from(new ExecutionFailedException(
+            new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.OPERATION_FAILED, RemoteOutcome.COMPLETED)))
+            .executionAttempted()).isEqualTo(ExecutionAttempt.ATTEMPTED);
+        assertThat(RefusalResult.from(new ExecutionFailedException(
+            new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.OPERATION_FAILED, RemoteOutcome.UNKNOWN)))
+            .executionAttempted()).isEqualTo(ExecutionAttempt.UNKNOWN);
+        assertThat(RefusalResult.of(RequestErrorCode.MAINTENANCE_ACTIVE).code()).isEqualTo(RequestErrorCode.MAINTENANCE_ACTIVE);
+    }
 }

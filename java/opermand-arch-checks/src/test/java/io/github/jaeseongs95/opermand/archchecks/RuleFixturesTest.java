@@ -34,7 +34,7 @@ class RuleFixturesTest {
     private static final ModuleTable FIXTURE_TABLE = new ModuleTable(FIXTURES + ".dir", Map.of("domain", Set.of(), "app", Set.of("domain")));
     /** The stage 3 fixtures mirror the product layout (s3.domain.target.TargetOs, s3.app.remote.RemoteExecutor, s3.ssh.exec ...), so the rules read them through a table. */
     private static final ModuleTable S3_TABLE = new ModuleTable(FIXTURES + ".s3",
-        Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"), "ssh", Set.of("app", "domain")));
+        Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"), "ssh", Set.of("app", "domain"), "web", Set.of("app", "domain")));
     private static final ModuleTable PRODUCT_TABLE = ModuleTable.product();
     private static final Set<String> NEVER_FLAGGED = Set.of("Clean", "GoodApp", "PureDomain", "Counter", "GoodAdvice", "GoodController", "Answer", "Order", "GammaUser",
         "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore");
@@ -240,9 +240,10 @@ class RuleFixturesTest {
     }
 
     @Test
-    @DisplayName("D-0114: A-TX-BOUNDARY names opermand-store classes using @Transactional, TransactionTemplate, or PlatformTransactionManager and spares CleanStore")
+    @DisplayName("D-0114: A-TX-BOUNDARY and A-TX-NO-FILE-IO catch TX misuse in store/web and file I/O in @Transactional while sparing CleanStore")
     void a_txBoundary() {
-        assertFlagsAndSparesCleanClasses(PortalRules.transactionBoundary(S3_TABLE), "TransactionalStore", "TemplateStore", "TxManagerStore");
+        assertFlagsAndSparesCleanClasses(PortalRules.transactionBoundary(S3_TABLE),
+            "TransactionalStore", "TemplateStore", "TxManagerStore", "TransactionalWebController", "TransactionalFileIoService");
     }
 
     @Test
@@ -307,7 +308,9 @@ class RuleFixturesTest {
         Files.writeString(source.resolve("L.java"), "package p;\nimport lombok.Getter;\nclass L { }\n");
         Files.writeString(source.resolve("Ok.java"), "package p;\nclass Ok { }\n");
         Files.writeString(source.resolve("Target.java"), "package p;\nclass Target { enum TargetOs { LINUX } TargetOs os; String n() { return os.name(); } }\n");
-        assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule).containsExactlyInAnyOrder("A-OS", "A-LOMBOK");
+        Files.writeString(source.resolve("Swallow.java"), "package p;\nclass Swallow { void f() { try { Thread.yield(); } catch (RuntimeException e) { } } }\n");
+        assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule)
+            .containsExactlyInAnyOrder("A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH");
     }
 
     private void assertFlags(List<ArchRule> rules, String... expected) {

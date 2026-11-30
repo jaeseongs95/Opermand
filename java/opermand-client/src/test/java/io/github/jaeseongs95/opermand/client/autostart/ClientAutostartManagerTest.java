@@ -1,0 +1,136 @@
+package io.github.jaeseongs95.opermand.client.autostart;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ClientAutostartManagerTest {
+
+    @Test
+    @DisplayName("S4-IN-04: Windows HKCU Run enforces 260-char ceiling and invokes reg.exe add/delete")
+    void windowsRunRespects260CharCeiling(@TempDir Path tempDir) {
+        RecordingRunner runner = new RecordingRunner();
+        ClientAutostartManager manager = new ClientAutostartManager(runner);
+        Path exe = tempDir.resolve("bin with space").resolve("node.exe").toAbsolutePath();
+        AutostartConfig shortConfig = new AutostartConfig(
+            "opermand-watch",
+            exe,
+            List.of("watch.mjs"),
+            tempDir.toAbsolutePath(),
+            tempDir.toAbsolutePath()
+        );
+
+        String cmd = manager.buildWindowsRunCommand(shortConfig);
+        assertThat(cmd).startsWith("\"" + exe + "\" watch.mjs");
+        assertThat(cmd.length()).isLessThanOrEqualTo(ClientAutostartManager.WINDOWS_RUN_COMMAND_MAX_CHARS);
+
+        ClientAutostartManager.Registration reg = manager.register(ClientPlatform.WINDOWS, shortConfig);
+        assertThat(reg.platform()).isEqualTo(ClientPlatform.WINDOWS);
+        assertThat(runner.commands).hasSize(1);
+        assertThat(runner.commands.get(0)).contains("reg.exe", "add", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
+
+        manager.unregister(ClientPlatform.WINDOWS, shortConfig);
+        assertThat(runner.commands).hasSize(2);
+        assertThat(runner.commands.get(1)).contains("reg.exe", "delete", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
+
+        AutostartConfig overLimit = new AutostartConfig(
+            "opermand-watch",
+            exe,
+            List.of("--arg=" + "x".repeat(260)),
+            tempDir.toAbsolutePath(),
+            tempDir.toAbsolutePath()
+        );
+        assertThatThrownBy(() -> manager.register(ClientPlatform.WINDOWS, overLimit))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("260");
+    }
+
+    @Test
+    @DisplayName("S4-IN-05: Linux systemd --user installs WantedBy=default.target unit and cleans up on unregister")
+    void linuxSystemdUserRegistersWantedByDefaultTarget(@TempDir Path tempDir) throws Exception {
+        RecordingRunner runner = new RecordingRunner();
+        ClientAutostartManager manager = new ClientAutostartManager(runner);
+        Path home = tempDir.resolve("home").toAbsolutePath();
+        Path exe = tempDir.resolve("bin/node").toAbsolutePath();
+        AutostartConfig config = new AutostartConfig(
+            "opermand-watch",
+            exe,
+            List.of("scripts/portal-files.mjs", "daemon"),
+            home,
+            tempDir.resolve("work dir").toAbsolutePath()
+        );
+
+        ClientAutostartManager.Registration reg = manager.register(ClientPlatform.LINUX, config);
+        Path unitPath = manager.systemdUserUnitPath(config);
+        assertThat(unitPath).isEqualTo(Path.of(reg.location()));
+        assertThat(Files.isRegularFile(unitPath)).isTrue();
+        String content = Files.readString(unitPath, StandardCharsets.UTF_8);
+        assertThat(content).contains("WantedBy=default.target", "NoNewPrivileges=yes", "Type=simple");
+        assertThat(runner.commands).hasSize(2);
+        assertThat(runner.commands.get(0)).containsExactly("systemctl", "--user", "daemon-reload");
+        assertThat(runner.commands.get(1)).containsExactly("systemctl", "--user", "enable", "--now", "opermand-watch.service");
+
+        manager.unregister(ClientPlatform.LINUX, config);
+        assertThat(Files.exists(unitPath)).isFalse();
+        assertThat(runner.commands).hasSize(4);
+        assertThat(runner.commands.get(2)).containsExactly("systemctl", "--user", "disable", "--now", "opermand-watch.service");
+        assertThat(runner.commands.get(3)).containsExactly("systemctl", "--user", "daemon-reload");
+    }
+
+    @Test
+    @DisplayName("AutostartConfig and command runner reject malformed entry names, relative paths, and non-zero command exits")
+    void configAndFailureValidation(@TempDir Path tempDir) {
+        Path abs = tempDir.toAbsolutePath();
+        assertThatThrownBy(() -> new AutostartConfig("../bad", abs, List.of(), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AutostartConfig("good", Path.of("relative"), List.of(), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of(), Path.of("rel-home"), abs))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of("bad\narg"), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        ClientAutostartManager failingManager = new ClientAutostartManager(new RecordingRunner(1));
+        AutostartConfig config = new AutostartConfig("good", abs, List.of("ok"), abs, abs);
+        assertThatThrownBy(() -> failingManager.unregister(ClientPlatform.WINDOWS, config))
+            .isInstanceOf(IllegalStateException.class);
+
+        AutostartConfig quoted = new AutostartConfig("good", abs, List.of("bad\"quote"), abs, abs);
+        assertThatThrownBy(() -> failingManager.buildWindowsRunCommand(quoted)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> failingManager.renderSystemdUserUnit(quoted)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static final class RecordingRunner implements CommandRunner {
+
+        private final List<List<String>> commands = new ArrayList<>();
+        private final int exitCode;
+
+        private RecordingRunner() {
+            this(0);
+        }
+
+        private RecordingRunner(int exitCode) {
+            this.exitCode = exitCode;
+        }
+
+        @Override
+        public CommandResult run(List<String> command) {
+            commands.add(List.copyOf(command));
+            return new CommandResult(exitCode, "", "");
+        }
+
+        @Override
+        public long spawnDetached(List<String> command, Path workingDirectory) {
+            commands.add(List.copyOf(command));
+            return 1001L;
+        }
+    }
+}

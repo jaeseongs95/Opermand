@@ -6,6 +6,8 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestConstructor;
@@ -29,5 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Import(UseCaseWiring.class)
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@Execution(ExecutionMode.SAME_THREAD)
 public @interface UseCaseTest {
 }

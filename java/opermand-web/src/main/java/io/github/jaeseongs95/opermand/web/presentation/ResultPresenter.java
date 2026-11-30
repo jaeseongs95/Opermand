@@ -9,7 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Component;
 
-import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.domain.contract.Envelope;
 import io.github.jaeseongs95.opermand.domain.contract.ErrorData;
 
@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.domain.contract.ErrorData;
  * Single translation point turning a {@link RefusalResult} into either an MCP {@link ErrorData} / {@link Envelope}
  * or an RFC 9457 {@link ProblemDetail} for the admin HTTP API (stage 4 design B-7, S4-ER-01..04).
  *
- * <p>{@link ArtifactRefusal.Detail} numbers are included only in the admin {@link ProblemDetail} {@code detail} extension
+ * <p>{@link ArtifactReservation.Failure} numbers are included only in the admin {@link ProblemDetail} {@code detail} extension
  * and never leak into the 3-field MCP {@link ErrorData} envelope (S4-ER-03).
  */
 @Component
@@ -59,22 +59,22 @@ public class ResultPresenter {
         return problem;
     }
 
-    private Map<String, Object> presentArtifactDetail(ArtifactRefusal.Detail detail) {
+    private Map<String, Object> presentArtifactDetail(ArtifactReservation.Failure detail) {
         Map<String, Object> map = new LinkedHashMap<>();
         switch (detail) {
-            case ArtifactRefusal.Detail.Budget b -> {
+            case ArtifactReservation.BudgetExceeded b -> {
                 map.put("kind", "budget");
                 map.put("requestedBytes", b.requestedBytes());
                 map.put("liveBytes", b.liveBytes());
                 map.put("budgetBytes", b.budgetBytes());
             }
-            case ArtifactRefusal.Detail.Disk d -> {
+            case ArtifactReservation.DiskSpaceInsufficient d -> {
                 map.put("kind", "disk");
                 map.put("requestedBytes", d.requestedBytes());
                 map.put("usableBytes", d.usableBytes());
                 map.put("marginBytes", d.marginBytes());
             }
-            case ArtifactRefusal.Detail.SizeLimit s -> {
+            case ArtifactReservation.FileTooLarge s -> {
                 map.put("kind", "sizeLimit");
                 map.put("requestedBytes", s.requestedBytes());
                 map.put("limitBytes", s.limitBytes());

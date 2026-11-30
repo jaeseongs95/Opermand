@@ -160,5 +160,12 @@ class AgentReleaseTest {
 
         assertThat(original.digestMatches(fx.digester)).isTrue();
         assertThat(edited.digestMatches(fx.digester)).isFalse();
+
+        for (String badTarball : java.util.List.of("http://registry.npmjs.org/a.tgz", "https://user@registry.npmjs.org/a.tgz",
+            "https://registry.npmjs.org:8443/a.tgz", "https://registry.npmjs.org/a.tgz?x=1",
+            "https://registry.npmjs.org/a.tgz#frag", "https://registry.npmjs.org/../a.tgz", "not a url")) {
+            assertThatThrownBy(() -> new AgentRelease(original.provider(), original.packageName(), "1.2.3", badTarball, original.integrity(), original.releaseDigest()))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

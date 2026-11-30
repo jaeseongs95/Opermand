@@ -44,6 +44,14 @@ class SystemdUnitFileTest {
             .contains("TimeoutStopSec=60")
             .contains("EnvironmentFile=/etc/opermand/opermand.env")
             .contains("ExecStart=/usr/bin/java -jar /usr/share/opermand/opermand-server.jar")
+            .contains("NoNewPrivileges=yes")
+            .contains("ProtectSystem=strict")
+            .contains("ProtectHome=yes")
+            .contains("PrivateTmp=yes")
+            .contains("PrivateDevices=yes")
+            .contains("CapabilityBoundingSet=")
+            .contains("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX")
+            .contains("ReadWritePaths=/var/lib/opermand")
             .contains("[Install]");
     }
 

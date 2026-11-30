@@ -25,7 +25,6 @@ public record AgentRelease(AgentCliProviderId provider, String packageName, Stri
     private static final Pattern PACKAGE_PATTERN = Pattern.compile("[A-Za-z0-9@._:/-]{1,214}");
     /** Generic checksum token ({@code <algorithm>-<encoded>} or {@code <algorithm>:<encoded>}) without whitespace or control characters. */
     private static final Pattern INTEGRITY_PATTERN = Pattern.compile("[a-z0-9]{3,16}[-:][A-Za-z0-9+/=_-]{16,256}");
-    private static final String DIGEST_LABEL = "sha256:";
 
     public AgentRelease {
         Objects.requireNonNull(provider, "provider");
@@ -80,7 +79,7 @@ public record AgentRelease(AgentCliProviderId provider, String packageName, Stri
 
     /** The digest as the administrator interface carries it: {@code sha256:} and 64 hex characters. */
     public String releaseDigestLabel() {
-        return DIGEST_LABEL + releaseDigest.hex();
+        return releaseDigest.prefixed();
     }
 
     private static void requireHttpsDistributionUrl(String tarball) {

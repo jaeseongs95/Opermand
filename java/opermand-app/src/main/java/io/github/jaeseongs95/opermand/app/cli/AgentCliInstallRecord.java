@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.cli;
 
 import java.time.Instant;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliAction;
 import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliProviderId;
@@ -18,8 +17,6 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 public record AgentCliInstallRecord(OperationId operationId, AgentCliProviderId provider, AgentCliAction action, AgentRelease release, Digest expectedInstallationRevision,
                                     String intentDigest, Instant planExpiresAt, RemoteStatus remote) {
 
-    private static final Pattern INTENT_DIGEST = Pattern.compile("sha256:[a-f0-9]{64}");
-
     public AgentCliInstallRecord {
         Objects.requireNonNull(operationId, "operationId");
         Objects.requireNonNull(provider, "provider");
@@ -32,8 +29,6 @@ public record AgentCliInstallRecord(OperationId operationId, AgentCliProviderId 
         if (release.provider() != provider) {
             throw new IllegalArgumentException("The release is of another provider");
         }
-        if (!INTENT_DIGEST.matcher(intentDigest).matches()) {
-            throw new IllegalArgumentException("An intent digest is sha256: and 64 lowercase hex characters");
-        }
+        Digest.parsePrefixed(intentDigest);
     }
 }

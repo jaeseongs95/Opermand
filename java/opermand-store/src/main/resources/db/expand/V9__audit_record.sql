@@ -3,7 +3,7 @@
 -- Uses CASE ... WHEN (never IN (...)) to avoid H2 2.4.240's closed-connection CHECK evaluation bug (NoInListInChecksTest).
 
 CREATE TABLE audit_record (
-    id              CHAR(48)     PRIMARY KEY,
+    id              CHAR(48)     NOT NULL,
     occurred_at     TIMESTAMP(6) NOT NULL,
     action          VARCHAR(32)  NOT NULL,
     subject_kind    VARCHAR(9)   NOT NULL,
@@ -11,6 +11,7 @@ CREATE TABLE audit_record (
     correlation_key VARCHAR(128),
     actor_kind      VARCHAR(6)   NOT NULL,
     note            VARCHAR(512) NOT NULL,
+    CONSTRAINT pk_audit_record PRIMARY KEY (id),
     CONSTRAINT ck_audit_record_action CHECK (
         CASE action
             WHEN 'SUBMITTED' THEN 1
@@ -43,7 +44,7 @@ CREATE TABLE audit_record (
     CONSTRAINT ck_audit_record_subject_id CHECK (
         CASE
             WHEN subject_kind = 'NONE' THEN CASE WHEN subject_id IS NULL THEN 1 ELSE 0 END
-            ELSE CASE WHEN subject_id IS NOT NULL AND LENGTH(subject_id) >= 1 THEN 1 ELSE 0 END
+            ELSE CASE WHEN subject_id IS NOT NULL AND CHAR_LENGTH(subject_id) >= 1 THEN 1 ELSE 0 END
         END = 1
     ),
     CONSTRAINT ck_audit_record_actor_kind CHECK (
@@ -69,7 +70,7 @@ CREATE TABLE audit_refusal_streak (
     last_at       TIMESTAMP(6) NOT NULL,
     state         VARCHAR(4)   NOT NULL,
     open_flag     SMALLINT,
-    PRIMARY KEY (kind, source_key, subject_key, streak_no),
+    CONSTRAINT pk_audit_refusal_streak PRIMARY KEY (kind, source_key, subject_key, streak_no),
     CONSTRAINT uq_audit_streak_one_open UNIQUE (kind, source_key, subject_key, open_flag),
     CONSTRAINT ck_audit_streak_kind CHECK (
         CASE kind

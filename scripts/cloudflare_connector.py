@@ -119,8 +119,9 @@ def unit_text(binary, token_path):
             f'Wants=network-online.target\n\n[Service]\nType=simple\nDynamicUser=yes\n'
             f'LoadCredential=tunnel-token:{token_path}\n'
             f'ExecStart={binary} tunnel --no-autoupdate run --token-file ${{CREDENTIALS_DIRECTORY}}/tunnel-token\n'
-            'Restart=on-failure\nRestartSec=5\nUMask=0077\nNoNewPrivileges=true\n'
-            'PrivateTmp=true\nProtectHome=true\nProtectSystem=strict\n'
+            'Restart=on-failure\nRestartSec=5\nUMask=0077\nNoNewPrivileges=yes\n'
+            'PrivateTmp=yes\nPrivateDevices=yes\nProtectHome=yes\nProtectSystem=strict\n'
+            'CapabilityBoundingSet=\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n'
             'StandardOutput=null\nStandardError=null\n\n[Install]\nWantedBy=multi-user.target\n').encode()
 
 

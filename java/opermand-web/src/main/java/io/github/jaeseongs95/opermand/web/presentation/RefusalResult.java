@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.web.presentation;
 import java.util.Objects;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.ErrorCode;
@@ -21,7 +22,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  *
  * @param detail optional structured numeric detail from {@link ArtifactRefusal}; rendered only in admin {@code ProblemDetail}, never in MCP envelopes
  */
-public record RefusalResult(ErrorCode code, boolean retryable, ExecutionAttempt executionAttempted, ArtifactRefusal.Detail detail) {
+public record RefusalResult(ErrorCode code, boolean retryable, ExecutionAttempt executionAttempted, ArtifactReservation.Failure detail) {
 
     public RefusalResult {
         Objects.requireNonNull(code, "code");

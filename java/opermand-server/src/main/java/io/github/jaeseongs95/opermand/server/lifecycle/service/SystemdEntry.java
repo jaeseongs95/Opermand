@@ -76,6 +76,20 @@ public class SystemdEntry {
             SuccessExitStatus=143
             RestartPreventExitStatus=%d
             TimeoutStopSec=60
+            UMask=0077
+            NoNewPrivileges=yes
+            ProtectSystem=strict
+            ProtectHome=yes
+            PrivateTmp=yes
+            PrivateDevices=yes
+            ProtectKernelTunables=yes
+            ProtectKernelModules=yes
+            ProtectControlGroups=yes
+            RestrictSUIDSGID=yes
+            CapabilityBoundingSet=
+            AmbientCapabilities=
+            RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+            ReadWritePaths=%s
 
             [Install]
             WantedBy=multi-user.target
@@ -87,7 +101,8 @@ public class SystemdEntry {
             options.environmentFile(),
             options.javaExecutable(),
             options.jarPath(),
-            ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS
+            ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS,
+            options.workingDirectory()
         );
     }
 }

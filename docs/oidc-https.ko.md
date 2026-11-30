@@ -1,6 +1,6 @@
 # Cloudflare 없는 HTTPS와 OIDC 로그인
 
-개발 중인 `oidc` 관리자 인증은 Caddy의 공개 HTTPS 종료와 OAuth2 Proxy의 OIDC 로그인을 사용한다. 중계기는 전달된 ID 토큰의 서명·issuer·client ID·유효기간·검증된 이메일과 정확한 owner 목록을 별도로 확인한다. 기존 `token`·Cloudflare `access` 방식도 유지한다. 아직 실제 공개 CA 발급·공개 DNS·외부 SSO 로그인을 검증한 결과는 아니다.
+3.0.0의 `oidc` 관리자 인증은 Caddy의 공개 HTTPS 종료와 OAuth2 Proxy의 OIDC 로그인을 사용한다. 중계기는 전달된 ID 토큰의 서명·issuer·client ID·유효기간·단일 소유자 계정(`sub`)을 별도로 확인한다. 기본 `token` 방식도 유지한다(구형 `access` 모드와 승인용 패스키는 제거됨). 아직 실제 공개 CA 발급·공개 DNS·외부 SSO 로그인을 검증한 결과는 아니다.
 
 로그인 공급자에 confidential OIDC client를 만들고 관리자 호스트의 `https://관리자호스트/oauth2/callback` 하나를 등록한다. ID 토큰에 `sub`, `iat`, `exp`, `email`, `email_verified=true`가 있어야 한다. client ID와 issuer는 중계기·프록시에서 정확히 일치시킨다. 프록시가 code/state/nonce/PKCE와 브라우저 세션을 처리하며 중계기는 클라이언트 비밀값이나 브라우저 쿠키를 보관하지 않는다. 공급자 로그인·동의를 실제로 확인하기 전에는 SSO 검증 완료로 기록하지 않는다.
 
@@ -48,7 +48,7 @@ BRIDGE_ADMIN_ORIGIN=https://approve.example.com
 BRIDGE_OIDC_ISSUER=https://idp.example.com/realms/portal
 BRIDGE_OIDC_JWKS_URL=https://idp.example.com/realms/portal/protocol/openid-connect/certs
 BRIDGE_OIDC_CLIENT_ID=portal-client
-BRIDGE_OIDC_OWNER_EMAILS=owner@example.com
+BRIDGE_OIDC_OWNER_SUBJECT=owner-subject-id
 ```
 
 [Caddy 예제](../deploy/oidc/Caddyfile)에서 두 DNS 호스트를 지정하고 [OAuth2 Proxy 예제](../deploy/oidc/oauth2-proxy.cfg)의 공개 issuer·client ID·callback을 바꾼다. 정확한 owner 이메일을 `/etc/ssh-portal-oidc/owners`에 한 줄씩 기록한다. 프록시 client secret과 32바이트 cookie secret은 예제의 파일 경로에 별도 보관한다. 비밀 파일은 프록시 서비스 계정만 읽게 하고, 토큰·키·비밀 파일 내용을 채팅·명령행 인자·로그에 넣지 않는다. 실제 파일·서비스 설치 전에는 대상과 복구 조건을 확인해야 한다.

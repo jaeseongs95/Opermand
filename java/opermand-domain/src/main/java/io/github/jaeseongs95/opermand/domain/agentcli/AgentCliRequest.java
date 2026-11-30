@@ -1,7 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.agentcli;
 
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
@@ -17,8 +16,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 public record AgentCliRequest(TargetId targetId, TargetRevision targetRevision, ProfileAlias profile, AgentCliProviderId provider, AgentCliAction action,
         String releaseDigest, Digest expectedInstallationRevision, RequestKey requestKey) {
 
-    private static final Pattern RELEASE_DIGEST = Pattern.compile("sha256:[a-f0-9]{64}");
-
     public AgentCliRequest {
         Objects.requireNonNull(targetId, "targetId");
         Objects.requireNonNull(targetRevision, "targetRevision");
@@ -28,9 +25,7 @@ public record AgentCliRequest(TargetId targetId, TargetRevision targetRevision, 
         Objects.requireNonNull(releaseDigest, "releaseDigest");
         Objects.requireNonNull(expectedInstallationRevision, "expectedInstallationRevision");
         Objects.requireNonNull(requestKey, "requestKey");
-        if (!RELEASE_DIGEST.matcher(releaseDigest).matches()) {
-            throw new IllegalArgumentException("A release digest is sha256: and 64 lowercase hex characters");
-        }
+        Digest.parsePrefixed(releaseDigest);
     }
 
     /** Whether the request was made for this very target, revision and profile; a request for an older revision or another profile is stale. */

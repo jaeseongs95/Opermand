@@ -12,7 +12,7 @@ CREATE TABLE desktop_lease (
     state           VARCHAR(7)   NOT NULL,
     opened_at       TIMESTAMP(6) NOT NULL,
     expires_at      TIMESTAMP(6) NOT NULL,
-    closed_at       TIMESTAMP(6),
+    closed_at       TIMESTAMP(6) NULL,
     version         BIGINT       NOT NULL,
     CONSTRAINT pk_desktop_lease PRIMARY KEY (session_id),
     CONSTRAINT uq_desktop_lease_operation_key UNIQUE (operation_key),

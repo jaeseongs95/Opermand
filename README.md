@@ -262,7 +262,7 @@ Packaging produces server and client `.tar.gz`/`.zip` assets and checksums. Node
 
 ## License
 
-SSH Approval Portal is licensed under the [GNU Affero General Public License, version 3 or (at your option) any later version](LICENSE) (SPDX identifier `AGPL-3.0-or-later`). This license applies to version 3.0.0 and to every release published after it, including any later maintenance release of an earlier line.
+SSH Approval Portal is licensed under the [GNU Affero General Public License, version 3 or (at your option) any later version](LICENSE) (SPDX identifier `AGPL-3.0-or-later`), subject to the section 7 additional terms and section 13 source offer notice in [ADDITIONAL-TERMS.en.md](ADDITIONAL-TERMS.en.md) ([한국어](ADDITIONAL-TERMS.ko.md)). This license applies to version 3.0.0 and to every release published after it, including any later maintenance release of an earlier line.
 
 Releases up to and including 2.4.2 were published under the MIT License. The MIT terms continue to apply only to copies of those already published releases.
 
