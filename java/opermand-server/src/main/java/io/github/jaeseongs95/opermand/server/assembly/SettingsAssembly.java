@@ -65,6 +65,9 @@ import io.github.jaeseongs95.opermand.ssh.profile.ProfileEntry;
 import io.github.jaeseongs95.opermand.ssh.profile.TomlProfileLoader;
 import io.github.jaeseongs95.opermand.ssh.session.SessionReapSettings;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
+import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
  * Product configuration assembly binding {@link BridgeProperties} ({@code BRIDGE_*}) to {@link PortalAssembly},
@@ -72,7 +75,12 @@ import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(BridgeProperties.class)
-@Import({PortalAssembly.class, SecretValueConverter.class, BridgeTargetsConverter.class, StorageLocationValidator.class})
+@Import({
+    PortalAssembly.class,
+    SecretValueConverter.class,
+    BridgeTargetsConverter.class,
+    StorageLocationValidator.class
+})
 public class SettingsAssembly {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettingsAssembly.class);
@@ -294,6 +302,32 @@ public class SettingsAssembly {
     @Bean
     public PortalLifecycle portalLifecycle(RestartRequester restartRequester, StartupFailureGuard startupFailureGuard, ShutdownHandler shutdownHandler) {
         return new PortalLifecycle(restartRequester, startupFailureGuard, shutdownHandler);
+    }
+
+    @Bean
+    public WebSecuritySettings webSecuritySettings(BridgeProperties properties) {
+        boolean multiTarget = properties.targets().targets().size() > 1;
+        return new WebSecuritySettings(
+            AdminAuthMode.parse(properties.admin().auth().mode()),
+            properties.mcp().token(),
+            properties.admin().token(),
+            properties.admin().origin(),
+            properties.oidc().issuer(),
+            properties.oidc().client().id(),
+            properties.oidc().client().secret(),
+            properties.oidc().owner().subject(),
+            properties.ui().ticket().key(),
+            properties.display().name(),
+            properties.target().display().name(),
+            multiTarget
+        );
+    }
+
+    @Bean
+    public SourceOffer sourceOffer(BridgeProperties properties) {
+        Package pkg = SettingsAssembly.class.getPackage();
+        String version = pkg != null ? pkg.getImplementationVersion() : null;
+        return SourceOffer.resolve(properties.source().url(), version);
     }
 
     private static ConnectionProfile requireProfile(ProfileCatalog catalog, ProfileAlias alias, Target target) {

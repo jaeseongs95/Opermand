@@ -109,17 +109,29 @@ class PortsSpikeTest {
     private RestClient mcpHttp;
     private RestClient adminHttp;
 
+    private static final String SPIKE_EXCLUDES = String.join(",",
+        "org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration",
+        "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
+        "org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterAutoConfiguration",
+        "org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration",
+        "org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientAutoConfiguration",
+        "org.springframework.boot.security.oauth2.client.autoconfigure.servlet.OAuth2ClientWebSecurityAutoConfiguration",
+        "org.springframework.boot.security.autoconfigure.actuate.web.servlet.ManagementWebSecurityAutoConfiguration",
+        "org.springframework.boot.health.autoconfigure.actuate.endpoint.HealthEndpointAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointAutoConfiguration"
+    );
+
     @BeforeAll
     void start() {
         // The parent is not a web application and has the MCP server off; the children set their own server.port and decide for themselves whether they are MCP.
         parent = new SpringApplicationBuilder(ParentConfiguration.class).web(WebApplicationType.NONE)
-            .properties("spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off").run();
+            .properties("spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off", "spring.autoconfigure.exclude=" + SPIKE_EXCLUDES).run();
         mcp = new SpringApplicationBuilder(McpChildConfiguration.class).parent(parent).web(WebApplicationType.SERVLET)
             .properties("server.port=0", "spring.ai.mcp.server.enabled=true", "spring.ai.mcp.server.protocol=STREAMABLE", "spring.ai.mcp.server.name=spike-mcp",
-                "spring.main.banner-mode=off")
+                "spring.main.banner-mode=off", "spring.autoconfigure.exclude=" + SPIKE_EXCLUDES)
             .run();
         admin = new SpringApplicationBuilder(AdminChildConfiguration.class).parent(parent).web(WebApplicationType.SERVLET)
-            .properties("server.port=0", "spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off")
+            .properties("server.port=0", "spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off", "spring.autoconfigure.exclude=" + SPIKE_EXCLUDES)
             .run();
         mcpHttp = RestClient.create("http://127.0.0.1:" + port(mcp));
         adminHttp = RestClient.create("http://127.0.0.1:" + port(admin));
@@ -197,11 +209,11 @@ class PortsSpikeTest {
     @Test
     void q05_closingTheParentClosesBothPorts() {
         ConfigurableApplicationContext parent2 = new SpringApplicationBuilder(ParentConfiguration.class).web(WebApplicationType.NONE)
-            .properties("spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off").run();
+            .properties("spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off", "spring.autoconfigure.exclude=" + SPIKE_EXCLUDES).run();
         ConfigurableApplicationContext child1 = new SpringApplicationBuilder(AdminChildConfiguration.class).parent(parent2).web(WebApplicationType.SERVLET)
-            .properties("server.port=0", "spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off").run();
+            .properties("server.port=0", "spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off", "spring.autoconfigure.exclude=" + SPIKE_EXCLUDES).run();
         ConfigurableApplicationContext child2 = new SpringApplicationBuilder(AdminChildConfiguration.class).parent(parent2).web(WebApplicationType.SERVLET)
-            .properties("server.port=0", "spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off").run();
+            .properties("server.port=0", "spring.ai.mcp.server.enabled=false", "spring.main.banner-mode=off", "spring.autoconfigure.exclude=" + SPIKE_EXCLUDES).run();
         RestClient first = RestClient.create("http://127.0.0.1:" + port(child1));
         RestClient second = RestClient.create("http://127.0.0.1:" + port(child2));
         assertThat(get(first, "/api/x").status()).isEqualTo(200);

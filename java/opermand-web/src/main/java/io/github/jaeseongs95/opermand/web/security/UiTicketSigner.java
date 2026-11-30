@@ -1,0 +1,170 @@
+package io.github.jaeseongs95.opermand.web.security;
+
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+import org.springframework.stereotype.Component;
+
+/**
+ * HMAC-SHA256 signer and one-time verifier for download capability tickets and MCP Apps card tickets
+ * (stage 4 design A.3, B-2b, S4-AD-11).
+ *
+ * <p>Download tickets bind {@code artifactId}, {@code sha256}, {@code nonce}, {@code targetId}, {@code targetRevision},
+ * and expiry (capped at 10 minutes or the artifact's expiry, whichever is earlier). {@code GET} claims and consumes the
+ * ticket once; {@code HEAD} verifies without consuming.
+ */
+@Component
+public class UiTicketSigner {
+
+    public static final Duration MAX_DOWNLOAD_TTL = Duration.ofMinutes(10);
+    private static final String HMAC_ALGORITHM = "HmacSHA256";
+    private static final Base64.Encoder BASE64_URL = Base64.getUrlEncoder().withoutPadding();
+
+    private final byte[] signingKey;
+    private final Clock clock;
+    private final ConcurrentHashMap<String, Instant> consumedTickets = new ConcurrentHashMap<>();
+
+    public UiTicketSigner(WebSecuritySettings settings, Clock clock) {
+        Objects.requireNonNull(settings, "settings");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        if (settings.uiTicketKey() != null && settings.uiTicketKey().length() > 0) {
+            char[] revealed = settings.uiTicketKey().reveal();
+            try {
+                ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
+                byte[] bytes = new byte[encoded.remaining()];
+                encoded.get(bytes);
+                this.signingKey = bytes;
+            } finally {
+                Arrays.fill(revealed, '\0');
+            }
+        } else {
+            byte[] ephemeral = new byte[32];
+            new SecureRandom().nextBytes(ephemeral);
+            this.signingKey = ephemeral;
+        }
+    }
+
+    /** Signs a download capability ticket bound to the file digest, nonce, target identity, and capped expiry. */
+    public String signDownloadTicket(String artifactId, String sha256, String nonce, String targetId, String targetRevision, Instant artifactExpiresAt) {
+        Objects.requireNonNull(artifactId, "artifactId");
+        Objects.requireNonNull(sha256, "sha256");
+        Objects.requireNonNull(nonce, "nonce");
+        Objects.requireNonNull(targetId, "targetId");
+        Objects.requireNonNull(targetRevision, "targetRevision");
+        Objects.requireNonNull(artifactExpiresAt, "artifactExpiresAt");
+
+        Instant now = clock.instant();
+        Instant maxExpiry = now.plus(MAX_DOWNLOAD_TTL);
+        Instant effectiveExpiry = artifactExpiresAt.isBefore(maxExpiry) ? artifactExpiresAt : maxExpiry;
+        long expEpoch = effectiveExpiry.getEpochSecond();
+        String sig = hmacHex("dl:" + artifactId + ":" + sha256 + ":" + nonce + ":" + targetId + ":" + targetRevision + ":" + expEpoch);
+        return expEpoch + "." + sig;
+    }
+
+    /**
+     * Verifies a download ticket for {@code GET} ({@code consume = true}) or {@code HEAD} ({@code consume = false}).
+     *
+     * @return {@code true} if the signature is valid, unexpired, and (when consumed) not previously claimed
+     */
+    public boolean verifyDownloadTicket(
+        String ticket,
+        String artifactId,
+        String sha256,
+        String nonce,
+        String targetId,
+        String targetRevision,
+        boolean consume
+    ) {
+        if (ticket == null || ticket.isBlank()) {
+            return false;
+        }
+        int dot = ticket.indexOf('.');
+        if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
+            return false;
+        }
+        long expEpoch;
+        try {
+            expEpoch = Long.parseLong(ticket.substring(0, dot));
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+        Instant now = clock.instant();
+        Instant expiresAt = Instant.ofEpochSecond(expEpoch);
+        if (!expiresAt.isAfter(now)) {
+            return false;
+        }
+        String presentedSig = ticket.substring(dot + 1);
+        String expectedSig = hmacHex("dl:" + artifactId + ":" + sha256 + ":" + nonce + ":" + targetId + ":" + targetRevision + ":" + expEpoch);
+        if (!MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII))) {
+            return false;
+        }
+        pruneExpiredConsumed(now);
+        String ticketKey = artifactId + ":" + nonce + ":" + presentedSig;
+        if (consume) {
+            return consumedTickets.putIfAbsent(ticketKey, expiresAt) == null;
+        }
+        return !consumedTickets.containsKey(ticketKey);
+    }
+
+    /** Signs a scoped UI card capability token for MCP Apps ({@code show-*} / {@code ui-*}). */
+    public String signCardTicket(String scope, String subjectId, Duration ttl) {
+        Objects.requireNonNull(scope, "scope");
+        Objects.requireNonNull(subjectId, "subjectId");
+        Objects.requireNonNull(ttl, "ttl");
+        long expEpoch = clock.instant().plus(ttl).getEpochSecond();
+        String sig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expEpoch);
+        return expEpoch + "." + sig;
+    }
+
+    /** Verifies a scoped UI card capability token. */
+    public boolean verifyCardTicket(String ticket, String scope, String subjectId) {
+        if (ticket == null || ticket.isBlank()) {
+            return false;
+        }
+        int dot = ticket.indexOf('.');
+        if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
+            return false;
+        }
+        long expEpoch;
+        try {
+            expEpoch = Long.parseLong(ticket.substring(0, dot));
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+        if (!Instant.ofEpochSecond(expEpoch).isAfter(clock.instant())) {
+            return false;
+        }
+        String presentedSig = ticket.substring(dot + 1);
+        String expectedSig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expEpoch);
+        return MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private String hmacHex(String message) {
+        try {
+            Mac mac = Mac.getInstance(HMAC_ALGORITHM);
+            mac.init(new SecretKeySpec(signingKey, HMAC_ALGORITHM));
+            byte[] raw = mac.doFinal(message.getBytes(StandardCharsets.UTF_8));
+            return BASE64_URL.encodeToString(raw);
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("Failed to compute HMAC ticket signature", ex);
+        }
+    }
+
+    private void pruneExpiredConsumed(Instant now) {
+        consumedTickets.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
+    }
+}

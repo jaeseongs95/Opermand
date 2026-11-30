@@ -1,0 +1,323 @@
+package io.github.jaeseongs95.opermand.web.security;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Objects;
+
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.DefaultSecurityFilterChain;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+import org.springframework.security.web.servletapi.SecurityContextHolderAwareRequestFilter;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/**
+ * Multi-chain Spring Security configuration for the admin child context (stage 4 design A.3, B-2, B-4, B-4a).
+ *
+ * <ol>
+ *   <li>Order 1: {@code /api/maintenance/**} ({@code auth30: owner-token}) — stateless fixed admin Bearer token only; sessions and device tokens receive 401.</li>
+ *   <li>Order 2: {@code Authorization: Bearer ...} — stateless admin token ({@code OWNER}) or device token ({@code DEVICE}); optional Origin check; exact 14-route device scope.</li>
+ *   <li>Order 3: Browser session chain — {@code __Host-portal-admin} ({@code SameSite=Lax}), 30m idle / 12h absolute lifetime, full CSRF ({@code X-CSRF-TOKEN}), Origin check on unsafe methods, and pluggable {@link AdminAuthMethod}.</li>
+ * </ol>
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableWebSecurity
+public class AdminSecurityConfiguration {
+
+    public static final String CSRF_HEADER_NAME = "X-CSRF-TOKEN";
+
+    @Bean
+    @Order(1)
+    public SecurityFilterChain maintenanceSecurityFilterChain(
+        AdminRouteMatchers routes,
+        BearerTokenAuthenticationProvider bearerProvider,
+        AdminRequestPolicy requestPolicy,
+        SecurityRefusal securityRefusal
+    ) throws ServletException {
+        AuthenticationManager authManager = new ProviderManager(bearerProvider);
+        return new DefaultSecurityFilterChain(
+            routes.maintenance(),
+            new StandardHeadersFilter(requestPolicy),
+            new OptionalOriginFilter(requestPolicy, securityRefusal),
+            new BearerAuthFilter(authManager, routes, securityRefusal, true),
+            initializedAwareRequestFilter()
+        );
+    }
+
+    @Bean
+    @Order(2)
+    public SecurityFilterChain bearerSecurityFilterChain(
+        AdminRouteMatchers routes,
+        BearerTokenAuthenticationProvider bearerProvider,
+        AdminRequestPolicy requestPolicy,
+        SecurityRefusal securityRefusal
+    ) throws ServletException {
+        AuthenticationManager authManager = new ProviderManager(bearerProvider);
+        return new DefaultSecurityFilterChain(
+            routes.bearerApi(),
+            new StandardHeadersFilter(requestPolicy),
+            new OptionalOriginFilter(requestPolicy, securityRefusal),
+            new BearerAuthFilter(authManager, routes, securityRefusal, false),
+            initializedAwareRequestFilter()
+        );
+    }
+
+    private static SecurityContextHolderAwareRequestFilter initializedAwareRequestFilter() throws ServletException {
+        SecurityContextHolderAwareRequestFilter filter = new SecurityContextHolderAwareRequestFilter();
+        filter.afterPropertiesSet();
+        return filter;
+    }
+
+    @Bean
+    @Order(3)
+    public SecurityFilterChain browserSecurityFilterChain(
+        HttpSecurity http,
+        WebSecuritySettings settings,
+        List<AdminAuthMethod> authMethods,
+        AdminRouteMatchers routes,
+        AdminRequestPolicy requestPolicy,
+        BrowserSessionAdapter sessionAdapter,
+        PreAuthSessionGuard preAuthSessionGuard,
+        SecurityRefusal securityRefusal
+    ) throws Exception {
+        AdminAuthMethod activeMethod = selectAuthMethod(authMethods, settings.authMode());
+
+        HttpSessionCsrfTokenRepository csrfRepository = new HttpSessionCsrfTokenRepository();
+        csrfRepository.setHeaderName(CSRF_HEADER_NAME);
+        CsrfTokenRequestAttributeHandler csrfHandler = new CsrfTokenRequestAttributeHandler();
+
+        http
+            .httpBasic(AbstractHttpConfigurer::disable)
+            .formLogin(AbstractHttpConfigurer::disable)
+            .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.NEVER))
+            .csrf(csrf -> csrf
+                .csrfTokenRepository(csrfRepository)
+                .csrfTokenRequestHandler(csrfHandler)
+            )
+            .addFilterBefore(new StandardHeadersFilter(requestPolicy), CsrfFilter.class)
+            .addFilterBefore(new BrowserSessionExpiryFilter(sessionAdapter, preAuthSessionGuard, routes, securityRefusal), CsrfFilter.class)
+            .addFilterBefore(new BrowserOriginFilter(requestPolicy, securityRefusal), CsrfFilter.class)
+            .logout(logout -> logout
+                .logoutUrl("/logout")
+                .invalidateHttpSession(true)
+                .deleteCookies(BrowserSessionAdapter.COOKIE_NAME)
+                .logoutSuccessHandler((req, res, auth) -> {
+                    requestPolicy.applyStandardHeaders(res);
+                    res.setStatus(HttpServletResponse.SC_FOUND);
+                    res.setHeader(HttpHeaders.LOCATION, "/signed-out");
+                })
+            )
+            .authorizeHttpRequests(auth -> auth
+                .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
+                .requestMatchers(routes.staticResources(), routes.sessionProbe(), routes.downloadCapability(), routes.loginEndpoints()).permitAll()
+                .anyRequest().hasRole("OWNER")
+            )
+            .exceptionHandling(eh -> eh
+                .authenticationEntryPoint((req, res, ex) -> securityRefusal.write(res, WebLayerErrorCode.UNAUTHENTICATED))
+                .accessDeniedHandler((req, res, ex) -> {
+                    if (ex instanceof CsrfException) {
+                        securityRefusal.write(res, WebLayerErrorCode.CSRF_REJECTED);
+                    } else {
+                        securityRefusal.write(res, WebLayerErrorCode.FORBIDDEN);
+                    }
+                })
+            );
+
+        activeMethod.configure(http);
+        return http.build();
+    }
+
+    private AdminAuthMethod selectAuthMethod(List<AdminAuthMethod> methods, AdminAuthMode mode) {
+        return methods.stream()
+            .filter(m -> m.mode() == mode)
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("No AdminAuthMethod registered for mode " + mode));
+    }
+
+    private static final class StandardHeadersFilter extends OncePerRequestFilter {
+        private final AdminRequestPolicy requestPolicy;
+
+        private StandardHeadersFilter(AdminRequestPolicy requestPolicy) {
+            this.requestPolicy = Objects.requireNonNull(requestPolicy, "requestPolicy");
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+            requestPolicy.applyStandardHeaders(response);
+            filterChain.doFilter(request, response);
+        }
+    }
+
+    private static final class OptionalOriginFilter extends OncePerRequestFilter {
+        private final AdminRequestPolicy requestPolicy;
+        private final SecurityRefusal securityRefusal;
+
+        private OptionalOriginFilter(AdminRequestPolicy requestPolicy, SecurityRefusal securityRefusal) {
+            this.requestPolicy = Objects.requireNonNull(requestPolicy, "requestPolicy");
+            this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+            if (!requestPolicy.isOptionalOriginAllowed(request)) {
+                securityRefusal.write(response, WebLayerErrorCode.ORIGIN_REJECTED);
+                return;
+            }
+            filterChain.doFilter(request, response);
+        }
+    }
+
+    private static final class BrowserOriginFilter extends OncePerRequestFilter {
+        private final AdminRequestPolicy requestPolicy;
+        private final SecurityRefusal securityRefusal;
+
+        private BrowserOriginFilter(AdminRequestPolicy requestPolicy, SecurityRefusal securityRefusal) {
+            this.requestPolicy = Objects.requireNonNull(requestPolicy, "requestPolicy");
+            this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+            if (requestPolicy.isUnsafeMethod(request.getMethod())) {
+                if (!requestPolicy.hasMatchingRequiredOrigin(request)) {
+                    securityRefusal.write(response, WebLayerErrorCode.ORIGIN_REJECTED);
+                    return;
+                }
+            } else if (!requestPolicy.isOptionalOriginAllowed(request)) {
+                securityRefusal.write(response, WebLayerErrorCode.ORIGIN_REJECTED);
+                return;
+            }
+            filterChain.doFilter(request, response);
+        }
+    }
+
+    private static final class BrowserSessionExpiryFilter extends OncePerRequestFilter {
+        private final BrowserSessionAdapter sessionAdapter;
+        private final PreAuthSessionGuard preAuthSessionGuard;
+        private final AdminRouteMatchers routes;
+        private final SecurityRefusal securityRefusal;
+
+        private BrowserSessionExpiryFilter(
+            BrowserSessionAdapter sessionAdapter,
+            PreAuthSessionGuard preAuthSessionGuard,
+            AdminRouteMatchers routes,
+            SecurityRefusal securityRefusal
+        ) {
+            this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
+            this.preAuthSessionGuard = Objects.requireNonNull(preAuthSessionGuard, "preAuthSessionGuard");
+            this.routes = Objects.requireNonNull(routes, "routes");
+            this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+            HttpSession session = request.getSession(false);
+            if (session != null && sessionAdapter.isExpired(session)) {
+                preAuthSessionGuard.release(session.getId());
+                session.invalidate();
+                SecurityContextHolder.clearContext();
+                if (!routes.sessionProbe().matches(request) && !routes.staticResources().matches(request) && !routes.loginEndpoints().matches(request)) {
+                    securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                    return;
+                }
+            }
+            filterChain.doFilter(request, response);
+        }
+    }
+
+    private static final class BearerAuthFilter extends OncePerRequestFilter {
+        private final AuthenticationManager authenticationManager;
+        private final AdminRouteMatchers routes;
+        private final SecurityRefusal securityRefusal;
+        private final boolean requireOwnerTokenOnly;
+
+        private BearerAuthFilter(
+            AuthenticationManager authenticationManager,
+            AdminRouteMatchers routes,
+            SecurityRefusal securityRefusal,
+            boolean requireOwnerTokenOnly
+        ) {
+            this.authenticationManager = Objects.requireNonNull(authenticationManager, "authenticationManager");
+            this.routes = Objects.requireNonNull(routes, "routes");
+            this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
+            this.requireOwnerTokenOnly = requireOwnerTokenOnly;
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+            if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                return;
+            }
+            String rawToken = header.substring(7).trim();
+            if (rawToken.isEmpty()) {
+                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                return;
+            }
+            Authentication auth;
+            try {
+                auth = authenticationManager.authenticate(
+                    BearerTokenAuthenticationToken.unauthenticated(rawToken, SourceAddressKey.fromRemoteAddr(request.getRemoteAddr()))
+                );
+            } catch (AuthenticationException ex) {
+                SecurityContextHolder.clearContext();
+                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                return;
+            }
+            Object principal = auth.getPrincipal();
+            if (requireOwnerTokenOnly && !(principal instanceof AdminPrincipal.OwnerToken)) {
+                SecurityContextHolder.clearContext();
+                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                return;
+            }
+            if (!requireOwnerTokenOnly && principal instanceof AdminPrincipal.Device && !isAllowedForDevice(request)) {
+                SecurityContextHolder.clearContext();
+                securityRefusal.write(response, WebLayerErrorCode.FORBIDDEN);
+                return;
+            }
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(auth);
+            SecurityContextHolder.setContext(context);
+            try {
+                filterChain.doFilter(request, response);
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+        }
+
+        private boolean isAllowedForDevice(HttpServletRequest request) {
+            return routes.ownerOrDevice().matches(request)
+                || routes.downloadCapability().matches(request)
+                || routes.staticResources().matches(request)
+                || routes.sessionProbe().matches(request);
+        }
+    }
+}

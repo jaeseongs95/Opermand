@@ -22,7 +22,8 @@ import io.github.jaeseongs95.opermand.store.StoreConfiguration;
  */
 @Configuration(proxyBeanMethods = false)
 @Import({StoreConfiguration.class, DomainBeans.class, AgentCliConfiguration.class, StorageBeans.class, StorageStartup.class})
-@ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.artifact", "io.github.jaeseongs95.opermand.app.attachment", "io.github.jaeseongs95.opermand.app.file",
+@ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.artifact", "io.github.jaeseongs95.opermand.app.attachment", "io.github.jaeseongs95.opermand.app.device",
+    "io.github.jaeseongs95.opermand.app.file",
     "io.github.jaeseongs95.opermand.app.output", "io.github.jaeseongs95.opermand.app.storage", "io.github.jaeseongs95.opermand.app.agentcli",
     "io.github.jaeseongs95.opermand.app.history", "io.github.jaeseongs95.opermand.app.capacity", "io.github.jaeseongs95.opermand.app.lifecycle",
     "io.github.jaeseongs95.opermand.app.secret"},
