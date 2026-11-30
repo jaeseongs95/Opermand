@@ -39,7 +39,7 @@ public final class PosixPrivateStorage implements PrivateStorage {
     private static final FileAttribute<Set<PosixFilePermission>> FOLDER_MODE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
     private static final FileAttribute<Set<PosixFilePermission>> FILE_MODE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
 
-    /** How the rule reads the permissions of the path it has just created. */
+    /** How the rule reads the permissions of the path it has just created or verified. */
     @FunctionalInterface
     public interface PermissionReader {
 
@@ -47,18 +47,25 @@ public final class PosixPrivateStorage implements PrivateStorage {
     }
 
     private final PermissionReader reader;
+    private final PermissionReader existingFileReader;
 
     /** The rule of the product: the permissions are what the file store reports. */
     @Autowired
     public PosixPrivateStorage() {
-        this(path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS));
+        this(path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS), Files::getPosixFilePermissions);
     }
 
     /**
-     * A rule whose read-back is the given reader. Tests use it to stand in for a file store that ignores modes (case S-D0117-07).
+     * A rule whose read-back is the given reader. Tests use it to stand in for a file store that ignores modes (case S-D0117-07)
+     * or to exercise POSIX private-key verification cleanly on non-POSIX hosts.
      */
     public PosixPrivateStorage(PermissionReader reader) {
+        this(reader, reader);
+    }
+
+    private PosixPrivateStorage(PermissionReader reader, PermissionReader existingFileReader) {
         this.reader = reader;
+        this.existingFileReader = existingFileReader;
     }
 
     @Override
@@ -108,6 +115,19 @@ public final class PosixPrivateStorage implements PrivateStorage {
             throw e;
         }
         return channel;
+    }
+
+    /** Enforces strict owner-only permissions (0600/0400: no group, other, or execute bits) on existing private key files (SSH_PORTAL-D-0084). */
+    @Override
+    public void verifyOwnerOnly(Path file) throws IOException {
+        if (!Files.isRegularFile(file)) {
+            throw new UnsafeStorageException(file.toString(), "not a regular file");
+        }
+        Set<PosixFilePermission> permissions = existingFileReader.permissionsOf(file);
+        if (!Collections.disjoint(permissions, GROUP_AND_OTHERS) || permissions.contains(PosixFilePermission.OWNER_EXECUTE)) {
+            throw new UnsafeStorageException(file.toString(),
+                "private file permissions " + PosixFilePermissions.toString(permissions) + " are not restricted to owner read/write (0600 or 0400)");
+        }
     }
 
     private void requireOwnerOnly(Path created, List<Path> removeOnFailure) {

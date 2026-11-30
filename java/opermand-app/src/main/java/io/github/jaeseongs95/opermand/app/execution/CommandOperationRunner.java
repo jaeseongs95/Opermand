@@ -46,13 +46,13 @@ public class CommandOperationRunner implements OperationRunner {
         if (!(operation.input() instanceof CommandInput input)) {
             throw new IllegalArgumentException("Not a command operation: " + operation.kind());
         }
-        return run.execute(operation, control, (platform, resolved, profile) -> prepare(platform, resolved, profile, input));
+        return run.execute(operation, control, (platform, resolved, profile) -> prepare(platform, resolved, profile, input, operation.id().value()));
     }
 
     /** Makes the command ready for the shell; a command the platform cannot take is refused before dispatch, with no text of the command in the refusal. */
-    private static PreparedCommand prepare(TargetPlatform platform, ResolvedTarget resolved, ConnectionProfile profile, CommandInput input) {
+    private static PreparedCommand prepare(TargetPlatform platform, ResolvedTarget resolved, ConnectionProfile profile, CommandInput input, String executionTag) {
         try {
-            return platform.prepareCommand(input.command(), RemoteCommandRun.defaultWorkdirOf(platform.pathSyntax(), resolved, profile));
+            return platform.prepareCommand(input.command(), RemoteCommandRun.defaultWorkdirOf(platform.pathSyntax(), resolved, profile), executionTag);
         } catch (PortalException | IllegalArgumentException e) {
             throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.INVALID_COMMAND, DispatchStage.COMMAND_VALIDATION), e);
         }

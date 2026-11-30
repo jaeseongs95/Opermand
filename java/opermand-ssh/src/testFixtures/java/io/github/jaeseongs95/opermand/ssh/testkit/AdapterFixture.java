@@ -19,6 +19,7 @@ import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.ProfileLookup;
 import io.github.jaeseongs95.opermand.app.remote.ProfileSource;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
+import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SshCredential;
@@ -90,6 +91,11 @@ public final class AdapterFixture implements AutoCloseable {
 
         public Credentials password(String alias, String password) {
             credentials.put(new ProfileAlias(alias), new SshCredential.Password(SecretValue.of(password)));
+            return this;
+        }
+
+        public Credentials put(String alias, SshCredential credential) {
+            credentials.put(new ProfileAlias(alias), credential);
             return this;
         }
 
@@ -238,8 +244,13 @@ public final class AdapterFixture implements AutoCloseable {
 
     /** A request to run a prepared command through the profile {@code alias}. */
     public static RemoteExecution execution(String alias, PreparedCommand command, ExecutionLimits limits, ExecReply reply) {
+        return execution(alias, command, limits, reply, new RemoteStopPolicy.None());
+    }
+
+    /** A request to run a prepared command through the profile {@code alias} with an explicit stop policy. */
+    public static RemoteExecution execution(String alias, PreparedCommand command, ExecutionLimits limits, ExecReply reply, RemoteStopPolicy stopPolicy) {
         RemoteTarget target = new RemoteTarget(new TargetId("test"), TargetRevision.of("0".repeat(64)), new ProfileAlias(alias), AccessMode.READ_WRITE);
-        return new RemoteExecution(target, command, limits, reply);
+        return new RemoteExecution(target, command, limits, reply, stopPolicy);
     }
 
     /** A control that nobody cancels and whose guard allows every dispatch. */

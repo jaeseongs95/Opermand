@@ -11,9 +11,11 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,15 +23,41 @@ import org.springframework.stereotype.Component;
  * kind of file store is a new bean and no change here. The rules are tried in their {@code @Order} (permission bits first). A file store that no rule supports is
  * refused with {@link UnsafeStorageException}: a path is never created with wide rights because the store cannot narrow them.
  *
- * <p>Shared single implementation used by both {@code opermand-store} and {@code opermand-ssh} (SSH_PORTAL-D-0128).
+ * <p>Shared single implementation used by both {@code opermand-store} and {@code opermand-ssh} (SSH_PORTAL-D-0128, D-0145, D-0084).
  */
 @Component
 public class PrivateStorages {
 
-    private final List<PrivateStorage> rules;
+    private static final Set<String> UNPROTECTED_REMOVABLE_FS_TYPES = Set.of("fat", "fat16", "fat32", "vfat", "exfat", "msdos");
 
+    /** Resolves the backing {@link FileStore} for an existing path (abstraction for testing non-POSIX/non-ACL stores such as FAT/exFAT). */
+    @FunctionalInterface
+    public interface FileStoreResolver {
+
+        FileStore resolve(Path existingPath) throws IOException;
+    }
+
+    /** Result of inspecting whether a path's backing file store can isolate owner-only storage (SSH_PORTAL-D-0145). */
+    public sealed interface StoreCapability permits StoreCapability.Supported, StoreCapability.Unsupported {
+
+        record Supported(String storeType, PrivateStorage rule) implements StoreCapability {
+        }
+
+        record Unsupported(String storeType, boolean removableFatFamily, String reason) implements StoreCapability {
+        }
+    }
+
+    private final List<PrivateStorage> rules;
+    private final FileStoreResolver storeResolver;
+
+    @Autowired
     public PrivateStorages(List<PrivateStorage> rules) {
+        this(rules, Files::getFileStore);
+    }
+
+    public PrivateStorages(List<PrivateStorage> rules, FileStoreResolver storeResolver) {
         this.rules = List.copyOf(rules);
+        this.storeResolver = Objects.requireNonNull(storeResolver, "storeResolver");
     }
 
     /** Creates the folder private to its owner; an existing folder is left as it is. */
@@ -78,16 +106,39 @@ public class PrivateStorages {
         }
     }
 
-    /** The rule of the file store that holds the path, or of the nearest folder above it that exists. */
-    public PrivateStorage ruleFor(Path path) throws IOException {
-        FileStore store = Files.getFileStore(nearestExisting(path));
+    /**
+     * Verifies that an existing private key file is a regular file on a permission-enforcing file store and restricted to its owner only (SSH_PORTAL-D-0084).
+     */
+    public void requireOwnerOnlyFile(Path file) throws IOException {
+        Objects.requireNonNull(file, "file");
+        requireRegularFile(file);
+        ruleFor(file).verifyOwnerOnly(file);
+    }
+
+    /** Inspects the file store backing {@code path} and returns an explicit capability diagnostic (SSH_PORTAL-D-0145). */
+    public StoreCapability inspectStore(Path path) throws IOException {
+        Objects.requireNonNull(path, "path");
+        FileStore store = storeResolver.resolve(nearestExisting(path));
+        String storeType = store.type() != null ? store.type() : "unknown";
         for (PrivateStorage rule : rules) {
             if (rule.supports(store)) {
-                return rule;
+                return new StoreCapability.Supported(storeType, rule);
             }
         }
-        throw new UnsafeStorageException(path.toString(), "the file store " + store + " supports neither permission bits (posix) nor an access control list (acl), so a path "
-            + "cannot be made private to its owner");
+        String normalizedType = storeType.toLowerCase(Locale.ROOT);
+        boolean fatFamily = UNPROTECTED_REMOVABLE_FS_TYPES.contains(normalizedType);
+        String reason = fatFamily
+            ? "the file store " + store + " (" + storeType + ") uses a FAT/exFAT filesystem that supports neither permission bits (posix) nor an access control list (acl); move private data to an NTFS, ext4, XFS, or APFS volume"
+            : "the file store " + store + " supports neither permission bits (posix) nor an access control list (acl), so a path cannot be made private to its owner";
+        return new StoreCapability.Unsupported(storeType, fatFamily, reason);
+    }
+
+    /** The rule of the file store that holds the path, or of the nearest folder above it that exists. */
+    public PrivateStorage ruleFor(Path path) throws IOException {
+        return switch (inspectStore(path)) {
+            case StoreCapability.Supported supported -> supported.rule();
+            case StoreCapability.Unsupported unsupported -> throw new UnsafeStorageException(path.toString(), unsupported.reason());
+        };
     }
 
     /**

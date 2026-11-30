@@ -7,6 +7,7 @@ import io.github.jaeseongs95.opermand.app.remote.FixedRemoteCommand;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
 import io.github.jaeseongs95.opermand.app.remote.PermissionSupport;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
+import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
 import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
 import io.github.jaeseongs95.opermand.app.remote.UnsupportedReason;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
@@ -124,6 +125,11 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         return wrapper.prepare(command, workdir);
     }
 
+    @Override
+    public PreparedCommand prepareCommand(CommandText command, WorkingDirectory workdir, String executionTag) {
+        return wrapper.prepare(command, workdir, executionTag);
+    }
+
     /**
      * The command that runs a Python source on a Windows target with its configured interpreter (stage 4 design B-3, defect SSH_PORTAL-D-0170).
      * A non-Windows runtime is refused with {@link RequestErrorCode#TARGET_CAPABILITY_UNSUPPORTED}; {@link Elevation#SUDO} asks for the administrator
@@ -131,6 +137,12 @@ public final class WindowsTargetPlatform implements TargetPlatform {
      */
     @Override
     public PreparedCommand prepareSource(SourceText source, SourceArguments args, WorkingDirectory workdir, SourceRuntime runtime, Elevation elevation) {
+        return prepareSource(source, args, workdir, runtime, elevation, null);
+    }
+
+    @Override
+    public PreparedCommand prepareSource(SourceText source, SourceArguments args, WorkingDirectory workdir, SourceRuntime runtime, Elevation elevation,
+                                          String executionTag) {
         Objects.requireNonNull(workdir, "workdir");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(elevation, "elevation");
@@ -142,7 +154,15 @@ public final class WindowsTargetPlatform implements TargetPlatform {
             case WorkingDirectory.At at -> new WindowsDirectory(at.directory().value());
             case WorkingDirectory.DriveRoot root -> root.directory();
         };
-        return receiver.prepareWindows(source, args, cwd, windows.python(), elevation == Elevation.SUDO);
+        return receiver.prepareWindows(source, args, cwd, windows.python(), elevation == Elevation.SUDO, executionTag);
+    }
+
+    @Override
+    public RemoteStopPolicy stopPolicy(PreparedCommand prepared, String executionTag) {
+        String matchToken = wrapper.matchTokenIfTagged(prepared, executionTag);
+        return matchToken != null
+            ? new RemoteStopPolicy.ProcessTreeKill(wrapper.processTreeKillCommand(matchToken))
+            : new RemoteStopPolicy.None();
     }
 
     /** Convenience overload with an explicit {@link WindowsDirectory}, {@link WindowsPythonExecutable} and boolean elevation flag. */

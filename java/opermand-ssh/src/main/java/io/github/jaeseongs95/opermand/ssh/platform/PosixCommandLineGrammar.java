@@ -663,12 +663,11 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         continue;
                     }
                     if (!endOfFlags && arg.startsWith("-") && arg.length() > 1) {
-                        if ("--in-place".equals(arg) || arg.startsWith("--in-place=") || "-i".equals(arg) || arg.startsWith("-i")
-                            || SED_IN_PLACE_SHORT.matcher(arg).matches() || "-f".equals(arg) || "--file".equals(arg) || arg.startsWith("--file=")) {
+                        if ("--in-place".equals(arg) || arg.startsWith("--in-place=") || "--file".equals(arg) || arg.startsWith("--file=")) {
                             unsafeEffect = true;
                             continue;
                         }
-                        if ("-e".equals(arg) || "--expression".equals(arg)) {
+                        if ("--expression".equals(arg)) {
                             hasExplicitExpression = true;
                             if (i + 1 < words.size()) {
                                 inspectSedScript(words.get(++i).text());
@@ -680,9 +679,31 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                             inspectSedScript(arg.substring("--expression=".length()));
                             continue;
                         }
-                        if (arg.startsWith("-e") && arg.length() > 2) {
-                            hasExplicitExpression = true;
-                            inspectSedScript(arg.substring(2));
+                        if (!arg.startsWith("--")) {
+                            for (int k = 1; k < arg.length(); k++) {
+                                char flag = arg.charAt(k);
+                                if (flag == 'i' || flag == 'I' || flag == 'f') {
+                                    unsafeEffect = true;
+                                    if (flag == 'f' && k + 1 == arg.length() && i + 1 < words.size()) {
+                                        if (containsPrivilegeWrapper(words.get(++i).text())) {
+                                            usesSudo = true;
+                                        }
+                                    }
+                                    break;
+                                }
+                                if (flag == 'e') {
+                                    hasExplicitExpression = true;
+                                    String expr = k + 1 < arg.length() ? arg.substring(k + 1) : (i + 1 < words.size() ? words.get(++i).text() : "");
+                                    inspectSedScript(expr);
+                                    break;
+                                }
+                                if (flag == 'l') {
+                                    if (k + 1 == arg.length() && i + 1 < words.size()) {
+                                        i++;
+                                    }
+                                    break;
+                                }
+                            }
                             continue;
                         }
                         continue;
@@ -695,14 +716,32 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return;
             }
             if (AWK_NAMES.contains(headText)) {
+                boolean endOfFlags = false;
                 for (int i = 1; i < words.size(); i++) {
                     String arg = words.get(i).text();
-                    if ("-i".equals(arg) || "--include".equals(arg) || arg.startsWith("--include=") || "-f".equals(arg) || "--file".equals(arg)
-                        || arg.startsWith("--file=") || arg.contains("system") || arg.contains("getline") || arg.contains(">") || arg.contains("|")) {
-                        unsafeEffect = true;
-                        if (containsPrivilegeWrapper(arg)) {
-                            usesSudo = true;
+                    if (!endOfFlags && "--".equals(arg)) {
+                        endOfFlags = true;
+                        continue;
+                    }
+                    if (!endOfFlags && arg.startsWith("-") && !arg.startsWith("--") && arg.length() > 1) {
+                        for (int k = 1; k < arg.length(); k++) {
+                            char flag = arg.charAt(k);
+                            if (flag == 'v' || flag == 'F') {
+                                break;
+                            }
+                            if (flag == 'f' || flag == 'i' || flag == 'E') {
+                                unsafeEffect = true;
+                                break;
+                            }
                         }
+                    }
+                    if ("--include".equals(arg) || arg.startsWith("--include=") || "--file".equals(arg) || arg.startsWith("--file=")
+                        || "--exec".equals(arg) || arg.startsWith("--exec=") || arg.contains("system") || arg.contains("getline")
+                        || arg.contains(">") || arg.contains("|")) {
+                        unsafeEffect = true;
+                    }
+                    if (containsPrivilegeWrapper(arg)) {
+                        usesSudo = true;
                     }
                 }
                 return;
@@ -876,9 +915,20 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 if (eq > 0 && flags.contains(arg.substring(0, eq))) {
                     return true;
                 }
-                // Short attached form like `-o/tmp/file` or `-cfoo=bar`.
-                if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-' && flags.contains(arg.substring(0, 2))) {
-                    return true;
+                // Short attached form or combined short flag cluster like `-o/tmp/file` or `-sLo`.
+                if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
+                    if (flags.contains(arg.substring(0, 2))) {
+                        return true;
+                    }
+                    for (int k = 1; k < arg.length(); k++) {
+                        char flag = arg.charAt(k);
+                        if (!Character.isLetter(flag)) {
+                            break;
+                        }
+                        if (flags.contains("-" + flag)) {
+                            return true;
+                        }
+                    }
                 }
             }
             return false;

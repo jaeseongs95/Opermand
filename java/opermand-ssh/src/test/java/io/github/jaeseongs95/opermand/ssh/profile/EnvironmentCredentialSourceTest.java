@@ -67,7 +67,8 @@ class EnvironmentCredentialSourceTest {
     private Path file(String name, String text) throws IOException {
         Path file = directory.resolve(name);
         Files.createDirectories(file.getParent());
-        return Files.writeString(file, text);
+        TestFiles.privateFiles().createPrivateFile(file);
+        return Files.writeString(file, text, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
     }
 
     /** Loads a file with the one profile {@code name} that has the keys of {@code profileKeys}, and resolves its credential from the values. */
@@ -277,18 +278,36 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: a key file that other accounts may read and change is used")
-    void aKeyFileThatOthersMayUseIsUsed() throws IOException {
+    @DisplayName("SSH_PORTAL-D-0084: a key file that other accounts may read or change is refused and its path is omitted from logs and misses")
+    void aKeyFileThatOthersMayUseIsRefused() throws IOException {
         Path key = file("keys/wide", "key wide\n");
         TestFiles.openUp(key);
         TestFiles.openUp(key.getParent());
 
-        assertThat(revealed(keyOf(resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(key), Map.of())).pem())).isEqualTo("key wide\n");
+        Logger logger = (Logger) LoggerFactory.getLogger(EnvironmentCredentialSource.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        CredentialLookup lookup;
+        try {
+            lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(key), Map.of());
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(missesOf(lookup)).singleElement().satisfies(miss -> {
+            assertThat(miss.part()).isEqualTo(CredentialPart.PRIVATE_KEY);
+            assertThat(miss.place()).contains("owner-only").doesNotContain(key.toString());
+        });
+        assertThat(appender.list).isNotEmpty().allSatisfy(event -> {
+            assertThat(event.getFormattedMessage()).doesNotContain(key.toString());
+            assertThat(event.getThrowableProxy()).isNull();
+        });
     }
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03: a key path that is a symbolic link to a key file is followed and the key is used (runs where symbolic links can be made)")
+    @DisplayName("S-D0117-03: a key path that is a symbolic link to an owner-only key file is followed and the key is used (runs where symbolic links can be made)")
     void aKeyReachedByALinkIsUsed() throws IOException {
         Path real = file("keys/real", "key by link\n");
         Path link = directory.resolve("keys").resolve("link");
@@ -299,13 +318,16 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0117-02: a key file that another account owns is used (a system file stands in for the key: only whether it is read is asserted)")
-    void aKeyFileOfAnotherOwnerIsUsed() throws IOException {
+    @DisplayName("SSH_PORTAL-D-0084: a key file owned by another account with wide permissions is refused without leaking its path")
+    void aKeyFileOfAnotherOwnerIsRefused() throws IOException {
         Path foreign = TestFiles.foreignOwnedFile();
 
-        SshCredential.PrivateKey credential = keyOf(resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(foreign), Map.of()));
+        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(foreign), Map.of());
 
-        assertThat(revealed(credential.pem())).isEqualTo(new String(Files.readAllBytes(foreign), java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(missesOf(lookup)).singleElement().satisfies(miss -> {
+            assertThat(miss.part()).isEqualTo(CredentialPart.PRIVATE_KEY);
+            assertThat(miss.place()).contains("owner-only").doesNotContain(foreign.toString());
+        });
     }
 
     @Test

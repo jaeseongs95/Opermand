@@ -49,6 +49,8 @@ public final class WindowsCommandWrapper {
     /** The longest command line, in characters, the Windows shell takes (2.x windows-command.mjs:22). */
     private static final int MAX_COMMAND_LINE_CHARS = 8000;
     private static final String COMMAND_LINE_PREFIX = "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -InputFormat Text -OutputFormat Text -EncodedCommand ";
+    private static final Pattern EXECUTION_TAG_PATTERN = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
+    private static final Pattern BASE64_TOKEN_PATTERN = Pattern.compile("[A-Za-z0-9_+./=-]{8,256}");
     private static final String UTILITY_MODULE = "Microsoft.PowerShell.Utility";
     private static final String MANAGEMENT_MODULE = "Microsoft.PowerShell.Management";
     private static final String GET_DATE = UTILITY_MODULE + "\\Get-Date";
@@ -81,6 +83,25 @@ public final class WindowsCommandWrapper {
      *     {@link TransferErrorCode#WINDOWS_COMMAND_TOO_LARGE} when the line would be longer than 8000 characters
      */
     public PreparedCommand prepare(CommandText command, WorkingDirectory workdir) {
+        return prepareInternal(command, workdir, null);
+    }
+
+    /**
+     * Tagged variant of {@link #prepare(CommandText, WorkingDirectory)} whose encoded command line begins with a
+     * fixed 6-byte-aligned base64 token encoding {@code executionTag}, enabling deterministic {@code Win32_Process}
+     * process-tree termination on cancel (SSH_PORTAL-D-0091).
+     */
+    public PreparedCommand prepare(CommandText command, WorkingDirectory workdir, String executionTag) {
+        if (executionTag == null || executionTag.isBlank()) {
+            return prepareInternal(command, workdir, null);
+        }
+        if (!EXECUTION_TAG_PATTERN.matcher(executionTag).matches()) {
+            throw new IllegalArgumentException("Invalid Windows execution tag");
+        }
+        return prepareInternal(command, workdir, executionTag);
+    }
+
+    private PreparedCommand prepareInternal(CommandText command, WorkingDirectory workdir, String executionTag) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(workdir, "workdir");
         byte[] bytes = command.value().getBytes(StandardCharsets.UTF_8);
@@ -93,7 +114,52 @@ public final class WindowsCommandWrapper {
             "PRELUDE", workdirPrelude(workdir) + modulePrelude(command.value()),
             "ERROR_REPORT", errorReport));
         String stub = scripts.fill(RemoteScript.WINDOWS_RECEIVER_STUB, Map.of("PACKED", scripts.gzipBase64(receiver), "ERROR_REPORT", errorReport));
+        if (executionTag != null) {
+            stub = alignedTagAssignment(executionTag) + stub;
+        }
         return new PreparedCommand(encodedCommandLine(stub), new StdinBytes(bytes), CommandKind.COMMAND);
+    }
+
+    /**
+     * Builds the deterministic remote process-tree termination command ({@code taskkill.exe /PID ... /T /F}) for any
+     * Windows {@code Win32_Process} whose command line contains {@code matchToken}, excluding the cleanup host {@code $PID} (SSH_PORTAL-D-0091).
+     * Exit code {@code 0} means at least one matching tree was killed; {@code 3} means no matching process remained running.
+     */
+    public PreparedCommand processTreeKillCommand(String matchToken) {
+        Objects.requireNonNull(matchToken, "matchToken");
+        if (!BASE64_TOKEN_PATTERN.matcher(matchToken).matches()) {
+            throw new IllegalArgumentException("Invalid Windows process match token");
+        }
+        String script = "$tok='" + matchToken + "';$killed=0;"
+            + "foreach($p in (Get-WmiObject Win32_Process)){"
+            + "if($p.ProcessId -ne $PID -and $p.CommandLine -and $p.CommandLine.IndexOf($tok,[StringComparison]::Ordinal) -ge 0){"
+            + "$killed++;& taskkill.exe /PID $p.ProcessId /T /F *> $null}};"
+            + "if($killed -eq 0){exit 3};exit 0";
+        return wrap(script);
+    }
+
+    /** Returns the process match token embedded in {@code prepared} for {@code executionTag}, or {@code null} when untagged. */
+    String matchTokenIfTagged(PreparedCommand prepared, String executionTag) {
+        if (prepared == null || executionTag == null || !EXECUTION_TAG_PATTERN.matcher(executionTag).matches()) {
+            return null;
+        }
+        String base64Token = Base64.getEncoder().encodeToString(alignedTagAssignment(executionTag).getBytes(StandardCharsets.UTF_16LE));
+        if (prepared.commandLine().contains(base64Token)) {
+            return base64Token;
+        }
+        if (prepared.commandLine().contains(executionTag)) {
+            return executionTag;
+        }
+        return null;
+    }
+
+    private static String alignedTagAssignment(String executionTag) {
+        String base = "$__opermandTag='" + executionTag + "';";
+        int remainder = base.length() % 3;
+        if (remainder == 0) {
+            return base;
+        }
+        return base + " ".repeat(3 - remainder);
     }
 
     /**

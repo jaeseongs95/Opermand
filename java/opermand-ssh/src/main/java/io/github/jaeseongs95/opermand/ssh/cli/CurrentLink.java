@@ -11,6 +11,8 @@ import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHPosixRenameExtensio
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
 import org.apache.sshd.sftp.common.extensions.openssh.PosixRenameExtensionParser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The release of a tool that is in use, kept in the directory of the tool as {@code current} and read and switched over SFTP only (stage 3 design 6.2). The value is
@@ -22,6 +24,7 @@ import org.apache.sshd.sftp.common.extensions.openssh.PosixRenameExtensionParser
  */
 final class CurrentLink {
 
+    private static final Logger LOG = LoggerFactory.getLogger(CurrentLink.class);
     private static final String LINK = "current";
     private static final String NEXT_LINK = "current.next";
     private static final String POINTER = "current.txt";
@@ -53,7 +56,7 @@ final class CurrentLink {
             String[] parts = SEPARATOR.split(target.strip());
             return parts[parts.length - 1];
         } catch (SftpException notALink) {
-            // no link (there is none, or the server does not make them): the pointer file may hold the value
+            LOG.debug("Current agent link {} not readable as symlink (status {}); trying pointer file", root, notALink.getStatus(), notALink);
         }
         try (InputStream in = client.read(root + "/" + POINTER)) {
             return new String(in.readNBytes(POINTER_LIMIT), StandardCharsets.UTF_8).strip();
@@ -71,6 +74,7 @@ final class CurrentLink {
         try {
             client.symLink(root + "/" + NEXT_LINK, VERSIONS + name);
         } catch (SftpException refused) {
+            LOG.debug("Symlink switch unsupported for {} (status {}); falling back to pointer file", root, refused.getStatus(), refused);
             switchWithFile(name);
             return;
         }
@@ -103,7 +107,7 @@ final class CurrentLink {
                 client.getExtension(OpenSSHPosixRenameExtension.class).posixRename(from, to);
                 return;
             } catch (SftpException refused) {
-                // Some SFTP servers (for example on NTFS when replacing an existing directory symbolic link) refuse in-place posix-rename; fall back to remove + rename.
+                LOG.debug("posix-rename refused for {} -> {} (status {}); falling back to remove and rename", from, to, refused.getStatus(), refused);
             }
         }
         removeIfThere(to);

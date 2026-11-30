@@ -25,10 +25,10 @@ public final class VendorCommandClassifier implements CommandClassifier {
     private static final int MAX_NESTING_DEPTH = 8;
 
     /**
-     * Every character with a meaning for the shell, so that an allow-listed program can start nothing beside itself: {@code ; & | < > ` $ ( ) { }} and the two line
-     * break characters. The backslash is not one of them (CL-G01).
+     * Every character with a meaning for the shell, so that an allow-listed program can start nothing beside itself: {@code ; & | < > ` $ ( ) { }} and the
+     * line-break / vertical whitespace characters. The backslash is not one of them (CL-G01).
      */
-    private static final String SHELL_CONTROL_CHARACTERS = ";&|<>`$(){}\n\r";
+    private static final String SHELL_CONTROL_CHARACTERS = ";&|<>`$(){}\n\r\u000b\f";
 
     /** Synthetic verbs of the tool layer that are read-only without looking at their arguments (CL-S01). */
     private static final Set<String> READ_ONLY_SYNTHETIC = Set.of("sftp:list", "sftp:download");

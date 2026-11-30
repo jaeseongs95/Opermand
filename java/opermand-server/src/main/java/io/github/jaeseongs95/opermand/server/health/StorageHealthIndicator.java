@@ -9,6 +9,8 @@ import java.util.Objects;
 
 import javax.sql.DataSource;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.stereotype.Component;
@@ -21,6 +23,8 @@ import io.github.jaeseongs95.opermand.server.assembly.StorageSettings;
  */
 @Component
 public class StorageHealthIndicator implements HealthIndicator {
+
+    private static final Logger LOG = LoggerFactory.getLogger(StorageHealthIndicator.class);
 
     private final DataSource dataSource;
     private final StorageSettings storageSettings;
@@ -53,6 +57,7 @@ public class StorageHealthIndicator implements HealthIndicator {
              ResultSet rs = statement.executeQuery()) {
             return rs.next();
         } catch (Exception ex) {
+            LOG.debug("Storage health database connectivity check failed ({})", ex.getClass().getSimpleName());
             return false;
         }
     }

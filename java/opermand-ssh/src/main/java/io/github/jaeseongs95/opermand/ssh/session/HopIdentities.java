@@ -8,12 +8,17 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
+import java.security.PublicKey;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.apache.sshd.client.auth.password.PasswordIdentityProvider;
 import org.apache.sshd.common.NamedResource;
+import org.apache.sshd.common.config.keys.AuthorizedKeyEntry;
 import org.apache.sshd.common.config.keys.FilePasswordProvider;
+import org.apache.sshd.common.config.keys.OpenSshCertificate;
+import org.apache.sshd.common.config.keys.PublicKeyEntryResolver;
 import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.common.session.SessionContext;
 import org.apache.sshd.common.util.security.SecurityUtils;
@@ -23,7 +28,7 @@ import org.slf4j.LoggerFactory;
 /**
  * The identities MINA offers to a server, chosen by the credential of the profile of that server ({@link HopRouting}): the one place a {@link SecretValue} is revealed,
  * and only to hand its characters to MINA. The SSH agent is not supported by this adapter: an {@code Agent} credential offers nothing, so the login fails.
- * The certificate of a key credential is not offered either.
+ * When a key credential carries a loaded OpenSSH certificate, it is parsed into an {@link OpenSshCertificate} and presented as {@code KeyPair(cert, privateKey)} (SSH_PORTAL-D-0135).
  */
 final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvider {
 
@@ -80,7 +85,34 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         }
         Iterable<KeyPair> keys = SecurityUtils.loadKeyPairIdentities(session, NamedResource.ofName(hop.alias().value()), new ByteArrayInputStream(bytes), passphrase);
         Arrays.fill(bytes, (byte) 0);
-        return keys == null ? List.of() : keys;
+        if (keys == null) {
+            return List.of();
+        }
+        if (key.certificate() instanceof Setting.Given<String> certSetting && !certSetting.value().isBlank()) {
+            OpenSshCertificate certificate = parseCertificate(session, certSetting.value());
+            List<KeyPair> pairs = new ArrayList<>();
+            for (KeyPair pair : keys) {
+                pairs.add(new KeyPair(certificate, pair.getPrivate()));
+            }
+            return List.copyOf(pairs);
+        }
+        return keys;
+    }
+
+    private static OpenSshCertificate parseCertificate(SessionContext session, String certText) throws IOException, GeneralSecurityException {
+        for (String line : certText.split("\\R")) {
+            String trimmed = line.strip();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            AuthorizedKeyEntry entry = AuthorizedKeyEntry.parseAuthorizedKeyEntry(trimmed);
+            PublicKey key = entry.resolvePublicKey(session, PublicKeyEntryResolver.FAILING);
+            if (!(key instanceof OpenSshCertificate certificate)) {
+                throw new GeneralSecurityException("Expected an OpenSSH certificate entry");
+            }
+            return certificate;
+        }
+        throw new GeneralSecurityException("No OpenSSH certificate entry found");
     }
 
     private static SshCredential.Password passwordOf(SshCredential credential) {

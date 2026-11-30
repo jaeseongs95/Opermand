@@ -32,4 +32,11 @@ public interface PrivateStorage {
      * is refused with an {@link IllegalArgumentException}), so that the file system decides whether this call created the file.
      */
     FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException;
+
+    /**
+     * Verifies that an existing private file (such as an SSH private key, SSH_PORTAL-D-0084) is restricted to its owner only.
+     * Rules override this check to reject group/other POSIX bits or non-owner ACL allow entries with {@link UnsafeStorageException}.
+     */
+    default void verifyOwnerOnly(Path file) throws IOException {
+    }
 }

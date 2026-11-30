@@ -67,7 +67,7 @@ final class RemoteCommandRun {
         ConnectionProfile profile = access == AccessMode.READ_ONLY ? resolved.reader() : resolved.writer();
         PreparedCommand prepared = preparer.prepare(platform, resolved, profile);
         RemoteExecution execution = new RemoteExecution(new RemoteTarget(operation.targetId(), operation.targetRevision(), operation.profile(), access), prepared, limits,
-            platform.execReply());
+            platform.execReply(), platform.stopPolicy(prepared, operation.id().value()));
         return switch (outputs.open(operation, limits)) {
             case OutputOpening.Refused refused -> refusedBeforeStart(refused.failure());
             case OutputOpening.Opened opened -> runWith(opened.output(), execution, control);

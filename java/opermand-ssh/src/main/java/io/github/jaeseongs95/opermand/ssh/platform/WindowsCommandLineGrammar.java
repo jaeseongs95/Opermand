@@ -50,21 +50,38 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
         "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec"
     );
-    /** PowerShell cmdlets that execute arbitrary scripts or launch processes unconditionally. */
+    /** PowerShell cmdlets that execute arbitrary scripts, write files, or stop/modify system state unconditionally. */
     private static final Set<String> ALWAYS_UNSAFE_CMDLETS = Set.of(
-        "invoke-expression", "invoke-command", "start-process", "microsoft.powershell.utility\\invoke-expression",
-        "microsoft.powershell.core\\invoke-command", "microsoft.powershell.management\\start-process"
+        "invoke-expression", "invoke-command", "start-process",
+        "out-file", "set-content", "add-content", "clear-content",
+        "new-item", "remove-item", "copy-item", "move-item", "rename-item",
+        "stop-process", "stop-service", "restart-service",
+        "microsoft.powershell.utility\\invoke-expression",
+        "microsoft.powershell.core\\invoke-command",
+        "microsoft.powershell.management\\start-process",
+        "microsoft.powershell.utility\\out-file",
+        "microsoft.powershell.management\\set-content",
+        "microsoft.powershell.management\\add-content",
+        "microsoft.powershell.management\\clear-content",
+        "microsoft.powershell.management\\new-item",
+        "microsoft.powershell.management\\remove-item",
+        "microsoft.powershell.management\\copy-item",
+        "microsoft.powershell.management\\move-item",
+        "microsoft.powershell.management\\rename-item",
+        "microsoft.powershell.management\\stop-process",
+        "microsoft.powershell.management\\stop-service",
+        "microsoft.powershell.management\\restart-service"
     );
     /** Windows script-host executables that execute arbitrary scripts regardless of flags. */
     private static final Set<String> ALWAYS_UNSAFE_EXECUTABLES = Set.of(
         "wscript.exe", "cscript.exe", "mshta.exe"
     );
-    /** Windows shell executables whose execution flags run arbitrary commands. */
+    /** Windows shell executables whose arguments (including positional commands and prefix flags) execute arbitrary commands. */
     private static final Set<String> WINDOWS_SHELL_EXES = Set.of(
-        "powershell.exe", "pwsh.exe", "cmd.exe"
+        "powershell.exe", "pwsh.exe", "powershell_ise.exe", "cmd.exe"
     );
-    private static final Set<String> SHELL_EXEC_FLAGS = Set.of(
-        "-c", "-command", "-f", "-file", "/c", "/k", "-enc", "-encodedcommand", "-ec", "-ep", "-executionpolicy"
+    private static final Set<String> SAFE_SHELL_INFO_FLAGS = Set.of(
+        "-?", "/?", "-h", "-help", "--help", "-v", "-version", "--version"
     );
     private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
         "-c", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
@@ -259,10 +276,10 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             for (Word arg : args) {
                 String lower = arg.text().toLowerCase(Locale.ROOT);
                 String flagHead = stripFlagValue(lower);
-                if (UNIVERSAL_UNSAFE_FLAGS.contains(flagHead)) {
+                if (WINDOWS_SHELL_EXES.contains(exe) && !SAFE_SHELL_INFO_FLAGS.contains(lower)) {
                     throw new Unknown();
                 }
-                if (WINDOWS_SHELL_EXES.contains(exe) && SHELL_EXEC_FLAGS.contains(flagHead)) {
+                if (isUnsafePowerShellFlag(flagHead)) {
                     throw new Unknown();
                 }
                 if ("git.exe".equals(exe) && matchesPosixFlag(arg.text(), GIT_UNSAFE_FLAGS)) {
@@ -293,6 +310,20 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             int eq = lowerArg.indexOf('=');
             int cut = sep >= 0 && eq >= 0 ? Math.min(sep, eq) : Math.max(sep, eq);
             return cut > 0 ? lowerArg.substring(0, cut) : lowerArg;
+        }
+
+        private static boolean isUnsafePowerShellFlag(String flagHead) {
+            if (UNIVERSAL_UNSAFE_FLAGS.contains(flagHead)) {
+                return true;
+            }
+            return matchesPrefix(flagHead, "-outfile", 4)
+                || matchesPrefix(flagHead, "-filepath", 6)
+                || matchesPrefix(flagHead, "-scriptblock", 7)
+                || matchesPrefix(flagHead, "-encodedcommand", 4);
+        }
+
+        private static boolean matchesPrefix(String flagHead, String canonicalFlag, int minLength) {
+            return flagHead.length() >= minLength && canonicalFlag.startsWith(flagHead);
         }
 
         private static boolean matchesPosixFlag(String arg, Set<String> flags) {

@@ -6,7 +6,9 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionPhase;
 import io.github.jaeseongs95.opermand.app.remote.OutputSink;
+import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
+import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
@@ -18,12 +20,17 @@ import io.github.jaeseongs95.opermand.ssh.session.ChannelLease;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
+import org.apache.sshd.client.channel.ChannelExec;
+import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.common.channel.Channel;
 import org.apache.sshd.common.channel.ChannelListener;
@@ -67,6 +74,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     private final SupervisedExecChannel channel;
     private final CompletableFuture<ExecutionOutcome> settled = new CompletableFuture<>();
     private final CompletableFuture<Void> stdinDone = new CompletableFuture<>();
+    private final CompletableFuture<Void> cleanupDone;
     private final List<ScheduledFuture<?>> timers = new ArrayList<>();
 
     // The state below is guarded by this.
@@ -80,6 +88,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     private boolean stopProcedureStarted;
     private boolean closingScheduled;
     private boolean drainGuardScheduled;
+    private volatile boolean processTreeCleanupConfirmed;
     private OutputPump stdout;
     private OutputPump stderr;
     private volatile Duration closeTimeout = Duration.ofSeconds(5);
@@ -97,6 +106,9 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         this.signals = signals;
         this.settings = settings;
         this.outcomes = outcomes;
+        this.cleanupDone = request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill
+            ? new CompletableFuture<>()
+            : CompletableFuture.completedFuture(null);
         this.channel = new SupervisedExecChannel(request.command().commandLine(), this, lease.tty());
     }
 
@@ -147,7 +159,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                 // The permit goes back only when the channel is closed (or MINA's own close timeout has passed), so the session never has more channels than it permits.
                 channel.close(false).await(closeTimeout);
             } catch (IOException e) {
-                // The wait was interrupted or the close failed; the channel is closing either way.
+                LOG.debug("Waiting for exec channel close ended early", e);
             }
         }
         // A pump that is still reading (a forced settle) ends when its pipe is closed; a pump that has ended has nothing left to lose.
@@ -167,7 +179,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         try {
             stream.close();
         } catch (IOException e) {
-            // Closing a pipe that has ended is not an error worth reporting.
+            LOG.debug("Ignoring close error on channel pipe that already ended", e);
         }
     }
 
@@ -209,6 +221,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         }
         if (interrupt) {
             sendSignal(ChannelSignals.INTERRUPT);
+            startProcessTreeKill();
         }
     }
 
@@ -311,8 +324,8 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             return;
         }
         if (phase == Phase.RUNNING && closed) {
-            // The writer of the standard input is awaited too: it learns that the channel is gone and says so (INPUT_FAILED) before the run is settled as a lost transport.
-            if (outputDone() && stdinDone.isDone()) {
+            // The writer of the standard input (and any remote process-tree cleanup) is awaited before settling.
+            if (outputDone() && stdinDone.isDone() && cleanupDone.isDone()) {
                 settleNow();
             } else if (!drainGuardScheduled) {
                 drainGuardScheduled = true;
@@ -340,7 +353,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         boolean captureFailed = stdout != null && stdout.sinkFailed() || stderr != null && stderr.sinkFailed();
         boolean readFailed = stdout != null && stdout.readFailed() || stderr != null && stderr.readFailed();
         ExecOutcomes.Facts facts = new ExecOutcomes.Facts(exit, stop, closed, outputDone() && !readFailed, readFailed, signalDelivery, out, err, captureFailed, request.limits().deadline(),
-            !lease.session().isOpen());
+            !lease.session().isOpen(), processTreeCleanupConfirmed);
         settle(outcomes.afterDispatch(facts));
     }
 
@@ -385,6 +398,43 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         }
         if (interrupt) {
             sendSignal(ChannelSignals.INTERRUPT);
+            startProcessTreeKill();
+        }
+    }
+
+    private void startProcessTreeKill() {
+        if (!(request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill kill)) {
+            return;
+        }
+        try {
+            executor.execute(() -> runProcessTreeKill(kill.cleanupCommand()));
+        } catch (RuntimeException e) {
+            LOG.warn("Executor rejected remote process-tree termination task", e);
+            cleanupDone.complete(null);
+        }
+    }
+
+    private void runProcessTreeKill(PreparedCommand cleanupCommand) {
+        Duration grace = request.limits().stopGrace();
+        try (ChannelExec cleanupChannel = lease.session().createExecChannel(cleanupCommand.commandLine(), StandardCharsets.UTF_8, null, Map.of())) {
+            cleanupChannel.setOut(OutputStream.nullOutputStream());
+            cleanupChannel.setErr(OutputStream.nullOutputStream());
+            cleanupChannel.open().verify(grace);
+            cleanupChannel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), grace);
+            Integer exitStatus = cleanupChannel.getExitStatus();
+            if (exitStatus != null && (exitStatus == 0 || exitStatus == 3)) {
+                processTreeCleanupConfirmed = true;
+                LOG.debug("Remote process-tree cleanup succeeded with exit status {}", exitStatus);
+            } else {
+                LOG.warn("Remote process-tree cleanup finished without success confirmation (exit status={})", exitStatus);
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("Remote process-tree cleanup failed", e);
+        } finally {
+            cleanupDone.complete(null);
+            synchronized (this) {
+                evaluate();
+            }
         }
     }
 

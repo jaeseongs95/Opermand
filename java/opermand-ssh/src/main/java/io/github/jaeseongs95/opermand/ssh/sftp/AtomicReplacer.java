@@ -327,6 +327,7 @@ public class AtomicReplacer {
             job.client().lstat(job.location().file());
             return true;
         } catch (IOException e) {
+            LOG.debug("lstat probe while diagnosing rename failure found no existing target", e);
             return false;
         }
     }

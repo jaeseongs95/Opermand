@@ -6,6 +6,7 @@ import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
 import io.github.jaeseongs95.opermand.app.remote.PermissionSupport;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
+import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
 import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
@@ -58,10 +59,35 @@ public interface TargetPlatform {
     PreparedCommand prepareCommand(CommandText command, WorkingDirectory workdir);
 
     /**
+     * Variant of {@link #prepareCommand(CommandText, WorkingDirectory)} that associates a deterministic execution tag
+     * for targets requiring remote process-tree termination on cancel (SSH_PORTAL-D-0091).
+     */
+    default PreparedCommand prepareCommand(CommandText command, WorkingDirectory workdir, String executionTag) {
+        return prepareCommand(command, workdir);
+    }
+
+    /**
      * A script run as a command: the receiver is a fixed program that takes the source on its standard input, checks its bytes and digest, and only then runs it
      * (python-source-v1). The source and the arguments are data for the receiver; no part of them is in the command line.
      */
     PreparedCommand prepareSource(SourceText source, SourceArguments args, WorkingDirectory workdir, SourceRuntime runtime, Elevation elevation);
+
+    /**
+     * Variant of {@link #prepareSource(SourceText, SourceArguments, WorkingDirectory, SourceRuntime, Elevation)} with an execution tag
+     * for targets requiring remote process-tree termination on cancel (SSH_PORTAL-D-0091).
+     */
+    default PreparedCommand prepareSource(SourceText source, SourceArguments args, WorkingDirectory workdir, SourceRuntime runtime, Elevation elevation,
+                                          String executionTag) {
+        return prepareSource(source, args, workdir, runtime, elevation);
+    }
+
+    /**
+     * Target-specific stop policy for cancelling an execution prepared by this platform. Platforms where closing the channel / sending a signal suffices
+     * return {@link RemoteStopPolicy.None}.
+     */
+    default RemoteStopPolicy stopPolicy(PreparedCommand prepared, String executionTag) {
+        return new RemoteStopPolicy.None();
+    }
 
     /** Whether the target has an allowed-root rule for file paths and in which syntax it is compared: none on Linux, the root comparison on Windows. */
     PathPolicyBinding pathPolicy(Target target);

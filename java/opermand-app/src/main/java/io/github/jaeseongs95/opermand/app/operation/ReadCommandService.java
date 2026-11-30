@@ -11,6 +11,7 @@ import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
+import io.github.jaeseongs95.opermand.domain.command.SensitiveText;
 import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -58,7 +59,7 @@ public class ReadCommandService {
         ResolvedTarget target = targets.require(request.target());
         TargetPlatform platform = platforms.platformOf(target.target().os());
         CommandClass commandClass = platform.classify(request.command()).forMultiline(request.command()).commandClass();
-        if (commandClass != CommandClass.READ_ONLY) {
+        if (commandClass != CommandClass.READ_ONLY || new SensitiveText(request.command().value()).isSensitive()) {
             throw new RequestRefusedException(RequestErrorCode.READ_COMMAND_REQUIRES_APPROVAL);
         }
         NewOperation spec = NewOperation.of(digester, request.key(), request.owner(), target.target().id(), target.revision(), target.target().readProfile(),

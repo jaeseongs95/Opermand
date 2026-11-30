@@ -380,12 +380,13 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("VR-352: two profiles of one name load, and select takes the first")
+    @DisplayName("VR-352: two profiles of one name load, and find takes the first")
     void twoProfilesOfOneNameLoad() throws IOException {
         ProfileCatalog catalog = load("[[profiles]]\nname = \"a\"\nhost = \"first\"\nuser = \"u\"\n[[profiles]]\nname = \"a\"\nhost = \"second\"\nuser = \"u\"\n");
 
         assertThat(catalog.entries()).hasSize(2);
-        assertThat(catalog.select("a")).isInstanceOfSatisfying(ProfileSelection.Selected.class, selected -> assertThat(selected.entry().connection().host()).isEqualTo("first"));
+        assertThat(catalog.find(new ProfileAlias("a"))).get().satisfies(selected -> assertThat(selected.connection().host()).isEqualTo("first"));
+        assertThat(catalog.wantsCertificate(new ProfileAlias("missing"))).isFalse();
     }
 
     @Test
@@ -472,41 +473,6 @@ class TomlProfileLoaderTest {
     @DisplayName("VR-370: connectionIdleReapMs stays in the defaults and is not copied to the profiles")
     void someDefaultsStayInTheDefaults() throws IOException {
         assertThat(load(document("connectionIdleReapMs = 5000", "")).defaults().connectionIdleReap()).isEqualTo(Duration.ofMillis(5000));
-    }
-
-    private ProfileCatalog twoProfiles(String defaultsBody) throws IOException {
-        String defaults = defaultsBody == null ? "" : "[defaults]\n" + defaultsBody + "\n";
-        return load(defaults + "[[profiles]]\nname = \"a\"\nhost = \"h1\"\nuser = \"u\"\n[[profiles]]\nname = \"b\"\nhost = \"h2\"\nuser = \"u\"\n");
-    }
-
-    @Test
-    @DisplayName("VR-371: with defaultProfile = b, an empty name selects b")
-    void anEmptyNameSelectsTheDefaultProfile() throws IOException {
-        ProfileCatalog catalog = twoProfiles("defaultProfile = \"b\"");
-
-        assertThat(catalog.select("")).isInstanceOfSatisfying(ProfileSelection.Selected.class, selected -> assertThat(selected.entry().alias().value()).isEqualTo("b"));
-        assertThat(catalog.select(null)).isInstanceOf(ProfileSelection.Selected.class);
-    }
-
-    @Test
-    @DisplayName("VR-372: two profiles, no default and no name: the answer lists the names and says how to choose")
-    void severalProfilesNeedAName() throws IOException {
-        assertThat(twoProfiles(null).select(null)).isInstanceOfSatisfying(ProfileSelection.Ambiguous.class, ambiguous -> assertThat(ambiguous.message())
-            .isEqualTo("No profile selected and no default configured, but 2 profiles exist: a, b. Pass a \"profile\" argument, or set defaults.defaultProfile in the config."));
-    }
-
-    @Test
-    @DisplayName("VR-373: one profile, no default and no name: that profile")
-    void aSingleProfileIsTheDefault() throws IOException {
-        assertThat(load(document(null, "")).select(null)).isInstanceOfSatisfying(ProfileSelection.Selected.class,
-            selected -> assertThat(selected.entry().alias().value()).isEqualTo("a"));
-    }
-
-    @Test
-    @DisplayName("VR-374: a name that no profile has: Profile \"x\" not found")
-    void anUnknownNameIsNotFound() throws IOException {
-        assertThat(twoProfiles(null).select("x")).isInstanceOfSatisfying(ProfileSelection.NotFound.class,
-            notFound -> assertThat(notFound.message()).isEqualTo("Profile \"x\" not found"));
     }
 
     @Test

@@ -74,7 +74,7 @@ public class SourceOperationRunner implements OperationRunner {
             .orElseThrow(() -> new DispatchRefusedException(DispatchFailure.refused(DispatchReason.PRIVATE_PLAN, DispatchStage.SOURCE_PLAN)));
         verifySourceIntegrity(source, input);
         SourceArguments args = parseArguments(input.argvJson().value());
-        return run.execute(operation, control, (platform, resolved, profile) -> prepare(platform, resolved, profile, input, source, args));
+        return run.execute(operation, control, (platform, resolved, profile) -> prepare(platform, resolved, profile, input, source, args, operation.id().value()));
     }
 
     private void verifySourceIntegrity(SourceText source, SourceInput input) {
@@ -103,7 +103,8 @@ public class SourceOperationRunner implements OperationRunner {
         }
     }
 
-    private static PreparedCommand prepare(TargetPlatform platform, ResolvedTarget resolved, ConnectionProfile profile, SourceInput input, SourceText source, SourceArguments args) {
+    private static PreparedCommand prepare(TargetPlatform platform, ResolvedTarget resolved, ConnectionProfile profile, SourceInput input, SourceText source,
+                                           SourceArguments args, String executionTag) {
         if (!(resolved.target().sourceRuntime() instanceof Setting.Given<SourceRuntime> runtime)) {
             throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
         }
@@ -111,7 +112,7 @@ public class SourceOperationRunner implements OperationRunner {
             WorkingDirectory workdir = input.cwd().value().isEmpty()
                 ? RemoteCommandRun.defaultWorkdirOf(platform.pathSyntax(), resolved, profile)
                 : RemoteCommandRun.parseWorkdir(platform.pathSyntax(), input.cwd().value());
-            return platform.prepareSource(source, args, workdir, runtime.value(), input.elevation());
+            return platform.prepareSource(source, args, workdir, runtime.value(), input.elevation(), executionTag);
         } catch (PortalException | IllegalArgumentException e) {
             throw invalidCommand(e);
         }

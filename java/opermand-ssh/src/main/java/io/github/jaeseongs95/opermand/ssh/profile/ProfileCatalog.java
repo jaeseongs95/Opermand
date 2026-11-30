@@ -33,20 +33,4 @@ public record ProfileCatalog(ProfileDefaults defaults, List<ProfileEntry> entrie
     public boolean wantsCertificate(ProfileAlias alias) {
         return find(alias).map(entry -> entry.options().cert()).orElse(false);
     }
-
-    /**
-     * The profile for a name. An empty or missing name is "not given" and falls back to {@code defaults.defaultProfile} (PF-25); without either, a single profile is the
-     * answer (PF-27) and several profiles are {@link ProfileSelection.Ambiguous} (PF-26); a name that no profile has is {@link ProfileSelection.NotFound} (PF-28).
-     */
-    public ProfileSelection select(String name) {
-        String wanted = name != null && !name.isEmpty() ? name : defaults.defaultProfile().orElse("");
-        if (wanted.isEmpty()) {
-            if (entries.size() == 1) {
-                return new ProfileSelection.Selected(entries.get(0));
-            }
-            return new ProfileSelection.Ambiguous(entries.stream().map(entry -> entry.alias().value()).toList());
-        }
-        return entries.stream().filter(entry -> Objects.equals(wanted, entry.alias().value())).findFirst()
-            .<ProfileSelection>map(ProfileSelection.Selected::new).orElseGet(() -> new ProfileSelection.NotFound(wanted));
-    }
 }

@@ -62,8 +62,9 @@ public final class PythonSourceReceiver {
     private static final String WINDOWS_ENVIRONMENT_POLICY = "{\"inherit\":[\"SystemRoot\",\"WINDIR\",\"TEMP\",\"TMP\",\"USERPROFILE\",\"HOMEDRIVE\",\"HOMEPATH\","
         + "\"LOCALAPPDATA\",\"APPDATA\",\"PROGRAMDATA\"],\"path\":\"interpreter-directory;SystemRoot\\\\System32;SystemRoot\"}";
 
-    /** The receiver arguments are put into a PowerShell string as they are, so they may hold printable ASCII, TAB, CR and LF only. */
+    /** The fixed PowerShell receiver takes printable ASCII, TAB, CR and LF only. */
     private static final Pattern FIXED_ARGUMENTS = Pattern.compile("[\\t\\r\\n\\x20-\\x7e]+");
+    private static final Pattern EXECUTION_TAG_PATTERN = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
 
     private final RemoteScripts scripts;
     private final Digester digester;
@@ -141,6 +142,18 @@ public final class PythonSourceReceiver {
      *     {@link TransferErrorCode#WINDOWS_COMMAND_TOO_LARGE} when the line would be longer than 8000 characters
      */
     public PreparedCommand prepareWindows(SourceText source, SourceArguments args, WindowsDirectory cwd, WindowsPythonExecutable interpreter, boolean elevate) {
+        return prepareWindows(source, args, cwd, interpreter, elevate, null);
+    }
+
+    /**
+     * Tagged variant of {@link #prepareWindows(SourceText, SourceArguments, WindowsDirectory, WindowsPythonExecutable, boolean)}
+     * embedding {@code executionTag} in the PowerShell command line for deterministic process-tree termination on cancel (SSH_PORTAL-D-0091).
+     */
+    public PreparedCommand prepareWindows(SourceText source, SourceArguments args, WindowsDirectory cwd, WindowsPythonExecutable interpreter, boolean elevate,
+                                          String executionTag) {
+        if (executionTag != null && !executionTag.isBlank() && !EXECUTION_TAG_PATTERN.matcher(executionTag).matches()) {
+            throw new IllegalArgumentException("Invalid Windows execution tag");
+        }
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(cwd, "cwd");
         Objects.requireNonNull(interpreter, "interpreter");
@@ -165,7 +178,8 @@ public final class PythonSourceReceiver {
             "ARGUMENTS", fixedArguments.replace("'", "''"),
             "ERROR_REPORT", scripts.line(RemoteScript.WINDOWS_ERROR_REPORT)));
         String bootstrap = scripts.fill(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, Map.of("PACKED", scripts.gzipBase64(launcher)));
-        String line = WINDOWS_COMMAND_PREFIX + bootstrap + "\"";
+        String tagPrefix = executionTag != null && !executionTag.isBlank() ? "$__opermandTag='" + executionTag + "';" : "";
+        String line = WINDOWS_COMMAND_PREFIX + tagPrefix + bootstrap + "\"";
         if (line.length() > MAX_WINDOWS_COMMAND_LINE_CHARS) {
             // Refused before it is sent, so nothing was attempted on the target; the default of a TransferErrorCode says UNKNOWN.
             throw new RequestRefusedException(TransferErrorCode.WINDOWS_COMMAND_TOO_LARGE, false, ExecutionAttempt.NOT_ATTEMPTED);

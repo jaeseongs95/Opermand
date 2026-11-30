@@ -160,6 +160,16 @@ class ApprovalJudgeTest {
     }
 
     @Test
+    @DisplayName("SSH_PORTAL-D-0075: sensitive targets such as /etc/shadow, .ssh/id_*, .env, and /secrets/ never receive READ_ONLY auto-approval")
+    void sensitiveReadCommandsRequireOwnerReview() {
+        for (String sensitive : List.of("cat /etc/shadow", "cat /home/ops/.ssh/id_ed25519", "cat /srv/app/.env", "cat /etc/secrets/token")) {
+            Admission admission = judge.judge(command(READ, sensitive), target);
+            assertThat(admission).as(sensitive).isInstanceOf(Admission.Review.class);
+            assertThat(reasonOf(admission)).as(sensitive).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+    }
+
+    @Test
     @DisplayName("S-D0119-05 D5 the deny list is read by the target's platform: the judge asks the platform, which for Windows compares the last path segment in lower case")
     void theDenyListIsReadByThePlatform() {
         rule(false, false, false, false, List.of(), List.of("rm"));
