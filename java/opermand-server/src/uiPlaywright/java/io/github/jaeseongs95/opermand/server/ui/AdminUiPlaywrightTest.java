@@ -1,0 +1,552 @@
+package io.github.jaeseongs95.opermand.server.ui;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.stream.Stream;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserContext;
+import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.Response;
+import com.microsoft.playwright.options.AriaRole;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
+import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
+import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
+import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
+import io.github.jaeseongs95.opermand.domain.operation.Deadline;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
+import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
+import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
+import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
+import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
+import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
+import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
+import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+
+/**
+ * {@code S4-UI-01..06, S4-UI-08}: Real headless Chromium Playwright UI tests driven end-to-end
+ * against a live {@link PortalServerApplication} behind an embedded TLS reverse proxy.
+ */
+class AdminUiPlaywrightTest {
+
+    private static final String MCP_TOKEN = "mcp-playwright-secret-token-01";
+    private static final String ADMIN_TOKEN = "adm-playwright-secret-token-01";
+    private static final String CUSTOM_SOURCE_URL = "https://github.com/jaeseongs95/Opermand/tree/v3.0.0-custom";
+
+    private static final String PROFILES_TOML = """
+        [[profiles]]
+        name = "alpha_ro"
+        host = "alpha.internal"
+        port = 22
+        user = "ops"
+        auth = "password"
+        trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+        readOnly = true
+
+        [[profiles]]
+        name = "alpha_rw"
+        host = "alpha.internal"
+        port = 22
+        user = "ops"
+        auth = "password"
+        trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+        readOnly = false
+        """;
+
+    private static final String TARGETS_JSON = "[{\"id\":\"alpha\",\"readProfile\":\"alpha_ro\",\"writeProfile\":\"alpha_rw\"}]";
+
+    @Test
+    @DisplayName("S4-UI-01, 03..06, 08: exercises token login, pre-auth modules, device tokens, reconciliation banners & actions, and footer source URL in real Chromium")
+    void exercisesTokenModeAndAdminWorkflowsEndToEnd(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data-token");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
+
+        try (LoopbackTlsProxy proxy = LoopbackTlsProxy.start(root.resolve("proxy-token.p12"));
+             PortalServerApplication.RunningPortal portal = new PortalServerApplication().start(
+                 new String[0],
+                 baseProps(dataDir, profiles, "token", proxy.origin(), CUSTOM_SOURCE_URL, "ui_tok_" + System.nanoTime()),
+                 Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                 Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                 new Class<?>[0],
+                 new Class<?>[0]
+             )) {
+            proxy.forwardTo(portal.adminPort());
+
+            // Seed one pending command and 26 unknown operations (26/32 = 81.25% >= 80% warning threshold)
+            OperationIntake intake = portal.parent().getBean(OperationIntake.class);
+            OperationJournal journal = portal.parent().getBean(OperationJournal.class);
+            ClaimStore claimStore = portal.parent().getBean(ClaimStore.class);
+            ConcurrencyLimits limits = portal.parent().getBean(ConcurrencyLimits.class);
+            Digester digester = portal.parent().getBean(Digester.class);
+            Clock clock = portal.parent().getBean(Clock.class);
+            ConfiguredTargets configuredTargets = portal.parent().getBean(ConfiguredTargets.class);
+            TargetSource targetSource = portal.parent().getBean(TargetSource.class);
+            ResolvedTarget resolved = ((TargetLookup.Found) targetSource.lookup(configuredTargets.entries().getFirst().id())).target();
+            TransactionTemplate writeTx = new TransactionTemplate(portal.parent().getBean(PlatformTransactionManager.class));
+
+            submitPendingCommand(intake, digester, resolved, "ui-pending-key-0001", "uname -a");
+            for (int i = 1; i <= 26; i++) {
+                seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "ui-unknown-key-" + String.format("%04d", i));
+            }
+
+            try (Playwright playwright = Playwright.create();
+                 Browser browser = launchChromium(playwright);
+                 BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true));
+                 Page page = context.newPage()) {
+                List<String> pageErrors = new ArrayList<>();
+                Map<String, Integer> moduleStatuses = new LinkedHashMap<>();
+                page.onPageError(pageErrors::add);
+                page.onResponse(res -> {
+                    String path = URI.create(res.url()).getPath();
+                    if (Set.of("/app.js", "/assets/api.js", "/assets/views.js", "/assets/styles.css").contains(path)) {
+                        moduleStatuses.put(path, res.status());
+                    }
+                });
+
+                // S4-UI-08: pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
+                Response errorRes = page.navigate(proxy.origin() + "/login?error=access_denied");
+                assertThat(errorRes.status()).isEqualTo(200);
+                Locator loginAlert = page.locator("#view-root [role='alert']");
+                loginAlert.waitFor();
+                assertThat(loginAlert.textContent()).contains("Authentication failed");
+                assertThat(context.cookies(proxy.origin())).isEmpty();
+                assertThat(moduleStatuses).containsEntry("/app.js", 200)
+                    .containsEntry("/assets/api.js", 200)
+                    .containsEntry("/assets/views.js", 200)
+                    .containsEntry("/assets/styles.css", 200);
+
+                // S4-UI-06: Footer AGPL source link points to configured BRIDGE_SOURCE_URL
+                Locator footerLink = page.locator("#source-offer-link");
+                assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
+                assertThat(footerLink.getAttribute("href")).isEqualTo(CUSTOM_SOURCE_URL);
+
+                // S4-UI-01: Navigate to /, sign in with administrator token, inspect pending queue
+                page.navigate(proxy.origin() + "/");
+                page.locator("#login-token-input").fill(ADMIN_TOKEN);
+                page.locator("#token-login-submit").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+                Locator pendingCommand = page.locator("#view-root pre.code-block", new Page.LocatorOptions().setHasText("uname -a"));
+                pendingCommand.waitFor();
+                assertThat(pendingCommand.textContent()).contains("uname -a");
+                assertThat(context.cookies(proxy.origin())).anySatisfy(c -> assertThat(c.name).isEqualTo("__Host-portal-admin"));
+
+                // S4-UI-04: 26/32 (81.25%) triggers warning banner linking to /reconciliation
+                Locator recBanner = page.locator("#reconciliation-banner");
+                recBanner.waitFor();
+                assertThat(recBanner.isVisible()).isTrue();
+                assertThat(recBanner.textContent()).contains("Warning: 26/32");
+
+                // Saturate to 32/32 and reload -> saturated banner
+                for (int i = 27; i <= 32; i++) {
+                    seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "ui-unknown-key-" + String.format("%04d", i));
+                }
+                page.reload();
+                recBanner.waitFor();
+                assertThat(recBanner.textContent()).contains("Blocked: 32/32");
+
+                // S4-UI-05: Follow banner link to /reconciliation, reconcile one item as completed after confirm dialog
+                page.locator("#reconciliation-banner a[href='/reconciliation']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Unknown Operations Reconciliation")).waitFor();
+                Locator recSummary = page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 32 / 32"));
+                recSummary.waitFor();
+                assertThat(recSummary.textContent()).contains("BLOCKED / SATURATED");
+                page.locator("#view-root table tbody tr").first().waitFor();
+
+                page.onceDialog(dialog -> {
+                    assertThat(dialog.message()).contains("Confirm reconciling");
+                    dialog.accept();
+                });
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm completed")).first().click();
+                page.locator(".alert.success").waitFor();
+                page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 31 / 32")).waitFor();
+                page.locator("#reconciliation-banner-text", new Page.LocatorOptions().setHasText("Warning: 31/32")).waitFor();
+                assertThat(recBanner.textContent()).contains("Warning: 31/32");
+
+                // S4-UI-03: Issue device token (shown once), reload hides plaintext token, then revoke
+                page.locator("nav a[href='/devices']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Device Tokens")).waitFor();
+                page.locator("#device-name-input").fill("ui-laptop-1");
+                page.locator("#issue-device-btn").click();
+                Locator issuedCode = page.locator("#issued-device-token code");
+                issuedCode.waitFor();
+                assertThat(issuedCode.textContent()).startsWith("pdt1.");
+
+                page.reload();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Device Tokens")).waitFor();
+                Locator devicesBody = page.locator("table tbody");
+                devicesBody.waitFor();
+                assertThat(page.locator("#issued-device-token").count()).isZero();
+                assertThat(devicesBody.textContent()).contains("ui-laptop-1").contains("Active");
+
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Revoke")).first().click();
+                page.locator("table tbody td", new Page.LocatorOptions().setHasText("Revoked")).waitFor();
+                assertThat(pageErrors).isEmpty();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("S4-UI-02, S4-UI-06, S4-UI-08: renders OIDC login button without session cookies and falls back footer URL to version tag when BRIDGE_SOURCE_URL is blank")
+    void exercisesOidcLoginScreenAndDefaultFooterFallback(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data-oidc");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
+
+        try (LoopbackTlsProxy proxy = LoopbackTlsProxy.start(root.resolve("proxy-oidc.p12"))) {
+            Map<String, Object> props = baseProps(dataDir, profiles, "oidc", proxy.origin(), "", "ui_oidc_" + System.nanoTime());
+            props.put("bridge.oidc.issuer", "https://idp.example");
+            props.put("bridge.oidc.client.id", "opermand-ui-client");
+            props.put("bridge.oidc.client.secret", "opermand-ui-client-secret");
+            props.put("bridge.oidc.owner.subject", "owner-sub-ui");
+
+            try (PortalServerApplication.RunningPortal portal = new PortalServerApplication().start(
+                new String[0],
+                props,
+                Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                new Class<?>[0],
+                new Class<?>[]{OidcStubRegistrationConfig.class}
+            )) {
+                proxy.forwardTo(portal.adminPort());
+
+                try (Playwright playwright = Playwright.create();
+                     Browser browser = launchChromium(playwright);
+                     BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true));
+                     Page page = context.newPage()) {
+                    List<String> pageErrors = new ArrayList<>();
+                    page.onPageError(pageErrors::add);
+
+                    page.navigate(proxy.origin() + "/");
+                    Locator oidcBtn = page.locator("#oidc-login-link");
+                    oidcBtn.waitFor();
+                    assertThat(oidcBtn.getAttribute("href")).isEqualTo("/oauth2/authorization/oidc");
+                    assertThat(oidcBtn.textContent()).isEqualTo("Sign in with OIDC");
+                    assertThat(context.cookies(proxy.origin())).isEmpty();
+
+                    // S4-UI-06 fallback URL when BRIDGE_SOURCE_URL is blank
+                    Locator footerLink = page.locator("#source-offer-link");
+                    assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
+                    assertThat(footerLink.getAttribute("href")).contains("https://github.com/jaeseongs95/Opermand/tree/");
+                    assertThat(pageErrors).isEmpty();
+                }
+            }
+        }
+    }
+
+    private static Browser launchChromium(Playwright playwright) {
+        BrowserType.LaunchOptions options = new BrowserType.LaunchOptions().setHeadless(true);
+        Path executable = findCachedChromiumExecutable();
+        if (executable != null) {
+            options.setExecutablePath(executable);
+        }
+        return playwright.chromium().launch(options);
+    }
+
+    private static Path findCachedChromiumExecutable() {
+        String explicit = System.getProperty("portal.test.playwright.executable");
+        if (explicit != null && !explicit.isBlank()) {
+            Path p = Path.of(explicit);
+            if (Files.isExecutable(p)) {
+                return p;
+            }
+        }
+        String browsersRoot = System.getProperty("portal.test.playwright.browsers");
+        if (browsersRoot == null || browsersRoot.isBlank()) {
+            return null;
+        }
+        Path root = Path.of(browsersRoot);
+        if (!Files.isDirectory(root)) {
+            return null;
+        }
+        String exeName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")
+            ? "chrome-headless-shell.exe"
+            : "chrome-headless-shell";
+        try (Stream<Path> walk = Files.walk(root, 4)) {
+            return walk.filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().equals(exeName))
+                .findFirst()
+                .orElse(null);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static Map<String, Object> baseProps(
+        Path dataDir,
+        Path profiles,
+        String authMode,
+        String origin,
+        String sourceUrl,
+        String dbName
+    ) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("bridge.data.dir", dataDir.toString());
+        props.put("bridge.config.path", profiles.toString());
+        props.put("bridge.mcp.token", MCP_TOKEN);
+        props.put("bridge.admin.token", ADMIN_TOKEN);
+        props.put("bridge.admin.origin", origin);
+        props.put("bridge.admin.auth.mode", authMode);
+        props.put("bridge.source.url", sourceUrl);
+        props.put("bridge.targets", TARGETS_JSON);
+        props.put("spring.datasource.url", "jdbc:h2:mem:" + dbName + ";DB_CLOSE_DELAY=-1");
+        props.put("spring.datasource.username", "sa");
+        props.put("spring.datasource.password", "");
+        return props;
+    }
+
+    private static void submitPendingCommand(
+        OperationIntake intake,
+        Digester digester,
+        ResolvedTarget resolved,
+        String key,
+        String cmd
+    ) {
+        NewOperation spec = NewOperation.of(
+            digester,
+            new RequestKey(key),
+            new OwnerId("owner"),
+            resolved.target().id(),
+            resolved.revision(),
+            resolved.target().writeProfile(),
+            new CommandInput(new CommandText(cmd), new Utf8Text(""), new Utf8Text("")),
+            new ConflictKey.None(),
+            new Deadline.None()
+        );
+        Operation op = intake.submit(spec);
+        assertThat(op.state()).isEqualTo(OperationState.PENDING);
+    }
+
+    private static void seedUnknownCommand(
+        OperationIntake intake,
+        OperationJournal journal,
+        ClaimStore claimStore,
+        ConcurrencyLimits limits,
+        Digester digester,
+        Clock clock,
+        TransactionTemplate writeTx,
+        ResolvedTarget resolved,
+        String key
+    ) {
+        NewOperation spec = NewOperation.of(
+            digester,
+            new RequestKey(key),
+            new OwnerId("owner"),
+            resolved.target().id(),
+            resolved.revision(),
+            resolved.target().writeProfile(),
+            new CommandInput(new CommandText("sleep 1"), new Utf8Text(""), new Utf8Text("")),
+            new ConflictKey.None(),
+            new Deadline.None()
+        );
+        Operation op = intake.submit(spec);
+        Instant now = clock.instant();
+        ExecutionOutcome unknownOutcome = ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), List.of("lost"));
+        Operation settled = writeTx.execute(tx -> {
+            Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
+            Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
+            Operation s3 = journal.save(s2.markRunning(now), s2.version());
+            return journal.save(s3.settle(unknownOutcome, now), s3.version());
+        });
+        assertThat(settled.state()).isEqualTo(OperationState.UNKNOWN);
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OidcStubRegistrationConfig {
+        @Bean
+        ClientRegistrationRepository stubOidcClientRegistrationRepository(WebSecuritySettings settings) {
+            ClientRegistration reg = ClientRegistration.withRegistrationId(OidcAdminAuthMethod.REGISTRATION_ID)
+                .clientId(settings.oidcClientId())
+                .clientSecret("stub-secret")
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri(settings.oidcRedirectUri())
+                .scope("openid")
+                .authorizationUri("https://idp.example/oauth2/authorize")
+                .tokenUri("https://idp.example/oauth2/token")
+                .jwkSetUri("https://idp.example/oauth2/jwks")
+                .issuerUri(settings.oidcIssuer())
+                .userNameAttributeName("sub")
+                .build();
+            return new InMemoryClientRegistrationRepository(reg);
+        }
+    }
+
+    /** Embedded loopback TLS reverse proxy allowing Chromium to exercise {@code https://} Origin and {@code __Host-} Secure cookies. */
+    private static final class LoopbackTlsProxy implements AutoCloseable {
+
+        private static final Set<String> HOP_BY_HOP_REQUEST = Set.of(
+            "connection", "content-length", "host", "transfer-encoding", "keep-alive", "upgrade", "expect"
+        );
+        private static final Set<String> HOP_BY_HOP_RESPONSE = Set.of(
+            "connection", "content-length", "transfer-encoding", "keep-alive", "upgrade"
+        );
+
+        private final HttpsServer server;
+        private final HttpClient upstream = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+        private volatile int targetPort;
+
+        private LoopbackTlsProxy(HttpsServer server) {
+            this.server = server;
+        }
+
+        static LoopbackTlsProxy start(Path keystorePath) throws Exception {
+            generateKeystore(keystorePath);
+            char[] pass = "changeit".toCharArray();
+            KeyStore ks = KeyStore.getInstance("PKCS12");
+            try (InputStream in = Files.newInputStream(keystorePath)) {
+                ks.load(in, pass);
+            }
+            KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            kmf.init(ks, pass);
+            SSLContext ssl = SSLContext.getInstance("TLS");
+            ssl.init(kmf.getKeyManagers(), null, null);
+
+            HttpsServer https = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            https.setHttpsConfigurator(new HttpsConfigurator(ssl));
+            LoopbackTlsProxy proxy = new LoopbackTlsProxy(https);
+            https.createContext("/", proxy::handle);
+            https.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+            https.start();
+            return proxy;
+        }
+
+        void forwardTo(int adminPort) {
+            this.targetPort = adminPort;
+        }
+
+        String origin() {
+            return "https://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        private void handle(HttpExchange exchange) throws IOException {
+            byte[] reqBody = exchange.getRequestBody().readAllBytes();
+            URI reqUri = exchange.getRequestURI();
+            String pathAndQuery = reqUri.getRawPath() + (reqUri.getRawQuery() != null ? "?" + reqUri.getRawQuery() : "");
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + targetPort + pathAndQuery))
+                .method(
+                    exchange.getRequestMethod(),
+                    reqBody.length == 0 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(reqBody)
+                );
+            for (Map.Entry<String, List<String>> entry : exchange.getRequestHeaders().entrySet()) {
+                String name = entry.getKey();
+                if (name == null || HOP_BY_HOP_REQUEST.contains(name.toLowerCase(Locale.ROOT))) {
+                    continue;
+                }
+                for (String value : entry.getValue()) {
+                    reqBuilder.header(name, value);
+                }
+            }
+            HttpResponse<byte[]> upstreamRes;
+            try {
+                upstreamRes = upstream.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted forwarding request", e);
+            }
+            for (Map.Entry<String, List<String>> entry : upstreamRes.headers().map().entrySet()) {
+                String name = entry.getKey();
+                if (name == null || name.startsWith(":") || HOP_BY_HOP_RESPONSE.contains(name.toLowerCase(Locale.ROOT))) {
+                    continue;
+                }
+                exchange.getResponseHeaders().put(name, List.copyOf(entry.getValue()));
+            }
+            byte[] resBody = upstreamRes.body();
+            long contentLength = resBody.length == 0 ? -1L : resBody.length;
+            exchange.sendResponseHeaders(upstreamRes.statusCode(), contentLength);
+            if (resBody.length > 0) {
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(resBody);
+                }
+            } else {
+                exchange.close();
+            }
+        }
+
+        private static void generateKeystore(Path keystorePath) throws Exception {
+            Path keytool = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "keytool.exe" : "keytool");
+            Process proc = new ProcessBuilder(
+                keytool.toString(),
+                "-genkeypair",
+                "-alias", "tls",
+                "-keyalg", "RSA",
+                "-keysize", "2048",
+                "-validity", "1",
+                "-keystore", keystorePath.toString(),
+                "-storetype", "PKCS12",
+                "-storepass", "changeit",
+                "-dname", "CN=localhost",
+                "-ext", "SAN=IP:127.0.0.1,DNS:localhost"
+            ).redirectErrorStream(true).start();
+            String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int code = proc.waitFor();
+            if (code != 0) {
+                throw new IllegalStateException("keytool failed with exit " + code + ": " + output);
+            }
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+            upstream.close();
+        }
+    }
+}

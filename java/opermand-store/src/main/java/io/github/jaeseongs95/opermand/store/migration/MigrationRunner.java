@@ -249,16 +249,28 @@ final class MigrationRunner {
         return queryLong(connection, SqlBuilder.generateCurrentSchemaTableExistsQuery(database), bare.toLowerCase(Locale.ROOT)) > 0;
     }
 
+    private static final String READ_EXPAND_HISTORY_SQL =
+            "SELECT version, attempt, script, digest, outcome FROM portal_meta.expand_history ORDER BY version, attempt";
+    private static final String READ_CONTRACT_HISTORY_SQL =
+            "SELECT version, attempt, script, digest, outcome FROM portal_meta.contract_history ORDER BY version, attempt";
+
     private static List<HistoryRow> readHistory(Connection connection, Phase phase) throws SQLException {
         List<HistoryRow> rows = new ArrayList<>();
         try (Statement statement = connection.createStatement();
-                ResultSet found = statement.executeQuery("SELECT version, attempt, script, digest, outcome FROM " + phase.table() + " ORDER BY version, attempt")) {
+                ResultSet found = statement.executeQuery(readHistorySql(phase))) {
             while (found.next()) {
                 rows.add(new HistoryRow(found.getLong("version"), found.getInt("attempt"), found.getString("script"), found.getString("digest"),
                         outcome(phase, found.getLong("version"), found.getInt("attempt"), found.getString("outcome"))));
             }
         }
         return rows;
+    }
+
+    private static String readHistorySql(Phase phase) {
+        return switch (phase) {
+            case EXPAND -> READ_EXPAND_HISTORY_SQL;
+            case CONTRACT -> READ_CONTRACT_HISTORY_SQL;
+        };
     }
 
     /** The outcome of a history row, checked against the enum when it is read (the table has no CHECK). Another value means the history was not made by this runner. */

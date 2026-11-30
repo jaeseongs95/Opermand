@@ -1,6 +1,10 @@
 package io.github.jaeseongs95.opermand.ssh.sftp;
 
 import io.github.jaeseongs95.opermand.domain.id.Digest;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
@@ -12,12 +16,12 @@ import java.util.Objects;
  */
 public final class StreamDigest {
 
-    private final MessageDigest digest;
+    private final DigestOutputStream stream;
     private long count;
 
     private StreamDigest(String algorithm) {
         try {
-            this.digest = MessageDigest.getInstance(algorithm);
+            this.stream = new DigestOutputStream(OutputStream.nullOutputStream(), MessageDigest.getInstance(algorithm));
         } catch (NoSuchAlgorithmException e) {
             // MessageDigest API: every implementation of the Java platform is required to support SHA-256 and SHA-512.
             throw new IllegalStateException(algorithm + " is required of every Java platform", e);
@@ -37,7 +41,11 @@ public final class StreamDigest {
     /** Takes the next bytes of the stream. */
     public void update(byte[] bytes, int offset, int length) {
         Objects.requireNonNull(bytes, "bytes");
-        digest.update(bytes, offset, length);
+        try {
+            stream.write(bytes, offset, length);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Updating digest stream", e);
+        }
         count += length;
     }
 
@@ -48,11 +56,11 @@ public final class StreamDigest {
 
     /** The SHA-256 of the stream; the object is reset and must not be used for the same stream again. Only for {@link #sha256()}. */
     public Digest finishSha256() {
-        return Digest.of(digest.digest());
+        return Digest.of(stream.getMessageDigest().digest());
     }
 
     /** The raw hash of the stream (any algorithm); the object is reset. */
     public byte[] finish() {
-        return digest.digest();
+        return stream.getMessageDigest().digest();
     }
 }

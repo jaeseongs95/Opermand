@@ -29,6 +29,44 @@ dependencies {
     testImplementation(testFixtures(project(":opermand-ssh")))
 }
 
+val javaSourceSets = extensions.getByType<SourceSetContainer>()
+val uiPlaywrightSourceSet = javaSourceSets.create("uiPlaywright") {
+    compileClasspath += javaSourceSets.getByName("main").output
+    runtimeClasspath += javaSourceSets.getByName("main").output
+}
+
+configurations.named("uiPlaywrightImplementation") { extendsFrom(configurations.getByName("testImplementation")) }
+configurations.named("uiPlaywrightRuntimeOnly") { extendsFrom(configurations.getByName("testRuntimeOnly")) }
+
+dependencies {
+    "uiPlaywrightImplementation"("com.microsoft.playwright:playwright:1.65.1")
+}
+
+val playwrightBrowsersDir: String? = System.getenv("PLAYWRIGHT_BROWSERS_PATH")?.takeIf { it.isNotBlank() }
+    ?: listOfNotNull(
+        System.getenv("LOCALAPPDATA")?.let { "$it/ms-playwright" },
+        System.getenv("HOME")?.let { "$it/.cache/ms-playwright" },
+        System.getenv("USERPROFILE")?.let { "$it/AppData/Local/ms-playwright" }
+    ).map { file(it) }.firstOrNull { it.isDirectory }?.absolutePath
+
+val uiPlaywrightTest = tasks.register<Test>("uiPlaywrightTest") {
+    description = "Runs real headless Chromium Playwright UI tests (S4-UI-01..08) against an embedded TLS reverse proxy; not part of check."
+    group = "verification"
+    testClassesDirs = uiPlaywrightSourceSet.output.classesDirs
+    classpath = uiPlaywrightSourceSet.runtimeClasspath
+    maxParallelForks = 1
+    failOnNoDiscoveredTests = true
+    doNotTrackState("Real browser UI verification depends on local Chromium runtime")
+    playwrightBrowsersDir?.let {
+        systemProperty("portal.test.playwright.browsers", it)
+        environment("PLAYWRIGHT_BROWSERS_PATH", it)
+        environment("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1")
+    }
+    providers.gradleProperty("portal.test.playwright.executable").orNull?.let {
+        systemProperty("portal.test.playwright.executable", it)
+    }
+}
+
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName = "opermand-server.jar"
     manifest {

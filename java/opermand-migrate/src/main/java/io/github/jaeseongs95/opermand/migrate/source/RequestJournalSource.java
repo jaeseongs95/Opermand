@@ -15,6 +15,9 @@ import io.github.jaeseongs95.opermand.migrate.source.SourceUnusableException.Pro
  */
 public final class RequestJournalSource implements LegacySource {
 
+    private static final String SELECT_WITH_KEY = "SELECT id, request_key, body FROM requests ORDER BY id";
+    private static final String SELECT_WITHOUT_KEY = "SELECT id, NULL, body FROM requests ORDER BY id";
+
     private final Path file;
 
     public RequestJournalSource(Path file) {
@@ -30,8 +33,8 @@ public final class RequestJournalSource implements LegacySource {
     public void forEachRow(RowSink sink) {
         try (SqliteFile database = SqliteFile.openReadOnly(file)) {
             database.requireColumns("requests", Set.of("id", "body", "digest"));
-            String keyColumn = database.columnsOf("requests").contains("request_key") ? "request_key" : "NULL";
-            try (PreparedStatement statement = database.connection().prepareStatement("SELECT id, " + keyColumn + ", body FROM requests ORDER BY id");
+            String query = database.columnsOf("requests").contains("request_key") ? SELECT_WITH_KEY : SELECT_WITHOUT_KEY;
+            try (PreparedStatement statement = database.connection().prepareStatement(query);
                  ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
                     sink.accept(LegacyRow.read(fileName(), rows));

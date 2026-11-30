@@ -1,5 +1,9 @@
 package io.github.jaeseongs95.opermand.app.storage;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
@@ -15,11 +19,11 @@ public final class RunningDigest {
 
     private static final String ALGORITHM = "SHA-256";
 
-    private final MessageDigest digest;
+    private final DigestOutputStream stream;
 
     public RunningDigest() {
         try {
-            this.digest = MessageDigest.getInstance(ALGORITHM);
+            this.stream = new DigestOutputStream(OutputStream.nullOutputStream(), MessageDigest.getInstance(ALGORITHM));
         } catch (NoSuchAlgorithmException e) {
             // Every Java platform implements SHA-256 (MessageDigest API), so this is a broken runtime.
             throw new IllegalStateException(ALGORITHM + " is required of every Java platform", e);
@@ -29,15 +33,20 @@ public final class RunningDigest {
     /** Adds {@code length} bytes of {@code data} from {@code offset}. */
     public void update(byte[] data, int offset, int length) {
         Objects.requireNonNull(data, "data");
-        digest.update(data, offset, length);
+        try {
+            stream.write(data, offset, length);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Updating " + ALGORITHM + " digest stream", e);
+        }
     }
 
     public void update(byte[] data) {
+        Objects.requireNonNull(data, "data");
         update(data, 0, data.length);
     }
 
     /** The digest of everything added so far; the object starts again from nothing. */
     public Digest finish() {
-        return Digest.of(digest.digest());
+        return Digest.of(stream.getMessageDigest().digest());
     }
 }
