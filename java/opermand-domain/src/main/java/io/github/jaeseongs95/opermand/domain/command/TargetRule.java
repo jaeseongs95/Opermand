@@ -9,6 +9,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -26,6 +27,8 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     private static final String SUDO = "sudo";
     /** What splits a command line into the words a denied name is looked for in (command-policy.mjs:98): everything that cannot be part of a program name. */
     private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^A-Za-z0-9_.+-]+");
+    private static final Pattern POSIX_OBFUSCATION = Pattern.compile("['\"\\\\]+");
+    private static final Pattern WINDOWS_OBFUSCATION = Pattern.compile("[`'^\"\\u2018-\\u201e]+");
 
     public TargetRule {
         Objects.requireNonNull(targetId, "targetId");
@@ -70,6 +73,10 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
             return false;
         }
         Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(text)));
+        String stripped = os == TargetOs.WINDOWS
+            ? WINDOWS_OBFUSCATION.matcher(text.toLowerCase(Locale.ROOT)).replaceAll("")
+            : POSIX_OBFUSCATION.matcher(text).replaceAll("");
+        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
         words.addAll(analysis.names());
         return deniedCommands.keys().stream().anyMatch(words::contains);
     }

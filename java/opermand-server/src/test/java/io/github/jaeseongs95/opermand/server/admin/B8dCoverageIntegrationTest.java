@@ -43,6 +43,7 @@ import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
 import io.github.jaeseongs95.opermand.app.output.OutputBinding;
 import io.github.jaeseongs95.opermand.app.output.OutputFormats;
@@ -171,6 +172,7 @@ class B8dCoverageIntegrationTest {
         props.put("bridge.admin.token", ADMIN_TOKEN);
         props.put("bridge.admin.origin", ADMIN_ORIGIN);
         props.put("bridge.admin.auth.mode", "token");
+        props.put("bridge.ui.enabled", "true");
         props.put("bridge.targets", targetsJson);
         props.put("spring.datasource.url", "jdbc:h2:mem:b8d_cov_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
         props.put("spring.datasource.username", "sa");
@@ -295,19 +297,31 @@ class B8dCoverageIntegrationTest {
             JsonNode showApp = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", srcOpId));
             assertThat(showApp.path("structuredContent").path("id").asString()).isEqualTo(srcOpId);
             String approvalTicket = showApp.path("_meta").path("sshApproval").path("ticket").asString();
+            assertThat(showApp.path("_meta").path("sshApproval").path("decisionTicket").asString()).isEqualTo(approvalTicket);
 
             JsonNode badDecide = mcpCallRaw(mcpHttp, mcpSessionId, "ui-decide-request", Map.of(
                 "id", srcOpId, "action", "deny", "ticket", "bad.ticket"
             ));
             assertThat(badDecide.path("ok").asBoolean()).isFalse();
 
+            JsonNode showCmdOut = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", cmdWithOut.id().value()));
+            String cmdOutTicket = showCmdOut.path("_meta").path("sshApproval").path("ticket").asString();
+            assertThat(showCmdOut.path("_meta").path("sshApproval").path("outputTicket").asString()).isEqualTo(cmdOutTicket);
+            assertThat(mcpCallRaw(mcpHttp, mcpSessionId, "ui-decide-request", Map.of(
+                "id", cmdWithOut.id().value(), "action", "approve", "ticket", cmdOutTicket
+            )).path("ok").asBoolean()).isFalse();
+            assertThat(mcpCallRaw(mcpHttp, mcpSessionId, "ui-read-command-output", Map.of(
+                "outputId", outputManifests.findByOperation(cmdWithOut.id()).orElseThrow().id().value(),
+                "id", cmdWithOut.id().value(),
+                "ticket", approvalTicket,
+                "offsetBytes", 0,
+                "maxBytes", 1024
+            )).path("ok").asBoolean()).isFalse();
+
             JsonNode uiDeny = mcpCallRpc(mcpHttp, mcpSessionId, "ui-decide-request", Map.of(
                 "id", srcOpId, "action", "deny", "ticket", approvalTicket
             ));
             assertThat(uiDeny.path("structuredContent").path("state").asString()).isEqualTo("denied");
-
-            JsonNode showCmdOut = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", cmdWithOut.id().value()));
-            String cmdOutTicket = showCmdOut.path("_meta").path("sshApproval").path("ticket").asString();
             String outputId = outputManifests.findByOperation(cmdWithOut.id()).orElseThrow().id().value();
             JsonNode uiReadOut = mcpCallRpc(mcpHttp, mcpSessionId, "ui-read-command-output", Map.of(
                 "outputId", outputId, "id", cmdWithOut.id().value(), "ticket", cmdOutTicket, "offsetBytes", 0, "maxBytes", 1024
@@ -316,8 +330,16 @@ class B8dCoverageIntegrationTest {
             assertThat(uiReadOut.path("_meta").path("sshOutput").path("text").asString()).contains("hello output");
 
             JsonNode showDl = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", completedDl.id().value()));
+            String dlCardTicket = showDl.path("_meta").path("sshApproval").path("ticket").asString();
+            assertThat(showDl.path("_meta").path("sshApproval").path("downloadTicket").asString()).isEqualTo(dlCardTicket);
+            assertThat(mcpCallRaw(mcpHttp, mcpSessionId, "ui-decide-request", Map.of(
+                "id", completedDl.id().value(), "action", "approve", "ticket", dlCardTicket
+            )).path("ok").asBoolean()).isFalse();
+            assertThat(mcpCallRaw(mcpHttp, mcpSessionId, "ui-download-link", Map.of(
+                "id", completedDl.id().value(), "ticket", approvalTicket
+            )).path("ok").asBoolean()).isFalse();
             JsonNode uiDlLink = mcpCallRpc(mcpHttp, mcpSessionId, "ui-download-link", Map.of(
-                "id", completedDl.id().value(), "ticket", showDl.path("_meta").path("sshApproval").path("ticket").asString()
+                "id", completedDl.id().value(), "ticket", dlCardTicket
             ));
             assertThat(uiDlLink.path("structuredContent").path("ready").asBoolean()).isTrue();
             assertThat(uiDlLink.path("_meta").path("sshApproval").path("downloadUrl").asString()).contains("/downloads/" + completedDl.id().value() + "/");
@@ -618,5 +640,148 @@ class B8dCoverageIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON)
             .body(body)
             .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+    }
+
+    @Test
+    @DisplayName("SEC-01: fails closed when BRIDGE_UI_ENABLED=false or maintenance is active")
+    void blocksUiTicketsAndInteractiveToolsWhenUiDisabledOrInMaintenance(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), """
+            [[profiles]]
+            name = "alpha_ro"
+            host = "alpha.internal"
+            port = 22
+            user = "ops"
+            auth = "password"
+            trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+            readOnly = true
+
+            [[profiles]]
+            name = "alpha_rw"
+            host = "alpha.internal"
+            port = 22
+            user = "ops"
+            auth = "password"
+            trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+            readOnly = false
+            """, StandardCharsets.UTF_8);
+
+        String targetsJson = """
+            [
+              {
+                "id": "default",
+                "displayName": "Alpha",
+                "readProfile": "alpha_ro",
+                "writeProfile": "alpha_rw",
+                "os": "linux"
+              }
+            ]
+            """;
+
+        Map<String, Object> disabledProps = new LinkedHashMap<>();
+        disabledProps.put("bridge.data.dir", dataDir.resolve("disabled").toString());
+        disabledProps.put("bridge.config.path", profiles.toString());
+        disabledProps.put("bridge.mcp.token", MCP_TOKEN);
+        disabledProps.put("bridge.admin.token", ADMIN_TOKEN);
+        disabledProps.put("bridge.admin.origin", ADMIN_ORIGIN);
+        disabledProps.put("bridge.admin.auth.mode", "token");
+        disabledProps.put("bridge.targets", targetsJson);
+        disabledProps.put("spring.datasource.url", "jdbc:h2:mem:b8d_sec01_off_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        disabledProps.put("spring.datasource.username", "sa");
+        disabledProps.put("spring.datasource.password", "");
+
+        PortalServerApplication app = new PortalServerApplication();
+        try (PortalServerApplication.RunningPortal portal = app.start(
+            new String[0],
+            disabledProps,
+            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            new Class<?>[]{DesktopStubConfig.class},
+            new Class<?>[0]
+        )) {
+            RestClient mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
+            String mcpSessionId = initMcp(mcpHttp);
+            ConfiguredTargets configuredTargets = portal.parent().getBean(ConfiguredTargets.class);
+            TargetSource targetSource = portal.parent().getBean(TargetSource.class);
+            ResolvedTarget resolved = ((TargetLookup.Found) targetSource.lookup(configuredTargets.entries().getFirst().id())).target();
+
+            JsonNode submitted = mcpCall(mcpHttp, mcpSessionId, "submit", Map.of(
+                "kind", "command",
+                "operationKey", "sec01-disabled-op-key-1",
+                "target", "default",
+                "expectedTargetRevision", resolved.revision().hex(),
+                "command", "sudo id"
+            ));
+            String opId = submitted.path("data").path("id").asString();
+
+            JsonNode showApp = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", opId));
+            assertThat(showApp.path("_meta").path("sshApproval").path("uiEnabled").asBoolean()).isFalse();
+            assertThat(showApp.path("_meta").path("sshApproval").has("ticket")).isFalse();
+            assertThat(showApp.path("_meta").path("sshApproval").has("decisionTicket")).isFalse();
+
+            JsonNode showFt = mcpCallRpc(mcpHttp, mcpSessionId, "show-file-transfer", Map.of(
+                "direction", "upload", "remotePath", "/tmp/sec01.txt", "target", "default", "elevate", false, "overwrite", false
+            ));
+            assertThat(showFt.path("structuredContent").path("uiEnabled").asBoolean()).isFalse();
+            assertThat(showFt.path("_meta").path("sshApproval").path("uiEnabled").asBoolean()).isFalse();
+            assertThat(showFt.path("_meta").path("sshApproval").has("ticket")).isFalse();
+            assertThat(showFt.path("_meta").path("sshApproval").has("bootstrapTicket")).isFalse();
+
+            assertRefusedUi(mcpHttp, mcpSessionId, "ui-decide-request", Map.of("id", opId, "action", "approve", "ticket", "any"));
+            assertRefusedUi(mcpHttp, mcpSessionId, "ui-upload-begin", Map.of(
+                "transfer", Map.of("target", "default", "direction", "upload", "remotePath", "/tmp/sec01.txt", "elevate", false, "overwrite", false),
+                "ticket", "any", "fileName", "sec01.txt", "size", 4, "sha256", "a".repeat(64)
+            ));
+            assertRefusedUi(mcpHttp, mcpSessionId, "ui-upload-chunk", Map.of("id", "b".repeat(48), "ticket", "any", "sequence", 0, "data", "YWFhYQ=="));
+            assertRefusedUi(mcpHttp, mcpSessionId, "ui-upload-finish", Map.of("id", "b".repeat(48), "ticket", "any"));
+            assertRefusedUi(mcpHttp, mcpSessionId, "ui-download-link", Map.of("id", opId, "ticket", "any"));
+            assertRefusedUi(mcpHttp, mcpSessionId, "ui-read-command-output", Map.of("outputId", "c".repeat(48), "id", opId, "ticket", "any"));
+        }
+
+        Map<String, Object> maintProps = new LinkedHashMap<>(disabledProps);
+        maintProps.put("bridge.data.dir", dataDir.resolve("maint").toString());
+        maintProps.put("bridge.ui.enabled", "true");
+        maintProps.put("spring.datasource.url", "jdbc:h2:mem:b8d_sec01_maint_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+
+        try (PortalServerApplication.RunningPortal portal = app.start(
+            new String[0],
+            maintProps,
+            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            new Class<?>[]{DesktopStubConfig.class},
+            new Class<?>[0]
+        )) {
+            RestClient mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
+            String mcpSessionId = initMcp(mcpHttp);
+            MaintenanceStore maintenance = portal.parent().getBean(MaintenanceStore.class);
+            Clock clock = portal.parent().getBean(Clock.class);
+            ConfiguredTargets configuredTargets = portal.parent().getBean(ConfiguredTargets.class);
+            TargetSource targetSource = portal.parent().getBean(TargetSource.class);
+            ResolvedTarget resolved = ((TargetLookup.Found) targetSource.lookup(configuredTargets.entries().getFirst().id())).target();
+
+            JsonNode submitted = mcpCall(mcpHttp, mcpSessionId, "submit", Map.of(
+                "kind", "command",
+                "operationKey", "sec01-maint-op-key-1",
+                "target", "default",
+                "expectedTargetRevision", resolved.revision().hex(),
+                "command", "sudo id"
+            ));
+            String opId = submitted.path("data").path("id").asString();
+            String validTicket = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", opId))
+                .path("_meta").path("sshApproval").path("ticket").asString();
+            assertThat(validTicket).isNotBlank();
+
+            maintenance.reserve(clock.instant());
+            JsonNode duringMaint = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", opId));
+            assertThat(duringMaint.path("_meta").path("sshApproval").path("uiEnabled").asBoolean()).isFalse();
+            assertThat(duringMaint.path("_meta").path("sshApproval").has("ticket")).isFalse();
+            assertRefusedUi(mcpHttp, mcpSessionId, "ui-decide-request", Map.of("id", opId, "action", "approve", "ticket", validTicket));
+        }
+    }
+
+    private static void assertRefusedUi(RestClient mcpHttp, String sessionId, String tool, Map<String, Object> args) {
+        JsonNode res = mcpCallRaw(mcpHttp, sessionId, tool, args);
+        assertThat(res.path("ok").asBoolean()).as("expected %s to fail closed", tool).isFalse();
+        assertThat(res.path("code").asString()).isEqualTo("REQUEST_REFUSED");
     }
 }

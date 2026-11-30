@@ -117,6 +117,8 @@ public class FileTransferAdminController {
         Digest sha256 = parseSha256(rawSha);
 
         DirectTransferService.DirectBegin result = directTransfer.beginUpload(
+            helper.ownerIdOf(authentication),
+            null,
             target.target().id(),
             target.revision(),
             remotePath,
@@ -142,9 +144,9 @@ public class FileTransferAdminController {
     }
 
     @GetMapping("/api/files/uploads/{id:[a-f0-9]{48}}")
-    public UploadStatusResponse getUploadStatus(@PathVariable("id") String id, HttpServletRequest request) {
+    public UploadStatusResponse getUploadStatus(@PathVariable("id") String id, HttpServletRequest request, Authentication authentication) {
         helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
-        DirectTransferService.TransferStatusView view = directTransfer.status(new ArtifactId(id));
+        DirectTransferService.TransferStatusView view = directTransfer.status(new ArtifactId(id), helper.deviceOwnerOrNull(authentication));
         if (view.operation() != null) {
             return new UploadStatusResponse(presenter.presentAdminOperationView(view.operation(), false, null), null);
         }
@@ -190,7 +192,14 @@ public class FileTransferAdminController {
         }
         String b64 = requireString(body, "data");
         byte[] decoded = decodeCanonicalChunkBase64(b64);
-        ArtifactRecord updated = directTransfer.appendChunk(new ArtifactId(id), (int) seqLong, decoded, null, UploadProtocol.UNSPECIFIED);
+        ArtifactRecord updated = directTransfer.appendChunk(
+            new ArtifactId(id),
+            (int) seqLong,
+            decoded,
+            null,
+            UploadProtocol.UNSPECIFIED,
+            helper.deviceOwnerOrNull(authentication)
+        );
         return new UploadChunkAckResponse(updated.chunkCount(), updated.receivedBytes());
     }
 
@@ -202,7 +211,8 @@ public class FileTransferAdminController {
         helper.reverifyPrincipal(request, authentication, "UNAUTHENTICATED");
         helper.requireExactOrAllowedKeys(body, Set.of(), Set.of(), "INVALID_OPERATION_INPUT");
         OwnerId owner = helper.ownerIdOf(authentication);
-        Operation submitted = directTransfer.finishUpload(new ArtifactId(id), owner);
+        boolean enforceOwner = helper.deviceOwnerOrNull(authentication) != null;
+        Operation submitted = directTransfer.finishUpload(new ArtifactId(id), owner, enforceOwner);
         return presenter.presentAdminOperationView(submitted, false, null);
     }
 
@@ -251,11 +261,11 @@ public class FileTransferAdminController {
     }
 
     @PostMapping("/api/{id:[a-f0-9]{48}}/download")
-    public DownloadLinkResponse createDownloadLink(@PathVariable("id") String id) {
+    public DownloadLinkResponse createDownloadLink(@PathVariable("id") String id, Authentication authentication) {
         OperationId opId = new OperationId(id);
         ArtifactRecord artifact;
         Digest sha256;
-        try (DirectTransferService.VerifiedDownload verified = directTransfer.requireVerifiedDownload(opId)) {
+        try (DirectTransferService.VerifiedDownload verified = directTransfer.requireVerifiedDownload(opId, helper.deviceOwnerOrNull(authentication))) {
             artifact = verified.artifact();
             sha256 = verified.sha256();
         } catch (IOException ex) {

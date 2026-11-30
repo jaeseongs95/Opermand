@@ -53,7 +53,7 @@ public class ArtifactMapper {
             case ArtifactOrigin.Staged staged -> staged.publicUuid().text();
         };
         String ownerId = switch (spec.origin()) {
-            case ArtifactOrigin.Transfer transfer -> null;
+            case ArtifactOrigin.Transfer transfer -> transfer.owner() == null ? null : transfer.owner().value();
             case ArtifactOrigin.Staged staged -> staged.owner().value();
         };
         String operationKey = switch (spec.origin()) {
@@ -134,7 +134,7 @@ public class ArtifactMapper {
 
     private ArtifactOrigin toOrigin(ArtifactRow row) {
         return switch (row.purpose()) {
-            case TRANSFER -> new ArtifactOrigin.Transfer();
+            case TRANSFER -> new ArtifactOrigin.Transfer(row.ownerId() == null ? null : new OwnerId(row.ownerId()));
             case STAGED -> new ArtifactOrigin.Staged(ArtifactUuid.parse(row.publicUuid()), new OwnerId(row.ownerId()), row.operationKey());
         };
     }

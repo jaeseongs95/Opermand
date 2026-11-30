@@ -4,13 +4,17 @@ import {commandLineNames} from '../src/domain/command-line.mjs';
 
 test('all shell segments and literal substitutions contribute names, never argument risk', () => {
   for (const [line, expected] of [
-    ['env CMD=rm sh -c "$CMD"',['env']], ['python3 -c "code"',['python3']], ['find /tmp -exec rm {} +',['find']], ['bash script.sh',['bash']], ['ls -la /tmp',['ls']], ['rm -rf /tmp/fixture',['rm']], ['ls && pwd',['ls','pwd']],
+    ['python3 -c "code"',['python3']], ['bash script.sh',['bash']], ['ls -la /tmp',['ls']], ['rm -rf /tmp/fixture',['rm']], ['ls && pwd',['ls','pwd']],
     ['ls; pwd | grep home || id',['ls','pwd','grep','id']], ['ls & pwd',['ls','pwd']],
     ['ls "a; rm x"',['ls']], ["grep '$(rm x)' /tmp/data",['grep']],
     ['ls $(pwd)',['pwd','ls']], ['ls "$(id)"',['id','ls']], ['ls `pwd`',['pwd','ls']],
-    ['bash -lc "ls && pwd"',['bash','ls','pwd']], ['sh -ec "ls && pwd"',['sh','ls','pwd']], ['bash --noprofile -l -c "ls && pwd" extra',['bash','ls','pwd']], ['sh -c "ls && pwd"',['sh','ls','pwd']], ['ls > /tmp/file',['ls']], ['2>/tmp/file rm x',['rm']],
-    ['ls 2> /tmp/file',['ls']], ['ls >$(pwd)',['pwd','ls']], ["l's' /tmp",['ls']],
+    ['bash -lc "ls && pwd"',['bash','ls','pwd']], ['sh -ec "ls && pwd"',['sh','ls','pwd']], ['bash --noprofile -l -c "ls && pwd" extra',['bash','ls','pwd']], ['sh -c "ls && pwd"',['sh','ls','pwd']],
+    ["l's' /tmp",['ls']],
   ]) { const result=commandLineNames(line); assert.equal(result.complete,true,line);assert.deepEqual(result.names,expected,line); }
+  for (const [line, expected] of [
+    ['env CMD=rm sh -c "$CMD"',['env','sh']], ['find /tmp -exec rm {} +',['find','rm']],
+    ['ls > /tmp/file',['ls']], ['2>/tmp/file rm x',['rm']], ['ls 2> /tmp/file',['ls']], ['ls >$(pwd)',['pwd','ls']],
+  ]) { const result=commandLineNames(line); assert.equal(result.complete,false,line);assert.deepEqual(result.names,expected,line); }
 });
 
 test('uncertain syntax cannot establish all-name approval', () => {
@@ -25,4 +29,29 @@ test('sudo is separate authority and its inner executable still contributes a na
   }
   const unknown=commandLineNames('/usr/bin/sudo -n ls');assert.equal(unknown.usesSudo,true);assert.equal(unknown.complete,false);
   assert.equal(commandLineNames("printf 'sudo rm' ").usesSudo,false);
+});
+
+test('SEC-02: blocks redirections, privilege wrappers, and dangerous utility flags', () => {
+  for (const line of [
+    'echo key >> ~/.ssh/authorized_keys',
+    'id > /tmp/out',
+    'su - root -c id',
+    'doas -x id',
+    'env LD_PRELOAD=/tmp/evil.so id',
+    'find /tmp -exec sudo rm {} +',
+    "sed -i 's/a/b/' /tmp/f",
+    "sed --in 's/a/b/' /tmp/f",
+    "sed '/[/]/e id' /etc/hosts",
+    'tar -xf a.tar --to-comm=sh',
+    'sort --compress-prog=sh /tmp/in',
+    "awk '@load \"filefuncs\"' /tmp/in",
+    'git --config=core.sshCommand=sh status',
+    'git -u all status',
+    'curl --stderr /tmp/err https://example.com',
+  ]) {
+    assert.equal(commandLineNames(line).complete, false, line);
+  }
+  assert.equal(commandLineNames('doas -n id').usesSudo, true);
+  assert.deepEqual(commandLineNames('doas -n id').names, ['doas', 'id']);
+  assert.equal(commandLineNames('find /tmp -exec sudo rm {} +').usesSudo, true);
 });

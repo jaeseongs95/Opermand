@@ -149,12 +149,18 @@ public class DirectTransferService {
     /** Begins a direct target-bound upload transfer (optionally keyed by {@code operationKey} for idempotency). */
     public DirectBegin beginUpload(TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath, FileName fileName, long sizeBytes,
                                  Digest expectedSha256, OverwriteMode overwrite, Elevation elevation, UploadProtocol protocol) {
-        return beginUpload(null, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol);
+        return beginUpload(null, null, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol);
     }
 
     /** Begins a direct target-bound upload transfer, preserving idempotency for {@code operationKey} when provided. */
     public DirectBegin beginUpload(RequestKey operationKey, TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath, FileName fileName, long sizeBytes,
                                  Digest expectedSha256, OverwriteMode overwrite, Elevation elevation, UploadProtocol protocol) {
+        return beginUpload(null, operationKey, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol);
+    }
+
+    /** Begins a direct target-bound upload transfer attributed to {@code owner}, preserving idempotency for {@code operationKey} when provided. */
+    public DirectBegin beginUpload(OwnerId owner, RequestKey operationKey, TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath,
+                                 FileName fileName, long sizeBytes, Digest expectedSha256, OverwriteMode overwrite, Elevation elevation, UploadProtocol protocol) {
         Objects.requireNonNull(targetId, "targetId");
         Objects.requireNonNull(expectedRevision, "expectedRevision");
         Objects.requireNonNull(remotePath, "remotePath");
@@ -172,7 +178,7 @@ public class DirectTransferService {
             if (knownId != null) {
                 ArtifactRecord rec = readTx.execute(status -> registry.find(knownId).orElse(null));
                 if (rec != null) {
-                    if (!matchesTransferBegin(rec, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol)) {
+                    if (!matchesTransferBegin(rec, owner, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol)) {
                         throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
                     }
                     return new DirectBegin.Begun(rec);
@@ -183,7 +189,7 @@ public class DirectTransferService {
             ArtifactDirection.UPLOAD,
             fileName,
             sizeBytes,
-            new ArtifactOrigin.Transfer(),
+            new ArtifactOrigin.Transfer(owner),
             new ArtifactDestination.Assigned(remotePath, targetId, expectedRevision, BindingKind.BOUND),
             overwrite,
             elevation,
@@ -205,9 +211,13 @@ public class DirectTransferService {
         return new DirectBegin.Refused(ArtifactRefusal.of(reservation));
     }
 
-    private boolean matchesTransferBegin(ArtifactRecord rec, TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath, FileName fileName,
-                                         long sizeBytes, Digest expectedSha256, OverwriteMode overwrite, Elevation elevation, UploadProtocol protocol) {
+    private boolean matchesTransferBegin(ArtifactRecord rec, OwnerId owner, TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath,
+                                         FileName fileName, long sizeBytes, Digest expectedSha256, OverwriteMode overwrite, Elevation elevation,
+                                         UploadProtocol protocol) {
         if (!(rec.spec().destination() instanceof ArtifactDestination.Assigned assigned)) {
+            return false;
+        }
+        if (owner != null && !matchesTransferOwner(rec, owner)) {
             return false;
         }
         Digest sealedOrExpected = rec.content() instanceof ContentDigest.Sealed sealed ? sealed.sha256() : rec.spec().expectedSha256();
@@ -224,6 +234,11 @@ public class DirectTransferService {
 
     /** Appends an upload chunk outside any write transaction, extending staging expiry idempotently on retry. */
     public ArtifactRecord appendChunk(ArtifactId id, int sequence, byte[] bytes, Digest claimedSha256, UploadProtocol expectedProtocol) {
+        return appendChunk(id, sequence, bytes, claimedSha256, expectedProtocol, null);
+    }
+
+    /** Appends an upload chunk outside any write transaction, enforcing {@code requiredOwner} when non-null (SEC-04). */
+    public ArtifactRecord appendChunk(ArtifactId id, int sequence, byte[] bytes, Digest claimedSha256, UploadProtocol expectedProtocol, OwnerId requiredOwner) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(expectedProtocol, "expectedProtocol");
@@ -236,7 +251,11 @@ public class DirectTransferService {
         }
         ArtifactRecord record = Objects.requireNonNull(readTx.execute(status -> {
             requireOpen();
-            return requireTransferUpload(id);
+            ArtifactRecord found = requireTransferUpload(id);
+            if (requiredOwner != null && !matchesTransferOwner(found, requiredOwner)) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+            }
+            return found;
         }), "record");
         if (record.spec().protocol() != expectedProtocol) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_WRONG_PROTOCOL);
@@ -267,12 +286,20 @@ public class DirectTransferService {
 
     /** Reads the status of a transfer upload and any submitted operation. */
     public TransferStatusView status(ArtifactId id) {
+        return status(id, null);
+    }
+
+    /** Reads the status of a transfer upload, enforcing {@code requiredOwner} when non-null (SEC-04). */
+    public TransferStatusView status(ArtifactId id, OwnerId requiredOwner) {
         Objects.requireNonNull(id, "id");
         return Objects.requireNonNull(readTx.execute(status -> {
             ArtifactRecord record = requireTransferUpload(id);
             Operation operation = null;
             if (record.submission() instanceof ArtifactSubmission.SubmittedAs submitted) {
                 operation = requireJournal().find(submitted.operationId()).orElse(null);
+            }
+            if (requiredOwner != null && (!matchesTransferOwner(record, requiredOwner) || (operation != null && !requiredOwner.equals(operation.owner())))) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
             boolean expired = record.spec().retention() == ArtifactRetention.RELEASABLE && !clock.instant().isBefore(record.expiresAt());
             return new TransferStatusView(record, operation, expired);
@@ -281,15 +308,28 @@ public class DirectTransferService {
 
     /** Verifies SHA-256 and submits an upload operation to the queue, or returns the already-submitted operation idempotently. */
     public Operation finishUpload(ArtifactId id, OwnerId owner) {
+        return finishUpload(id, owner, false);
+    }
+
+    /** Verifies SHA-256 and submits an upload operation, enforcing transfer ownership when {@code enforceOwner} is true (SEC-04). */
+    public Operation finishUpload(ArtifactId id, OwnerId owner, boolean enforceOwner) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(owner, "owner");
         ArtifactRecord record = Objects.requireNonNull(readTx.execute(status -> {
             requireOpen();
-            return requireTransferUpload(id);
+            ArtifactRecord found = requireTransferUpload(id);
+            if (enforceOwner && !matchesTransferOwner(found, owner)) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+            }
+            return found;
         }), "record");
         if (record.submission() instanceof ArtifactSubmission.SubmittedAs submitted) {
-            return requireJournal().find(submitted.operationId())
+            Operation existing = requireJournal().find(submitted.operationId())
                 .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_REQUEST_UNAVAILABLE));
+            if (enforceOwner && !owner.equals(existing.owner())) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+            }
+            return existing;
         }
         requireNotExpired(record, ArtifactErrorCode.ARTIFACT_EXPIRED);
         if (record.receivedBytes() != record.spec().sizeBytes()) {
@@ -378,10 +418,18 @@ public class DirectTransferService {
 
     /** Finds and validates a completed download's artifact for capability download streaming. */
     public VerifiedDownload requireVerifiedDownload(OperationId operationId) {
+        return requireVerifiedDownload(operationId, null);
+    }
+
+    /** Finds and validates a completed download's artifact, enforcing {@code requiredOwner} when non-null (SEC-04). */
+    public VerifiedDownload requireVerifiedDownload(OperationId operationId, OwnerId requiredOwner) {
         Objects.requireNonNull(operationId, "operationId");
         ArtifactRecord artifact = Objects.requireNonNull(readTx.execute(status -> {
             Operation op = requireJournal().find(operationId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+            if (requiredOwner != null && !requiredOwner.equals(op.owner())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
             if (op.kind() != OperationKind.DOWNLOAD || op.state() != OperationState.COMPLETED) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
             }
@@ -393,6 +441,11 @@ public class DirectTransferService {
         }
         requireNotExpired(artifact, ArtifactErrorCode.ARTIFACT_EXPIRED);
         return new VerifiedDownload(artifact, sealed.sha256(), payloads.open(artifact.id()));
+    }
+
+    private static boolean matchesTransferOwner(ArtifactRecord record, OwnerId requiredOwner) {
+        return record.spec().origin() instanceof ArtifactOrigin.Transfer transfer
+            && requiredOwner.equals(transfer.owner());
     }
 
     /** Parses and validates a target remote path using the target's OS path syntax. */

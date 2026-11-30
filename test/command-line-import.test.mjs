@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { parseCommandImport } from '../web/src/command-line-import.js';
 import { commandLineNames } from '../src/domain/command-line.mjs';
 test('import names reuse actual policy grammar for pipes sudo quoting and literal nested commands', () => {
-  for (const line of ['pwd && ls -la | grep home','sudo -u root id','ls "$(id)"',"printf 'rm -rf /'",'bash -lc "ls && pwd"','ls >$(pwd)','env CMD=rm sh -c "$CMD"','python3 -c "print(1)"','pwd;pwd && ls']) {
+  for (const line of ['pwd && ls -la | grep home','sudo -u root id','ls "$(id)"',"printf 'rm -rf /'",'bash -lc "ls && pwd"','python3 -c "print(1)"','pwd;pwd && ls']) {
     const a = parseCommandImport(line), b = commandLineNames(line); assert.equal(a.complete, true, line); assert.deepEqual(a.names, b.names); assert.equal(a.usesSudo, b.usesSudo);
   }
+  for (const line of ['ls >$(pwd)', 'env CMD=rm sh -c "$CMD"']) {
+    assert.equal(parseCommandImport(line).complete, false, line);
+  }
   assert.deepEqual(parseCommandImport('pwd;pwd && ls').names, ['pwd','ls']);
-  for (const [source,names] of [['pwd && ls -la | grep home',['pwd','ls','grep']],["printf 'rm -rf /'",['printf']],['python3 -c "print(1)"',['python3']],['env CMD=rm sh -c "$CMD"',['env']]]) assert.deepEqual(parseCommandImport(source).names,names);
+  for (const [source,names] of [['pwd && ls -la | grep home',['pwd','ls','grep']],["printf 'rm -rf /'",['printf']],['python3 -c "print(1)"',['python3']]]) assert.deepEqual(parseCommandImport(source).names,names);
 });
 test('unsupported input never returns partial preapproval candidates', () => {
   for (const source of ['pwd &&','pwd; $CMD','pwd\nrm /tmp/example','cat <<EOF','if true; then id; fi','/usr/bin/ls','pwd $(id','pwd <(id)','pwd\0ls','pwd "unterminated']) {

@@ -1,29 +1,71 @@
 package io.github.jaeseongs95.opermand.server.secret;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserPrincipal;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.secret.SecretProvider;
 import io.github.jaeseongs95.opermand.app.secret.SecretResolutionException;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 
 /**
  * Resolves {@code secret://file/<name>} references from {@code BRIDGE_SECRET_STORE_DIR} (stage 4 design A.2, S4-RK-04).
- * Rejects path traversal, symbolic links, non-regular files, missing files, and empty content without leaking secret values.
+ * Enforces owner-only directory and file permissions, same owner as the directory, no symbolic links, bounded size,
+ * strict UTF-8 decoding, and zeroing of transient byte buffers without leaking secret values (SEC-06).
  */
 public class LocalFileSecretStore implements SecretProvider {
 
     public static final String SCHEME = "file";
+    public static final int MAX_SECRET_BYTES = 65_536;
+
+    private static final Set<PosixFilePermission> GROUP_AND_OTHERS = Set.of(
+        PosixFilePermission.GROUP_READ,
+        PosixFilePermission.GROUP_WRITE,
+        PosixFilePermission.GROUP_EXECUTE,
+        PosixFilePermission.OTHERS_READ,
+        PosixFilePermission.OTHERS_WRITE,
+        PosixFilePermission.OTHERS_EXECUTE
+    );
 
     private final Path storeDir;
+    private final PrivateStorages privateStorages;
 
     public LocalFileSecretStore(Path storeDir) {
+        this(storeDir, defaultPrivateStorages());
+    }
+
+    public LocalFileSecretStore(Path storeDir, PrivateStorages privateStorages) {
         this.storeDir = storeDir;
+        this.privateStorages = Objects.requireNonNull(privateStorages, "privateStorages");
+    }
+
+    private static PrivateStorages defaultPrivateStorages() {
+        return new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
     }
 
     @Override
@@ -53,6 +95,7 @@ public class LocalFileSecretStore implements SecretProvider {
         } catch (IOException ex) {
             throw new SecretResolutionException(reference, "Unable to inspect secret store directory (" + ex.getClass().getSimpleName() + ")", ex);
         }
+        verifyOwnerOnlyDirectory(root, reference);
 
         Path candidate = root.resolve(name).normalize();
         if (!candidate.startsWith(root) || !Objects.equals(candidate.getParent(), root)) {
@@ -67,18 +110,106 @@ public class LocalFileSecretStore implements SecretProvider {
         if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
             throw new SecretResolutionException(reference, "Secret entry is not a regular file");
         }
+        verifyOwnerOnlyFile(root, candidate, reference);
 
-        String raw;
-        try {
-            raw = Files.readString(candidate, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            throw new SecretResolutionException(reference, "Failed to read secret file (" + ex.getClass().getSimpleName() + ")", ex);
-        }
+        String raw = readBoundedUtf8(candidate, reference);
         String stripped = stripTrailingLineEnding(raw);
         if (stripped.isEmpty()) {
             throw new SecretResolutionException(reference, "Secret file is empty");
         }
         return SecretValue.of(stripped);
+    }
+
+    private void verifyOwnerOnlyDirectory(Path dir, SecretReference reference) {
+        try {
+            privateStorages.ruleFor(dir);
+            PosixFileAttributeView posix = Files.getFileAttributeView(dir, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            if (posix != null) {
+                Set<PosixFilePermission> perms = posix.readAttributes().permissions();
+                if (!Collections.disjoint(perms, GROUP_AND_OTHERS)) {
+                    throw new SecretResolutionException(reference, "Secret store directory permissions must be owner-only");
+                }
+                return;
+            }
+            AclFileAttributeView aclView = Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            if (aclView == null) {
+                throw new SecretResolutionException(reference, "Secret store directory permissions must be owner-only");
+            }
+            verifyOwnerOnlyAcl(aclView.getOwner(), aclView.getAcl(), reference);
+        } catch (UnsafeStorageException | IOException ex) {
+            throw new SecretResolutionException(reference, "Secret store directory permissions must be owner-only", ex);
+        }
+    }
+
+    private static void verifyOwnerOnlyAcl(UserPrincipal owner, List<AclEntry> entries, SecretReference reference) {
+        if (entries == null || entries.isEmpty()) {
+            throw new SecretResolutionException(reference, "Secret store directory permissions must be owner-only");
+        }
+        boolean hasOwnerAllow = false;
+        for (AclEntry entry : entries) {
+            if (entry.type() == AclEntryType.ALLOW) {
+                if (!entry.principal().equals(owner)) {
+                    throw new SecretResolutionException(reference, "Secret store directory permissions must be owner-only");
+                }
+                hasOwnerAllow = true;
+            }
+        }
+        if (!hasOwnerAllow) {
+            throw new SecretResolutionException(reference, "Secret store directory permissions must be owner-only");
+        }
+    }
+
+    private void verifyOwnerOnlyFile(Path root, Path candidate, SecretReference reference) {
+        try {
+            privateStorages.requireOwnerOnlyFile(candidate);
+            UserPrincipal dirOwner = Files.getOwner(root, LinkOption.NOFOLLOW_LINKS);
+            UserPrincipal fileOwner = Files.getOwner(candidate, LinkOption.NOFOLLOW_LINKS);
+            if (!Objects.equals(dirOwner, fileOwner)) {
+                throw new SecretResolutionException(reference, "Secret file owner does not match secret store directory owner");
+            }
+        } catch (UnsafeStorageException | IOException ex) {
+            throw new SecretResolutionException(reference, "Secret file permissions must be owner-only", ex);
+        }
+    }
+
+    private static String readBoundedUtf8(Path candidate, SecretReference reference) {
+        byte[] transfer = new byte[Math.min(4096, MAX_SECRET_BYTES)];
+        byte[] raw = null;
+        try (FileChannel channel = FileChannel.open(candidate, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            if (channel.size() > MAX_SECRET_BYTES) {
+                throw new SecretResolutionException(reference, "Secret file exceeds maximum size of " + MAX_SECRET_BYTES + " bytes");
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(channel.size(), MAX_SECRET_BYTES));
+            ByteBuffer buf = ByteBuffer.wrap(transfer);
+            int total = 0;
+            while (true) {
+                buf.clear();
+                int n = channel.read(buf);
+                if (n < 0) {
+                    break;
+                }
+                total += n;
+                if (total > MAX_SECRET_BYTES) {
+                    throw new SecretResolutionException(reference, "Secret file exceeds maximum size of " + MAX_SECRET_BYTES + " bytes");
+                }
+                out.write(transfer, 0, n);
+            }
+            raw = out.toByteArray();
+            CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(raw));
+            return decoded.toString();
+        } catch (CharacterCodingException ex) {
+            throw new SecretResolutionException(reference, "Secret file is not valid UTF-8", ex);
+        } catch (IOException ex) {
+            throw new SecretResolutionException(reference, "Failed to read secret file (" + ex.getClass().getSimpleName() + ")", ex);
+        } finally {
+            Arrays.fill(transfer, (byte) 0);
+            if (raw != null) {
+                Arrays.fill(raw, (byte) 0);
+            }
+        }
     }
 
     private static String stripTrailingLineEnding(String text) {

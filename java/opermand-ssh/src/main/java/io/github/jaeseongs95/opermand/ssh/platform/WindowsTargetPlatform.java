@@ -60,6 +60,7 @@ public final class WindowsTargetPlatform implements TargetPlatform {
     private static final Pattern READ_ONLY = Pattern.compile("(?:Microsoft\\.PowerShell\\.Utility\\\\Get-Date|Microsoft\\.PowerShell\\.Management\\\\Get-Location)",
         Pattern.CASE_INSENSITIVE);
     private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^a-z0-9_.+-]+");
+    private static final Pattern OBFUSCATION_CHARS = Pattern.compile("[`'^\"\\u2018-\\u201e]+");
     private static final Pattern PATH_SEPARATOR = Pattern.compile("[\\\\/]");
     /** Ends with 0 when the connection's token is the administrator's, with 1 when it is not. */
     private static final String ADMINISTRATOR_PROBE = "$p=[Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent();"
@@ -110,7 +111,10 @@ public final class WindowsTargetPlatform implements TargetPlatform {
     /** A deny hint, not a PowerShell parser (2.x {@code deniedForTarget}): a denied name is the last path segment of the name, compared in lower case with the words of the line. */
     @Override
     public boolean deniesName(TargetRule rule, CommandText command) {
-        Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(command.value().toLowerCase(Locale.ROOT))));
+        String lower = command.value().toLowerCase(Locale.ROOT);
+        Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(lower)));
+        String deobfuscated = OBFUSCATION_CHARS.matcher(lower).replaceAll("");
+        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(deobfuscated)));
         for (PolicyName denied : rule.deniedCommands().names()) {
             String[] segments = PATH_SEPARATOR.split(denied.key().toLowerCase(Locale.ROOT));
             if (words.contains(segments[segments.length - 1])) {

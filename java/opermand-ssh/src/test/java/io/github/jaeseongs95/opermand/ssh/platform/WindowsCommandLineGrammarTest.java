@@ -276,7 +276,16 @@ class WindowsCommandLineGrammarTest {
             "tar.exe -xf a.tar --to-command=cmd.exe",
             "sort.exe -o C:\\temp\\sorted.txt C:\\temp\\in.txt",
             "certutil.exe -urlcache -f https://example.com/a.bin C:\\temp\\a.bin",
-            "certutil.exe -decode in.b64 out.bin");
+            "certutil.exe -decode in.b64 out.bin",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2013OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2014OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2015OutFile C:\\temp\\x.txt",
+            "git.exe --config=core.pager=cmd.exe status",
+            "git.exe -u all status",
+            "git.exe diff --ext",
+            "curl.exe --stderr C:\\temp\\err.txt https://example.com",
+            "tar.exe --to-comm=cmd.exe -xf a.tar",
+            "sort.exe --compress-prog=cmd.exe C:\\temp\\in.txt");
         assertIncomplete(unsafeLines);
 
         // Safe read-only invocations remain COMPLETE.

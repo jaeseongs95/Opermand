@@ -200,10 +200,14 @@ class TargetPlatformsTest {
             SourceContract.NONE);
         assertThat(windows.deniesName(windowsRule, new CommandText("remove-item C:\\x"))).isTrue();
         assertThat(windows.deniesName(windowsRule, new CommandText("REMOVE-ITEM C:\\x"))).isTrue();
+        assertThat(windows.deniesName(windowsRule, new CommandText("Re`move-I`tem C:\\x"))).isTrue();
+        assertThat(windows.deniesName(windowsRule, new CommandText("remove\u2019-item C:\\x"))).isTrue();
         assertThat(windows.deniesName(windowsRule, new CommandText("Get-Date"))).isFalse();
         TargetRule linuxRule = new TargetRule(new TargetId("lin"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX, CommandNames.none(),
             new CommandNames(List.of(new LinuxPolicyName("rm"))), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
         assertThat(linux.deniesName(linuxRule, new CommandText("sudo /bin/rm /tmp/x"))).isTrue();
+        assertThat(linux.deniesName(linuxRule, new CommandText("r'm' /tmp/x"))).isTrue();
+        assertThat(linux.deniesName(linuxRule, new CommandText("r\\m /tmp/x"))).isTrue();
         assertThat(linux.deniesName(linuxRule, new CommandText("ls /tmp"))).isFalse();
     }
 }

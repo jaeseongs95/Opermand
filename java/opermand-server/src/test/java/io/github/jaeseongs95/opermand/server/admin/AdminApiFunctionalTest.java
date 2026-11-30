@@ -223,11 +223,14 @@ class AdminApiFunctionalTest {
             String uploadOpId = MAPPER.readTree(upFinish.text()).get("id").asString();
             assertThat(uploadOpId).hasSize(48);
 
-            // Seed a completed download operation + READY artifact to test POST /api/{id}/download + HEAD/GET /downloads/...
+            // Seed a completed download operation owned by this device + READY artifact to test POST /api/{id}/download + HEAD/GET /downloads/...
             byte[] dlBytes = "verified-download-payload".getBytes(StandardCharsets.UTF_8);
             Digest dlSha = digester.digest(dlBytes);
             RemotePath reportPath = directTransfer.parseRemotePath(resolved, "/tmp/report.txt");
-            Operation dlOp = seedCompletedDownload(intake, journal, claimStore, limits, artifactRegistry, payloadStore, digester, clock, writeTx, resolved, reportPath, dlBytes, dlSha);
+            Operation dlOp = seedCompletedDownload(
+                intake, journal, claimStore, limits, artifactRegistry, payloadStore, digester, clock, writeTx, resolved,
+                reportPath, dlBytes, dlSha, new OwnerId("device:" + deviceId), "dl-completed-key-0001"
+            );
 
             Reply linkReply = postJson(http, "/api/" + dlOp.id().value() + "/download", deviceAuth, "{}", Map.of());
             assertThat(linkReply.status()).isEqualTo(200);
@@ -380,6 +383,99 @@ class AdminApiFunctionalTest {
         }
     }
 
+    @Test
+    @DisplayName("SEC-04: isolates direct upload staging, operation observation, and download links by device token owner without blocking owner access")
+    void enforcesDeviceOwnershipIsolationAcrossTransfersOperationsAndDownloads(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
+
+        PortalServerApplication app = new PortalServerApplication();
+        try (PortalServerApplication.RunningPortal portal = app.start(
+            new String[0],
+            baseProps(dataDir, profiles),
+            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0)
+        )) {
+            RestClient http = RestClient.create("http://127.0.0.1:" + portal.adminPort());
+            String ownerAuth = "Bearer " + ADMIN_TOKEN;
+
+            OperationIntake intake = portal.parent().getBean(OperationIntake.class);
+            OperationJournal journal = portal.parent().getBean(OperationJournal.class);
+            ClaimStore claimStore = portal.parent().getBean(ClaimStore.class);
+            ConcurrencyLimits limits = portal.parent().getBean(ConcurrencyLimits.class);
+            Digester digester = portal.parent().getBean(Digester.class);
+            ConfiguredTargets configuredTargets = portal.parent().getBean(ConfiguredTargets.class);
+            TargetSource targetSource = portal.parent().getBean(TargetSource.class);
+            ArtifactRegistry artifactRegistry = portal.parent().getBean(ArtifactRegistry.class);
+            ArtifactPayloadStore payloadStore = portal.parent().getBean(ArtifactPayloadStore.class);
+            DirectTransferService directTransfer = portal.parent().getBean(DirectTransferService.class);
+            Clock clock = portal.parent().getBean(Clock.class);
+            TransactionTemplate writeTx = new TransactionTemplate(portal.parent().getBean(PlatformTransactionManager.class));
+
+            Target target = configuredTargets.entries().getFirst();
+            ResolvedTarget resolved = ((TargetLookup.Found) targetSource.lookup(target.id())).target();
+
+            JsonNode devA = MAPPER.readTree(postJson(http, "/api/devices", ownerAuth, "{\"name\":\"dev-a\"}", Map.of()).text());
+            JsonNode devB = MAPPER.readTree(postJson(http, "/api/devices", ownerAuth, "{\"name\":\"dev-b\"}", Map.of()).text());
+            String devAId = devA.get("id").asString();
+            String devAAuth = "Bearer " + devA.get("token").asString();
+            String devBAuth = "Bearer " + devB.get("token").asString();
+
+            byte[] upBytes = "device-a-staging-payload".getBytes(StandardCharsets.UTF_8);
+            String upSha = digester.digest(upBytes).hex();
+            Reply beginA = postJson(http, "/api/files/uploads", devAAuth,
+                "{\"fileName\":\"a.txt\",\"size\":" + upBytes.length + ",\"sha256\":\"" + upSha + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":\"" + target.id().value() + "\"}",
+                Map.of());
+            assertThat(beginA.status()).isEqualTo(200);
+            String transferIdA = MAPPER.readTree(beginA.text()).get("transferId").asString();
+
+            byte[] dlBytes = "dl-idor-payload".getBytes(StandardCharsets.UTF_8);
+            Digest dlSha = digester.digest(dlBytes);
+            RemotePath reportPath = directTransfer.parseRemotePath(resolved, "/tmp/idor-report.txt");
+            Operation devADl = seedCompletedDownload(
+                intake, journal, claimStore, limits, artifactRegistry, payloadStore, digester, clock, writeTx, resolved,
+                reportPath, dlBytes, dlSha, new OwnerId("device:" + devAId), "dl-dev-a-00000001"
+            );
+            Operation ownerDl = seedCompletedDownload(
+                intake, journal, claimStore, limits, artifactRegistry, payloadStore, digester, clock, writeTx, resolved,
+                reportPath, dlBytes, dlSha, new OwnerId("owner"), "dl-owner-00000001"
+            );
+
+            // Device B must receive 404 across all 7 transfer/operation/download routes for Device A and Owner resources
+            assertThat(get(http, "/api/files/uploads/" + transferIdA, devBAuth).status()).isEqualTo(404);
+            assertThat(postJson(http, "/api/files/uploads/" + transferIdA + "/chunks", devBAuth,
+                "{\"sequence\":0,\"data\":\"" + Base64.getEncoder().encodeToString(upBytes) + "\"}", Map.of()).status()).isEqualTo(404);
+            assertThat(postJson(http, "/api/files/uploads/" + transferIdA + "/finish", devBAuth, "{}", Map.of()).status()).isEqualTo(404);
+            assertThat(postJson(http, "/api/" + devADl.id().value() + "/download", devBAuth, "{}", Map.of()).status()).isEqualTo(404);
+            assertThat(postJson(http, "/api/" + ownerDl.id().value() + "/download", devBAuth, "{}", Map.of()).status()).isEqualTo(404);
+            assertThat(get(http, "/api/operations/by-key?operationKey=dl-dev-a-00000001", devBAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/operations/by-key?operationKey=dl-owner-00000001", devBAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/" + devADl.id().value() + "?observe=1", devBAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/" + ownerDl.id().value() + "?observe=1", devBAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/" + devADl.id().value(), devBAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/" + ownerDl.id().value(), devBAuth).status()).isEqualTo(404);
+
+            // Device A must receive 404 on Owner's operations/downloads, and 200 on its own
+            assertThat(postJson(http, "/api/" + ownerDl.id().value() + "/download", devAAuth, "{}", Map.of()).status()).isEqualTo(404);
+            assertThat(get(http, "/api/operations/by-key?operationKey=dl-owner-00000001", devAAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/" + ownerDl.id().value() + "?observe=1", devAAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/" + ownerDl.id().value(), devAAuth).status()).isEqualTo(404);
+
+            assertThat(get(http, "/api/files/uploads/" + transferIdA, devAAuth).status()).isEqualTo(200);
+            assertThat(get(http, "/api/" + devADl.id().value(), devAAuth).status()).isEqualTo(200);
+            assertThat(get(http, "/api/" + devADl.id().value() + "?observe=1", devAAuth).status()).isEqualTo(200);
+            assertThat(get(http, "/api/operations/by-key?operationKey=dl-dev-a-00000001", devAAuth).status()).isEqualTo(200);
+            assertThat(postJson(http, "/api/" + devADl.id().value() + "/download", devAAuth, "{}", Map.of()).status()).isEqualTo(200);
+
+            // Owner maintains full access across both Owner and Device A resources
+            assertThat(get(http, "/api/files/uploads/" + transferIdA, ownerAuth).status()).isEqualTo(200);
+            assertThat(get(http, "/api/" + devADl.id().value(), ownerAuth).status()).isEqualTo(200);
+            assertThat(get(http, "/api/" + ownerDl.id().value(), ownerAuth).status()).isEqualTo(200);
+            assertThat(postJson(http, "/api/" + devADl.id().value() + "/download", ownerAuth, "{}", Map.of()).status()).isEqualTo(200);
+            assertThat(postJson(http, "/api/" + ownerDl.id().value() + "/download", ownerAuth, "{}", Map.of()).status()).isEqualTo(200);
+        }
+    }
+
     private static Operation submitCommand(OperationIntake intake, Digester digester, ResolvedTarget resolved, String key, String cmd) {
         NewOperation spec = NewOperation.of(
             digester,
@@ -432,7 +528,9 @@ class AdminApiFunctionalTest {
         ResolvedTarget resolved,
         RemotePath reportPath,
         byte[] bytes,
-        Digest sha256
+        Digest sha256,
+        OwnerId owner,
+        String requestKey
     ) {
         DownloadInput input = new DownloadInput(
             reportPath,
@@ -443,8 +541,8 @@ class AdminApiFunctionalTest {
         );
         NewOperation spec = NewOperation.of(
             digester,
-            new RequestKey("dl-completed-key-0001"),
-            new OwnerId("owner"),
+            new RequestKey(requestKey),
+            owner,
             resolved.target().id(),
             resolved.revision(),
             resolved.target().writeProfile(),

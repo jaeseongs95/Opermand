@@ -36,8 +36,8 @@ import org.springframework.stereotype.Component;
 @Component
 public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
-    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018..U+201E) as string delimiters, mixed (D-0070). A line that has one goes to the full evaluation. */
-    private static final Pattern CURVED_QUOTE = Pattern.compile("[\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]");
+    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018..U+201E) and dashes (U+2013..U+2015) specially (D-0070, I-0177 SEC-03). */
+    private static final Pattern CURVED_OR_DASH = Pattern.compile("[\\u2013-\\u2015\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]");
     /** The control characters of the C0 and C1 ranges; a TAB or a line break in the line is one of them (2.x windows-command-line.mjs). */
     private static final Pattern CONTROL = Pattern.compile("[\\u0000-\\u001f\\u007f-\\u009f]");
     /** The characters that end a word. */
@@ -84,18 +84,43 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         "-?", "/?", "-h", "-help", "--help", "-v", "-version", "--version"
     );
     private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
-        "-c", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
+        "-c", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
     );
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of(
         "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config",
-        "-D", "--dump-header", "-c", "--cookie-jar", "--trace", "--trace-ascii"
+        "-D", "--dump-header", "-c", "--cookie-jar", "--trace", "--trace-ascii",
+        "--stderr", "--output-dir", "-w", "--write-out", "--next", "--url", "--etag-save", "--libcurl", "--trace-config"
     );
     private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
         "--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command"
     );
-    private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o");
+    private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
     private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of("-urlcache", "-decode", "-encode", "-decodehex", "-f", "/urlcache", "/decode", "/encode");
+    private static final Set<String> GIT_SAFE_LONG_FLAGS = Set.of(
+        "--version", "--help", "--no-pager", "--paginate", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
+        "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
+        "--author", "--grep", "--abbrev-commit", "--no-merges", "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat",
+        "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified"
+    );
+    private static final Set<String> GIT_SAFE_LONG_PREFIXES = Set.of(
+        "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=", "--color=", "--unified=", "--decorate="
+    );
+    private static final Set<String> CURL_SAFE_LONG_FLAGS = Set.of(
+        "--silent", "--show-error", "--fail", "--location", "--head", "--include", "--verbose", "--max-time", "--connect-timeout",
+        "--header", "--user-agent", "--compressed", "--http1.1", "--http2", "--ipv4", "--ipv6", "--version", "--help"
+    );
+    private static final Set<String> CURL_SAFE_LONG_PREFIXES = Set.of("--max-time=", "--connect-timeout=", "--header=", "--user-agent=");
+    private static final Set<String> TAR_SAFE_LONG_FLAGS = Set.of(
+        "--list", "--verbose", "--gzip", "--bzip2", "--xz", "--zstd", "--file", "--directory", "--numeric-owner", "--utc", "--full-time", "--version", "--help"
+    );
+    private static final Set<String> TAR_SAFE_LONG_PREFIXES = Set.of("--file=", "--directory=");
+    private static final Set<String> SORT_SAFE_LONG_FLAGS = Set.of(
+        "--reverse", "--numeric-sort", "--general-numeric-sort", "--human-numeric-sort", "--month-sort", "--version-sort", "--unique",
+        "--ignore-case", "--ignore-leading-blanks", "--dictionary-order", "--stable", "--check", "--merge", "--key", "--field-separator",
+        "--zero-terminated", "--version", "--help"
+    );
+    private static final Set<String> SORT_SAFE_LONG_PREFIXES = Set.of("--key=", "--field-separator=", "--check=");
 
     @Override
     public CommandLineAnalysis analyze(CommandText command) {
@@ -153,7 +178,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         Reading read() {
             boolean complete = true;
             try {
-                if (!withinLimit() || new Utf8Text(source).isBlank() || CURVED_QUOTE.matcher(source).find() || CONTROL.matcher(source).find()) {
+                if (!withinLimit() || new Utf8Text(source).isBlank() || CURVED_OR_DASH.matcher(source).find() || CONTROL.matcher(source).find()) {
                     throw new Unknown();
                 }
                 commands();
@@ -274,7 +299,8 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 return;
             }
             for (Word arg : args) {
-                String lower = arg.text().toLowerCase(Locale.ROOT);
+                String raw = arg.text();
+                String lower = raw.toLowerCase(Locale.ROOT);
                 String flagHead = stripFlagValue(lower);
                 if (WINDOWS_SHELL_EXES.contains(exe) && !SAFE_SHELL_INFO_FLAGS.contains(lower)) {
                     throw new Unknown();
@@ -282,22 +308,51 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 if (isUnsafePowerShellFlag(flagHead)) {
                     throw new Unknown();
                 }
-                if ("git.exe".equals(exe) && matchesPosixFlag(arg.text(), GIT_UNSAFE_FLAGS)) {
-                    throw new Unknown();
+                if ("--".equals(raw)) {
+                    break;
                 }
-                if ("curl.exe".equals(exe) && matchesPosixFlag(arg.text(), CURL_UNSAFE_FLAGS)) {
-                    throw new Unknown();
+                checkExecutableFlag(exe, raw, flagHead);
+            }
+        }
+
+        private static void checkExecutableFlag(String exe, String raw, String flagHead) {
+            switch (exe) {
+                case "git.exe" -> failIfUnsafe(raw, GIT_UNSAFE_FLAGS, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_PREFIXES);
+                case "curl.exe" -> failIfUnsafe(raw, CURL_UNSAFE_FLAGS, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_PREFIXES);
+                case "tar.exe" -> failIfUnsafe(raw, TAR_UNSAFE_FLAGS, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_PREFIXES);
+                case "sort.exe" -> {
+                    if ("/o".equals(flagHead)) {
+                        throw new Unknown();
+                    }
+                    failIfUnsafe(raw, SORT_UNSAFE_FLAGS, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_PREFIXES);
                 }
-                if ("tar.exe".equals(exe) && matchesPosixFlag(arg.text(), TAR_UNSAFE_FLAGS)) {
-                    throw new Unknown();
+                case "certutil.exe" -> {
+                    if (CERTUTIL_UNSAFE_FLAGS.contains(flagHead)) {
+                        throw new Unknown();
+                    }
                 }
-                if ("sort.exe".equals(exe) && (matchesPosixFlag(arg.text(), SORT_UNSAFE_FLAGS) || "/o".equals(flagHead))) {
-                    throw new Unknown();
-                }
-                if ("certutil.exe".equals(exe) && CERTUTIL_UNSAFE_FLAGS.contains(flagHead)) {
-                    throw new Unknown();
+                default -> {
+                    // No additional executable-specific flags.
                 }
             }
+        }
+
+        private static void failIfUnsafe(String arg, Set<String> unsafeFlags, Set<String> safeLongExact, Set<String> safeLongPrefixes) {
+            if (matchesPosixFlag(arg, unsafeFlags) || !isAllowedLongFlag(arg, safeLongExact, safeLongPrefixes)) {
+                throw new Unknown();
+            }
+        }
+
+        private static boolean isAllowedLongFlag(String arg, Set<String> safeExact, Set<String> safePrefixes) {
+            if (!arg.startsWith("--") || safeExact.contains(arg)) {
+                return true;
+            }
+            for (String prefix : safePrefixes) {
+                if (arg.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static String executableBasename(String key) {

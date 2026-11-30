@@ -338,7 +338,6 @@ class PosixCommandLineGrammarTest {
     void prefixWrappersExposeHiddenSudoAndInnerProgram() {
         List<Reads> wrappedSudo = List.of(
             reads("env sudo id", "env", "sudo", "id"),
-            reads("env FOO=bar sudo -n rm -rf /tmp/x", "env", "sudo", "rm"),
             reads("timeout 5 sudo id", "timeout", "sudo", "id"),
             reads("timeout -s KILL 5 sudo -u root id", "timeout", "sudo", "id"),
             reads("nice -n 10 sudo id", "nice", "sudo", "id"),
@@ -356,8 +355,14 @@ class PosixCommandLineGrammarTest {
             assertThat(analysis.names()).as(expected.line()).containsExactlyElementsOf(expected.names());
         }
 
+        // `env VAR=val` (including LD_PRELOAD/PATH overrides) must stay INCOMPLETE while still exposing inner sudo & names (SEC-03).
+        CommandLineAnalysis envVarSudo = analyze("env FOO=bar sudo -n rm -rf /tmp/x");
+        assertThat(envVarSudo.usesSudo()).isTrue();
+        assertThat(envVarSudo.isComplete()).isFalse();
+        assertThat(envVarSudo.names()).containsExactly("env", "sudo", "rm");
+
         // Benign wrapped commands still read cleanly without falsely setting usesSudo.
-        CommandLineAnalysis benign = analyze("env FOO=1 timeout 5 ls /tmp");
+        CommandLineAnalysis benign = analyze("env timeout 5 ls /tmp");
         assertThat(benign.isComplete()).isTrue();
         assertThat(benign.usesSudo()).isFalse();
         assertThat(benign.names()).containsExactly("env", "timeout", "ls");
@@ -448,7 +453,25 @@ class PosixCommandLineGrammarTest {
             "wget -O /tmp/out https://example.com",
             "sort -o /tmp/out /tmp/in",
             "sort -uo /tmp/out /tmp/in",
-            "rsync -e sh a b");
+            "rsync -e sh a b",
+            "sed --in 's/a/b/' /tmp/file",
+            "sed --fi /tmp/evil.sed /tmp/file",
+            "sed --ex='1e id' /tmp/file",
+            "sed '/[/]/e id' /etc/hosts",
+            "sed 's/[/]/x/e' /etc/hosts",
+            "sed '/[unclosed/p' /etc/hosts",
+            "tar -xf a.tar --to-comm=sh",
+            "sort --compress-prog=sh /tmp/in",
+            "awk '@load \"filefuncs\"' /tmp/in",
+            "gawk -l filefuncs '{ print }' /tmp/in",
+            "awk --load=filefuncs '{ print }' /tmp/in",
+            "git --config=core.sshCommand=sh status",
+            "git -u all status",
+            "curl --stderr /tmp/err https://example.com",
+            "curl --write-out '%{url}' https://example.com",
+            "curl -w '%{filename_effective}' https://example.com",
+            "env LD_PRELOAD=/tmp/evil.so id",
+            "env PATH=/tmp/evil id");
         for (String line : unsafeLines) {
             CommandLineAnalysis analysis = analyze(line);
             assertThat(analysis.isComplete()).as(line).isFalse();

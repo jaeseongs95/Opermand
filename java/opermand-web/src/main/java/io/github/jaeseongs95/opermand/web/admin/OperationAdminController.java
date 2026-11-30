@@ -32,6 +32,7 @@ import io.github.jaeseongs95.opermand.domain.error.PortalException;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
@@ -107,6 +108,7 @@ public class OperationAdminController {
         long waitMs = helper.parseWaitMs(request.getParameter("waitMs"), OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
         Operation found = journal.findByRequestKey(new RequestKey(key))
             .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+        requireDeviceOwnership(found, authentication);
         return observeAndReverify(found.id(), waitMs, request, authentication);
     }
 
@@ -117,14 +119,24 @@ public class OperationAdminController {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
         }
         long waitMs = helper.parseWaitMs(request.getParameter("waitMs"), OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
-        return observeAndReverify(new OperationId(id), waitMs, request, authentication);
+        OperationId opId = new OperationId(id);
+        OwnerId deviceOwner = helper.deviceOwnerOrNull(authentication);
+        if (deviceOwner != null) {
+            Operation found = journal.find(opId)
+                .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+            if (!deviceOwner.equals(found.owner())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
+        }
+        return observeAndReverify(opId, waitMs, request, authentication);
     }
 
     @GetMapping(path = "/api/{id:[a-f0-9]{48}}", params = "!observe")
-    public AdminOperationView getOperation(@PathVariable("id") String id, HttpServletRequest request) {
+    public AdminOperationView getOperation(@PathVariable("id") String id, HttpServletRequest request, Authentication authentication) {
         helper.requireNoQueryString(request, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
         Operation found = journal.find(new OperationId(id))
             .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+        requireDeviceOwnership(found, authentication);
         return presenter.presentAdminOperationView(found, false, null);
     }
 
@@ -166,6 +178,13 @@ public class OperationAdminController {
     public AdminOperationView deny(@PathVariable("id") String id) {
         Operation denied = intake.deny(new OperationId(id));
         return presenter.presentAdminOperationView(denied, false, null);
+    }
+
+    private void requireDeviceOwnership(Operation operation, Authentication authentication) {
+        OwnerId deviceOwner = helper.deviceOwnerOrNull(authentication);
+        if (deviceOwner != null && !deviceOwner.equals(operation.owner())) {
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+        }
     }
 
     private Envelope<OperationData> observeAndReverify(OperationId id, long waitMs, HttpServletRequest request, Authentication authentication) {

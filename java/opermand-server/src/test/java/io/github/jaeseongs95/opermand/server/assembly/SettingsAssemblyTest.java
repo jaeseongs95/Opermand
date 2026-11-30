@@ -2,11 +2,16 @@ package io.github.jaeseongs95.opermand.server.assembly;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +34,9 @@ import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.app.secret.SecretResolver;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
@@ -71,8 +79,15 @@ class SettingsAssemblyTest {
     @DisplayName("S4-AS-01: binds BRIDGE_* properties into StorageSettings, SshSettings, ConcurrencyLimits, TargetSource (with jump host), SecretResolver, AuditLog, and PortalLifecycle")
     void bindsCompleteProductContextFromBridgeProperties(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
-        Path secretDir = Files.createDirectories(root.resolve("secrets"));
-        Files.writeString(secretDir.resolve("api-key"), "my-secret-key\n", StandardCharsets.UTF_8);
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        Path secretDir = root.resolve("secrets");
+        storages.createFolder(secretDir);
+        try (FileChannel ch = storages.open(secretDir.resolve("api-key"), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ByteBuffer buf = ByteBuffer.wrap("my-secret-key\n".getBytes(StandardCharsets.UTF_8));
+            while (buf.hasRemaining()) {
+                ch.write(buf);
+            }
+        }
 
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """
             [[profiles]]

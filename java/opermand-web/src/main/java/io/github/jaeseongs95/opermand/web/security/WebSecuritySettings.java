@@ -25,8 +25,40 @@ public record WebSecuritySettings(
     SecretValue uiTicketKey,
     String bridgeDisplayName,
     String targetDisplayName,
-    boolean multiTarget
+    boolean multiTarget,
+    boolean uiEnabled
 ) {
+
+    public WebSecuritySettings(
+        AdminAuthMode authMode,
+        SecretValue mcpToken,
+        SecretValue adminToken,
+        String adminOrigin,
+        String oidcIssuer,
+        String oidcClientId,
+        SecretValue oidcClientSecret,
+        String oidcOwnerSubject,
+        SecretValue uiTicketKey,
+        String bridgeDisplayName,
+        String targetDisplayName,
+        boolean multiTarget
+    ) {
+        this(
+            authMode,
+            mcpToken,
+            adminToken,
+            adminOrigin,
+            oidcIssuer,
+            oidcClientId,
+            oidcClientSecret,
+            oidcOwnerSubject,
+            uiTicketKey,
+            bridgeDisplayName,
+            targetDisplayName,
+            multiTarget,
+            false
+        );
+    }
 
     public WebSecuritySettings {
         Objects.requireNonNull(authMode, "authMode");

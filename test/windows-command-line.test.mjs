@@ -281,7 +281,7 @@ test('WIN-CAPABILITIES Windows source는 관리자 인터프리터 설정에만 
 test('SEC-WIN-001 곡선 따옴표는 원문을 보존하면서 이름 승인 전체를 포기한다', () => {
   const attack = "whoami.exe 'ok’; calc.exe; #'";
   assert.deepEqual(windowsCommandLineNames(attack), { names: [], complete: false, usesSudo: false });
-  for (const quote of ['\u2018', '\u2019', '\u201c', '\u201d']) {
+  for (const quote of ['\u2013', '\u2014', '\u2015', '\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e']) {
     for (const raw of [
       `${quote}whoami.exe${quote}`, `C:/dir${quote}/tool.exe`, `& 'C:/dir${quote}/tool.exe'`,
       `whoami.exe bare${quote}argument`, `whoami.exe ${quote}argument${quote}`,
@@ -293,6 +293,17 @@ test('SEC-WIN-001 곡선 따옴표는 원문을 보존하면서 이름 승인 �
     for (const name of [`whoami${quote}.exe`, `C:/dir${quote}/tool.exe`, `C:/dir/tool${quote}.exe`]) {
       assert.equal(windowsPolicyName(name), null, name);
     }
+  }
+  for (const unsafeWin of [
+    'Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com -OutFile C:\\temp\\x.txt',
+    'Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2013OutFile C:\\temp\\x.txt',
+    'git.exe --config=core.pager=cmd.exe status',
+    'git.exe -u all status',
+    'curl.exe --stderr C:\\temp\\err.txt https://example.com',
+    'tar.exe --to-comm=cmd.exe -xf a.tar',
+    'sort.exe --compress-prog=cmd.exe C:\\temp\\in.txt',
+  ]) {
+    assert.equal(windowsCommandLineNames(unsafeWin).complete, false, unsafeWin);
   }
   assert.deepEqual(windowsCommandLineNames("whoami.exe 'ok'; hostname.exe"), {
     names: ['whoami.exe', 'hostname.exe'], complete: true, usesSudo: false,

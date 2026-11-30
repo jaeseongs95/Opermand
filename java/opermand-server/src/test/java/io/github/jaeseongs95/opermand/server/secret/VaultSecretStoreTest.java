@@ -3,10 +3,15 @@ package io.github.jaeseongs95.opermand.server.secret;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.DisplayName;
@@ -17,15 +22,35 @@ import com.sun.net.httpserver.HttpServer;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.secret.SecretResolutionException;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 
 class VaultSecretStoreTest {
 
+    private static Path createPrivateSecretDir(Path root) throws IOException {
+        Path secretDir = root.resolve("secrets");
+        new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())).createFolder(secretDir);
+        return secretDir;
+    }
+
+    private static void writePrivateFile(Path file, String content) throws IOException {
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        try (FileChannel ch = storages.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ByteBuffer buf = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
+            while (buf.hasRemaining()) {
+                ch.write(buf);
+            }
+        }
+    }
+
     @Test
     @DisplayName("S4-RK-05: resolves KV v2 secrets over HTTP using X-Vault-Token loaded from LocalFileSecretStore")
     void resolvesKvV2SecretsOverHttp(@TempDir Path dir) throws Exception {
-        Files.writeString(dir.resolve("vault-token"), "hvs.test-token-123\n", StandardCharsets.UTF_8);
-        LocalFileSecretStore tokenStore = new LocalFileSecretStore(dir);
+        Path secretDir = createPrivateSecretDir(dir);
+        writePrivateFile(secretDir.resolve("vault-token"), "hvs.test-token-123\n");
+        LocalFileSecretStore tokenStore = new LocalFileSecretStore(secretDir);
         AtomicReference<String> receivedToken = new AtomicReference<>();
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -70,10 +95,11 @@ class VaultSecretStoreTest {
     @DisplayName("S4-RK-05: fails closed on HTTP errors, bad JSON, missing data, or bad config without fallback or token leakage")
     void failsClosedOnErrorsWithoutFallbackOrTokenLeak(@TempDir Path dir) throws Exception {
         String token = "hvs.do-not-leak-me";
-        Files.writeString(dir.resolve("vault-token"), token, StandardCharsets.UTF_8);
+        Path secretDir = createPrivateSecretDir(dir);
+        writePrivateFile(secretDir.resolve("vault-token"), token);
         // Even if a local file with the same name exists, Vault must NEVER fall back to it
-        Files.writeString(dir.resolve("denied-key"), "local-fallback-must-not-be-used", StandardCharsets.UTF_8);
-        LocalFileSecretStore tokenStore = new LocalFileSecretStore(dir);
+        writePrivateFile(secretDir.resolve("denied-key"), "local-fallback-must-not-be-used");
+        LocalFileSecretStore tokenStore = new LocalFileSecretStore(secretDir);
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/secret/data/denied-key", exchange -> {

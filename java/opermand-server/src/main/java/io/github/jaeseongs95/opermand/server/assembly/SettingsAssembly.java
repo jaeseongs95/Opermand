@@ -33,6 +33,7 @@ import io.github.jaeseongs95.opermand.app.policy.ConfiguredFilePathPolicy;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
 import io.github.jaeseongs95.opermand.app.remote.FilePathPolicy;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
@@ -258,8 +259,8 @@ public class SettingsAssembly {
     }
 
     @Bean
-    public LocalFileSecretStore localFileSecretStore(BridgeProperties properties) {
-        return new LocalFileSecretStore(properties.secret().store().dir());
+    public LocalFileSecretStore localFileSecretStore(BridgeProperties properties, PrivateStorages privateStorages) {
+        return new LocalFileSecretStore(properties.secret().store().dir(), privateStorages);
     }
 
     @Bean
@@ -343,7 +344,8 @@ public class SettingsAssembly {
             properties.ui().ticket().key(),
             properties.display().name(),
             properties.target().display().name(),
-            multiTarget
+            multiTarget,
+            properties.ui().enabled()
         );
     }
 

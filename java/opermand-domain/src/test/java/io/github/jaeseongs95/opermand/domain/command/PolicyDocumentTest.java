@@ -123,6 +123,8 @@ class PolicyDocumentTest {
         CommandLineAnalysis names = new CommandLineAnalysis(List.of("sudo"), Completeness.INCOMPLETE, SudoUse.USES_SUDO);
         assertThat(rule.denies(names, new CommandText("sudo /bin/rm /tmp/x"))).isTrue();
         assertThat(rule.denies(names, new CommandText("echo rm"))).isTrue();
+        assertThat(rule.denies(names, new CommandText("r'm' /tmp/x"))).isTrue();
+        assertThat(rule.denies(names, new CommandText("r\\m /tmp/x"))).isTrue();
         assertThat(rule.denies(names, new CommandText("echo rmdir"))).isFalse();
         assertThat(rule.denies(new CommandLineAnalysis(List.of("rm"), Completeness.COMPLETE, SudoUse.NO_SUDO), new CommandText("$(x)"))).isTrue();
         assertThat(RuleFixture.rule().build().denies(names, new CommandText("rm x"))).isFalse();

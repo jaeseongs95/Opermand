@@ -90,6 +90,12 @@ public class AdminRequestHelper {
         return new OwnerId(requirePrincipal(authentication).ownerIdentity());
     }
 
+    /** Returns the device's {@link OwnerId} when authenticated as a scoped {@link AdminPrincipal.Device}, or {@code null} for owner principals (SEC-04). */
+    public OwnerId deviceOwnerOrNull(Authentication authentication) {
+        AdminPrincipal principal = requirePrincipal(authentication);
+        return principal instanceof AdminPrincipal.Device ? new OwnerId(principal.ownerIdentity()) : null;
+    }
+
     /**
      * Re-verifies the caller's credentials after reading a request body or completing a long wait, rejecting revoked
      * device tokens or invalidated sessions with {@code refusalCode} ({@code ARTIFACT_AUTHORIZATION_CHANGED} / {@code OWNER_REAUTH_REQUIRED}).

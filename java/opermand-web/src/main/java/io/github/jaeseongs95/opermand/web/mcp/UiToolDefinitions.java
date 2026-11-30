@@ -20,6 +20,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
 import io.github.jaeseongs95.opermand.domain.contract.OutputPage;
@@ -36,6 +37,8 @@ import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
@@ -60,6 +63,9 @@ public class UiToolDefinitions {
 
     private static final OwnerId UI_OWNER = new OwnerId("owner");
     private static final Duration CARD_TICKET_TTL = Duration.ofMinutes(15);
+    private static final String SCOPE_DECIDE = "approval:decide";
+    private static final String SCOPE_DOWNLOAD = "approval:download";
+    private static final String SCOPE_OUTPUT = "approval:output";
 
     private final McpToolCatalog catalog;
     private final McpEnvelopeFormatter formatter;
@@ -72,6 +78,7 @@ public class UiToolDefinitions {
     private final DirectTransferService directTransfers;
     private final UiTicketSigner ticketSigner;
     private final WebSecuritySettings securitySettings;
+    private final MaintenanceStore maintenanceStore;
 
     @Autowired
     public UiToolDefinitions(
@@ -85,7 +92,8 @@ public class UiToolDefinitions {
         CurrentTargets currentTargets,
         DirectTransferService directTransfers,
         UiTicketSigner ticketSigner,
-        ObjectProvider<WebSecuritySettings> securitySettings
+        ObjectProvider<WebSecuritySettings> securitySettings,
+        ObjectProvider<MaintenanceStore> maintenanceStore
     ) {
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.formatter = Objects.requireNonNull(formatter, "formatter");
@@ -98,6 +106,7 @@ public class UiToolDefinitions {
         this.directTransfers = Objects.requireNonNull(directTransfers, "directTransfers");
         this.ticketSigner = Objects.requireNonNull(ticketSigner, "ticketSigner");
         this.securitySettings = securitySettings.getIfAvailable();
+        this.maintenanceStore = maintenanceStore.getIfAvailable();
     }
 
     /** Returns all 9 {@code show-*} and {@code ui-*} {@link SyncToolSpecification} instances. */
@@ -128,10 +137,14 @@ public class UiToolDefinitions {
             OperationId opId = new OperationId(requireString(args, "id"));
             Operation op = journal.find(opId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-            String ticket = ticketSigner.signCardTicket("approval", op.id().value(), CARD_TICKET_TTL);
-            Map<String, Object> job = presentJob(op);
-            Map<String, Object> meta = Map.of("sshApproval", baseCardMeta(op.id().value(), ticket));
-            return new UiResult(job, meta);
+            boolean enabled = isUiInteractiveEnabled();
+            String scope = enabled ? ticketScopeForApproval(op) : null;
+            String ticket = scope != null ? ticketSigner.signCardTicket(scope, op.id().value(), CARD_TICKET_TTL) : null;
+            Map<String, Object> cardMeta = baseCardMeta(op.id().value(), ticket, enabled);
+            if (ticket != null) {
+                cardMeta.put(ticketFieldForScope(scope), ticket);
+            }
+            return new UiResult(presentJob(op), Map.of("sshApproval", cardMeta));
         });
     }
 
@@ -147,8 +160,9 @@ public class UiToolDefinitions {
                 ResolvedTarget resolved = currentTargets.require(new TargetId(targetName));
                 directTransfers.parseRemotePath(resolved, remotePath);
             }
+            boolean enabled = isUiInteractiveEnabled();
             String subject = transferSubject(direction, remotePath, elevate, overwrite, targetName);
-            String ticket = ticketSigner.signCardTicket("transfer", subject, CARD_TICKET_TTL);
+            String ticket = enabled ? ticketSigner.signCardTicket("transfer", subject, CARD_TICKET_TTL) : null;
             Map<String, Object> transfer = new LinkedHashMap<>();
             if (targetName != null) {
                 transfer.put("target", targetName);
@@ -159,10 +173,12 @@ public class UiToolDefinitions {
             transfer.put("overwrite", overwrite);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("transfer", transfer);
-            payload.put("uiEnabled", true);
+            payload.put("uiEnabled", enabled);
             payload.put("maxBytes", UploadInput.MAX_BYTES);
-            Map<String, Object> cardMeta = baseCardMeta(subject, ticket);
-            cardMeta.put("bootstrapTicket", ticket);
+            Map<String, Object> cardMeta = baseCardMeta(subject, ticket, enabled);
+            if (ticket != null) {
+                cardMeta.put("bootstrapTicket", ticket);
+            }
             cardMeta.put("maxBytes", UploadInput.MAX_BYTES);
             return new UiResult(payload, Map.of("sshApproval", cardMeta));
         });
@@ -170,14 +186,15 @@ public class UiToolDefinitions {
 
     private CallToolResult handleShowUiProbe(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            boolean enabled = isUiInteractiveEnabled();
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("probe", "SSH_UI_PUBLIC_PROBE");
-            payload.put("uiEnabled", false);
+            payload.put("uiEnabled", enabled);
             Map<String, Object> metaDetails = new LinkedHashMap<>();
             metaDetails.put("bridgeDisplayName", securitySettings != null ? securitySettings.bridgeDisplayName() : "");
             metaDetails.put("targetDisplayName", securitySettings != null ? securitySettings.targetDisplayName() : "");
             metaDetails.put("privateMarker", "SSH_UI_PRIVATE_PROBE_NOT_FOR_MODEL");
-            metaDetails.put("uiEnabled", false);
+            metaDetails.put("uiEnabled", enabled);
             metaDetails.put("namespace", "opermand");
             metaDetails.put("webUrl", securitySettings != null ? securitySettings.adminOrigin() : "");
             return new UiResult(payload, Map.of("sshApproval", metaDetails));
@@ -186,11 +203,17 @@ public class UiToolDefinitions {
 
     private CallToolResult handleUiDecideRequest(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            requireUiInteractiveEnabled();
             Map<String, Object> args = safeArgs(request);
             OperationId opId = new OperationId(requireString(args, "id"));
             String action = requireString(args, "action");
             String ticket = requireString(args, "ticket");
-            if (!ticketSigner.verifyCardTicket(ticket, "approval", opId.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, SCOPE_DECIDE, opId.value())) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            Operation current = journal.find(opId)
+                .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+            if (current.state() != OperationState.PENDING) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             Operation result = switch (action) {
@@ -198,12 +221,13 @@ public class UiToolDefinitions {
                 case "deny" -> intake.deny(opId);
                 default -> throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
             };
-            return new UiResult(presentJob(result), Map.of("sshApproval", baseCardMeta(opId.value(), ticket)));
+            return new UiResult(presentJob(result), Map.of("sshApproval", baseCardMeta(opId.value(), null, true)));
         });
     }
 
     private CallToolResult handleUiUploadBegin(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            requireUiInteractiveEnabled();
             Map<String, Object> args = safeArgs(request);
             Object transferObj = args.get("transfer");
             if (!(transferObj instanceof Map<?, ?> rawTransfer)) {
@@ -256,6 +280,7 @@ public class UiToolDefinitions {
 
     private CallToolResult handleUiUploadChunk(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            requireUiInteractiveEnabled();
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = new ArtifactId(requireString(args, "id"));
             String ticket = requireString(args, "ticket");
@@ -274,6 +299,7 @@ public class UiToolDefinitions {
 
     private CallToolResult handleUiUploadFinish(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            requireUiInteractiveEnabled();
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = new ArtifactId(requireString(args, "id"));
             String ticket = requireString(args, "ticket");
@@ -281,17 +307,24 @@ public class UiToolDefinitions {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             Operation op = directTransfers.finishUpload(id, UI_OWNER);
-            String opTicket = ticketSigner.signCardTicket("approval", op.id().value(), CARD_TICKET_TTL);
-            return new UiResult(presentJob(op), Map.of("sshApproval", baseCardMeta(op.id().value(), opTicket)));
+            String opTicket = op.state() == OperationState.PENDING
+                ? ticketSigner.signCardTicket(SCOPE_DECIDE, op.id().value(), CARD_TICKET_TTL)
+                : null;
+            Map<String, Object> cardMeta = baseCardMeta(op.id().value(), opTicket, true);
+            if (opTicket != null) {
+                cardMeta.put("decisionTicket", opTicket);
+            }
+            return new UiResult(presentJob(op), Map.of("sshApproval", cardMeta));
         });
     }
 
     private CallToolResult handleUiDownloadLink(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            requireUiInteractiveEnabled();
             Map<String, Object> args = safeArgs(request);
             OperationId opId = new OperationId(requireString(args, "id"));
             String ticket = requireString(args, "ticket");
-            if (!ticketSigner.verifyCardTicket(ticket, "approval", opId.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, SCOPE_DOWNLOAD, opId.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             ArtifactRecord rec;
@@ -324,11 +357,12 @@ public class UiToolDefinitions {
 
     private CallToolResult handleUiReadCommandOutput(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            requireUiInteractiveEnabled();
             Map<String, Object> args = safeArgs(request);
             OperationId opId = new OperationId(requireString(args, "id"));
             String outputId = requireString(args, "outputId");
             String ticket = requireString(args, "ticket");
-            if (!ticketSigner.verifyCardTicket(ticket, "approval", opId.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, SCOPE_OUTPUT, opId.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             Operation op = journal.find(opId).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
@@ -426,13 +460,48 @@ public class UiToolDefinitions {
         return direction + ":" + (target == null ? "" : target) + ":" + remotePath + ":" + elevate + ":" + overwrite;
     }
 
-    private Map<String, Object> baseCardMeta(String subject, String ticket) {
+    private boolean isUiInteractiveEnabled() {
+        return securitySettings != null
+            && securitySettings.uiEnabled()
+            && (maintenanceStore == null || !maintenanceStore.occupied());
+    }
+
+    private void requireUiInteractiveEnabled() {
+        if (!isUiInteractiveEnabled()) {
+            throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+        }
+    }
+
+    private static String ticketScopeForApproval(Operation op) {
+        if (op.state() == OperationState.PENDING) {
+            return SCOPE_DECIDE;
+        }
+        if (op.kind() == OperationKind.DOWNLOAD && op.state() == OperationState.COMPLETED) {
+            return SCOPE_DOWNLOAD;
+        }
+        if (op.kind() == OperationKind.COMMAND || op.kind() == OperationKind.SOURCE) {
+            return SCOPE_OUTPUT;
+        }
+        return null;
+    }
+
+    private static String ticketFieldForScope(String scope) {
+        return switch (scope) {
+            case SCOPE_DECIDE -> "decisionTicket";
+            case SCOPE_DOWNLOAD -> "downloadTicket";
+            default -> "outputTicket";
+        };
+    }
+
+    private Map<String, Object> baseCardMeta(String subject, String ticket, boolean uiEnabled) {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("bridgeDisplayName", securitySettings != null ? securitySettings.bridgeDisplayName() : "");
         meta.put("targetDisplayName", securitySettings != null ? securitySettings.targetDisplayName() : "");
         meta.put("subject", subject);
-        meta.put("ticket", ticket);
-        meta.put("uiEnabled", true);
+        if (ticket != null) {
+            meta.put("ticket", ticket);
+        }
+        meta.put("uiEnabled", uiEnabled);
         return meta;
     }
 
