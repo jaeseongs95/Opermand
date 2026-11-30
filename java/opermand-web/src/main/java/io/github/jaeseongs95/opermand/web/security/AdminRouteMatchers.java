@@ -115,9 +115,15 @@ public class AdminRouteMatchers {
         return true;
     }
 
-    /** Matches {@code GET /api/session} ({@code auth30: session-probe}). */
+    /** Matches {@code GET /api/session} ({@code auth30: session-probe}) and {@code GET /api/source-offer} (AGPL footer link). */
     public RequestMatcher sessionProbe() {
-        return request -> "GET".equalsIgnoreCase(request.getMethod()) && "/api/session".equals(pathOf(request));
+        return request -> {
+            if (!"GET".equalsIgnoreCase(request.getMethod())) {
+                return false;
+            }
+            String path = pathOf(request);
+            return "/api/session".equals(path) || "/api/source-offer".equals(path);
+        };
     }
 
     /** Matches {@code auth30: login} endpoints. */

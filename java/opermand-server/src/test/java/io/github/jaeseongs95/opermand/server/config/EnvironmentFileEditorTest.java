@@ -1,0 +1,353 @@
+package io.github.jaeseongs95.opermand.server.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.web.client.RestClient;
+
+import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
+import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
+import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartRefusalReason;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
+import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
+import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
+import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+
+/**
+ * {@code S4-RL-03}, {@code S4-RL-04}, {@code S4-RL-06}, {@code S4-RL-07}: tests {@link EnvironmentFileEditor}
+ * and {@link EnvironmentEditorConfiguration}.
+ */
+class EnvironmentFileEditorTest {
+
+    private static final PrivateStorages PRIVATE_STORAGES =
+        new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-30T10:00:00Z"), ZoneOffset.UTC);
+    private static final PortalMessages MESSAGES = new PortalMessages(PortalMessages.defaultMessageSource());
+
+    @Test
+    @DisplayName("S4-RL-03, S4-RL-04: reads env without secrets, saves editable keys with owner-only backup and pending marker, and triggers restart")
+    void readsSavesWithBackupAndRestarts(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("opermand.env");
+        Path backupDir = root.resolve("backups");
+        Path dataDir = root.resolve("data");
+        String initialEnv = """
+            # Opermand env
+            BRIDGE_ADMIN_TOKEN=super-secret-admin-token
+            BRIDGE_MCP_TOKEN='super-secret-mcp-token'
+            BRIDGE_MCP_PORT=39124
+            BRIDGE_DISPLAY_NAME="Prod Bridge"
+            BRIDGE_REQUEST_CAPACITY=100
+            """;
+        Files.writeString(envFile, initialEnv, StandardCharsets.UTF_8);
+
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+        AtomicInteger exitStatus = new AtomicInteger(-1);
+        RestartRequester requester = new ExitCodeRestartRequester(
+            new RestartGate(List.of()),
+            SupervisorKind.SYSTEMD,
+            exitStatus::set
+        );
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            requester,
+            CLOCK,
+            MESSAGES
+        );
+
+        EnvironmentEditorPort.EnvironmentStateView state = editor.get();
+        assertThat(state.editable()).isTrue();
+        assertThat(state.revision()).hasSize(64);
+        assertThat(state.entries()).anySatisfy(e -> {
+            assertThat(e.key()).isEqualTo("BRIDGE_ADMIN_TOKEN");
+            assertThat(e.secret()).isTrue();
+            assertThat(e.configured()).isTrue();
+            assertThat(e.editable()).isFalse();
+            assertThat(e.value()).isEmpty();
+        });
+        assertThat(state.entries()).anySatisfy(e -> {
+            assertThat(e.key()).isEqualTo("BRIDGE_MCP_PORT");
+            assertThat(e.editable()).isFalse();
+            assertThat(e.value()).isEmpty();
+        });
+        assertThat(state.entries()).anySatisfy(e -> {
+            assertThat(e.key()).isEqualTo("BRIDGE_DISPLAY_NAME");
+            assertThat(e.editable()).isTrue();
+            assertThat(e.value()).isEqualTo("Prod Bridge");
+        });
+
+        // Save valid editable change + unset BRIDGE_REQUEST_CAPACITY
+        String savePayload = """
+            {"expectedRevision":"%s","acknowledged":true,"changes":{"BRIDGE_DISPLAY_NAME":"Updated Bridge","BRIDGE_REQUEST_CAPACITY":null,"BRIDGE_UI_ENABLED":"true"}}
+            """.formatted(state.revision());
+        EnvironmentEditorPort.EnvironmentMutationView saved = editor.save(savePayload);
+        assertThat(saved.saved()).isTrue();
+        assertThat(saved.restartRequested()).isFalse();
+        assertThat(saved.revision()).isNotEqualTo(state.revision());
+
+        // Backup created with owner-only permissions and original content; pending marker points to it
+        List<Path> backups;
+        try (var stream = Files.list(backupDir)) {
+            backups = stream.toList();
+        }
+        assertThat(backups).hasSize(1);
+        Path firstBackup = backups.getFirst();
+        assertThat(Files.readString(firstBackup, StandardCharsets.UTF_8)).isEqualTo(initialEnv);
+        assertOwnerOnlyPermissions(firstBackup);
+        assertThat(guard.hasPending()).isTrue();
+
+        // Updated env preserves secrets and reflects new values
+        String updatedContent = Files.readString(envFile, StandardCharsets.UTF_8);
+        assertThat(updatedContent)
+            .contains("BRIDGE_ADMIN_TOKEN=super-secret-admin-token")
+            .contains("BRIDGE_DISPLAY_NAME='Updated Bridge'")
+            .contains("BRIDGE_UI_ENABLED=true")
+            .doesNotContain("BRIDGE_REQUEST_CAPACITY");
+
+        // Second save before restart keeps original first backup in pending marker
+        String secondSave = """
+            {"expectedRevision":"%s","acknowledged":true,"changes":{"BRIDGE_HOST_KEY_MODE":"strict","BRIDGE_SOURCE_URL":"https://source.example/tree/v3.0.0"}}
+            """.formatted(saved.revision());
+        EnvironmentEditorPort.EnvironmentMutationView saved2 = editor.save(secondSave);
+        assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8))
+            .contains(firstBackup.getFileName().toString());
+
+        // Restart with stale revision fails 409; current revision restarts with exit status 75
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + state.revision() + "\",\"acknowledged\":true}"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code()).isEqualTo("ENV_REVISION_CONFLICT");
+
+        EnvironmentEditorPort.EnvironmentMutationView restarted = editor.restart(
+            "{\"expectedRevision\":\"" + saved2.revision() + "\",\"acknowledged\":true}"
+        );
+        assertThat(restarted.restartRequested()).isTrue();
+        assertThat(exitStatus.get()).isEqualTo(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
+    }
+
+    @Test
+    @DisplayName("S4-RL-03, S4-RL-06: rejects disallowed, removed, terminal-only, invalid inputs, conflicts, and preserves original file on atomic move failure")
+    void rejectsDisallowedKeysAndPreservesOriginalOnAtomicWriteFailure(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("opermand.env");
+        Path backupDir = root.resolve("backups");
+        Path dataDir = root.resolve("data");
+        String original = "BRIDGE_DISPLAY_NAME=Alpha\nBRIDGE_TRANSFER_BUDGET_BYTES=536870912\n";
+        Files.writeString(envFile, original, StandardCharsets.UTF_8);
+
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        String rev = editor.get().revision();
+
+        // Removed key -> refused, file untouched
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_JEV_ENABLED\":\"true\"}}", "ENV_KEY_REMOVED");
+        // Unknown key -> refused
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"UNKNOWN_KEY\":\"x\"}}", "ENV_KEY_DISALLOWED");
+        // Terminal-only / secret key -> refused
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_MCP_PORT\":\"1234\"}}", "ENV_KEY_READ_ONLY");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_ADMIN_TOKEN\":\"new\"}}", "ENV_KEY_READ_ONLY");
+        // Value validation failures
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"maybe\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"broken\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"0\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"999999999\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"http://insecure.example\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\nline\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"" + "x".repeat(8200) + "\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"not-a-number\"}}", "INVALID_OPERATION_INPUT");
+        // Unacknowledged / empty changes / invalid JSON / malformed request shapes / stale revision
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":false,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Beta\"}}", "ENV_ACKNOWLEDGEMENT_REQUIRED");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "", "INVALID_JSON");
+        assertRefused(editor, "{not-json", "INVALID_JSON");
+        assertRefused(editor, "[]", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":123,\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Beta\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":\"yes\",\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Beta\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":[]}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":123}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"extra\":1,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Beta\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\"}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"deadbeef\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Beta\"}}", "ENV_REVISION_CONFLICT");
+
+        // Malformed restart payloads
+        assertThatThrownBy(() -> editor.restart("")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("[]")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{bad")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":123,\"acknowledged\":true}")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":\"no\"}")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":false}")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"extra\":1}")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev + "\"}")).isInstanceOf(AdminApiException.class);
+
+        assertThat(Files.readString(envFile, StandardCharsets.UTF_8)).isEqualTo(original);
+
+        // Missing env file & export lines + empty string formatting
+        Path freshEnvFile = root.resolve("missing.env");
+        EnvironmentFileEditor freshEditor = new EnvironmentFileEditor(
+            freshEnvFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-fresh")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        String freshRev = freshEditor.get().revision();
+        EnvironmentEditorPort.EnvironmentMutationView freshSaved = freshEditor.save(
+            "{\"expectedRevision\":\"" + freshRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"\",\"BRIDGE_SOURCE_URL\":\"\",\"BRIDGE_REQUEST_CAPACITY\":\"\"}}"
+        );
+        assertThat(freshSaved.saved()).isTrue();
+        assertThat(EnvironmentFileEditor.parseEnv("export BRIDGE_DISPLAY_NAME=\"Quoted\"\ninvalid_line_without_equals\n"))
+            .containsEntry("BRIDGE_DISPLAY_NAME", "Quoted")
+            .hasSize(1);
+
+        // Restart refusals: NO_SUPERVISOR & BUSY
+        EnvironmentEditorPort.EnvironmentMutationView noSup = editor.restart("{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true}");
+        assertThat(noSup.restartRequested()).isFalse();
+        assertThat(noSup.message()).contains("supervisor");
+
+        EnvironmentFileEditor busyEditor = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("maintenance")),
+            CLOCK,
+            MESSAGES
+        );
+        EnvironmentEditorPort.EnvironmentMutationView busy = busyEditor.restart("{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true}");
+        assertThat(busy.restartRequested()).isFalse();
+        assertThat(busy.message()).contains("maintenance");
+
+        // S4-RL-06: atomic replace failure leaves original file intact and cleans up temp file
+        EnvironmentFileEditor failingReplacerEditor = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES,
+            (src, dst) -> {
+                throw new IOException("simulated disk failure during rename");
+            }
+        );
+        assertThatThrownBy(() -> failingReplacerEditor.save(
+            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"ShouldNotWrite\"}}"
+        )).isInstanceOf(UncheckedIOException.class);
+        assertThat(Files.readString(envFile, StandardCharsets.UTF_8)).isEqualTo(original);
+        try (var files = Files.list(root)) {
+            assertThat(files.map(p -> p.getFileName().toString()).toList()).noneMatch(name -> name.contains(".tmp-"));
+        }
+    }
+
+    @Test
+    @DisplayName("S4-RL-03, S4-AD-05: EnvironmentEditorConfiguration wires /api/environment when opermand.env.file is configured")
+    void wiresEnvironmentAdminControllerWhenConfigured(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), """
+            [[profiles]]
+            name = "stub_ro"
+            host = "stub.internal"
+            port = 22
+            user = "ops"
+            auth = "password"
+            trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+            readOnly = true
+            """, StandardCharsets.UTF_8);
+        Path envFile = Files.writeString(root.resolve("bridge.env"), "BRIDGE_DISPLAY_NAME=LiveTest\n", StandardCharsets.UTF_8);
+
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("bridge.data.dir", dataDir.toString());
+        props.put("bridge.config.path", profiles.toString());
+        props.put("bridge.mcp.token", "mcp-env-test-token");
+        props.put("bridge.admin.token", "adm-env-test-token");
+        props.put("bridge.admin.origin", "https://admin.opermand.test");
+        props.put("bridge.admin.auth.mode", "token");
+        props.put("opermand.env.file", envFile.toString());
+        props.put("spring.datasource.url", "jdbc:h2:mem:env_cfg_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        props.put("spring.datasource.username", "sa");
+        props.put("spring.datasource.password", "");
+
+        PortalServerApplication app = new PortalServerApplication();
+        try (PortalServerApplication.RunningPortal portal = app.start(
+            new String[0],
+            props,
+            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0, "opermand.env.file", envFile.toString()),
+            new Class<?>[0],
+            new Class<?>[]{EnvironmentEditorConfiguration.class}
+        )) {
+            RestClient client = RestClient.create("http://127.0.0.1:" + portal.adminPort());
+            String body = client.get()
+                .uri("/api/environment")
+                .header("Authorization", "Bearer adm-env-test-token")
+                .retrieve()
+                .body(String.class);
+            assertThat(body).contains("\"editable\":true").contains("\"BRIDGE_DISPLAY_NAME\"").contains("LiveTest");
+        }
+    }
+
+    private static void assertRefused(EnvironmentFileEditor editor, String json, String expectedCode) {
+        assertThatThrownBy(() -> editor.save(json))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo(expectedCode);
+    }
+
+    private static void assertOwnerOnlyPermissions(Path path) throws IOException {
+        var store = Files.getFileStore(path);
+        if (store.supportsFileAttributeView("posix")) {
+            Set<PosixFilePermission> perms = Files.getPosixFilePermissions(path);
+            assertThat(perms).containsExactlyInAnyOrder(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+        } else if (store.supportsFileAttributeView("acl")) {
+            AclFileAttributeView acl = Files.getFileAttributeView(path, AclFileAttributeView.class);
+            List<AclEntry> entries = acl.getAcl();
+            assertThat(entries).hasSize(1);
+            assertThat(entries.getFirst().principal()).isEqualTo(acl.getOwner());
+        }
+    }
+}
