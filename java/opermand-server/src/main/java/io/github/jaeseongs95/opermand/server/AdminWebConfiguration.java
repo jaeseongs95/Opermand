@@ -59,6 +59,7 @@ import io.github.jaeseongs95.opermand.web.security.SessionProbeController;
 import io.github.jaeseongs95.opermand.web.security.TokenAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
 
 /**
  * Admin child web context serving the admin API, authentication flows, and static UI on {@code 127.0.0.1:bridge.admin.port}
@@ -99,7 +100,9 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
     AdminRouteMatchers.class,
     AdminSecurityConfiguration.class,
     SessionProbeController.class,
-    AdminApiConfiguration.class
+    AdminApiConfiguration.class,
+    WebUiAndReleaseConfiguration.class,
+    DesktopWebBridgeConfiguration.class
 })
 public class AdminWebConfiguration {
 

@@ -21,9 +21,9 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.web.client.RestClient;
 
 import io.github.jaeseongs95.opermand.app.agentcli.AgentReleaseCatalog;
-import io.github.jaeseongs95.opermand.app.agentcli.TarballResult;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
@@ -66,6 +66,7 @@ import io.github.jaeseongs95.opermand.ssh.profile.TomlProfileLoader;
 import io.github.jaeseongs95.opermand.ssh.session.SessionReapSettings;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.web.release.NpmRegistryCatalog;
 import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
@@ -207,7 +208,7 @@ public class SettingsAssembly {
     @Bean
     @ConditionalOnMissingBean
     public AgentReleaseCatalog agentReleaseCatalog() {
-        return release -> new TarballResult.Unavailable();
+        return new NpmRegistryCatalog(RestClient.builder());
     }
 
     @Bean

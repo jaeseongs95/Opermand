@@ -11,7 +11,9 @@ import org.springframework.boot.validation.autoconfigure.ValidationAutoConfigura
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
+import io.github.jaeseongs95.opermand.app.i18n.MessagesConfiguration;
 import io.github.jaeseongs95.opermand.server.assembly.SettingsAssembly;
+import io.github.jaeseongs95.opermand.server.config.EnvironmentEditorConfiguration;
 import io.github.jaeseongs95.opermand.server.health.AdmissionHealthIndicator;
 import io.github.jaeseongs95.opermand.server.health.StorageHealthIndicator;
 
@@ -30,6 +32,12 @@ import io.github.jaeseongs95.opermand.server.health.StorageHealthIndicator;
     JacksonAutoConfiguration.class,
     ValidationAutoConfiguration.class
 })
-@Import({SettingsAssembly.class, StorageHealthIndicator.class, AdmissionHealthIndicator.class})
+@Import({
+    SettingsAssembly.class,
+    MessagesConfiguration.class,
+    EnvironmentEditorConfiguration.class,
+    StorageHealthIndicator.class,
+    AdmissionHealthIndicator.class
+})
 public class PortalParentConfiguration {
 }
