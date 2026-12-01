@@ -8,6 +8,21 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-01
+
+> Detailed EN/KO release notes for `v3.0.1` are available in [docs/releases/v3.0.1.md](docs/releases/v3.0.1.md) ([한국어](docs/releases/v3.0.1.ko.md)).
+
+### Highlights
+- **Automatic Browser Language Detection & Switcher**: Automatically applies Korean (`ko`) or English (`en`) from browser language settings on first visit while providing persistent `Auto` / `한국어` / `English` selection in the topbar and Preferences view.
+- **Complete Admin UI Localization**: Translated navigation, banners, version/session pills, all 9 administration views, timestamps, operation states/kinds, and API `Accept-Language` headers.
+
+### Added
+- **Browser i18n Module (`assets/i18n.js`)**: Locale detection, `opermand.lang` persistence, synchronized `en`/`ko` dictionaries, and localized formatting helpers.
+- **Pre/Post-Auth Topbar Language Selector**: Always-visible `#topbar-lang` control synchronized with `/preferences` and browser `languagechange` events.
+
+### Fixed
+- **Mobile Card Overflow & Input Guards**: Wrapped long 48-character operation IDs on narrow screens, added `.table-wrap` horizontal scrolling, prevented premature Enter submission during Korean IME composition, and locked mutation buttons during requests.
+
 ## [3.0.0] - 2026-12-01
 
 > Detailed EN/KO release notes for `v3.0.0` are available in [docs/releases/v3.0.0.md](docs/releases/v3.0.0.md) ([한국어](docs/releases/v3.0.0.ko.md)).
@@ -124,7 +139,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...develop
+[3.0.1]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...v3.0.0
 [2.4.2]: https://github.com/jaeseongs95/Opermand/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/jaeseongs95/Opermand/compare/v2.4.0...v2.4.1

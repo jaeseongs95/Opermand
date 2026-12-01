@@ -148,14 +148,14 @@ class AdminUiPlaywrightTest {
 
             try (Playwright playwright = Playwright.create();
                  Browser browser = launchChromium(playwright);
-                 BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true));
+                 BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("en-US"));
                  Page page = context.newPage()) {
                 List<String> pageErrors = new ArrayList<>();
                 Map<String, Integer> moduleStatuses = new LinkedHashMap<>();
                 page.onPageError(pageErrors::add);
                 page.onResponse(res -> {
                     String path = URI.create(res.url()).getPath();
-                    if (Set.of("/app.js", "/assets/api.js", "/assets/views.js", "/assets/styles.css").contains(path)) {
+                    if (Set.of("/app.js", "/assets/api.js", "/assets/i18n.js", "/assets/views.js", "/assets/styles.css").contains(path)) {
                         moduleStatuses.put(path, res.status());
                     }
                 });
@@ -169,6 +169,7 @@ class AdminUiPlaywrightTest {
                 assertThat(context.cookies(proxy.origin())).isEmpty();
                 assertThat(moduleStatuses).containsEntry("/app.js", 200)
                     .containsEntry("/assets/api.js", 200)
+                    .containsEntry("/assets/i18n.js", 200)
                     .containsEntry("/assets/views.js", 200)
                     .containsEntry("/assets/styles.css", 200);
 
@@ -266,24 +267,40 @@ class AdminUiPlaywrightTest {
                 proxy.forwardTo(portal.adminPort());
 
                 try (Playwright playwright = Playwright.create();
-                     Browser browser = launchChromium(playwright);
-                     BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true));
-                     Page page = context.newPage()) {
-                    List<String> pageErrors = new ArrayList<>();
-                    page.onPageError(pageErrors::add);
+                     Browser browser = launchChromium(playwright)) {
+                    try (BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("en-US"));
+                         Page page = context.newPage()) {
+                        List<String> pageErrors = new ArrayList<>();
+                        page.onPageError(pageErrors::add);
 
-                    page.navigate(proxy.origin() + "/");
-                    Locator oidcBtn = page.locator("#oidc-login-link");
-                    oidcBtn.waitFor();
-                    assertThat(oidcBtn.getAttribute("href")).isEqualTo("/oauth2/authorization/oidc");
-                    assertThat(oidcBtn.textContent()).isEqualTo("Sign in with OIDC");
-                    assertThat(context.cookies(proxy.origin())).isEmpty();
+                        page.navigate(proxy.origin() + "/");
+                        Locator oidcBtn = page.locator("#oidc-login-link");
+                        oidcBtn.waitFor();
+                        assertThat(oidcBtn.getAttribute("href")).isEqualTo("/oauth2/authorization/oidc");
+                        assertThat(oidcBtn.textContent()).isEqualTo("Sign in with OIDC");
+                        assertThat(context.cookies(proxy.origin())).isEmpty();
 
-                    // S4-UI-06 fallback URL when BRIDGE_SOURCE_URL is blank
-                    Locator footerLink = page.locator("#source-offer-link");
-                    assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
-                    assertThat(footerLink.getAttribute("href")).contains("https://github.com/jaeseongs95/Opermand/tree/");
-                    assertThat(pageErrors).isEmpty();
+                        // S4-UI-06 fallback URL when BRIDGE_SOURCE_URL is blank
+                        Locator footerLink = page.locator("#source-offer-link");
+                        assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
+                        assertThat(footerLink.getAttribute("href")).contains("https://github.com/jaeseongs95/Opermand/tree/");
+                        assertThat(pageErrors).isEmpty();
+                    }
+                    try (BrowserContext koContext = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("ko-KR"));
+                         Page koPage = koContext.newPage()) {
+                        List<String> koErrors = new ArrayList<>();
+                        koPage.onPageError(koErrors::add);
+
+                        koPage.navigate(proxy.origin() + "/");
+                        Locator koOidcBtn = koPage.locator("#oidc-login-link");
+                        koOidcBtn.waitFor();
+                        assertThat(koOidcBtn.textContent()).isEqualTo("OIDC로 로그인");
+                        assertThat(koPage.locator("#topbar-lang").inputValue()).isEqualTo("auto");
+
+                        koPage.locator("#topbar-lang").selectOption("en");
+                        assertThat(koOidcBtn.textContent()).isEqualTo("Sign in with OIDC");
+                        assertThat(koErrors).isEmpty();
+                    }
                 }
             }
         }

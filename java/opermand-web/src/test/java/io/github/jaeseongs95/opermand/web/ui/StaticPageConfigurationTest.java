@@ -127,6 +127,12 @@ class StaticPageConfigurationTest {
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("X-CSRF-TOKEN")));
 
+            mvc.perform(get("/assets/i18n.js"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("detectBrowserLang")));
+
             mvc.perform(get("/assets/views.js"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
@@ -154,7 +160,7 @@ class StaticPageConfigurationTest {
             assertThat(ctx.getBean(PortalReleaseChecker.class)).isNotNull();
 
             // Pre-auth static resources & /login?error work anonymously without setting a session cookie
-            for (String path : List.of("/", "/login?error", "/signed-out", "/devices", "/reconciliation", "/app.js", "/assets/api.js", "/assets/views.js", "/assets/styles.css")) {
+            for (String path : List.of("/", "/login?error", "/signed-out", "/devices", "/reconciliation", "/app.js", "/assets/api.js", "/assets/i18n.js", "/assets/views.js", "/assets/styles.css")) {
                 mvc.perform(get(path))
                     .andExpect(status().isOk())
                     .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
@@ -215,17 +221,20 @@ class StaticPageConfigurationTest {
         String html = readClasspath("static/index.html");
         String appJs = readClasspath("static/app.js");
         String apiJs = readClasspath("static/assets/api.js");
+        String i18nJs = readClasspath("static/assets/i18n.js");
         String viewsJs = readClasspath("static/assets/views.js");
         String stylesCss = readClasspath("static/assets/styles.css");
 
         assertThat(html).contains("<script type=\"module\" src=\"/app.js\"></script>");
         assertThat(html).contains("Source code (AGPL-3.0-or-later)");
+        assertThat(html).contains("id=\"topbar-lang\"").contains("data-i18n=");
         assertThat(html).doesNotContain("<script>");
 
-        assertThat(appJs).contains("./assets/api.js").contains("./assets/views.js");
+        assertThat(appJs).contains("./assets/api.js").contains("./assets/i18n.js").contains("./assets/views.js");
         assertThat(appJs).contains("/api/operations/reconciliation").contains("/api/version");
 
         assertThat(apiJs).contains("/api/session").contains("X-CSRF-TOKEN").contains("/login/token").contains("/logout");
+        assertThat(i18nJs).contains("detectBrowserLang").contains("opermand.lang").contains("en:").contains("ko:");
         assertThat(viewsJs)
             .contains("/oauth2/authorization/oidc")
             .contains("/api/devices")

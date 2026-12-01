@@ -170,7 +170,7 @@ public final class PortalServerApplication {
     private String resolveVersion() {
         Package pkg = PortalServerApplication.class.getPackage();
         String impl = pkg != null ? pkg.getImplementationVersion() : null;
-        return (impl == null || impl.isBlank()) ? "3.0.0" : impl;
+        return (impl == null || impl.isBlank()) ? "3.0.1" : impl;
     }
 
     private void closeQuietly(ConfigurableApplicationContext ctx) {
