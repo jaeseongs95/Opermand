@@ -19,7 +19,11 @@ class CardResourceTest {
 
         assertThat(defaultCard.uri()).isEqualTo(injectedCard.uri());
         assertThat(defaultCard.uri()).startsWith("ui://opermand/card-").endsWith(".html");
-        assertThat(defaultCard.html()).contains("data-contract=\"3.0\"");
+        String html = defaultCard.html();
+        assertThat(html).contains("data-contract=\"3.0\"");
+        assertThat(html).contains("ui-decide-request").contains("ui-upload-begin").contains("ui-read-command-output").contains("ui-download-link");
+        assertThat(html).contains("SSH 승인 및 요청 상세").contains("SSH Approval & Request");
+        assertThat(html).doesNotContain("http://").doesNotContain("https://");
         assertThat(defaultCard.specification().resource().uri()).isEqualTo(defaultCard.uri());
         assertThat(defaultCard.specification().resource().mimeType()).isEqualTo(CardResource.CARD_MIME_TYPE);
 

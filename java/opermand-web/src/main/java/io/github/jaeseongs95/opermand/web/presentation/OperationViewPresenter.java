@@ -470,7 +470,13 @@ public class OperationViewPresenter {
 
     /** Reads one {@link OutputPage} for Admin {@code GET /api/outputs/{id}}, throwing when missing/expired/unavailable. */
     public OutputPage readAdminOutputPage(OperationId operationId, long cursor, int maxBytes) {
+        return readAdminOutputPage(operationId, cursor, maxBytes, OutputFormat.TEXT);
+    }
+
+    /** Reads one {@link OutputPage} in {@code requestedFormat} for Admin or MCP UI output readers, falling back to {@link OutputFormat#TEXT} when absent. */
+    public OutputPage readAdminOutputPage(OperationId operationId, long cursor, int maxBytes, OutputFormat requestedFormat) {
         Objects.requireNonNull(operationId, "operationId");
+        Objects.requireNonNull(requestedFormat, "requestedFormat");
         OutputManifest manifest = outputManifests.findByOperation(operationId)
             .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
         if (!clock.instant().isBefore(manifest.expiresAt())) {
@@ -479,14 +485,21 @@ public class OperationViewPresenter {
         if (manifest.state() != OutputState.READY) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
         }
-        return readOutputPageFromManifest(manifest, cursor, maxBytes);
+        return readOutputPageFromManifest(manifest, cursor, maxBytes, requestedFormat);
     }
 
     private OutputPage readOutputPageFromManifest(OutputManifest manifest, long cursor, int maxBytes) {
+        return readOutputPageFromManifest(manifest, cursor, maxBytes, OutputFormat.TEXT);
+    }
+
+    private OutputPage readOutputPageFromManifest(OutputManifest manifest, long cursor, int maxBytes, OutputFormat requestedFormat) {
         if (cursor < 0 || maxBytes < 1 || maxBytes > OUTPUT_PAGE_BYTES) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
         }
-        FormatSpan span = manifest.formats().spans().get(OutputFormat.TEXT);
+        OutputFormat resolvedFormat = manifest.formats().spans().containsKey(requestedFormat)
+            ? requestedFormat
+            : OutputFormat.TEXT;
+        FormatSpan span = manifest.formats().spans().get(resolvedFormat);
         if (span == null) {
             throw new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
         }
@@ -495,7 +508,7 @@ public class OperationViewPresenter {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
         }
         int toRead = (int) Math.min(maxBytes, total - cursor);
-        byte[] bytes = readFormatRange(manifest.id(), span, cursor, toRead);
+        byte[] bytes = readFormatRange(manifest.id(), resolvedFormat, span, cursor, toRead);
         long nextCursor = cursor + bytes.length;
         boolean eof = nextCursor >= total;
         return new OutputPage(
@@ -510,11 +523,11 @@ public class OperationViewPresenter {
         );
     }
 
-    private byte[] readFormatRange(io.github.jaeseongs95.opermand.app.output.OutputId id, FormatSpan span, long cursor, int length) {
+    private byte[] readFormatRange(io.github.jaeseongs95.opermand.app.output.OutputId id, OutputFormat format, FormatSpan span, long cursor, int length) {
         if (length == 0) {
             return new byte[0];
         }
-        try (PayloadRead read = outputPayloads.openFormat(id, OutputFormat.TEXT, span)) {
+        try (PayloadRead read = outputPayloads.openFormat(id, format, span)) {
             if (cursor > 0) {
                 if (read.channel() instanceof SeekableByteChannel seekable) {
                     seekable.position(cursor);

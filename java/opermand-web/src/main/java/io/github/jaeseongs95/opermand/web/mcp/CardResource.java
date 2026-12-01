@@ -1,5 +1,9 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,18 +31,7 @@ public class CardResource {
         )
     );
 
-    private static final String CARD_HTML = """
-        <!doctype html>
-        <html lang="en">
-        <head>
-          <meta charset="utf-8">
-          <title>Opermand Card</title>
-        </head>
-        <body>
-          <main id="opermand-card" data-contract="3.0"></main>
-        </body>
-        </html>
-        """;
+    private static final String CARD_HTML = loadCardHtml();
 
     private final String resourceUri;
 
@@ -50,6 +43,17 @@ public class CardResource {
     public CardResource(Digester digester) {
         Objects.requireNonNull(digester, "digester");
         this.resourceUri = "ui://opermand/card-" + digester.digestUtf8(CARD_HTML).hex() + ".html";
+    }
+
+    private static String loadCardHtml() {
+        try (InputStream stream = CardResource.class.getResourceAsStream("/mcp/card.html")) {
+            if (stream == null) {
+                throw new IllegalStateException("Missing classpath resource /mcp/card.html");
+            }
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed to load /mcp/card.html", ex);
+        }
     }
 
     public String uri() {

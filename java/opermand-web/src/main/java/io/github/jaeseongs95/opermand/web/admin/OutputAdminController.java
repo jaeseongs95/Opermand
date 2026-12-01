@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
+import io.github.jaeseongs95.opermand.app.output.OutputFormat;
 import io.github.jaeseongs95.opermand.domain.contract.OutputPage;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -39,7 +40,8 @@ public class OutputAdminController {
         if (format != null && !"text".equals(format) && !"json".equals(format)) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
         }
-        OutputPage page = presenter.readAdminOutputPage(new OperationId(id), offset, limit);
+        OutputFormat outputFormat = "json".equals(format) ? OutputFormat.JSON : OutputFormat.TEXT;
+        OutputPage page = presenter.readAdminOutputPage(new OperationId(id), offset, limit, outputFormat);
         return new AdminOutputPageResponse(
             id,
             page.totalBytes(),

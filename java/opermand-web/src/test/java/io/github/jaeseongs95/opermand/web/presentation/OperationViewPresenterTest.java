@@ -448,6 +448,42 @@ class OperationViewPresenterTest {
     }
 
     @Test
+    @DisplayName("readAdminOutputPage honors OutputFormat.JSON when present and falls back to TEXT when absent")
+    void adminOutputPageSupportsFormatAndFallback() {
+        StubOutputManifestStore outputs = new StubOutputManifestStore();
+        StubOutputPayloadStore payloads = new StubOutputPayloadStore();
+        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+            new StubArtifactRegistry(), outputs, payloads, new StubJournal(), null, null);
+
+        byte[] textBytes = "plain-text".getBytes(StandardCharsets.UTF_8);
+        byte[] jsonBytes = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+        byte[] combined = new byte[textBytes.length + jsonBytes.length];
+        System.arraycopy(textBytes, 0, combined, 0, textBytes.length);
+        System.arraycopy(jsonBytes, 0, combined, textBytes.length, jsonBytes.length);
+        payloads.bytes = combined;
+
+        FormatSpan textSpan = new FormatSpan(0L, textBytes.length, SHA, List.of(SHA));
+        FormatSpan jsonSpan = new FormatSpan(textBytes.length, jsonBytes.length, SHA, List.of(SHA));
+        OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
+        outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
+            combined.length, combined.length, new OutputFormats(Map.of(OutputFormat.TEXT, textSpan, OutputFormat.JSON, jsonSpan)),
+            new StreamInfo.NoStream(), 1L));
+
+        assertThat(presenter.readAdminOutputPage(OP_ID, 0, 64, OutputFormat.TEXT).text()).isEqualTo("plain-text");
+        assertThat(payloads.lastFormat).isEqualTo(OutputFormat.TEXT);
+        assertThat(presenter.readAdminOutputPage(OP_ID, 0, 64, OutputFormat.JSON).text()).isEqualTo("{\"ok\":true}");
+        assertThat(payloads.lastFormat).isEqualTo(OutputFormat.JSON);
+
+        // Fallback to TEXT when JSON format span is absent
+        outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
+            textBytes.length, textBytes.length, new OutputFormats(Map.of(OutputFormat.TEXT, textSpan)),
+            new StreamInfo.NoStream(), 1L));
+        payloads.bytes = textBytes;
+        assertThat(presenter.readAdminOutputPage(OP_ID, 0, 64, OutputFormat.JSON).text()).isEqualTo("plain-text");
+        assertThat(payloads.lastFormat).isEqualTo(OutputFormat.TEXT);
+    }
+
+    @Test
     @DisplayName("presentStagedFile, presentTransferStatus, and presentDesktopSession/Close cover all states")
     void presentStagedTransferAndDesktopViews() {
         StubJournal journal = new StubJournal();
@@ -824,6 +860,7 @@ class OperationViewPresenterTest {
 
         private byte[] bytes = new byte[0];
         private boolean throwOnRead;
+        private OutputFormat lastFormat;
 
         @Override
         public long append(OutputId id, StreamFrame frame) {
@@ -837,6 +874,7 @@ class OperationViewPresenterTest {
 
         @Override
         public PayloadRead openFormat(OutputId id, OutputFormat format, FormatSpan span) {
+            this.lastFormat = format;
             if (throwOnRead) {
                 ReadableByteChannel failing = new ReadableByteChannel() {
                     @Override
@@ -855,8 +893,11 @@ class OperationViewPresenterTest {
                 };
                 return new PayloadRead(failing, bytes.length);
             }
-            ReadableByteChannel nonSeekable = Channels.newChannel(new ByteArrayInputStream(bytes));
-            return new PayloadRead(nonSeekable, bytes.length);
+            int start = span != null ? (int) Math.min(span.offsetBytes(), (long) bytes.length) : 0;
+            int end = span != null ? (int) Math.min((long) bytes.length, span.offsetBytes() + span.sizeBytes()) : bytes.length;
+            byte[] slice = java.util.Arrays.copyOfRange(bytes, start, end);
+            ReadableByteChannel nonSeekable = Channels.newChannel(new ByteArrayInputStream(slice));
+            return new PayloadRead(nonSeekable, slice.length);
         }
 
         @Override

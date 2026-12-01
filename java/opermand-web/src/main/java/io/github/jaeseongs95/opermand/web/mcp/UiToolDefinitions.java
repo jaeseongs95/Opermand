@@ -23,6 +23,7 @@ import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
+import io.github.jaeseongs95.opermand.app.output.OutputFormat;
 import io.github.jaeseongs95.opermand.domain.contract.OutputPage;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -368,7 +369,8 @@ public class UiToolDefinitions {
             Operation op = journal.find(opId).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
             long offsetBytes = args.get("offsetBytes") instanceof Number n ? n.longValue() : 0L;
             int maxBytes = args.get("maxBytes") instanceof Number n ? n.intValue() : OperationViewPresenter.OUTPUT_PAGE_BYTES;
-            OutputPage page = presenter.readAdminOutputPage(op.id(), offsetBytes, maxBytes);
+            OutputFormat format = "json".equals(args.get("format")) ? OutputFormat.JSON : OutputFormat.TEXT;
+            OutputPage page = presenter.readAdminOutputPage(op.id(), offsetBytes, maxBytes, format);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("outputId", outputId);
             payload.put("bytes", page.bytes());
@@ -437,6 +439,23 @@ public class UiToolDefinitions {
         job.put("expiresAt", expiresAt);
         if (op.settlement() instanceof Settlement.Settled settled) {
             job.put("finishedAt", settled.finishedAt().toEpochMilli());
+        }
+        if (op.kind() == OperationKind.COMMAND || op.kind() == OperationKind.SOURCE) {
+            var presented = presenter.presentOperation(op, false, null);
+            if (presented != null && presented.output() != null && presented.output().id() != null) {
+                Map<String, Object> outRef = new LinkedHashMap<>();
+                outRef.put("id", presented.output().id());
+                outRef.put("state", presented.output().state().wire());
+                if (presented.output().bytes() != null) {
+                    outRef.put("bytes", presented.output().bytes());
+                }
+                Map<String, Object> structured = new LinkedHashMap<>();
+                structured.put("output", outRef);
+                Map<String, Object> res = new LinkedHashMap<>();
+                res.put("content", List.of());
+                res.put("structuredContent", structured);
+                job.put("result", res);
+            }
         }
         return job;
     }
