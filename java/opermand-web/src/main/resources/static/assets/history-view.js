@@ -1,6 +1,18 @@
 import { apiRequest } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
-import { alertBox, el, isComposingEvent, makeCopyButton, metricBox, runLocked } from './dom.js';
+import {
+  alertBox,
+  attachImeSafeEnter,
+  createEmptyState,
+  createLoadingState,
+  el,
+  makeCopyButton,
+  makePageHeader,
+  makeStatusPill,
+  metricBox,
+  mountInspectorPanel,
+  runLocked,
+} from './dom.js';
 import { formatBytes, formatDateTime, formatNumber, formatOpKind, formatOpState, t } from './i18n.js';
 
 function startOfLocalDayMs(dateStr) {
@@ -17,69 +29,118 @@ function endOfLocalDayMs(dateStr) {
   return new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
 }
 
-export async function renderHistoryView(root, { navigate } = {}) {
+function previewSummary(op) {
+  if (op.command) return op.command;
+  if (op.remotePath) return op.remotePath;
+  if (op.fileName) return op.fileName;
+  return '—';
+}
+
+export async function renderHistoryView(root, { navigate, isStale = () => false } = {}) {
+  const statusSlot = el('div', { 'aria-live': 'polite' });
   const metricsSlot = el('div', { className: 'metrics-row' });
-  const resultsSlot = el('div');
+  const resultsSlot = el('div', {}, createLoadingState());
   const detailSlot = el('div');
 
   const queryInput = el('input', {
     type: 'search',
+    id: 'history-query-input',
     placeholder: t('historySearchPlaceholder'),
-    'aria-label': t('historySearchPlaceholder'),
+    'aria-label': t('historySearchLabel'),
   });
-  const targetSelect = el('select', { 'aria-label': t('colTarget') },
+  const targetSelect = el('select', { id: 'history-target-select', 'aria-label': t('colTarget') },
     el('option', { value: '', textContent: t('allTargets') })
   );
-  const stateSelect = el('select', { 'aria-label': t('colState') },
+  const stateSelect = el('select', { id: 'history-state-select', 'aria-label': t('colState') },
     el('option', { value: '', textContent: t('allStates') }),
     ...['pending', 'queued', 'running', 'completed', 'failed', 'denied', 'expired', 'unknown']
       .map(s => el('option', { value: s, textContent: formatOpState(s) }))
   );
-  const fromDateInput = el('input', { type: 'date', 'aria-label': t('historyStartDate') });
-  const toDateInput = el('input', { type: 'date', 'aria-label': t('historyEndDate') });
+  const fromDateInput = el('input', { type: 'date', id: 'history-from-date' });
+  const toDateInput = el('input', { type: 'date', id: 'history-to-date' });
   const searchBtn = el('button', { type: 'button', className: 'btn small', textContent: t('search') });
   const clearBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('clearFilters') });
 
-  searchBtn.addEventListener('click', () => void loadHistory(''));
+  let historySeq = 0;
+  let metricsSeq = 0;
+  let inspectSeq = 0;
+  let closeInspector = null;
+  let cursorStack = [];
+  let currentCursor = '';
+
+  function resetPagination() {
+    cursorStack = [];
+    currentCursor = '';
+  }
+
+  searchBtn.addEventListener('click', () => {
+    resetPagination();
+    void runLocked(searchBtn, () => loadAll(''));
+  });
   clearBtn.addEventListener('click', () => {
     queryInput.value = '';
     targetSelect.value = '';
     stateSelect.value = '';
     fromDateInput.value = '';
     toDateInput.value = '';
+    resetPagination();
     void loadAll('');
   });
-  queryInput.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter' && !isComposingEvent(ev)) {
-      ev.preventDefault();
-      void loadAll('');
-    }
+  attachImeSafeEnter(queryInput, () => {
+    resetPagination();
+    void loadAll('');
   });
-  targetSelect.addEventListener('change', () => void loadAll(''));
-  stateSelect.addEventListener('change', () => void loadHistory(''));
+  targetSelect.addEventListener('change', () => {
+    resetPagination();
+    void loadAll('');
+  });
+  stateSelect.addEventListener('change', () => {
+    resetPagination();
+    void loadHistory('');
+  });
+  fromDateInput.addEventListener('change', () => {
+    resetPagination();
+    void loadHistory('');
+  });
+  toDateInput.addEventListener('change', () => {
+    resetPagination();
+    void loadHistory('');
+  });
 
   root.replaceChildren(
     el('section', { className: 'card' },
-      el('h1', { textContent: t('historyTitle') }),
+      makePageHeader({ title: t('historyTitle'), subtitle: t('historySubtitle') }),
+      statusSlot,
       metricsSlot,
       el('div', { className: 'filter-bar' },
-        queryInput,
-        targetSelect,
-        stateSelect,
-        el('label', { className: 'inline-field' }, t('historyStartDate'), fromDateInput),
-        el('label', { className: 'inline-field' }, t('historyEndDate'), toDateInput),
-        searchBtn,
-        clearBtn
+        el('label', { className: 'inline-field', for: 'history-query-input' }, t('historySearchLabel'), queryInput),
+        el('label', { className: 'inline-field', for: 'history-target-select' }, t('colTarget'), targetSelect),
+        el('label', { className: 'inline-field', for: 'history-state-select' }, t('colState'), stateSelect),
+        el('label', { className: 'inline-field', for: 'history-from-date' }, t('historyStartDate'), fromDateInput),
+        el('label', { className: 'inline-field', for: 'history-to-date' }, t('historyEndDate'), toDateInput),
+        el('div', { className: 'actions inline-controls' }, searchBtn, clearBtn)
       )
     ),
     detailSlot,
     el('section', { className: 'card' }, resultsSlot)
   );
 
-  async function inspectOperation(op) {
-    detailSlot.replaceChildren(el('section', { className: 'card' }, el('p', { className: 'muted', textContent: t('loadingApp') })));
+  async function inspectOperation(op, triggerEl) {
+    const seq = ++inspectSeq;
+    let dismissedByUser = false;
+    closeInspector?.();
+    closeInspector = mountInspectorPanel(detailSlot, {
+      title: t('historyDetailTitle', { id: op.id.slice(0, 12) }),
+      subtitle: op.id,
+      body: [createLoadingState()],
+      triggerEl,
+      onClose: () => {
+        dismissedByUser = true;
+      },
+    });
     try {
       const full = await apiRequest(`/api/${op.id}`);
+      if (isStale() || dismissedByUser || seq !== inspectSeq) return;
       const outputSlot = el('div');
       const importBtn = full.kind === 'command' && full.command ? el('button', {
         type: 'button',
@@ -101,33 +162,50 @@ export async function renderHistoryView(root, { navigate } = {}) {
       let format = 'text';
       let offset = 0;
       let text = '';
+      let outSeq = 0;
+
       async function loadOutput(reset) {
+        const curOutSeq = ++outSeq;
         if (reset) {
           offset = 0;
           text = '';
         }
-        const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`);
-        text = reset ? (page.text || '') : (text + (page.text || ''));
-        offset = Number(page.nextCursor ?? text.length);
-        const fmtSelect = el('select', { 'aria-label': t('outputFormatLabel') },
-          el('option', { value: 'text', textContent: t('outputFormatText') }),
-          el('option', { value: 'json', textContent: t('outputFormatJson') })
-        );
-        fmtSelect.value = format;
-        fmtSelect.addEventListener('change', () => {
-          format = fmtSelect.value;
-          void loadOutput(true);
-        });
-        const nextBtn = !page.eof ? el('button', {
-          type: 'button',
-          className: 'btn secondary small',
-          textContent: t('loadMoreOutput', { loaded: formatBytes(offset), total: formatBytes(page.totalBytes ?? offset) }),
-          onClick: () => void runLocked(nextBtn, () => loadOutput(false)),
-        }) : null;
-        outputSlot.replaceChildren(
-          el('div', { className: 'actions inline-controls' }, fmtSelect, makeCopyButton(() => text), nextBtn),
-          el('pre', { className: 'code-block', textContent: text || t('outputEmpty') })
-        );
+        try {
+          const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`);
+          if (isStale() || seq !== inspectSeq || curOutSeq !== outSeq) return;
+          text = reset ? (page.text || '') : (text + (page.text || ''));
+          offset = Number(page.nextCursor ?? text.length);
+          const fmtSelect = el('select', { 'aria-label': t('outputFormatLabel') },
+            el('option', { value: 'text', textContent: t('outputFormatText') }),
+            el('option', { value: 'json', textContent: t('outputFormatJson') })
+          );
+          fmtSelect.value = format;
+          fmtSelect.addEventListener('change', () => {
+            format = fmtSelect.value;
+            fmtSelect.disabled = true;
+            void loadOutput(true).finally(() => {
+              fmtSelect.disabled = false;
+            });
+          });
+          const nextBtn = !page.eof ? el('button', {
+            type: 'button',
+            className: 'btn secondary small',
+            textContent: t('loadMoreOutput', { loaded: formatBytes(offset), total: formatBytes(page.totalBytes ?? offset) }),
+            onClick: () => void runLocked(nextBtn, () => loadOutput(false)),
+          }) : null;
+          outputSlot.replaceChildren(
+            el('div', { className: 'actions inline-controls' },
+              fmtSelect,
+              makeCopyButton(() => text, { ariaLabel: `${t('copyText')}: ${full.id}` }),
+              nextBtn
+            ),
+            el('pre', { className: 'code-block', textContent: text || t('outputEmpty') })
+          );
+        } catch (err) {
+          if (!isStale() && seq === inspectSeq && curOutSeq === outSeq) {
+            outputSlot.replaceChildren(alertBox('error', err.message));
+          }
+        }
       }
 
       const readOutBtn = full.output ? el('button', {
@@ -137,43 +215,64 @@ export async function renderHistoryView(root, { navigate } = {}) {
         onClick: () => void runLocked(readOutBtn, () => loadOutput(true)),
       }) : null;
 
-      detailSlot.replaceChildren(el('section', { className: 'card' },
-        el('div', { className: 'row' },
-          el('h2', { textContent: t('historyDetailTitle', { id: full.id }) }),
-          el('div', { className: 'actions inline-controls' }, readOutBtn, importBtn)
-        ),
-        el('p', {
-          className: 'muted',
-          textContent: `${full.targetId} · ${formatOpKind(full.kind)} · ${formatOpState(full.state)} · ${t('createdAtLabel', { time: formatDateTime(full.createdAt) })}${full.finishedAt ? ` · ${t('finishedAtLabel', { time: formatDateTime(full.finishedAt) })}` : ''}`,
-        }),
-        full.command ? el('pre', { className: 'code-block', textContent: full.command }) : null,
-        full.remotePath ? el('p', {}, el('code', { textContent: full.remotePath })) : null,
-        outputSlot
-      ));
+      closeInspector?.();
+      closeInspector = mountInspectorPanel(detailSlot, {
+        title: t('historyDetailTitle', { id: full.id.slice(0, 12) }),
+        subtitle: `${full.targetId} · ${formatOpKind(full.kind)} · ${formatOpState(full.state)}`,
+        actions: [
+          readOutBtn,
+          importBtn,
+          full.command ? makeCopyButton(() => full.command, { ariaLabel: `${t('copyText')}: ${full.id}` }) : null,
+        ],
+        body: [
+          el('p', {
+            className: 'muted small-meta',
+            textContent: `${full.id} · ${t('createdAtLabel', { time: formatDateTime(full.createdAt) })}${full.finishedAt ? ` · ${t('finishedAtLabel', { time: formatDateTime(full.finishedAt) })}` : ''}`,
+          }),
+          full.command ? el('pre', { className: 'code-block', textContent: full.command }) : null,
+          full.remotePath ? el('p', {}, el('code', { textContent: full.remotePath })) : null,
+          outputSlot,
+        ],
+        triggerEl,
+      });
     } catch (err) {
-      detailSlot.replaceChildren(alertBox('error', err.message));
+      if (!isStale() && seq === inspectSeq) {
+        detailSlot.replaceChildren(alertBox('error', err.message));
+      }
     }
   }
 
   async function loadMetrics() {
+    const seq = ++metricsSeq;
     try {
       const qs = targetSelect.value ? `?target=${encodeURIComponent(targetSelect.value)}` : '';
       const metrics = await apiRequest(`/api/automation-metrics${qs}`);
+      if (isStale() || seq !== metricsSeq) return;
       metricsSlot.replaceChildren(
-        metricBox(t('metricPending'), formatNumber(metrics.pending)),
-        metricBox(t('metricQueued'), formatNumber(metrics.queued)),
-        metricBox(t('metricRunning'), formatNumber(metrics.running)),
-        metricBox(t('metricCompleted'), formatNumber(metrics.completed)),
-        metricBox(t('metricFailed'), formatNumber(metrics.failed)),
-        metricBox(t('metricDenied'), formatNumber(metrics.denied)),
-        metricBox(t('metricUnknown'), formatNumber(metrics.unknown))
+        metricBox(t('metricPending'), formatNumber(metrics.pending), 'warn'),
+        metricBox(t('metricQueued'), formatNumber(metrics.queued), 'info'),
+        metricBox(t('metricRunning'), formatNumber(metrics.running), 'info'),
+        metricBox(t('metricCompleted'), formatNumber(metrics.completed), 'ok'),
+        metricBox(t('metricFailed'), formatNumber(metrics.failed), 'danger'),
+        metricBox(t('metricDenied'), formatNumber(metrics.denied), 'danger'),
+        metricBox(t('metricUnknown'), formatNumber(metrics.unknown), 'danger')
       );
     } catch {
-      metricsSlot.replaceChildren();
+      if (!isStale() && seq === metricsSeq) {
+        metricsSlot.replaceChildren(alertBox('info', t('metricsLoadFailed')));
+      }
     }
   }
 
   async function loadHistory(cursor = '') {
+    const seq = ++historySeq;
+    statusSlot.replaceChildren();
+
+    if (fromDateInput.value && toDateInput.value && fromDateInput.value > toDateInput.value) {
+      statusSlot.replaceChildren(alertBox('error', t('invalidDateRange')));
+      return;
+    }
+
     const params = new URLSearchParams();
     if (queryInput.value.trim()) params.set('q', queryInput.value.trim());
     if (targetSelect.value) params.set('target', targetSelect.value);
@@ -185,52 +284,82 @@ export async function renderHistoryView(root, { navigate } = {}) {
     if (cursor) params.set('cursor', cursor);
     const qs = params.toString();
 
+    resultsSlot.replaceChildren(createLoadingState());
+
     try {
       const page = await apiRequest(`/api/history${qs ? `?${qs}` : ''}`);
+      if (isStale() || seq !== historySeq) return;
       if (!page?.entries?.length) {
-        resultsSlot.replaceChildren(el('p', { className: 'muted', textContent: t('noMatchingHistory') }));
+        resultsSlot.replaceChildren(createEmptyState({
+          title: t('noMatchingHistory'),
+          description: t('noMatchingHistoryHint'),
+        }));
         return;
       }
-      const table = el('table', {},
+      const table = el('table', { 'aria-label': t('historyTitle') },
         el('thead', {}, el('tr', {},
-          el('th', { textContent: t('colId') }),
-          el('th', { textContent: t('colTarget') }),
-          el('th', { textContent: t('colKind') }),
-          el('th', { textContent: t('colState') }),
-          el('th', { textContent: t('colCreated') }),
-          el('th', { textContent: t('colAction') })
+          el('th', { scope: 'col', textContent: t('colId') }),
+          el('th', { scope: 'col', textContent: t('colTarget') }),
+          el('th', { scope: 'col', textContent: t('colKind') }),
+          el('th', { scope: 'col', textContent: t('colState') }),
+          el('th', { scope: 'col', textContent: t('colPreview') }),
+          el('th', { scope: 'col', textContent: t('colCreated') }),
+          el('th', { scope: 'col', textContent: t('colAction') })
         )),
         el('tbody', {}, ...page.entries.map(({ operation: op }) => {
+          const shortId = op.id.slice(0, 12);
           const inspectBtn = el('button', {
             type: 'button',
             className: 'btn secondary small',
             textContent: t('inspectDetail'),
-            onClick: () => void inspectOperation(op),
+            'aria-label': `${t('inspectDetail')} ${shortId}`,
+            onClick: () => void runLocked(inspectBtn, () => inspectOperation(op, inspectBtn)),
           });
           return el('tr', {},
-            el('td', {}, el('code', { textContent: op.id.slice(0, 12) + '...' })),
+            el('td', {}, el('code', { title: op.id, textContent: `${shortId}...` })),
             el('td', { textContent: op.targetId }),
             el('td', { textContent: formatOpKind(op.kind) }),
-            el('td', { textContent: formatOpState(op.state) }),
+            el('td', {}, makeStatusPill(op.state, formatOpState(op.state))),
+            el('td', {}, el('code', { className: 'cmd-table-preview', title: previewSummary(op), textContent: previewSummary(op) })),
             el('td', { textContent: formatDateTime(op.createdAt) }),
             el('td', {}, inspectBtn)
           );
         }))
       );
       const wrap = el('div', { className: 'table-wrap' }, table);
-      if (page.nextCursor) {
-        wrap.append(el('div', { className: 'actions' },
-          el('button', {
-            type: 'button',
-            className: 'btn secondary',
-            textContent: t('loadNextPage'),
-            onClick: () => void loadHistory(page.nextCursor),
-          })
+
+      const prevBtn = cursorStack.length > 0 ? el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('prevPage'),
+        onClick: () => {
+          const prevCursor = cursorStack.pop() ?? '';
+          currentCursor = prevCursor;
+          void runLocked(prevBtn, () => loadHistory(prevCursor));
+        },
+      }) : null;
+      const nextBtn = page.nextCursor ? el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('loadNextPage'),
+        onClick: () => {
+          cursorStack.push(currentCursor);
+          currentCursor = page.nextCursor;
+          void runLocked(nextBtn, () => loadHistory(page.nextCursor));
+        },
+      }) : null;
+
+      if (prevBtn || nextBtn) {
+        wrap.append(el('div', { className: 'row actions' },
+          el('span', { className: 'muted small-meta', textContent: t('pageIndicator', { page: cursorStack.length + 1 }) }),
+          el('div', { className: 'actions inline-controls' }, prevBtn, nextBtn)
         ));
       }
       resultsSlot.replaceChildren(wrap);
     } catch (err) {
-      resultsSlot.replaceChildren(alertBox('error', err.message));
+      if (!isStale() && seq === historySeq) {
+        resultsSlot.replaceChildren(alertBox('error', err.message));
+      }
     }
   }
 
@@ -240,13 +369,19 @@ export async function renderHistoryView(root, { navigate } = {}) {
 
   try {
     const targetsData = await apiRequest('/api/targets');
+    if (isStale()) return;
     const items = targetsData?.targets ?? [];
     targetSelect.replaceChildren(
       el('option', { value: '', textContent: t('allTargets') }),
-      ...items.map(tgt => el('option', { value: tgt.id, textContent: tgt.id }))
+      ...items.map(tgt => el('option', {
+        value: tgt.id,
+        textContent: tgt.displayName ? `${tgt.displayName} (${tgt.id})` : tgt.id,
+      }))
     );
   } catch {
     // Targets list optional if unavailable
   }
-  await loadAll();
+  if (!isStale()) {
+    await loadAll();
+  }
 }

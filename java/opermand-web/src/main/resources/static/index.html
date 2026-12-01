@@ -9,23 +9,44 @@
 </head>
 <body>
   <a class="skip-link" href="#main-content" data-i18n="skipToContent">Skip to content</a>
+  <div id="route-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
   <div class="layout">
     <aside class="sidebar" id="sidebar" hidden>
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">&gt;_</span>
-        <div>
-          <strong id="brand-name">Opermand</strong>
-          <small id="brand-target"></small>
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">&gt;_</span>
+          <div class="brand-text">
+            <strong id="brand-name">Opermand</strong>
+            <small id="brand-target"></small>
+          </div>
         </div>
+        <button type="button" id="logout-btn-mobile" class="btn secondary small mobile-only-signout" data-i18n="signOut">Sign out</button>
       </div>
       <nav aria-label="Administration navigation" data-i18n-aria-label="navLabel">
-        <a href="/" data-nav-path="/" data-i18n="navWork">Work</a>
-        <a href="/history" data-nav-path="/history" data-i18n="navHistory">History</a>
-        <a href="/servers" data-nav-path="/servers" data-i18n="navServers">Servers &amp; Policy</a>
-        <a href="/devices" data-nav-path="/devices" data-i18n="navDevices">Device Tokens</a>
-        <a href="/reconciliation" data-nav-path="/reconciliation" data-i18n="navReconciliation">Reconciliation</a>
-        <a href="/bridge" data-nav-path="/bridge" data-i18n="navBridge">Environment</a>
-        <a href="/preferences" data-nav-path="/preferences" data-i18n="navPreferences">Preferences</a>
+        <a href="/" data-nav-path="/">
+          <span data-i18n="navWork">Work</span>
+          <span id="nav-pending-badge" class="nav-badge warn" aria-hidden="true" hidden></span>
+        </a>
+        <a href="/history" data-nav-path="/history">
+          <span data-i18n="navHistory">History</span>
+        </a>
+        <a href="/servers" data-nav-path="/servers">
+          <span data-i18n="navServers">Servers &amp; Policy</span>
+        </a>
+        <a href="/devices" data-nav-path="/devices">
+          <span data-i18n="navDevices">Device Tokens</span>
+        </a>
+        <a href="/reconciliation" data-nav-path="/reconciliation">
+          <span data-i18n="navReconciliation">Reconciliation</span>
+          <span id="nav-unknown-badge" class="nav-badge danger" aria-hidden="true" hidden></span>
+        </a>
+        <a href="/bridge" data-nav-path="/bridge">
+          <span data-i18n="navBridge">Environment</span>
+        </a>
+        <a href="/preferences" data-nav-path="/preferences">
+          <span data-i18n="navPreferences">Preferences</span>
+        </a>
       </nav>
       <div class="sidebar-actions">
         <button type="button" id="logout-btn" class="btn secondary" data-i18n="signOut">Sign out</button>
@@ -34,10 +55,14 @@
 
     <div class="workspace">
       <header class="topbar" id="topbar">
+        <div class="topbar-brand-fallback" id="topbar-brand-fallback" aria-hidden="true">
+          <span class="brand-mark small">&gt;_</span>
+          <strong>Opermand</strong>
+        </div>
         <div class="topbar-meta">
           <span id="version-badge" class="pill" hidden></span>
           <button type="button" id="version-refresh-btn" class="btn secondary small" data-i18n="checkUpdates" hidden>Check updates</button>
-          <a id="version-notes-link" class="link" href="https://github.com/jaeseongs95/Opermand/releases" target="_blank" rel="noopener noreferrer" data-i18n="releaseNotes" hidden>Release notes</a>
+          <a id="version-notes-link" class="link small-link" href="https://github.com/jaeseongs95/Opermand/releases" target="_blank" rel="noopener noreferrer" data-i18n="releaseNotes" hidden>Release notes</a>
         </div>
         <div class="topbar-controls">
           <label class="lang-switcher" for="topbar-lang">
@@ -64,5 +89,7 @@
       </footer>
     </div>
   </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>

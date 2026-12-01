@@ -65,6 +65,9 @@ val uiPlaywrightTest = tasks.register<Test>("uiPlaywrightTest") {
     providers.gradleProperty("portal.test.playwright.executable").orNull?.let {
         systemProperty("portal.test.playwright.executable", it)
     }
+    providers.gradleProperty("portal.test.ui.screenshotDir").orNull?.let {
+        systemProperty("portal.test.ui.screenshotDir", it)
+    }
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {

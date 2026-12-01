@@ -1,4 +1,5 @@
 import { apiRequest, probeSession, signOut } from './assets/api.js';
+import { clearToasts, createLoadingState, el, runLocked } from './assets/dom.js';
 import {
   detectBrowserLang,
   getLang,
@@ -19,22 +20,28 @@ import {
 } from './assets/views.js';
 
 const viewRoot = document.getElementById('view-root');
+const mainContent = document.getElementById('main-content');
+const routeAnnouncer = document.getElementById('route-announcer');
 const sidebar = document.getElementById('sidebar');
 const brandName = document.getElementById('brand-name');
 const brandTarget = document.getElementById('brand-target');
 const connectionStatus = document.getElementById('connection-status');
 const topbarLang = document.getElementById('topbar-lang');
 const logoutBtn = document.getElementById('logout-btn');
+const logoutBtnMobile = document.getElementById('logout-btn-mobile');
 const sourceOfferLink = document.getElementById('source-offer-link');
 const versionBadge = document.getElementById('version-badge');
 const versionRefreshBtn = document.getElementById('version-refresh-btn');
 const versionNotesLink = document.getElementById('version-notes-link');
 const reconciliationBanner = document.getElementById('reconciliation-banner');
 const reconciliationBannerText = document.getElementById('reconciliation-banner-text');
+const navPendingBadge = document.getElementById('nav-pending-badge');
+const navUnknownBadge = document.getElementById('nav-unknown-badge');
 
 let currentSession = null;
 let lastVersionData = null;
 let lastReconciliationData = null;
+let lastPendingCount = 0;
 let renderSeq = 0;
 
 function detectedLanguageLabel(lang) {
@@ -62,10 +69,7 @@ function syncLangSelect(selectEl) {
 }
 
 function renderVersionBadge(ver) {
-  if (!currentSession?.authenticated) {
-    return;
-  }
-  if (!ver) {
+  if (!currentSession?.authenticated || !ver) {
     return;
   }
   if (ver.__error) {
@@ -89,7 +93,39 @@ function renderVersionBadge(ver) {
   }
 }
 
+function updatePendingBadge(count) {
+  const numeric = Number(count) || 0;
+  lastPendingCount = numeric;
+  const workLink = document.querySelector('a[data-nav-path="/"]');
+  if (navPendingBadge) {
+    if (currentSession?.authenticated && numeric > 0) {
+      navPendingBadge.textContent = String(numeric);
+      navPendingBadge.hidden = false;
+      workLink?.setAttribute('aria-label', t('navPendingAria', { count: numeric }));
+    } else {
+      navPendingBadge.hidden = true;
+      workLink?.removeAttribute('aria-label');
+    }
+  }
+}
+
+function updateUnknownBadge(rec) {
+  const count = Number(rec?.unknownCount ?? 0) || 0;
+  const recLink = document.querySelector('a[data-nav-path="/reconciliation"]');
+  if (navUnknownBadge) {
+    if (currentSession?.authenticated && count > 0) {
+      navUnknownBadge.textContent = String(count);
+      navUnknownBadge.hidden = false;
+      recLink?.setAttribute('aria-label', t('navUnknownAria', { count }));
+    } else {
+      navUnknownBadge.hidden = true;
+      recLink?.removeAttribute('aria-label');
+    }
+  }
+}
+
 function renderReconciliationBanner(rec) {
+  updateUnknownBadge(rec);
   if (!currentSession?.authenticated || !rec) {
     reconciliationBanner.hidden = true;
     return;
@@ -112,6 +148,21 @@ function renderReconciliationBanner(rec) {
     });
   } else {
     reconciliationBanner.hidden = true;
+  }
+}
+
+function routeTitleFor(pathname, authed) {
+  if (pathname === '/signed-out') return t('signedOutTitle');
+  if (!authed || pathname === '/login') return t('signInTitle');
+  switch (pathname) {
+    case '/history': return t('historyTitle');
+    case '/servers':
+    case '/settings': return t('serversTitle');
+    case '/devices': return t('devicesTitle');
+    case '/reconciliation': return t('reconciliationTitle');
+    case '/bridge': return t('envTitle');
+    case '/preferences': return t('prefsTitle');
+    default: return t('workTitle');
   }
 }
 
@@ -142,6 +193,7 @@ function applyChromeTranslations() {
   if (lastReconciliationData) {
     renderReconciliationBanner(lastReconciliationData);
   }
+  updatePendingBadge(lastPendingCount);
 }
 
 function applyPreferences() {
@@ -154,6 +206,12 @@ function applyPreferences() {
   applyChromeTranslations();
 }
 
+function localizedAuthMode(mode, lang = getLang()) {
+  if (mode === 'oidc') return t('authModeOidc', {}, lang);
+  if (mode === 'token') return t('authModeToken', {}, lang);
+  return mode || '';
+}
+
 function updateChrome(session) {
   currentSession = session;
   document.body.dataset.authMode = session?.mode || 'token';
@@ -163,18 +221,21 @@ function updateChrome(session) {
     sourceOfferLink.href = session.sourceUrl;
   }
   const authed = Boolean(session?.authenticated);
+  document.body.classList.toggle('is-unauthenticated', !authed);
   sidebar.hidden = !authed;
   versionBadge.hidden = !authed;
   versionRefreshBtn.hidden = !authed;
   connectionStatus.textContent = authed
-    ? t('connectedMode', { mode: session.mode })
+    ? t('connectedMode', { mode: localizedAuthMode(session.mode) })
     : t('notSignedIn');
-  connectionStatus.className = authed ? 'pill ok' : 'pill';
+  connectionStatus.className = authed ? 'pill status-pill ok' : 'pill';
   if (!authed) {
     lastReconciliationData = null;
     lastVersionData = null;
     versionNotesLink.hidden = true;
     reconciliationBanner.hidden = true;
+    updatePendingBadge(0);
+    updateUnknownBadge(null);
   }
 }
 
@@ -182,6 +243,7 @@ async function refreshReconciliationBanner() {
   if (!currentSession?.authenticated) {
     lastReconciliationData = null;
     reconciliationBanner.hidden = true;
+    updateUnknownBadge(null);
     return;
   }
   try {
@@ -191,6 +253,7 @@ async function refreshReconciliationBanner() {
   } catch {
     lastReconciliationData = null;
     reconciliationBanner.hidden = true;
+    updateUnknownBadge(null);
   }
 }
 
@@ -219,82 +282,112 @@ function highlightNav(pathname) {
   }
 }
 
-async function renderCurrentRoute() {
-  const seq = ++renderSeq;
-  applyPreferences();
-  const pathname = globalThis.location.pathname;
-  const search = new URLSearchParams(globalThis.location.search);
-  highlightNav(pathname);
-
-  if (pathname === '/signed-out') {
-    renderSignedOutView(viewRoot, navigate);
-    return;
-  }
-
-  if (!currentSession?.authenticated || pathname === '/login') {
-    if (currentSession?.authenticated && pathname === '/login') {
-      navigate('/');
-      return;
-    }
-    renderLoginView(viewRoot, currentSession, {
-      hasError: search.has('error'),
-      onAuthenticated: async () => {
-        const refreshed = await probeSession();
-        if (seq !== renderSeq) {
-          return;
-        }
-        updateChrome(refreshed);
-        void refreshVersion(false);
-        navigate('/');
-      },
-    });
-    return;
-  }
-
-  await refreshReconciliationBanner();
-  if (seq !== renderSeq) {
-    return;
-  }
-
+function runRegisteredCleanup() {
   if (typeof globalThis.__opermandViewCleanup === 'function') {
     globalThis.__opermandViewCleanup();
     globalThis.__opermandViewCleanup = null;
   }
+}
+
+async function renderCurrentRoute({ moveFocus = false } = {}) {
+  const seq = ++renderSeq;
+  const isStale = () => seq !== renderSeq;
+  runRegisteredCleanup();
+  applyPreferences();
+
+  const pathname = globalThis.location.pathname;
+  const search = new URLSearchParams(globalThis.location.search);
+  const authed = Boolean(currentSession?.authenticated);
+  highlightNav(pathname);
+  const routeTitle = routeTitleFor(pathname, authed);
+  document.title = `${routeTitle} — Opermand`;
+  if (routeAnnouncer) {
+    routeAnnouncer.textContent = routeTitle;
+  }
+
+  if (pathname === '/signed-out') {
+    document.body.classList.add('is-unauthenticated');
+    renderSignedOutView(viewRoot, navigate);
+    if (moveFocus) mainContent?.focus();
+    return;
+  }
+
+  if (!authed || pathname === '/login') {
+    if (authed && pathname === '/login') {
+      navigate('/', { moveFocus });
+      return;
+    }
+    document.body.classList.add('is-unauthenticated');
+    renderLoginView(viewRoot, currentSession, {
+      hasError: search.has('error'),
+      onAuthenticated: async () => {
+        const refreshed = await probeSession();
+        if (isStale()) {
+          return;
+        }
+        updateChrome(refreshed);
+        void refreshVersion(false);
+        navigate('/', { moveFocus: true });
+      },
+    });
+    if (moveFocus) mainContent?.focus();
+    return;
+  }
+
+  document.body.classList.remove('is-unauthenticated');
+  if (moveFocus) {
+    clearToasts();
+    viewRoot.replaceChildren(el('section', { className: 'card' }, createLoadingState()));
+    globalThis.scrollTo?.(0, 0);
+  }
+  await refreshReconciliationBanner();
+  if (isStale()) {
+    return;
+  }
+
   const registerCleanup = fn => {
     globalThis.__opermandViewCleanup = fn;
   };
 
   switch (pathname) {
     case '/history':
-      await renderHistoryView(viewRoot, { navigate });
+      await renderHistoryView(viewRoot, { navigate, isStale });
       break;
     case '/devices':
-      await renderDevicesView(viewRoot);
+      await renderDevicesView(viewRoot, { isStale });
       break;
     case '/reconciliation':
-      await renderReconciliationView(viewRoot, { onRefreshBanner: refreshReconciliationBanner });
+      await renderReconciliationView(viewRoot, { onRefreshBanner: refreshReconciliationBanner, isStale });
       break;
     case '/servers':
     case '/settings':
-      await renderServersView(viewRoot);
+      await renderServersView(viewRoot, { isStale });
       break;
     case '/bridge':
-      await renderBridgeView(viewRoot, { registerCleanup });
+      await renderBridgeView(viewRoot, { registerCleanup, isStale });
       break;
     case '/preferences':
-      renderPreferencesView(viewRoot, { onPreferenceChange: () => void renderCurrentRoute() });
+      renderPreferencesView(viewRoot, { onPreferenceChange: () => void renderCurrentRoute({ moveFocus: false }) });
       break;
     default:
-      await renderWorkView(viewRoot, { onRefreshBanner: refreshReconciliationBanner, registerCleanup });
+      await renderWorkView(viewRoot, {
+        onRefreshBanner: refreshReconciliationBanner,
+        onPendingCountChange: updatePendingBadge,
+        registerCleanup,
+        isStale,
+      });
       break;
+  }
+  if (!isStale() && moveFocus) {
+    mainContent?.focus();
   }
 }
 
-function navigate(path) {
+function navigate(path, { moveFocus = true } = {}) {
   if (globalThis.location.pathname !== path || globalThis.location.search) {
     globalThis.history.pushState(null, '', path);
   }
-  void renderCurrentRoute();
+  void renderCurrentRoute({ moveFocus });
 }
 
 document.addEventListener('click', ev => {
@@ -303,35 +396,41 @@ document.addEventListener('click', ev => {
     return;
   }
   ev.preventDefault();
-  navigate(anchor.getAttribute('data-nav-path'));
+  navigate(anchor.getAttribute('data-nav-path'), { moveFocus: true });
 });
 
 globalThis.addEventListener('popstate', () => {
-  void renderCurrentRoute();
+  void renderCurrentRoute({ moveFocus: true });
 });
 
 globalThis.addEventListener('languagechange', () => {
   if (getLangPreference() === 'auto') {
-    void renderCurrentRoute();
+    void renderCurrentRoute({ moveFocus: false });
   }
 });
 
 if (topbarLang) {
   topbarLang.addEventListener('change', () => {
+    clearToasts();
     setLangPreference(topbarLang.value);
-    void renderCurrentRoute();
+    void renderCurrentRoute({ moveFocus: false });
   });
 }
 
-logoutBtn.addEventListener('click', async () => {
-  await signOut();
-  const refreshed = await probeSession().catch(() => ({ mode: currentSession?.mode || 'token', authenticated: false }));
-  updateChrome(refreshed);
-  navigate('/signed-out');
-});
+async function handleSignOut(triggerBtn) {
+  await runLocked(triggerBtn, async () => {
+    await signOut();
+    const refreshed = await probeSession().catch(() => ({ mode: currentSession?.mode || 'token', authenticated: false }));
+    updateChrome(refreshed);
+    navigate('/signed-out', { moveFocus: true });
+  });
+}
 
-versionRefreshBtn.addEventListener('click', () => {
-  void refreshVersion(true);
+logoutBtn?.addEventListener('click', () => void handleSignOut(logoutBtn));
+logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMobile));
+
+versionRefreshBtn?.addEventListener('click', () => {
+  void runLocked(versionRefreshBtn, () => refreshVersion(true));
 });
 
 async function bootstrap() {
@@ -348,7 +447,7 @@ async function bootstrap() {
   } catch {
     updateChrome({ mode: 'token', authenticated: false });
   }
-  await renderCurrentRoute();
+  await renderCurrentRoute({ moveFocus: false });
 }
 
 void bootstrap();

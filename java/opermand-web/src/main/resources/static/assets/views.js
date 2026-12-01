@@ -1,5 +1,18 @@
 import { apiRequest, submitTokenLogin } from './api.js';
 import {
+  alertBox,
+  attachImeSafeEnter,
+  createEmptyState,
+  createLoadingState,
+  el,
+  isComposingEvent,
+  makeCopyButton,
+  makePageHeader,
+  makeStatusPill,
+  runLocked,
+  showToast,
+} from './dom.js';
+import {
   detectBrowserLang,
   formatOpKind,
   formatOpState,
@@ -12,47 +25,12 @@ import {
 
 export { detectBrowserLang, getLang, getLangPreference, setLangPreference, t };
 
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === undefined || v === null) continue;
-    if (k === 'className') node.className = v;
-    else if (k === 'textContent') node.textContent = v;
-    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (typeof v === 'boolean') {
-      if (v) node.setAttribute(k, '');
-    } else {
-      node.setAttribute(k, String(v));
-    }
-  }
-  for (const child of children) {
-    if (child !== undefined && child !== null) {
-      node.append(typeof child === 'string' ? document.createTextNode(child) : child);
-    }
-  }
-  return node;
-}
-
-function alertBox(kind, text) {
-  return el('div', { className: `alert ${kind}`, role: kind === 'error' ? 'alert' : 'status', textContent: text });
-}
-
-function isComposingEvent(ev) {
-  return Boolean(ev?.isComposing || ev?.keyCode === 229);
-}
-
-async function runLocked(btn, fn) {
-  if (btn) btn.disabled = true;
-  try {
-    return await fn();
-  } finally {
-    if (btn && btn.isConnected) btn.disabled = false;
-  }
-}
-
 export function renderLoginView(root, session, { hasError, onAuthenticated }) {
-  const card = el('section', { className: 'card' });
-  card.append(el('h1', { textContent: t('signInTitle') }));
+  const card = el('section', { className: 'card auth-card' },
+    el('div', { className: 'auth-header' },
+      el('h1', { textContent: t('signInTitle') })
+    )
+  );
   if (hasError) {
     card.append(alertBox('error', t('loginRefused')));
   }
@@ -63,7 +41,26 @@ export function renderLoginView(root, session, { hasError, onAuthenticated }) {
     );
   } else {
     const errorSlot = el('div');
-    const tokenInput = el('input', { type: 'password', name: 'token', id: 'login-token-input', autocomplete: 'current-password', required: true });
+    const tokenInput = el('input', {
+      type: 'password',
+      name: 'token',
+      id: 'login-token-input',
+      autocomplete: 'current-password',
+      required: true,
+    });
+    const toggleVisBtn = el('button', {
+      type: 'button',
+      className: 'btn secondary small',
+      textContent: t('showToken'),
+      'aria-label': t('toggleTokenVisibility'),
+      'aria-pressed': 'false',
+      onClick: () => {
+        const revealed = tokenInput.type === 'text';
+        tokenInput.type = revealed ? 'password' : 'text';
+        toggleVisBtn.textContent = revealed ? t('showToken') : t('hideToken');
+        toggleVisBtn.setAttribute('aria-pressed', String(!revealed));
+      },
+    });
     const submitBtn = el('button', { type: 'submit', className: 'btn', id: 'token-login-submit', textContent: t('signInBtn') });
     tokenInput.addEventListener('keydown', ev => {
       if (ev.key === 'Enter' && isComposingEvent(ev)) {
@@ -89,7 +86,10 @@ export function renderLoginView(root, session, { hasError, onAuthenticated }) {
     },
     el('p', { className: 'muted', textContent: t('tokenModeHint') }),
     errorSlot,
-    el('label', { className: 'field' }, t('tokenLabel'), tokenInput),
+    el('label', { className: 'field', for: 'login-token-input' },
+      t('tokenLabel'),
+      el('div', { className: 'input-with-action' }, tokenInput, toggleVisBtn)
+    ),
     submitBtn);
     card.append(form);
   }
@@ -106,9 +106,11 @@ export function renderSignedOutView(root, onNavigate) {
       onNavigate('/login');
     },
   });
-  root.replaceChildren(el('section', { className: 'card' },
-    el('h1', { textContent: t('signedOutTitle') }),
-    el('p', { textContent: t('signedOutText') }),
+  root.replaceChildren(el('section', { className: 'card auth-card' },
+    el('div', { className: 'auth-header' },
+      el('h1', { textContent: t('signedOutTitle') }),
+      el('p', { className: 'muted', textContent: t('signedOutText') })
+    ),
     link
   ));
 }
@@ -126,76 +128,107 @@ export async function renderHistoryView(root, options = {}) {
   return renderHistoryViewModule(root, options);
 }
 
-export async function renderDevicesView(root) {
-  const feedbackSlot = el('div');
+export async function renderDevicesView(root, { isStale = () => false } = {}) {
+  const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const issuedSlot = el('div');
-  const tableSlot = el('div');
-  const nameInput = el('input', { type: 'text', id: 'device-name-input', placeholder: t('deviceNamePlaceholder'), required: true });
+  const tableSlot = el('div', {}, createLoadingState());
+  const nameInput = el('input', {
+    type: 'text',
+    id: 'device-name-input',
+    placeholder: t('deviceNamePlaceholder'),
+    required: true,
+  });
   const issueBtn = el('button', { type: 'submit', className: 'btn', id: 'issue-device-btn', textContent: t('issueDevice') });
 
-  nameInput.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter' && isComposingEvent(ev)) {
-      ev.preventDefault();
-    }
-  });
+  attachImeSafeEnter(nameInput);
 
   const form = el('form', {
     onSubmit: async ev => {
       ev.preventDefault();
       feedbackSlot.replaceChildren();
       issuedSlot.replaceChildren();
+      const trimmed = nameInput.value.trim();
+      if (!trimmed) {
+        nameInput.focus();
+        return;
+      }
       await runLocked(issueBtn, async () => {
         try {
-          const created = await apiRequest('/api/devices', { method: 'POST', body: { name: nameInput.value.trim() } });
+          const created = await apiRequest('/api/devices', { method: 'POST', body: { name: trimmed } });
+          if (isStale()) return;
           nameInput.value = '';
-          issuedSlot.replaceChildren(el('div', { className: 'token-reveal', id: 'issued-device-token' },
-            el('strong', { textContent: t('copyDeviceTokenOnce') }),
+          const revealBox = el('div', { className: 'token-reveal', id: 'issued-device-token', role: 'status' },
+            el('div', { className: 'token-reveal-header' },
+              el('strong', { textContent: t('copyDeviceTokenOnce') }),
+              makeCopyButton(() => created.token, { label: t('copyToken'), ariaLabel: `${t('copyToken')}: ${created.name || trimmed}` })
+            ),
             el('code', { textContent: created.token })
-          ));
+          );
+          issuedSlot.replaceChildren(revealBox);
           await loadDevices();
         } catch (err) {
-          feedbackSlot.replaceChildren(alertBox('error', err.message));
+          if (!isStale()) {
+            feedbackSlot.replaceChildren(alertBox('error', err.message));
+          }
         }
       });
     },
   },
-  el('label', { className: 'field' }, t('deviceName'), nameInput),
-  issueBtn);
+  el('label', { className: 'field', for: 'device-name-input' }, t('deviceName'), nameInput),
+  el('div', { className: 'actions' }, issueBtn));
 
   root.replaceChildren(
-    el('section', { className: 'card' }, el('h1', { textContent: t('devicesTitle') }), feedbackSlot, form, issuedSlot),
-    el('section', { className: 'card' }, el('h2', { textContent: t('issuedDevicesTitle') }), tableSlot)
+    el('section', { className: 'card' },
+      makePageHeader({ title: t('devicesTitle'), subtitle: t('devicesSubtitle') }),
+      feedbackSlot,
+      form,
+      issuedSlot
+    ),
+    el('section', { className: 'card' },
+      el('div', { className: 'section-header' }, el('h2', { textContent: t('issuedDevicesTitle') })),
+      tableSlot
+    )
   );
 
   async function loadDevices() {
     try {
       const data = await apiRequest('/api/devices');
+      if (isStale()) return;
       const devices = data?.devices ?? [];
       if (!devices.length) {
-        tableSlot.replaceChildren(el('p', { className: 'muted', textContent: t('noDevices') }));
+        tableSlot.replaceChildren(createEmptyState({
+          title: t('noDevices'),
+          description: t('noDevicesHint'),
+        }));
         return;
       }
-      tableSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', {},
+      tableSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { 'aria-label': t('issuedDevicesTitle') },
         el('thead', {}, el('tr', {},
-          el('th', { textContent: t('colName') }),
-          el('th', { textContent: t('colId') }),
-          el('th', { textContent: t('colCreated') }),
-          el('th', { textContent: t('colStatus') }),
-          el('th', { textContent: t('colAction') })
+          el('th', { scope: 'col', textContent: t('colName') }),
+          el('th', { scope: 'col', textContent: t('colId') }),
+          el('th', { scope: 'col', textContent: t('colCreated') }),
+          el('th', { scope: 'col', textContent: t('colStatus') }),
+          el('th', { scope: 'col', textContent: t('colAction') })
         )),
         el('tbody', {}, ...devices.map(dev => {
           const revokeBtn = dev.revokedAt ? null : el('button', {
             type: 'button',
             className: 'btn danger small',
             textContent: t('revoke'),
+            'aria-label': `${t('revoke')} ${dev.name}`,
           });
           if (revokeBtn) {
             revokeBtn.addEventListener('click', () => void runLocked(revokeBtn, async () => {
+              feedbackSlot.replaceChildren();
               try {
                 await apiRequest(`/api/devices/${dev.id}/revoke`, { method: 'POST' });
+                if (isStale()) return;
+                showToast(t('deviceRevokedSuccess', { name: dev.name }), 'success');
                 await loadDevices();
               } catch (err) {
-                feedbackSlot.replaceChildren(alertBox('error', err.message));
+                if (!isStale()) {
+                  feedbackSlot.replaceChildren(alertBox('error', err.message));
+                }
               }
             }));
           }
@@ -203,32 +236,37 @@ export async function renderDevicesView(root) {
             el('td', { textContent: dev.name }),
             el('td', {}, el('code', { textContent: dev.id })),
             el('td', { textContent: formatTime(dev.createdAt) }),
-            el('td', { textContent: dev.revokedAt ? t('deviceRevokedStatus', { time: formatTime(dev.revokedAt) }) : t('deviceActiveStatus') }),
+            el('td', {}, dev.revokedAt
+              ? makeStatusPill('revoked', t('deviceRevokedStatus', { time: formatTime(dev.revokedAt) }))
+              : makeStatusPill('active', t('deviceActiveStatus'))),
             el('td', {}, dev.revokedAt ? el('span', { className: 'muted', textContent: '—' }) : revokeBtn)
           );
         }))
       )));
     } catch (err) {
-      tableSlot.replaceChildren(alertBox('error', err.message));
+      if (!isStale()) {
+        tableSlot.replaceChildren(alertBox('error', err.message));
+      }
     }
   }
 
   await loadDevices();
 }
 
-export async function renderReconciliationView(root, { onRefreshBanner }) {
-  const statusSlot = el('div');
+export async function renderReconciliationView(root, { onRefreshBanner, isStale = () => false } = {}) {
+  const statusSlot = el('div', { 'aria-live': 'polite' });
   const summarySlot = el('div');
-  const listSlot = el('div');
+  const listSlot = el('div', {}, createLoadingState());
   const refreshBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('refresh') });
   refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, load));
 
   root.replaceChildren(
     el('section', { className: 'card' },
-      el('div', { className: 'row' },
-        el('h1', { textContent: t('reconciliationTitle') }),
-        refreshBtn
-      ),
+      makePageHeader({
+        title: t('reconciliationTitle'),
+        subtitle: t('reconciliationSubtitle'),
+        actions: refreshBtn,
+      }),
       statusSlot,
       summarySlot
     ),
@@ -236,18 +274,24 @@ export async function renderReconciliationView(root, { onRefreshBanner }) {
   );
 
   async function reconcile(id, outcome, btn) {
-    if (!globalThis.confirm(t('reconcileConfirm'))) {
+    const outcomeLabel = formatOpState(outcome);
+    if (!globalThis.confirm(t('reconcileConfirmDetail', { id: id.slice(0, 12), outcome: outcomeLabel }))) {
       return;
     }
     statusSlot.replaceChildren();
     await runLocked(btn, async () => {
       try {
         await apiRequest(`/api/operations/${id}/reconcile`, { method: 'POST', body: { outcome } });
-        statusSlot.replaceChildren(alertBox('success', t('reconcileSuccess', { id, outcome: formatOpState(outcome === 'never_ran' ? 'denied' : outcome) })));
+        if (isStale()) return;
+        const msg = t('reconcileSuccess', { id: id.slice(0, 12), outcome: outcomeLabel });
+        statusSlot.replaceChildren(alertBox('success', msg));
+        showToast(msg, 'success');
         await load();
         await onRefreshBanner?.();
       } catch (err) {
-        statusSlot.replaceChildren(alertBox('error', err.message));
+        if (!isStale()) {
+          statusSlot.replaceChildren(alertBox('error', err.message));
+        }
       }
     });
   }
@@ -255,6 +299,7 @@ export async function renderReconciliationView(root, { onRefreshBanner }) {
   async function load() {
     try {
       const data = await apiRequest('/api/operations/reconciliation');
+      if (isStale()) return;
       summarySlot.replaceChildren(el('p', {
         textContent: t('reconciliationSummary', {
           count: data.unknownCount,
@@ -264,35 +309,53 @@ export async function renderReconciliationView(root, { onRefreshBanner }) {
       }));
       const ops = data?.operations ?? [];
       if (!ops.length) {
-        listSlot.replaceChildren(el('p', { className: 'muted', textContent: t('noPendingReconciliation') }));
+        listSlot.replaceChildren(createEmptyState({ title: t('noPendingReconciliation') }));
         return;
       }
-      listSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', {},
+      listSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { 'aria-label': t('reconciliationTitle') },
         el('thead', {}, el('tr', {},
-          el('th', { textContent: t('colOperationId') }),
-          el('th', { textContent: t('colKind') }),
-          el('th', { textContent: t('colTarget') }),
-          el('th', { textContent: t('colFinished') }),
-          el('th', { textContent: t('colActions') })
+          el('th', { scope: 'col', textContent: t('colOperationId') }),
+          el('th', { scope: 'col', textContent: t('colKind') }),
+          el('th', { scope: 'col', textContent: t('colTarget') }),
+          el('th', { scope: 'col', textContent: t('colFinished') }),
+          el('th', { scope: 'col', textContent: t('colActions') })
         )),
         el('tbody', {}, ...ops.map(op => {
-          const btnCompleted = el('button', { type: 'button', className: 'btn small', textContent: t('reconcileCompleted') });
-          const btnFailed = el('button', { type: 'button', className: 'btn danger small', textContent: t('reconcileFailed') });
-          const btnNever = el('button', { type: 'button', className: 'btn secondary small', textContent: t('reconcileNeverRan') });
+          const shortId = op.id.slice(0, 12);
+          const btnCompleted = el('button', {
+            type: 'button',
+            className: 'btn small',
+            textContent: t('reconcileCompleted'),
+            'aria-label': `${t('reconcileCompleted')} (${shortId})`,
+          });
+          const btnFailed = el('button', {
+            type: 'button',
+            className: 'btn danger small',
+            textContent: t('reconcileFailed'),
+            'aria-label': `${t('reconcileFailed')} (${shortId})`,
+          });
+          const btnNever = el('button', {
+            type: 'button',
+            className: 'btn secondary small',
+            textContent: t('reconcileNeverRan'),
+            'aria-label': `${t('reconcileNeverRan')} (${shortId})`,
+          });
           btnCompleted.addEventListener('click', () => void reconcile(op.id, 'completed', btnCompleted));
           btnFailed.addEventListener('click', () => void reconcile(op.id, 'failed', btnFailed));
           btnNever.addEventListener('click', () => void reconcile(op.id, 'never_ran', btnNever));
           return el('tr', {},
-            el('td', {}, el('code', { textContent: op.id })),
+            el('td', {}, el('code', { title: op.id, textContent: op.id })),
             el('td', { textContent: formatOpKind(op.kind) }),
             el('td', { textContent: op.target }),
             el('td', { textContent: formatTime(op.finishedAt) }),
-            el('td', {}, el('div', { className: 'actions' }, btnCompleted, btnFailed, btnNever))
+            el('td', {}, el('div', { className: 'actions inline-controls' }, btnCompleted, btnFailed, btnNever))
           );
         }))
       )));
     } catch (err) {
-      listSlot.replaceChildren(alertBox('error', err.message));
+      if (!isStale()) {
+        listSlot.replaceChildren(alertBox('error', err.message));
+      }
     }
   }
 
@@ -321,18 +384,42 @@ export function renderPreferencesView(root, { onPreferenceChange }) {
   langSelect.value = pref;
 
   const langHint = el('p', {
-    className: 'muted',
+    className: 'muted small-meta',
     textContent: pref === 'auto'
       ? t('prefsLangAutoHint', { detected: detectedName }, activeLang)
       : t('prefsLangManualHint', { current: currentName }, activeLang),
   });
 
+  const currentTheme = localStorage.getItem('opermand.theme') || 'system';
   const themeSelect = el('select', { id: 'pref-theme' },
     el('option', { value: 'system', textContent: t('themeSystem', {}, activeLang) }),
     el('option', { value: 'light', textContent: t('themeLight', {}, activeLang) }),
     el('option', { value: 'dark', textContent: t('themeDark', {}, activeLang) })
   );
-  themeSelect.value = localStorage.getItem('opermand.theme') || 'system';
+  themeSelect.value = currentTheme;
+
+  const themeRadios = ['system', 'light', 'dark'].map(themeValue => {
+    const labelText = themeValue === 'light'
+      ? t('themeLight', {}, activeLang)
+      : themeValue === 'dark'
+        ? t('themeDark', {}, activeLang)
+        : t('themeSystem', {}, activeLang);
+    const radio = el('input', {
+      type: 'radio',
+      name: 'pref-theme-card',
+      value: themeValue,
+      checked: currentTheme === themeValue ? true : null,
+    });
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      themeSelect.value = themeValue;
+      localStorage.setItem('opermand.theme', themeValue);
+      onPreferenceChange?.();
+    });
+    return el('label', {
+      className: `pref-theme-card${currentTheme === themeValue ? ' is-selected' : ''}`,
+    }, radio, el('span', { textContent: labelText }));
+  });
 
   langSelect.addEventListener('change', () => {
     setLangPreference(langSelect.value);
@@ -343,10 +430,19 @@ export function renderPreferencesView(root, { onPreferenceChange }) {
     onPreferenceChange?.();
   });
 
-  root.replaceChildren(el('section', { className: 'card' },
-    el('h1', { textContent: t('prefsTitle') }),
-    el('label', { className: 'field' }, t('prefsLangLabel'), langSelect),
-    langHint,
-    el('label', { className: 'field' }, t('prefsThemeLabel'), themeSelect)
-  ));
+  root.replaceChildren(
+    el('section', { className: 'card' },
+      makePageHeader({ title: t('prefsTitle', {}, activeLang), subtitle: t('prefsSubtitle', {}, activeLang) }),
+      el('div', { className: 'grid-two' },
+        el('div', {},
+          el('label', { className: 'field', for: 'pref-lang' }, t('prefsLangLabel', {}, activeLang), langSelect),
+          langHint
+        ),
+        el('div', {},
+          el('label', { className: 'field', for: 'pref-theme' }, t('prefsThemeLabel', {}, activeLang), themeSelect),
+          el('div', { className: 'pref-theme-options', role: 'group', 'aria-label': t('prefsThemeLabel', {}, activeLang) }, ...themeRadios)
+        )
+      )
+    )
+  );
 }
