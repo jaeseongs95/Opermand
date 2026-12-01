@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.app.operation;
 
+import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Component;
@@ -17,6 +19,7 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 public class RunningExecutions {
 
     private final Map<OperationId, CancelSource> running = new ConcurrentHashMap<>();
+    private final Object drainMonitor = new Object();
 
     /** The cancel for the execution of the operation; the same one while the execution is registered. */
     public CancelSource register(OperationId id) {
@@ -35,10 +38,44 @@ public class RunningExecutions {
 
     public void release(OperationId id) {
         running.remove(id);
+        if (running.isEmpty()) {
+            synchronized (drainMonitor) {
+                drainMonitor.notifyAll();
+            }
+        }
     }
 
     /** The number of executions that run now. */
     public int count() {
         return running.size();
+    }
+
+    /**
+     * Waits up to {@code timeout} until all registered in-flight executions finish and release their slots.
+     *
+     * @return {@code true} if no executions remain running; {@code false} if the wait timed out cleanly
+     */
+    public boolean awaitEmpty(Duration timeout) throws InterruptedException {
+        Objects.requireNonNull(timeout, "timeout");
+        if (running.isEmpty()) {
+            return true;
+        }
+        long remainingNanos = timeout.toNanos();
+        if (remainingNanos <= 0L) {
+            return running.isEmpty();
+        }
+        long deadline = System.nanoTime() + remainingNanos;
+        synchronized (drainMonitor) {
+            while (!running.isEmpty()) {
+                long nanosLeft = deadline - System.nanoTime();
+                if (nanosLeft <= 0L) {
+                    return running.isEmpty();
+                }
+                long millis = nanosLeft / 1_000_000L;
+                int nanos = (int) (nanosLeft % 1_000_000L);
+                drainMonitor.wait(millis, nanos);
+            }
+        }
+        return true;
     }
 }

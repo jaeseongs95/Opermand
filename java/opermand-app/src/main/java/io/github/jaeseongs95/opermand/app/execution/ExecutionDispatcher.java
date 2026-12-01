@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.app.execution;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumMap;
 import java.util.List;
@@ -12,6 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
@@ -61,11 +64,12 @@ import io.github.jaeseongs95.opermand.domain.schedule.SchedulingDecision;
  * ended (or unknown), and a result that cannot be stored leaves the operation to the recovery after a restart, which settles it unknown and never sends it again.
  */
 @Component
-public class ExecutionDispatcher {
+public class ExecutionDispatcher implements ApplicationListener<ContextClosedEvent> {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExecutionDispatcher.class);
     /** The most claims, expiries and refusals one drain makes before it looks at the request flag again, so a store that keeps answering "contended" cannot spin forever. */
     private static final int MAX_STEPS = 1000;
+    private static final Duration DEFAULT_SHUTDOWN_DRAIN_TIMEOUT = Duration.ofSeconds(15);
 
     private final OperationJournal journal;
     private final OperationQueueView queueView;
@@ -148,6 +152,42 @@ public class ExecutionDispatcher {
         }
     }
 
+    /** Returns whether the dispatcher is currently accepting queued operations for execution. */
+    public boolean isOpen() {
+        return open.get();
+    }
+
+    @Override
+    public void onApplicationEvent(ContextClosedEvent event) {
+        // Drain only when the root context owning this dispatcher and its transport pools closes; ignore child context closures.
+        if (event.getApplicationContext().getParent() == null) {
+            closeAndDrain(DEFAULT_SHUTDOWN_DRAIN_TIMEOUT);
+        }
+    }
+
+    /** Closes admission of new queued work and waits up to {@code timeout} for in-flight runners to finish settling. */
+    public boolean closeAndDrain(Duration timeout) {
+        Objects.requireNonNull(timeout, "timeout");
+        open.set(false);
+        requested.set(false);
+        int active = running.count();
+        if (active == 0) {
+            return true;
+        }
+        LOG.info("Draining {} active operation(s) for up to {}ms before shutdown", active, timeout.toMillis());
+        try {
+            boolean emptied = running.awaitEmpty(timeout);
+            if (!emptied) {
+                LOG.warn("Shutdown drain timed out with {} operation(s) still active", running.count());
+            }
+            return emptied;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warn("Interrupted while draining active operations; {} remain active", running.count());
+            return false;
+        }
+    }
+
     /** Asks for a drain of the queue. Calls that come while one runs are folded into one more round; while the dispatcher is closed they only note the request. */
     public void wake() {
         requested.set(true);
@@ -172,9 +212,9 @@ public class ExecutionDispatcher {
 
     private void drain() {
         try {
-            while (requested.getAndSet(false)) {
+            while (open.get() && requested.getAndSet(false)) {
                 int steps = 0;
-                while (steps++ < MAX_STEPS && step()) {
+                while (open.get() && steps++ < MAX_STEPS && step()) {
                     // each step that made progress asks the store again
                 }
             }
@@ -182,7 +222,7 @@ public class ExecutionDispatcher {
             LOG.error("The dispatcher stopped this round; the next change of the queue wakes it again", e);
         } finally {
             draining.set(false);
-            if (requested.get() && draining.compareAndSet(false, true)) {
+            if (open.get() && requested.get() && draining.compareAndSet(false, true)) {
                 startDrain();
             }
         }

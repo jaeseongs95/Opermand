@@ -36,6 +36,7 @@ const versionNotesLink = document.getElementById('version-notes-link');
 const reconciliationBanner = document.getElementById('reconciliation-banner');
 const reconciliationBannerText = document.getElementById('reconciliation-banner-text');
 const navPendingBadge = document.getElementById('nav-pending-badge');
+const navReconciliationLink = document.getElementById('nav-reconciliation-link');
 const navUnknownBadge = document.getElementById('nav-unknown-badge');
 
 let currentSession = null;
@@ -111,15 +112,22 @@ function updatePendingBadge(count) {
 
 function updateUnknownBadge(rec) {
   const count = Number(rec?.unknownCount ?? 0) || 0;
-  const recLink = document.querySelector('a[data-nav-path="/reconciliation"]');
+  const authed = Boolean(currentSession?.authenticated);
+  const onRecRoute = globalThis.location.pathname === '/reconciliation';
+  if (navReconciliationLink) {
+    navReconciliationLink.hidden = !(authed && (count > 0 || onRecRoute));
+    if (authed && count > 0) {
+      navReconciliationLink.setAttribute('aria-label', t('navUnknownAria', { count }));
+    } else {
+      navReconciliationLink.removeAttribute('aria-label');
+    }
+  }
   if (navUnknownBadge) {
-    if (currentSession?.authenticated && count > 0) {
+    if (authed && count > 0) {
       navUnknownBadge.textContent = String(count);
       navUnknownBadge.hidden = false;
-      recLink?.setAttribute('aria-label', t('navUnknownAria', { count }));
     } else {
       navUnknownBadge.hidden = true;
-      recLink?.removeAttribute('aria-label');
     }
   }
 }

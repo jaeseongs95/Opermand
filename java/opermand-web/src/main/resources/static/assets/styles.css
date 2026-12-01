@@ -1000,33 +1000,69 @@ tbody tr:hover {
   gap: 4px;
 }
 
-.section-jump-nav {
+.servers-tablist {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   gap: 8px;
   margin-bottom: 14px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
 }
 
-.section-jump-nav a {
-  padding: 5px 11px;
+.tab-btn {
+  flex: none;
+  white-space: nowrap;
+  padding: 7px 14px;
   border-radius: 999px;
-  font-size: 12.5px;
+  font: inherit;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
   background: var(--surface-2);
   border: 1px solid var(--line);
-  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.section-jump-nav a:hover {
-  color: var(--accent);
-  border-color: var(--accent);
+.tab-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.tab-btn[aria-selected="true"] {
+  background: var(--accent-btn-bg);
+  color: var(--accent-btn-ink);
+  border-color: var(--accent-btn-bg);
+}
+
+.info-guide {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   background: var(--accent-soft);
+}
+
+.info-guide strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.info-guide ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .policy-details {

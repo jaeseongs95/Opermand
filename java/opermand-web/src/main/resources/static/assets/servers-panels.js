@@ -1,4 +1,5 @@
 import { apiRequest } from './api.js';
+import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
 import {
   alertBox,
@@ -13,29 +14,120 @@ import {
 } from './dom.js';
 import { formatDateTime, formatOpState, t } from './i18n.js';
 
+function hasImportDraft() {
+  try {
+    return Boolean(globalThis.sessionStorage?.getItem?.(COMMAND_IMPORT_DRAFT_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export async function renderServersView(root, { isStale = () => false } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const targetsSlot = el('div', {}, createLoadingState());
-  const capacityCard = el('section', { className: 'card', id: 'sec-capacity' }, createLoadingState());
-  const policyCard = el('section', { className: 'card', id: 'sec-policy' }, createLoadingState());
-  const desktopCard = el('section', { className: 'card', id: 'sec-desktop' }, createLoadingState());
-  const agentCliCard = el('section', { className: 'card', id: 'sec-agent-cli' }, createLoadingState());
 
-  const jumpNav = el('nav', { className: 'section-jump-nav', 'aria-label': t('serversTitle') },
-    el('a', { href: '#sec-targets', textContent: t('sectionTargets') }),
-    el('a', { href: '#sec-policy', textContent: t('sectionPolicy') }),
-    el('a', { href: '#sec-capacity', textContent: t('sectionCapacity') }),
-    el('a', { href: '#sec-desktop', textContent: t('sectionDesktop') }),
-    el('a', { href: '#sec-agent-cli', textContent: t('sectionAgentCli') })
-  );
+  const targetsCard = el('section', {
+    className: 'card',
+    role: 'tabpanel',
+    id: 'servers-panel-targets',
+    'aria-labelledby': 'servers-tab-targets',
+  },
+  el('div', { className: 'section-header' }, el('h2', { textContent: t('sectionTargets') })),
+  targetsSlot);
+
+  const policyCard = el('section', {
+    className: 'card',
+    role: 'tabpanel',
+    id: 'servers-panel-policy',
+    'aria-labelledby': 'servers-tab-policy',
+  }, createLoadingState());
+
+  const capacityCard = el('section', {
+    className: 'card',
+    role: 'tabpanel',
+    id: 'servers-panel-capacity',
+    'aria-labelledby': 'servers-tab-capacity',
+  }, createLoadingState());
+
+  const desktopCard = el('section', {
+    className: 'card',
+    role: 'tabpanel',
+    id: 'servers-panel-desktop',
+    'aria-labelledby': 'servers-tab-desktop',
+  }, createLoadingState());
+
+  const agentCliCard = el('section', {
+    className: 'card',
+    role: 'tabpanel',
+    id: 'servers-panel-agent-cli',
+    'aria-labelledby': 'servers-tab-agent-cli',
+  }, createLoadingState());
+
+  const tabSpecs = [
+    { key: 'targets', label: t('sectionTargets'), panel: targetsCard },
+    { key: 'policy', label: t('sectionPolicy'), panel: policyCard },
+    { key: 'capacity', label: t('sectionCapacity'), panel: capacityCard },
+    { key: 'desktop', label: t('sectionDesktop'), panel: desktopCard },
+    { key: 'agent-cli', label: t('sectionAgentCli'), panel: agentCliCard },
+  ];
+
+  let activeTab = hasImportDraft() ? 'policy' : 'targets';
+  const tabButtons = new Map();
+
+  function selectTab(nextKey, { focusTab = false } = {}) {
+    activeTab = nextKey;
+    for (const spec of tabSpecs) {
+      const selected = spec.key === nextKey;
+      const btn = tabButtons.get(spec.key);
+      if (btn) {
+        btn.setAttribute('aria-selected', String(selected));
+        btn.tabIndex = selected ? 0 : -1;
+        if (selected && focusTab) {
+          btn.focus();
+        }
+      }
+      spec.panel.hidden = !selected;
+    }
+  }
+
+  const tablist = el('div', {
+    className: 'servers-tablist',
+    role: 'tablist',
+    'aria-label': t('serversTitle'),
+  }, ...tabSpecs.map((spec, idx) => {
+    const btn = el('button', {
+      type: 'button',
+      role: 'tab',
+      className: 'tab-btn',
+      id: `servers-tab-${spec.key}`,
+      'aria-controls': `servers-panel-${spec.key}`,
+      textContent: spec.label,
+      onClick: () => selectTab(spec.key),
+      onKeydown: ev => {
+        let nextIdx = null;
+        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
+        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
+        else if (ev.key === 'Home') nextIdx = 0;
+        else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
+        if (nextIdx !== null) {
+          ev.preventDefault();
+          selectTab(tabSpecs[nextIdx].key, { focusTab: true });
+        }
+      },
+    });
+    tabButtons.set(spec.key, btn);
+    return btn;
+  }));
+
+  selectTab(activeTab);
 
   root.replaceChildren(
-    el('section', { className: 'card', id: 'sec-targets' },
+    el('section', { className: 'card' },
       makePageHeader({ title: t('serversTitle'), subtitle: t('serversSubtitle') }),
-      feedbackSlot,
-      targetsSlot
+      feedbackSlot
     ),
-    jumpNav,
+    tablist,
+    targetsCard,
     policyCard,
     capacityCard,
     desktopCard,

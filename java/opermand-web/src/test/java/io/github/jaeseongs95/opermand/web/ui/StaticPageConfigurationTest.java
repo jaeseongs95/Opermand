@@ -268,7 +268,7 @@ class StaticPageConfigurationTest {
             .contains("./history-view.js")
             .contains("./servers-panels.js")
             .contains("./bridge-view.js");
-        assertThat(workJs).contains("/api/pending").contains("/api/requests").contains("/api/outputs/");
+        assertThat(workJs).contains("/api/pending").contains("/api/targets");
         assertThat(policyJs).contains("/api/command-policy").contains("/api/command-policy/review");
         assertThat(serversJs).contains("/api/capacity").contains("/api/desktop/").contains("/api/agent-cli");
         assertThat(historyJs).contains("/api/history").contains("/api/automation-metrics");

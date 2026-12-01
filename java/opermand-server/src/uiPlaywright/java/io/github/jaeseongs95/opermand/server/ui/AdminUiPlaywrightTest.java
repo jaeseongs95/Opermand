@@ -200,6 +200,8 @@ class AdminUiPlaywrightTest {
                 pendingCommand.waitFor();
                 assertThat(pendingCommand.textContent()).contains("uname -a");
                 assertThat(context.cookies(proxy.origin())).anySatisfy(c -> assertThat(c.name).isEqualTo("__Host-portal-admin"));
+                assertThat(page.locator("#view-root h2", new Page.LocatorOptions().setHasText("Recent Requests")).count()).isZero();
+                assertThat(page.locator("#nav-reconciliation-link").isVisible()).isTrue();
                 if (screenshotDir != null) {
                     page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("02-work-light.png")).setFullPage(true));
                 }
@@ -240,6 +242,12 @@ class AdminUiPlaywrightTest {
                 // S4-UI-03: Issue device token (shown once with copy button), reload hides plaintext token, then revoke
                 page.locator("nav a[href='/devices']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Device Tokens")).waitFor();
+                Locator deviceGuide = page.locator("#view-root .info-guide");
+                assertThat(deviceGuide.isVisible()).isTrue();
+                assertThat(deviceGuide.textContent()).contains("opermand-client").contains("pdt1.");
+                if (screenshotDir != null) {
+                    page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("07-devices-light.png")).setFullPage(true));
+                }
                 page.locator("#device-name-input").fill("ui-laptop-1");
                 page.locator("#issue-device-btn").click();
                 Locator issuedCode = page.locator("#issued-device-token code");
@@ -289,6 +297,15 @@ class AdminUiPlaywrightTest {
 
                 page.locator("nav a[href='/servers']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Servers, Command Policy & Capacity")).waitFor();
+                assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#servers-panel-targets").isVisible()).isTrue();
+                assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+
+                page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Command Policy")).click();
+                assertThat(page.locator("#servers-tab-policy").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#servers-panel-policy").isVisible()).isTrue();
+                assertThat(page.locator("#servers-panel-targets").isVisible()).isFalse();
+
                 page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Add rule for alpha")).click();
                 page.locator("details.command-import summary").click();
                 page.locator("details.command-import textarea").fill("uptime && uname -a");
@@ -297,6 +314,16 @@ class AdminUiPlaywrightTest {
                 if (screenshotDir != null) {
                     page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("04-servers-light.png")).setFullPage(true));
                 }
+
+                page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Capacity")).click();
+                assertThat(page.locator("#servers-panel-capacity").isVisible()).isTrue();
+                assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+                page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Remote Desktop")).click();
+                assertThat(page.locator("#servers-panel-desktop").isVisible()).isTrue();
+                assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+                page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Agent CLI")).click();
+                assertThat(page.locator("#servers-panel-agent-cli").isVisible()).isTrue();
+                assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
 
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
@@ -414,6 +441,7 @@ class AdminUiPlaywrightTest {
                         Locator footerLink = page.locator("#source-offer-link");
                         assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
                         assertThat(footerLink.getAttribute("href")).contains("https://github.com/jaeseongs95/Opermand/tree/");
+                        assertThat(page.locator("#nav-reconciliation-link").isVisible()).isFalse();
                         assertThat(pageErrors).isEmpty();
                     }
                     try (BrowserContext koContext = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("ko-KR"));
