@@ -366,7 +366,8 @@ final class MigrationRunner {
                 if (trimmed.isEmpty()) {
                     continue;
                 }
-                CreatedObject declared = parseCreatedObject(trimmed);
+                String translated = SqlBuilder.translateMigrationDdl(database, trimmed);
+                CreatedObject declared = parseCreatedObject(translated);
                 if (!transactionalDdl && hadPriorFailure && declared != null && declared.kind() == ObjectKind.TABLE
                         && currentSchemaTableExists(connection, database, declared.name())) {
                     LOG.warn("Resuming migration {} attempt {}: table {} already exists from a prior failed attempt; skipping statement.",
@@ -374,7 +375,7 @@ final class MigrationRunner {
                     continue;
                 }
                 try (Statement sql = connection.createStatement()) {
-                    sql.execute(trimmed);
+                    sql.execute(translated);
                 }
                 if (!transactionalDdl && declared != null) {
                     createdObjects.add(declared);
@@ -395,7 +396,7 @@ final class MigrationRunner {
     }
 
     /** Splits a SQL script on semicolons while respecting single-quoted literals, double-quoted identifiers, {@code --} line comments, and block comments. */
-    private static List<String> splitStatements(String script) {
+    static List<String> splitStatements(String script) {
         List<String> statements = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         int length = script.length();
