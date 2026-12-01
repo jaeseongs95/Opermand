@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:3.0.1}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:3.1.0}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -85,5 +85,8 @@ fi
 %config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env
 
 %changelog
+* Tue Dec 01 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.1.0-1
+- Bump packaged Opermand release to 3.1.0 (OS keychain, Admin UI workflows, desktop MCP integration, security hardening)
+
 * Tue Dec 01 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.0.1-1
 - Initial systemd RPM packaging with non-root opermand service account and strict permissions

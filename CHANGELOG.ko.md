@@ -8,6 +8,36 @@
 
 ## [미발행]
 
+## [3.1.0] - 2026-12-01
+
+> `v3.1.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.1.0.ko.md](docs/releases/v3.1.0.ko.md)([English](docs/releases/v3.1.0.md))에서 확인할 수 있습니다.
+
+### 주요 변경 사항
+- **무의존 OS 키체인 지원**: Windows 자격 증명 관리자(Java 25 FFM) 및 Linux Secret Service(`secret-tool`)에서 `keychain://` 비밀 참조를 외부 라이브러리 없이 직접 조회합니다.
+- **관리자 콘솔 워크플로 완성 및 이중언어 MCP 카드**: 실시간 작업 콘솔 폴링, 대상별 시각 명령 정책 편집기, POSIX/PowerShell 명령줄 일괄 가져오기, 이력 날짜·대상 필터 및 상세 드로어, `TEXT`/`JSON` 출력 형식 전환과 한/영 대화형 MCP Apps 카드를 제공합니다.
+- **데스크톱 MCP 도구 실시간 연동 및 OS 패키징**: MCP 데스크톱 제어 도구와 관리형 Xvnc 엔드포인트 해석을 데스크톱 세션 조정기에 연결하고, Debian(`.deb`), RPM(`.spec`), Windows 서비스(`procrun`) 패키징 스크립트를 추가했습니다.
+- **보안 및 경계 검증 강화**: 대화형 UI 도구의 소유자 역할(`ROLE_OWNER`) 분리, POSIX/Windows 명령 문법 및 읽기 전용 민감 경로 검사 강화, 소유자별 데스크톱 lease 격리, Admin·MCP·OIDC 속도 제한의 프록시 헤더 신뢰 opt-in 기본값 적용, X11 사전점검 진단 경로 비노출, Gradle SHA-256 의존성 무결성 검증을 적용했습니다.
+
+### 보안
+- **대화형 UI 채널 및 소유자 격리**: 대화형 승인 UI 도구와 다운로드 티켓 발급에 인증된 소유자 역할을 요구하고, 승인·전송 작업 전반에서 소유 주체 일치 및 전송 매개변수의 정확한 정수 범위를 검증합니다.
+- **명령 문법 및 민감 경로 분류 강화**: POSIX·Windows 명령 문법의 권한 래퍼 및 옵션 결합 검사를 확대하고, 환경변수 출력 명령을 읽기 전용 자동 승인 목록에서 제외하며, 따옴표·경로 정규화를 반영한 민감 경로 검사를 적용했습니다.
+- **소유자별 데스크톱 lease 강제**: 영속 데스크톱 lease에 소유 주체를 전파하고 상태 조회·종료 전 소유자 일치를 우선 확인합니다.
+- **프록시 헤더 신뢰 opt-in 및 사전점검 경로 비노출**: 명시적 opt-in(`opermand.admin.trust-proxy=true` 또는 Spring 전달 헤더 전략)이 없으면 인증 속도 제한에서 전달 헤더를 무시하고, X11 사전점검 진단 메시지에 고정 라벨을 사용해 서버 로컬 경로 노출을 차단합니다.
+- **빌드 무결성 고정**: Gradle 빌드 및 런타임 의존성의 SHA-256 체크섬 검증 메타데이터를 고정했습니다.
+
+### 추가됨
+- **OS 키체인 어댑터**: `--enable-native-access=ALL-UNNAMED` 매니페스트 속성과 함께 Windows 자격 증명 관리자·Linux `secret-tool` 어댑터를 추가했습니다.
+- **관리자 콘솔 편의 기능**: 모듈화된 작업 콘솔 실시간 폴링, 요청/출력/소스 상세 검사, 시각 명령 정책 편집기, 브라우저 측 명령줄 규칙 가져오기, 이력 원클릭 규칙 가져오기, 용량/데스크톱/Agent CLI 패널, ECMA-402 로케일 포맷팅을 추가했습니다.
+- **실시간 MCP 데스크톱 도구 연동**: `desktop-open`, `desktop-status`, `desktop-observe`, `desktop-input`, `desktop-close`와 원격 Xvnc 엔드포인트 해석기를 공유 데스크톱 세션 조정기에 연결했습니다.
+- **Linux·Windows OS 패키징**: 비루트 `opermand` 계정과 강화된 systemd 유닛을 포함한 Debian·RPM 패키지 빌더 및 로케일 독립 SID 전용 ACL을 적용하는 Windows `procrun` 서비스 설치/제거 스크립트를 추가했습니다.
+
+### 변경됨
+- **비공개 파일 저장소 통합 및 이식형 마이그레이션**: 아티팩트·출력·첨부 파일의 안전한 저장 로직을 공유 `PrivateFileVault`로 통합하고, 원본 마이그레이션 체크섬을 변경하지 않는 실행 시점 방언별 DDL 변환을 추가했습니다.
+- **도메인 컴포넌트 스캔 및 동시성 테스트 보강**: 무상태 도메인 클래스에 Spring 컴포넌트 스캔을 적용하고, 저장소 동시성 테스트에서 결정론적 DB 잠금 대기 검증을 사용하도록 개선했습니다.
+
+### 수정됨
+- **MCP 카드 다국어화 및 사전점검 회복성**: 출력 조회 뷰의 `format` 매개변수 연동을 수정하고, X11 사전점검 진단 사유가 200자 길이 제한에서도 온전히 보존되도록 개선했으며, 링크·정션 파일시스템 테스트가 환경에 따라 무음 통과하지 않도록 보완했습니다.
+
 ## [3.0.1] - 2026-12-01
 
 > `v3.0.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.0.1.ko.md](docs/releases/v3.0.1.ko.md)([English](docs/releases/v3.0.1.md))에서 확인할 수 있습니다.
@@ -139,7 +169,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...develop
+[3.1.0]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...v3.0.0
 [2.4.2]: https://github.com/jaeseongs95/Opermand/compare/v2.4.1...v2.4.2

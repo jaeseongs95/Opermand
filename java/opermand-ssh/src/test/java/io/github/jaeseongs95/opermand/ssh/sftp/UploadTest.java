@@ -60,8 +60,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -535,7 +533,7 @@ class UploadTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @Tag("fs-acl")
     @DisplayName("An NTFS directory junction created without admin privileges is detected as a reparse point and refused as UNSAFE_PATH")
     void rejectsDirectoryJunctionOnWindows() throws IOException, InterruptedException {
         Path realDir = Files.createDirectory(root.resolve("realdir"));

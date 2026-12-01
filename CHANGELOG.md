@@ -8,6 +8,36 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-01
+
+> Detailed EN/KO release notes for `v3.1.0` are available in [docs/releases/v3.1.0.md](docs/releases/v3.1.0.md) ([한국어](docs/releases/v3.1.0.ko.md)).
+
+### Highlights
+- **Zero-Dependency OS Keychain Support**: Resolves `keychain://` credential references directly against Windows Credential Manager (Java 25 FFM) and Linux Secret Service (`secret-tool`).
+- **Admin Console Ergonomics & Bilingual MCP Card**: Restores live Work Console polling, visual per-target command policy editing, POSIX/PowerShell command-line rule import, history date/target filtering and inspection drawers, and an interactive bilingual MCP Apps card with `TEXT`/`JSON` output formatting.
+- **Live MCP Desktop Integration & OS Packaging**: Connects MCP desktop tools and managed Xvnc endpoint resolution directly to the desktop coordinator, and ships reproducible Debian, RPM, and Windows service packaging scripts.
+- **Security & Boundary Hardening**: Enforces owner-role authentication for interactive UI tools, tightens POSIX/Windows command grammar and read-only sensitive-path checks, enforces per-owner desktop leases, and defaults reverse-proxy client IP header trust to opt-in across Admin, MCP, and OIDC rate limiting.
+
+### Security
+- **Interactive UI Channel & Owner Isolation**: Requires authenticated owner-role credentials for interactive UI approval tools and download ticket issuance, enforces owning principal matching across approval and transfer actions, and validates exact integer bounds for chunked transfers.
+- **Command Grammar & Sensitive-Path Classification**: Expands privilege-wrapper detection and command-option inspection across POSIX and Windows grammars, removes environment-dumping readers from automatic read-only approval, and normalizes quoted/traversed path tokens in sensitive-path checks.
+- **Per-Owner Desktop Lease Enforcement**: Attributes persistent desktop leases to their owning principal and checks ownership before returning lease state or lifecycle diagnostics.
+- **Opt-In Reverse Proxy Header Trust & Redacted Preflight Diagnostics**: Ignores forwarded client IP headers by default across authentication rate limiters unless explicitly opted in (`opermand.admin.trust-proxy=true` or Spring forward-headers strategy), and replaces local filesystem paths in X11 preflight diagnostics with concise fixed labels.
+- **Build Integrity**: Pins SHA-256 checksums for resolved Gradle build and runtime dependencies.
+
+### Added
+- **OS Keychain Providers**: Added native Windows Credential Manager and Linux Secret Service adapters with `--enable-native-access=ALL-UNNAMED` manifest support.
+- **Admin Console Workflow Parity**: Added modular live Work Console polling, request/output/source inspection views, visual command policy editor, browser-side command-line rule import, one-click history rule import, capacity/desktop/Agent CLI panels, and ECMA-402 locale formatting.
+- **Live MCP Desktop Tools & Runtime Bridge**: Wired `desktop-open`, `desktop-status`, `desktop-observe`, `desktop-input`, and `desktop-close` plus remote Xvnc endpoint resolution to the shared desktop session coordinator.
+- **Linux & Windows Packaging**: Added Debian (`.deb` / hardened systemd unit), RPM (`.spec`), and Windows Apache Commons Daemon (`procrun`) service installers using locale-independent SID ACLs.
+
+### Changed
+- **Unified Private File Storage & Portable Migrations**: Consolidated artifact, output, and attachment storage safety into a shared private file vault and added execution-time DDL dialect translation preserving immutable migration checksums.
+- **Domain Component Scanning & Test Determinism**: Enabled Spring component scanning across stateless domain services and added deterministic database lock-wait verification in storage concurrency tests.
+
+### Fixed
+- **MCP Card Localization & Preflight Resilience**: Fixed output format wiring in MCP/admin output views, kept X11 preflight diagnostic reasons intact under 200-character sanitization limits, and ensured filesystem link/junction tests assert deterministically without silent skips.
+
 ## [3.0.1] - 2026-12-01
 
 > Detailed EN/KO release notes for `v3.0.1` are available in [docs/releases/v3.0.1.md](docs/releases/v3.0.1.md) ([한국어](docs/releases/v3.0.1.ko.md)).
@@ -139,7 +169,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...develop
+[3.1.0]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...v3.0.0
 [2.4.2]: https://github.com/jaeseongs95/Opermand/compare/v2.4.1...v2.4.2
