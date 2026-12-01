@@ -9,7 +9,7 @@ FROM eclipse-temurin:25-jre-jammy
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 opermand \
     && useradd --uid 10001 --gid 10001 --home-dir /var/lib/opermand --create-home --shell /usr/sbin/nologin opermand
-COPY --from=build --chown=10001:10001 /src/java/opermand-server/build/libs/opermand-server-*.jar /opt/opermand/opermand-server.jar
+COPY --from=build --chown=10001:10001 /src/java/opermand-server/build/libs/opermand-server.jar /opt/opermand/opermand-server.jar
 WORKDIR /opt/opermand
 ENV HOME=/var/lib/opermand \
     BRIDGE_DATA_DIR=/var/lib/opermand \

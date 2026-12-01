@@ -53,7 +53,7 @@ docker build -f docker/Dockerfile.java -t opermand:3.0.0 .
 export BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars"
 export BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars"
 export BRIDGE_DATA_DIR="/var/lib/opermand"
-java -jar java/opermand-server/build/libs/opermand-server-3.0.0.jar
+java -jar java/opermand-server/build/libs/opermand-server.jar
 ```
 
 또는 비루트 사용자(`10001:10001`)로 구성된 컨테이너 이미지를 실행합니다:
