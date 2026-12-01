@@ -169,8 +169,11 @@ public final class PortalServerApplication {
 
     private String resolveVersion() {
         Package pkg = PortalServerApplication.class.getPackage();
-        String impl = pkg != null ? pkg.getImplementationVersion() : null;
-        return (impl == null || impl.isBlank()) ? "3.2.0" : impl;
+        return resolveVersion(pkg != null ? pkg.getImplementationVersion() : null);
+    }
+
+    static String resolveVersion(String implementationVersion) {
+        return (implementationVersion == null || implementationVersion.isBlank()) ? "3.2.1" : implementationVersion.trim();
     }
 
     private void closeQuietly(ConfigurableApplicationContext ctx) {

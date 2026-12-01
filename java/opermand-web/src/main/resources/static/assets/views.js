@@ -177,9 +177,20 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
   el('label', { className: 'field', for: 'device-name-input' }, t('deviceName'), nameInput),
   el('div', { className: 'actions' }, issueBtn));
 
+  const guideBox = el('aside', { className: 'info-guide', 'aria-label': t('devicesGuideTitle') },
+    el('strong', { textContent: t('devicesGuideTitle') }),
+    el('ul', {},
+      el('li', { textContent: t('devicesGuidePurpose') }),
+      el('li', { textContent: t('devicesGuideAllowed') }),
+      el('li', { textContent: t('devicesGuideBlocked') }),
+      el('li', { textContent: t('devicesGuideWhen') })
+    )
+  );
+
   root.replaceChildren(
     el('section', { className: 'card' },
       makePageHeader({ title: t('devicesTitle'), subtitle: t('devicesSubtitle') }),
+      guideBox,
       feedbackSlot,
       form,
       issuedSlot

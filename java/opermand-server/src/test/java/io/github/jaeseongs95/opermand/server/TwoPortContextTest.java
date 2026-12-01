@@ -142,6 +142,14 @@ class TwoPortContextTest {
         assertThatThrownBy(() -> get(adminHttp, "/api/session", null)).isInstanceOf(ResourceAccessException.class);
     }
 
+    @Test
+    @DisplayName("resolveVersion falls back to current version when manifest metadata is absent or blank and trims explicit values")
+    void resolveVersionHandlesMissingBlankAndExplicitMetadata() {
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("3.2.1");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("3.2.1");
+        assertThat(PortalServerApplication.resolveVersion(" 3.2.1 ")).isEqualTo("3.2.1");
+    }
+
     private static Reply get(RestClient client, String path, String authorization) {
         var req = client.get().uri(path);
         if (authorization != null) {

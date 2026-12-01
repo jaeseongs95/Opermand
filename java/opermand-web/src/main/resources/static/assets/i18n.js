@@ -54,7 +54,7 @@ export const STRINGS = {
     signInAgain: 'Sign in again',
 
     workTitle: 'Operations & Approvals',
-    workSubtitle: 'Approve or deny pending remote actions and monitor active execution.',
+    workSubtitle: 'Approve or deny pending remote actions requiring owner authorization.',
     allTargets: 'All targets',
     refresh: 'Refresh',
     autoRefreshLabel: 'Auto-refresh (10s)',
@@ -127,7 +127,12 @@ export const STRINGS = {
     pageIndicator: 'Page {page}',
 
     devicesTitle: 'Device Tokens',
-    devicesSubtitle: 'Issue revocable device tokens for automation and CLI clients.',
+    devicesSubtitle: 'Issue revocable scoped tokens for local CLI or automation clients.',
+    devicesGuideTitle: 'What are Device Tokens for?',
+    devicesGuidePurpose: 'They let local tools (such as opermand-client or hook watchers) authenticate with Authorization: Bearer pdt1.<id>.<secret> without storing your master BRIDGE_ADMIN_TOKEN.',
+    devicesGuideWhen: 'If you only approve commands in this web console, you do not need to issue any device token.',
+    devicesGuideAllowed: 'Allowed scope: target discovery, file upload/download, artifact staging, and operation status lookup.',
+    devicesGuideBlocked: 'Blocked scope: approving/denying commands, editing command policy/capacity/environment, maintenance APIs, or issuing/revoking tokens.',
     deviceName: 'Device name',
     deviceNamePlaceholder: 'workstation-laptop',
     issueDevice: 'Issue device token',
@@ -145,7 +150,7 @@ export const STRINGS = {
     deviceRevokedSuccess: 'Device token {name} revoked.',
 
     reconciliationTitle: 'Unknown Operations Reconciliation',
-    reconciliationSubtitle: 'Resolve operations with unknown completion before budget saturation blocks new execution.',
+    reconciliationSubtitle: 'Shown only when a mid-execution SSH connection drop or abrupt restart leaves an operation outcome unconfirmed; settles status without re-executing.',
     reconciliationSummary: 'Unknown operations: {count} / {budget}{saturatedSuffix}',
     reconciliationSaturatedSuffix: ' (BLOCKED / SATURATED)',
     noPendingReconciliation: 'No operations awaiting reconciliation.',
@@ -363,7 +368,7 @@ export const STRINGS = {
     signInAgain: '다시 로그인',
 
     workTitle: '작업 및 승인',
-    workSubtitle: '승인이 필요한 원격 요청을 검토하고 최근 실행 상태를 모니터링합니다.',
+    workSubtitle: '소유자 승인이 필요한 대기 중인 원격 요청을 검토하고 승인 또는 거부합니다.',
     allTargets: '전체 대상',
     refresh: '새로고침',
     autoRefreshLabel: '자동 새로고침 (10초)',
@@ -436,7 +441,12 @@ export const STRINGS = {
     pageIndicator: '{page}페이지',
 
     devicesTitle: '기기 토큰',
-    devicesSubtitle: '자동화 및 CLI 클라이언트용 회수 가능한 기기 토큰을 발급합니다.',
+    devicesSubtitle: '로컬 CLI 및 자동화 클라이언트용 제한된 권한의 회수 가능한 토큰을 발급합니다.',
+    devicesGuideTitle: '기기 토큰은 언제·어디에 쓰나요?',
+    devicesGuidePurpose: '로컬 PC 클라이언트(opermand-client)나 자동화 스크립트가 관리자 마스터 토큰(BRIDGE_ADMIN_TOKEN)을 PC에 저장하지 않고 Authorization: Bearer pdt1.<id>.<secret> 헤더로 인증할 때 사용합니다.',
+    devicesGuideWhen: '웹 콘솔에서 직접 명령을 승인·관리하기만 하신다면 기기 토큰을 발급하지 않으셔도 됩니다.',
+    devicesGuideAllowed: '허용 범위: 대상 목록 조회, 파일 업로드·다운로드, 아티팩트 전송, 작업 상태 조회 전용.',
+    devicesGuideBlocked: '차단 범위: 명령 승인·거부, 명령 정책·동시성·환경설정 변경, 유지보수 API, 기기 토큰 발급·회수는 절대 불가.',
     deviceName: '기기 이름',
     deviceNamePlaceholder: 'workstation-laptop',
     issueDevice: '기기 토큰 발급',
@@ -454,7 +464,7 @@ export const STRINGS = {
     deviceRevokedSuccess: '기기 토큰 {name} 회수를 완료했습니다.',
 
     reconciliationTitle: '결과 불명(Unknown) 작업 정리',
-    reconciliationSubtitle: '허용 한도 포화로 새 실행이 차단되기 전에 결과 불명 작업의 최종 상태를 확정합니다.',
+    reconciliationSubtitle: '명령 실행 중 SSH 연결이 끊기거나 비정상 종료되어 원격 완료 여부를 확정할 수 없을 때만 표시되며, 재실행 없이 최종 상태를 확정합니다.',
     reconciliationSummary: '결과 불명 작업: {count} / {budget}{saturatedSuffix}',
     reconciliationSaturatedSuffix: ' (차단됨 / 허용 한도 도달)',
     noPendingReconciliation: '정리 대기 중인 작업이 없습니다.',
