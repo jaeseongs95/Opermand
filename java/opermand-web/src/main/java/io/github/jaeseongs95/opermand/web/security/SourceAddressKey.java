@@ -11,7 +11,7 @@ import jakarta.servlet.http.HttpServletRequest;
 /**
  * Normalized client source key derived from {@code ServletRequest.getRemoteAddr()} (with trusted-loopback
  * reverse-proxy extraction from {@code X-Forwarded-For} / {@code Forwarded} when behind {@code 127.0.0.1} / {@code ::1})
- * for {@link LoginThrottle} and {@code audit_refusal_streak} (stage 4 design B-4a, W6-SEC-04).
+ * for {@link LoginThrottle} and {@code audit_refusal_streak} (stage 4 design B-4a).
  */
 public record SourceAddressKey(String value) {
 
@@ -25,15 +25,22 @@ public record SourceAddressKey(String value) {
     }
 
     /**
-     * Resolves the client source key from {@code request}, trusting the rightmost valid IP literal in
-     * {@code X-Forwarded-For} or {@code Forwarded} only when the direct peer {@code remoteAddr} is loopback.
+     * Resolves the client source key from {@code request} ignoring forwarding headers unless explicitly opted in.
      */
     public static SourceAddressKey fromRequest(HttpServletRequest request) {
+        return fromRequest(request, false);
+    }
+
+    /**
+     * Resolves the client source key from {@code request}, trusting the rightmost valid IP literal in
+     * {@code X-Forwarded-For} or {@code Forwarded} only when {@code trustProxyHeaders} is true and the direct peer {@code remoteAddr} is loopback.
+     */
+    public static SourceAddressKey fromRequest(HttpServletRequest request, boolean trustProxyHeaders) {
         if (request == null) {
             return fromRemoteAddr(null);
         }
         String remoteAddr = request.getRemoteAddr();
-        if (isLoopbackLiteral(remoteAddr)) {
+        if (trustProxyHeaders && isLoopbackLiteral(remoteAddr)) {
             String forwarded = extractRightmostForwardedIp(request);
             if (forwarded != null) {
                 return fromRemoteAddr(forwarded);

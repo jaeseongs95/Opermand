@@ -43,6 +43,7 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopBinding;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.DispatchFailure;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
@@ -237,7 +238,7 @@ public final class DesktopSessionCoordinator {
             );
         }
 
-        DesktopLeaseRecord lease = openPersistentLease(operationKey, targetId, expectedRevision, backend);
+        DesktopLeaseRecord lease = openPersistentLease(operationKey, new OwnerId(ownerId), targetId, expectedRevision, backend);
         LiveSession existing = sessions.get(lease.sessionId());
         if (existing != null) {
             return recoverExistingSession(existing, ownerId);
@@ -448,7 +449,7 @@ public final class DesktopSessionCoordinator {
         Objects.requireNonNull(sessionId, "sessionId");
         LiveSession session = sessions.get(sessionId);
         if (session == null) {
-            return closeAbsentOrExpiredSession(sessionId, epoch);
+            return closeAbsentOrExpiredSession(ownerId, sessionId, epoch);
         }
         if (!session.ownerId.equals(ownerId)) {
             throw new DesktopFailureException(
@@ -692,11 +693,16 @@ public final class DesktopSessionCoordinator {
         return receipt;
     }
 
-    private CloseResult closeAbsentOrExpiredSession(String sessionId, long epoch) {
+    private CloseResult closeAbsentOrExpiredSession(String ownerId, String sessionId, long epoch) {
         DesktopLeaseRecord record = leaseService.findBySessionId(sessionId)
             .orElseThrow(() -> new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_NOT_FOUND, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             ));
+        if (!record.owner().value().equals(ownerId)) {
+            throw new DesktopFailureException(
+                classifier.classify(DesktopErrorCode.DESKTOP_NOT_FOUND, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+            );
+        }
         if (record.epoch() != epoch) {
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_STALE_LEASE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
@@ -733,7 +739,7 @@ public final class DesktopSessionCoordinator {
         LiveSession session = sessions.get(sessionId);
         if (session == null) {
             DesktopLeaseRecord record = leaseService.findBySessionId(sessionId).orElse(null);
-            if (record == null) {
+            if (record == null || !record.owner().value().equals(ownerId)) {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_NOT_FOUND, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                 );
@@ -858,12 +864,13 @@ public final class DesktopSessionCoordinator {
 
     private DesktopLeaseRecord openPersistentLease(
         RequestKey operationKey,
+        OwnerId owner,
         TargetId targetId,
         TargetRevision expectedRevision,
         DesktopLeaseBackend backend
     ) {
         try {
-            return leaseService.open(operationKey, targetId, expectedRevision, backend, settings.leaseTtl());
+            return leaseService.open(operationKey, owner, targetId, expectedRevision, backend, settings.leaseTtl());
         } catch (RequestRefusedException ex) {
             throw mapLeaseRefusal(ex);
         }

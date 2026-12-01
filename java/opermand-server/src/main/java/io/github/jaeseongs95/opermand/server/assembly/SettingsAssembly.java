@@ -79,7 +79,7 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
  * Product configuration assembly binding {@link BridgeProperties} ({@code BRIDGE_*}) to {@link PortalAssembly},
- * secret resolvers (U8), and process lifecycle management (U19) (stage 4 design A.1, S4-AS-01, D-0138).
+ * secret resolvers (U8), and process lifecycle management (U19) (stage 4 design A.1, S4-AS-01).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(BridgeProperties.class)
@@ -332,8 +332,12 @@ public class SettingsAssembly {
     }
 
     @Bean
-    public WebSecuritySettings webSecuritySettings(BridgeProperties properties) {
+    public WebSecuritySettings webSecuritySettings(BridgeProperties properties, Environment environment) {
         boolean multiTarget = properties.targets().targets().size() > 1;
+        String forwardStrategy = environment.getProperty("server.forward-headers-strategy", "").trim();
+        boolean trustProxy = Boolean.parseBoolean(environment.getProperty("opermand.admin.trust-proxy", "false"))
+            || "framework".equalsIgnoreCase(forwardStrategy)
+            || "native".equalsIgnoreCase(forwardStrategy);
         return new WebSecuritySettings(
             AdminAuthMode.parse(properties.admin().auth().mode()),
             properties.mcp().token(),
@@ -347,7 +351,8 @@ public class SettingsAssembly {
             properties.display().name(),
             properties.target().display().name(),
             multiTarget,
-            properties.ui().enabled()
+            properties.ui().enabled(),
+            trustProxy
         );
     }
 

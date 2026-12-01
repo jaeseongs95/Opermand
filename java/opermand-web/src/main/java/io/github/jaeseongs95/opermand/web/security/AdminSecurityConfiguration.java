@@ -52,6 +52,7 @@ public class AdminSecurityConfiguration {
     @Order(1)
     public SecurityFilterChain maintenanceSecurityFilterChain(
         AdminRouteMatchers routes,
+        WebSecuritySettings settings,
         BearerTokenAuthenticationProvider bearerProvider,
         AdminRequestPolicy requestPolicy,
         LoginThrottle loginThrottle,
@@ -62,7 +63,7 @@ public class AdminSecurityConfiguration {
             routes.maintenance(),
             new StandardHeadersFilter(requestPolicy),
             new OptionalOriginFilter(requestPolicy, securityRefusal),
-            new BearerAuthFilter(authManager, routes, loginThrottle, securityRefusal, true),
+            new BearerAuthFilter(authManager, routes, loginThrottle, securityRefusal, true, settings.trustProxy()),
             initializedAwareRequestFilter()
         );
     }
@@ -71,6 +72,7 @@ public class AdminSecurityConfiguration {
     @Order(2)
     public SecurityFilterChain bearerSecurityFilterChain(
         AdminRouteMatchers routes,
+        WebSecuritySettings settings,
         BearerTokenAuthenticationProvider bearerProvider,
         AdminRequestPolicy requestPolicy,
         LoginThrottle loginThrottle,
@@ -81,7 +83,7 @@ public class AdminSecurityConfiguration {
             routes.bearerApi(),
             new StandardHeadersFilter(requestPolicy),
             new OptionalOriginFilter(requestPolicy, securityRefusal),
-            new BearerAuthFilter(authManager, routes, loginThrottle, securityRefusal, false),
+            new BearerAuthFilter(authManager, routes, loginThrottle, securityRefusal, false, settings.trustProxy()),
             initializedAwareRequestFilter()
         );
     }
@@ -259,25 +261,28 @@ public class AdminSecurityConfiguration {
         private final LoginThrottle loginThrottle;
         private final SecurityRefusal securityRefusal;
         private final boolean requireOwnerTokenOnly;
+        private final boolean trustProxyHeaders;
 
         private BearerAuthFilter(
             AuthenticationManager authenticationManager,
             AdminRouteMatchers routes,
             LoginThrottle loginThrottle,
             SecurityRefusal securityRefusal,
-            boolean requireOwnerTokenOnly
+            boolean requireOwnerTokenOnly,
+            boolean trustProxyHeaders
         ) {
             this.authenticationManager = Objects.requireNonNull(authenticationManager, "authenticationManager");
             this.routes = Objects.requireNonNull(routes, "routes");
             this.loginThrottle = Objects.requireNonNull(loginThrottle, "loginThrottle");
             this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
             this.requireOwnerTokenOnly = requireOwnerTokenOnly;
+            this.trustProxyHeaders = trustProxyHeaders;
         }
 
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-            SourceAddressKey clientSource = SourceAddressKey.fromRequest(request);
+            SourceAddressKey clientSource = SourceAddressKey.fromRequest(request, trustProxyHeaders);
             SourceAddressKey throttleKey = clientSource.scoped("bearer");
             long throttledSeconds = loginThrottle.checkRetryAfterSeconds(throttleKey);
             if (throttledSeconds > 0) {

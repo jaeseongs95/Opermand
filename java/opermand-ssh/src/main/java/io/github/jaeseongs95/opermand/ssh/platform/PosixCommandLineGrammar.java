@@ -41,9 +41,9 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     /** Shell reserved words: a line that starts a command with one of them is compound syntax this grammar does not read. */
     private static final Set<String> RESERVED = Set.of("if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "function", "select",
         "time", "!", "{", "}");
-    /** Programs that escalate or switch user privileges (defect SSH_PORTAL-D-0071). */
+    /** Programs that escalate or switch user privileges. */
     private static final Set<String> PRIVILEGE_WRAPPERS = Set.of("sudo", "su", "doas", "runuser", "pkexec");
-    /** Prefix wrappers whose inner command must be unwrapped recursively so privilege wrappers and denied commands cannot hide behind them (SSH_PORTAL-D-0071). */
+    /** Prefix wrappers whose inner command must be unwrapped recursively so privilege wrappers and denied commands cannot hide behind them. */
     private static final Set<String> PREFIX_WRAPPERS = Set.of("env", "timeout", "nice", "ionice", "stdbuf", "nohup", "setsid", "command", "builtin", "exec");
     /** Command-launching wrappers whose inner invocation cannot be statically bounded: always INCOMPLETE, while scanning literal arguments for privilege wrappers. */
     private static final Set<String> OPAQUE_WRAPPERS = Set.of("xargs", "parallel", "watch", "strace", "ltrace", "chrt", "taskset", "eval", "source", ".", "nsenter",
@@ -71,7 +71,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> FIND_EXEC_FLAGS = Set.of("-exec", "-execdir", "-ok", "-okdir");
     private static final Set<String> FIND_MUTATING_FLAGS = Set.of("-delete", "-fprint", "-fprint0", "-fprintf", "-fls");
     private static final Set<String> TAR_UNSAFE_FLAGS = Set.of("--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command");
-    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of("-c", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff");
+    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of("-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff");
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of("-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config", "-D", "--dump-header", "-c", "--cookie-jar",
         "--trace", "--trace-ascii", "--stderr", "--output-dir", "-w", "--write-out", "--next", "--url", "--etag-save", "--libcurl", "--trace-config");
@@ -649,7 +649,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
 
         /**
          * Flags known file-writing or nested command-execution options on common utilities as {@code unsafeEffect} (INCOMPLETE) so COMMAND_SET cannot auto-approve arbitrary
-         * file mutation or hidden execution (defect SSH_PORTAL-D-0072).
+         * file mutation or hidden execution.
          */
         private void checkDangerousFlags(String headText, List<Word> words) {
             if (words.size() <= 1) {
@@ -672,7 +672,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                             if (!execHead.dynamic() && PROGRAM_NAME.matcher(execText).matches() && !RESERVED.contains(execText)) {
                                 names.add(execText);
                             }
-                            // Also scan remaining tokens in the -exec block up to `;` or `+` (including quoted shell -c payloads) for privilege wrappers (D-0071).
+                            // Also scan remaining tokens in the -exec block up to `;` or `+` (including quoted shell -c payloads) for privilege wrappers.
                             for (int j = next + 1; j < words.size(); j++) {
                                 String tok = words.get(j).text();
                                 if (";".equals(tok) || "+".equals(tok)) {
@@ -697,10 +697,19 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             }
             if ("tar".equals(headText)) {
                 checkUtilityFlags(words, TAR_UNSAFE_FLAGS, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES);
+                if (words.size() > 1 && !words.get(1).text().startsWith("-")) {
+                    String cluster = words.get(1).text();
+                    if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A')) {
+                        unsafeEffect = true;
+                    }
+                }
                 return;
             }
             if ("git".equals(headText)) {
                 checkUtilityFlags(words, GIT_UNSAFE_FLAGS, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES);
+                if (words.stream().skip(1).anyMatch(w -> "config".equals(w.text()))) {
+                    unsafeEffect = true;
+                }
                 return;
             }
             if ("curl".equals(headText)) {
@@ -823,7 +832,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 if (flag == 'v' || flag == 'F') {
                     return;
                 }
-                if (flag == 'f' || flag == 'i' || flag == 'E' || flag == 'l' || flag == 'o' || flag == 'p') {
+                if (flag == 'f' || flag == 'i' || flag == 'E' || flag == 'l' || flag == 'o' || flag == 'p'
+                    || flag == 'W' || flag == 'd' || flag == 'D') {
                     unsafeEffect = true;
                     return;
                 }
@@ -838,7 +848,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
 
         /**
          * Inspects a sed script expression for GNU sed arbitrary command execution ({@code e}, {@code s/.../.../e}) and file-write commands
-         * ({@code w}, {@code W}, {@code s/.../.../w}), flagging {@code unsafeEffect} (D-0072) and {@code usesSudo} when a privilege wrapper appears inside (D-0071).
+         * ({@code w}, {@code W}, {@code s/.../.../w}), flagging {@code unsafeEffect} and {@code usesSudo} when a privilege wrapper appears inside.
          */
         private void inspectSedScript(String script) {
             if (isDangerousSedScript(script)) {
@@ -933,7 +943,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     if (next < 0) {
                         return -1;
                     }
-                    pos = next;
+                    pos = consumeSedAddressModifiers(script, next);
                     continue;
                 }
                 if (c == '\\' && pos + 1 < len) {
@@ -942,10 +952,24 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     if (next < 0) {
                         return -1;
                     }
-                    pos = next;
+                    pos = consumeSedAddressModifiers(script, next);
                     continue;
                 }
                 break;
+            }
+            return pos;
+        }
+
+        private static int consumeSedAddressModifiers(String script, int start) {
+            int pos = start;
+            int len = script.length();
+            while (pos < len) {
+                char m = script.charAt(pos);
+                if (m == 'I' || m == 'i' || m == 'M' || m == 'm') {
+                    pos++;
+                } else {
+                    break;
+                }
             }
             return pos;
         }
@@ -1047,7 +1071,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     for (int k = 1; k < arg.length(); k++) {
                         char flag = arg.charAt(k);
-                        if (!Character.isLetter(flag)) {
+                        if (!Character.isLetterOrDigit(flag)) {
                             break;
                         }
                         if (flags.contains("-" + flag)) {
@@ -1263,7 +1287,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     continue;
                 }
                 if (c == '&' && at(index + 1) == '>') {
-                    // Bash stdout+stderr output redirection (`&>` / `&>>`): parse destination to keep extracting substitutions, then mark INCOMPLETE (SSH_PORTAL-D-0072).
+                    // Bash stdout+stderr output redirection (`&>` / `&>>`): parse destination to keep extracting substitutions, then mark INCOMPLETE.
                     index += 2;
                     if (at(index) == '>') {
                         index++;
@@ -1295,7 +1319,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 }
                 if (c == '<' || c == '>') {
                     // Output and read-write redirections (`>`, `>>`, `>|`, `<>`) can overwrite arbitrary files and must never establish COMMAND_SET auto-approval
-                    // (SSH_PORTAL-D-0072). Destination words are still parsed so substitutions inside them remain visible to deny-list and sudo checks.
+                    // . Destination words are still parsed so substitutions inside them remain visible to deny-list and sudo checks.
                     char operator = c;
                     index++;
                     boolean writesFile = operator == '>';

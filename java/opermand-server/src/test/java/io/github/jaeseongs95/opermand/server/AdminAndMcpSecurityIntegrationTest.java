@@ -33,7 +33,7 @@ import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
- * S4-SE-01..16, S4-DT-02..09, SSH_PORTAL-D-0080: end-to-end integration tests over real embedded Tomcat ports
+ * S4-SE-01..16, S4-DT-02..09: end-to-end integration tests over real embedded Tomcat ports
  * for MCP Bearer isolation, admin Bearer/device-token scopes, token login with cookie attributes/fixation/throttling,
  * CSRF & Origin enforcement, anonymous {@code GET /api/session} zero-session guarantee, and OIDC redirect URI pinning +
  * pre-auth session cap.
@@ -299,15 +299,18 @@ class AdminAndMcpSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("W6-SEC-04: throttles Bearer brute force (429 + Retry-After) and isolates throttle buckets via loopback reverse-proxy X-Forwarded-For")
+    @DisplayName("Throttles Bearer brute force (429 + Retry-After) and isolates throttle buckets via loopback reverse-proxy X-Forwarded-For when trust-proxy=true")
     void throttlesBearerBruteForceAndIsolatesForwardedClientIps(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-throttle");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
 
+        Map<String, Object> props = baseProps(dataDir, profiles, "token");
+        props.put("opermand.admin.trust-proxy", "true");
+
         PortalServerApplication app = new PortalServerApplication();
         try (PortalServerApplication.RunningPortal portal = app.start(
             new String[0],
-            baseProps(dataDir, profiles, "token"),
+            props,
             Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
             Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
             new Class<?>[0],
@@ -349,6 +352,60 @@ class AdminAndMcpSecurityIntegrationTest {
             assertThat(ownerBearerOk.status()).isEqualTo(200);
             Reply ownerMcpOk = postJsonForwarded(mcpHttp, "/mcp", "Bearer " + MCP_TOKEN, ownerIp, initBody);
             assertThat(ownerMcpOk.status()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    @DisplayName("By default (opermand.admin.trust-proxy omitted/false), loopback X-Forwarded-For spoofing is ignored and shares the direct peer throttle bucket")
+    void ignoresForwardedHeadersByDefaultSoSpoofedXffCannotBypassThrottling(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data-throttle-default");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
+
+        PortalServerApplication app = new PortalServerApplication();
+        try (PortalServerApplication.RunningPortal portal = app.start(
+            new String[0],
+            baseProps(dataDir, profiles, "token"),
+            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+            new Class<?>[0],
+            new Class<?>[0]
+        )) {
+            RestClient mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
+            RestClient adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
+
+            // Admin Bearer brute force rotating spoofed X-Forwarded-For on every request -> still shares 127.0.0.1 bucket and hits 429 on 5th
+            for (int i = 1; i <= 4; i++) {
+                Reply fail = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-" + i, "198.51.100." + (10 + i));
+                assertThat(fail.status()).isEqualTo(401);
+            }
+            Reply adminThrottled = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-5", "198.51.100.99");
+            assertThat(adminThrottled.status()).isEqualTo(429);
+            assertThat(adminThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+            assertThat(MAPPER.readTree(adminThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
+            // Even with a fresh spoofed IP and valid token, direct peer bucket remains throttled
+            Reply adminBypassAttempt = getWithForwarded(adminHttp, "/api/targets", "Bearer " + ADMIN_TOKEN, "203.0.113.77");
+            assertThat(adminBypassAttempt.status()).isEqualTo(429);
+
+            // MCP Bearer brute force rotating spoofed X-Forwarded-For -> shares direct peer bucket and hits 429 on 5th
+            String initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
+            for (int i = 1; i <= 4; i++) {
+                Reply fail = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-" + i, "198.51.100." + (20 + i), initBody);
+                assertThat(fail.status()).isEqualTo(401);
+            }
+            Reply mcpThrottled = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-5", "198.51.100.88", initBody);
+            assertThat(mcpThrottled.status()).isEqualTo(429);
+            assertThat(mcpThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+            Reply mcpBypassAttempt = postJsonForwarded(mcpHttp, "/mcp", "Bearer " + MCP_TOKEN, "203.0.113.88", initBody);
+            assertThat(mcpBypassAttempt.status()).isEqualTo(429);
+
+            // Form /login/token rotating spoofed X-Forwarded-For -> shares direct peer bucket and hits 429 on 5th
+            for (int i = 1; i <= 4; i++) {
+                Reply fail = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, "198.51.100." + (30 + i), "token=wrong-" + i);
+                assertThat(fail.status()).isEqualTo(401);
+            }
+            Reply loginThrottled = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, "203.0.113.99", "token=wrong-5");
+            assertThat(loginThrottled.status()).isEqualTo(429);
+            assertThat(MAPPER.readTree(loginThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
         }
     }
 

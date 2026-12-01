@@ -154,54 +154,64 @@ class SecurityUnitsTest {
     }
 
     @Test
-    @DisplayName("W6-SEC-04 / B-4a: SourceAddressKey resolves loopback proxy headers rightmost-first, rejects untrusted hops, and normalizes IPv6/zones")
+    @DisplayName("SourceAddressKey ignores forwarding headers by default, resolves loopback proxy headers rightmost-first when opted in, and normalizes IPv6/zones")
     void sourceAddressKeyNormalizesAndResolvesForwardedHeadersSafely() {
         assertThatThrownBy(() -> new SourceAddressKey(" ")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SourceAddressKey("a".repeat(65))).isInstanceOf(IllegalArgumentException.class);
 
         assertThat(SourceAddressKey.fromRequest(null).value()).isEqualTo("unknown");
+        assertThat(SourceAddressKey.fromRequest(null, true).value()).isEqualTo("unknown");
         assertThat(SourceAddressKey.fromRemoteAddr("").value()).isEqualTo("unknown");
         assertThat(SourceAddressKey.fromRemoteAddr("non-ip-peer").value()).isEqualTo("non-ip-peer");
         assertThat(SourceAddressKey.fromRemoteAddr("fe80::1ff:fe23:4567:890a%eth0").value()).isEqualTo("fe80:0:0:0:0:0:0:0/64");
         assertThat(SourceAddressKey.fromRemoteAddr("h".repeat(80)).value()).hasSize(64);
         assertThat(SourceAddressKey.fromRemoteAddr("198.51.100.7").scoped("bearer").value()).isEqualTo("bearer:198.51.100.7");
 
-        // Loopback peer trusts rightmost valid X-Forwarded-For IP, skipping malformed entries.
+        // By default (trustProxyHeaders=false), forwarding headers are ignored even on loopback peers.
         MockHttpServletRequest loopbackXff = new MockHttpServletRequest();
         loopbackXff.setRemoteAddr("127.0.0.1");
         loopbackXff.addHeader("X-Forwarded-For", "192.0.2.1");
         loopbackXff.addHeader("X-Forwarded-For", "198.51.100.1, 203.0.113.9, not-an-ip");
-        assertThat(SourceAddressKey.fromRequest(loopbackXff).value()).isEqualTo("203.0.113.9");
+        assertThat(SourceAddressKey.fromRequest(loopbackXff).value()).isEqualTo("127.0.0.1");
+        assertThat(SourceAddressKey.fromRequest(loopbackXff, false).value()).isEqualTo("127.0.0.1");
+        // When trustProxyHeaders=true, loopback peer resolves rightmost valid X-Forwarded-For IP, skipping malformed entries.
+        assertThat(SourceAddressKey.fromRequest(loopbackXff, true).value()).isEqualTo("203.0.113.9");
 
-        // Falls back to RFC 7239 Forwarded when X-Forwarded-For has no valid literal.
+        // ::1 ignores X-Forwarded-For and Forwarded by default; falls back to RFC 7239 Forwarded when trustProxyHeaders=true.
         MockHttpServletRequest loopbackForwarded = new MockHttpServletRequest();
         loopbackForwarded.setRemoteAddr("::1");
         loopbackForwarded.addHeader("X-Forwarded-For", "invalid-only");
         loopbackForwarded.addHeader("Forwarded", "for=unknown, proto=https;for=\"[2001:db8:1:2::99]:8443\"");
-        assertThat(SourceAddressKey.fromRequest(loopbackForwarded).value()).isEqualTo("2001:db8:1:2:0:0:0:0/64");
+        assertThat(SourceAddressKey.fromRequest(loopbackForwarded).value()).isEqualTo("0:0:0:0:0:0:0:0/64");
+        assertThat(SourceAddressKey.fromRequest(loopbackForwarded, false).value()).isEqualTo("0:0:0:0:0:0:0:0/64");
+        assertThat(SourceAddressKey.fromRequest(loopbackForwarded, true).value()).isEqualTo("2001:db8:1:2:0:0:0:0/64");
 
-        // Forwarded with IPv4:port, missing for= param, or malformed brackets falls back cleanly.
+        // Forwarded with IPv4:port, missing for= param, or malformed brackets falls back cleanly when trustProxyHeaders=true.
         MockHttpServletRequest ipv4Forwarded = new MockHttpServletRequest();
         ipv4Forwarded.setRemoteAddr("127.0.0.1");
         ipv4Forwarded.addHeader("Forwarded", "proto=https;for=198.51.100.42:443");
-        assertThat(SourceAddressKey.fromRequest(ipv4Forwarded).value()).isEqualTo("198.51.100.42");
+        assertThat(SourceAddressKey.fromRequest(ipv4Forwarded).value()).isEqualTo("127.0.0.1");
+        assertThat(SourceAddressKey.fromRequest(ipv4Forwarded, true).value()).isEqualTo("198.51.100.42");
 
         MockHttpServletRequest badForwarded = new MockHttpServletRequest();
         badForwarded.setRemoteAddr("127.0.0.1");
         badForwarded.addHeader("Forwarded", "proto=https;by=proxy, for=[broken");
         assertThat(SourceAddressKey.fromRequest(badForwarded).value()).isEqualTo("127.0.0.1");
+        assertThat(SourceAddressKey.fromRequest(badForwarded, true).value()).isEqualTo("127.0.0.1");
 
-        // Non-loopback peer never trusts client-supplied forwarding headers.
+        // Non-loopback peer never trusts client-supplied forwarding headers even when trustProxyHeaders=true.
         MockHttpServletRequest directPeer = new MockHttpServletRequest();
         directPeer.setRemoteAddr("203.0.113.50");
         directPeer.addHeader("X-Forwarded-For", "10.0.0.1");
         assertThat(SourceAddressKey.fromRequest(directPeer).value()).isEqualTo("203.0.113.50");
+        assertThat(SourceAddressKey.fromRequest(directPeer, true).value()).isEqualTo("203.0.113.50");
 
         // Non-IP remoteAddr falls back to raw remoteAddr rather than trusting headers.
         MockHttpServletRequest namedPeer = new MockHttpServletRequest();
         namedPeer.setRemoteAddr("proxy.internal");
         namedPeer.addHeader("X-Forwarded-For", "203.0.113.99");
         assertThat(SourceAddressKey.fromRequest(namedPeer).value()).isEqualTo("proxy.internal");
+        assertThat(SourceAddressKey.fromRequest(namedPeer, true).value()).isEqualTo("proxy.internal");
     }
 
     private static final class MutableClock extends Clock {

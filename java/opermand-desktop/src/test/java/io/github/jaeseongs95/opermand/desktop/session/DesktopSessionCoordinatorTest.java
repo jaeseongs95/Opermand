@@ -48,6 +48,7 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
@@ -129,7 +130,7 @@ class DesktopSessionCoordinatorTest {
         // Different owner cannot steal recovered session
         assertThatThrownBy(() -> coordinator.open(OWNER_2, rfbTarget.target().id(), rfbTarget.revision(), openKey))
             .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_FOUND));
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_OPEN_CONFLICT));
 
         // Status & observe
         DesktopSessionSnapshot status = coordinator.status(OWNER_1, opened.sessionId(), 1L);
@@ -201,7 +202,7 @@ class DesktopSessionCoordinatorTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: Xvnc open fails preflight on 0755 /tmp with DESKTOP_XVNC_START_FAILED before creating forward; passes preflight when 1777")
+    @DisplayName("Xvnc open fails preflight on 0755 /tmp with DESKTOP_XVNC_START_FAILED before creating forward; passes preflight when 1777")
     void xvncOpenFailsPreflightOnNonStickyTmp(@TempDir Path tmpDir) {
         MutableClock clock = new MutableClock(T0);
         DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
@@ -259,7 +260,7 @@ class DesktopSessionCoordinatorTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0021: close reports PARTIAL teardown and closeOwner isolates owners")
+    @DisplayName("close reports PARTIAL teardown and closeOwner isolates owners")
     void closeReportsPartialTeardownAndCloseOwnerIsolatesOwners(@TempDir Path tmpDir) {
         MutableClock clock = new MutableClock(T0);
         DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
@@ -317,7 +318,7 @@ class DesktopSessionCoordinatorTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0022: separates lease expiration (DESKTOP_EXPIRED) from start timeout (DESKTOP_START_TIMEOUT) and observe timeout (DESKTOP_TIMEOUT)")
+    @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from start timeout (DESKTOP_START_TIMEOUT) and observe timeout (DESKTOP_TIMEOUT)")
     void separatesLeaseExpirationFromStartAndObserveTimeouts(@TempDir Path tmpDir) {
         MutableClock clock = new MutableClock(T0);
         DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
@@ -766,7 +767,7 @@ class DesktopSessionCoordinatorTest {
             bySession.put(sessionId, new DesktopLeaseRecord(
                 current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
                 current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
-                current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L
+                current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L, current.owner()
             ));
             return true;
         }
@@ -780,7 +781,7 @@ class DesktopSessionCoordinatorTest {
             bySession.put(sessionId, new DesktopLeaseRecord(
                 current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
                 current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.EXPIRED,
-                current.openedAt(), current.expiresAt(), expiredAt, current.version() + 1L
+                current.openedAt(), current.expiresAt(), expiredAt, current.version() + 1L, current.owner()
             ));
             return true;
         }
@@ -944,5 +945,104 @@ class DesktopSessionCoordinatorTest {
         assertThatThrownBy(() -> rfbCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-after-shutdown-01")))
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+    }
+
+    @Test
+    @DisplayName("Persistent lease ownership isolation: attributes lease to caller owner and refuses cross-owner status/observe/close while live, absent, expired, or closed")
+    void enforcesPersistentLeaseOwnershipIsolationAcrossLiveAndEvictedStates(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget rfbTarget = resolvedRfbTarget("linux-rfb-iso", 5901, Toggle.ON);
+        TargetSource targetSource = id -> id.equals(rfbTarget.target().id()) ? new TargetLookup.Found(rfbTarget) : new TargetLookup.NotRegistered(id);
+
+        AtomicInteger forwardReleases = new AtomicInteger();
+        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 45911;
+            }
+
+            @Override
+            public CleanupState release() {
+                forwardReleases.incrementAndGet();
+                return CleanupState.COMPLETE;
+            }
+        });
+
+        FakeRfbClient rfbClient = new FakeRfbClient(classifier);
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, (h, p, o, c) -> rfbClient,
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, settings
+        );
+
+        DesktopSessionSnapshot opened = coordinator.open(
+            OWNER_1, rfbTarget.target().id(), rfbTarget.revision(), new RequestKey("op-owner-iso-00000001")
+        );
+        assertThat(leaseStore.findBySessionId(opened.sessionId()))
+            .hasValueSatisfying(rec -> {
+                assertThat(rec.owner()).isEqualTo(new OwnerId(OWNER_1));
+                assertThat(rec.state()).isEqualTo(DesktopLeaseState.OPEN);
+            });
+
+        // While live: different owner cannot read status, observe, or close (with valid or wrong epoch) and never tears down the session.
+        for (long epoch : List.of(opened.epoch(), 99L)) {
+            assertDesktopNotFound(() -> coordinator.status(OWNER_2, opened.sessionId(), epoch));
+            assertDesktopNotFound(() -> coordinator.observe(OWNER_2, opened.sessionId(), epoch));
+            assertDesktopNotFound(() -> coordinator.close(OWNER_2, opened.sessionId(), epoch));
+        }
+        assertThat(coordinator.activeSessionCount()).isEqualTo(1);
+        assertThat(forwardReleases.get()).isZero();
+        assertThat(rfbClient.closed).isFalse();
+        assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo("open");
+
+        // After live eviction (fresh coordinator sharing only the persistent lease store) while lease is still OPEN:
+        DesktopSessionCoordinator restartedCoordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, settings
+        );
+        for (long epoch : List.of(opened.epoch(), 99L)) {
+            assertDesktopNotFound(() -> restartedCoordinator.status(OWNER_2, opened.sessionId(), epoch));
+            assertDesktopNotFound(() -> restartedCoordinator.observe(OWNER_2, opened.sessionId(), epoch));
+            assertDesktopNotFound(() -> restartedCoordinator.close(OWNER_2, opened.sessionId(), epoch));
+        }
+        assertThat(leaseStore.findBySessionId(opened.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.OPEN));
+
+        // After persistent lease transitions to EXPIRED: cross-owner still gets DESKTOP_NOT_FOUND (never DESKTOP_EXPIRED or DESKTOP_STALE_LEASE).
+        leaseService.expireAllOpenOnStartup();
+        assertThat(leaseStore.findBySessionId(opened.sessionId()))
+            .hasValueSatisfying(rec -> {
+                assertThat(rec.owner()).isEqualTo(new OwnerId(OWNER_1));
+                assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED);
+            });
+        for (long epoch : List.of(opened.epoch(), 99L)) {
+            assertDesktopNotFound(() -> restartedCoordinator.status(OWNER_2, opened.sessionId(), epoch));
+            assertDesktopNotFound(() -> restartedCoordinator.observe(OWNER_2, opened.sessionId(), epoch));
+            assertDesktopNotFound(() -> restartedCoordinator.close(OWNER_2, opened.sessionId(), epoch));
+        }
+        assertThatThrownBy(() -> restartedCoordinator.status(OWNER_1, opened.sessionId(), opened.epoch()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+
+        // After OWNER_1 opens and cleanly closes a second session (CLOSED persistent lease): cross-owner still gets DESKTOP_NOT_FOUND.
+        DesktopSessionSnapshot closedSnap = restartedCoordinator.open(
+            OWNER_1, rfbTarget.target().id(), rfbTarget.revision(), new RequestKey("op-owner-iso-00000002")
+        );
+        assertThat(restartedCoordinator.close(OWNER_1, closedSnap.sessionId(), closedSnap.epoch()).teardown().isClean()).isTrue();
+        for (long epoch : List.of(closedSnap.epoch(), 99L)) {
+            assertDesktopNotFound(() -> restartedCoordinator.status(OWNER_2, closedSnap.sessionId(), epoch));
+            assertDesktopNotFound(() -> restartedCoordinator.observe(OWNER_2, closedSnap.sessionId(), epoch));
+            assertDesktopNotFound(() -> restartedCoordinator.close(OWNER_2, closedSnap.sessionId(), epoch));
+        }
+    }
+
+    private static void assertDesktopNotFound(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_FOUND));
     }
 }

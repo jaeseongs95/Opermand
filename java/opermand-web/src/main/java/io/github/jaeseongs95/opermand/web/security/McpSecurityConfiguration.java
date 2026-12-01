@@ -26,7 +26,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * Stateless security configuration for the MCP child context (stage 4 design A.3, B-4, B-5, S4-SE-01, S4-DT-09).
  * Permits unauthenticated {@code GET /health} and requires {@code Authorization: Bearer <BRIDGE_MCP_TOKEN>} on all other paths,
- * rejecting admin tokens and device tokens with a bare 401 response body (and 429 + Retry-After on brute-force attempts, W6-SEC-04).
+ * rejecting admin tokens and device tokens with a bare 401 response body (and 429 + Retry-After on brute-force attempts).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -79,7 +79,7 @@ public class McpSecurityConfiguration {
                 filterChain.doFilter(request, response);
                 return;
             }
-            SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request).scoped("mcp");
+            SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request, settings.trustProxy()).scoped("mcp");
             long throttledSeconds = throttle.checkRetryAfterSeconds(throttleKey);
             if (throttledSeconds > 0) {
                 long updatedDelay = throttle.recordFailure(throttleKey);
