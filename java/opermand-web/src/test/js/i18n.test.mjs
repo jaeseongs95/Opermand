@@ -43,5 +43,7 @@ test('locale formatting helpers format numbers, bytes, dates, states, and kinds 
   assert.match(formatBytes(2048, 'en'), /2 KiB/);
   assert.equal(formatDateTime(0, 'en'), '—');
   assert.equal(formatOpState('completed', 'ko'), '완료');
+  assert.equal(formatOpState('never_ran', 'ko'), '미실행');
+  assert.equal(formatOpState('never_ran', 'en'), 'Never ran');
   assert.equal(formatOpKind('desktop', 'en'), 'Desktop');
 });

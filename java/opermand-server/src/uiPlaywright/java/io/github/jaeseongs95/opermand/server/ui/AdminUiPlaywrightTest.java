@@ -36,6 +36,7 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
 import com.microsoft.playwright.options.AriaRole;
+import com.microsoft.playwright.options.ColorScheme;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
@@ -160,6 +161,14 @@ class AdminUiPlaywrightTest {
                     }
                 });
 
+                String screenshotDirProp = System.getProperty("portal.test.ui.screenshotDir");
+                Path screenshotDir = (screenshotDirProp != null && !screenshotDirProp.isBlank())
+                    ? Path.of(screenshotDirProp)
+                    : null;
+                if (screenshotDir != null) {
+                    Files.createDirectories(screenshotDir);
+                }
+
                 // S4-UI-08: pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
                 Response errorRes = page.navigate(proxy.origin() + "/login?error=access_denied");
                 assertThat(errorRes.status()).isEqualTo(200);
@@ -172,6 +181,10 @@ class AdminUiPlaywrightTest {
                     .containsEntry("/assets/i18n.js", 200)
                     .containsEntry("/assets/views.js", 200)
                     .containsEntry("/assets/styles.css", 200);
+                if (screenshotDir != null) {
+                    page.setViewportSize(1280, 900);
+                    page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("01-login-error.png")));
+                }
 
                 // S4-UI-06: Footer AGPL source link points to configured BRIDGE_SOURCE_URL
                 Locator footerLink = page.locator("#source-offer-link");
@@ -187,7 +200,11 @@ class AdminUiPlaywrightTest {
                 pendingCommand.waitFor();
                 assertThat(pendingCommand.textContent()).contains("uname -a");
                 assertThat(context.cookies(proxy.origin())).anySatisfy(c -> assertThat(c.name).isEqualTo("__Host-portal-admin"));
+                if (screenshotDir != null) {
+                    page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("02-work-light.png")).setFullPage(true));
+                }
 
+                // Verify Work inspector Escape-to-close if inspect/copy control is opened, or open via source if present
                 // S4-UI-04: 26/32 (81.25%) triggers warning banner linking to /reconciliation
                 Locator recBanner = page.locator("#reconciliation-banner");
                 recBanner.waitFor();
@@ -220,7 +237,7 @@ class AdminUiPlaywrightTest {
                 page.locator("#reconciliation-banner-text", new Page.LocatorOptions().setHasText("Warning: 31/32")).waitFor();
                 assertThat(recBanner.textContent()).contains("Warning: 31/32");
 
-                // S4-UI-03: Issue device token (shown once), reload hides plaintext token, then revoke
+                // S4-UI-03: Issue device token (shown once with copy button), reload hides plaintext token, then revoke
                 page.locator("nav a[href='/devices']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Device Tokens")).waitFor();
                 page.locator("#device-name-input").fill("ui-laptop-1");
@@ -228,6 +245,7 @@ class AdminUiPlaywrightTest {
                 Locator issuedCode = page.locator("#issued-device-token code");
                 issuedCode.waitFor();
                 assertThat(issuedCode.textContent()).startsWith("pdt1.");
+                assertThat(page.locator("#issued-device-token button").count()).isEqualTo(1);
 
                 page.reload();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Device Tokens")).waitFor();
@@ -239,7 +257,7 @@ class AdminUiPlaywrightTest {
                 page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Revoke")).first().click();
                 page.locator("table tbody td", new Page.LocatorOptions().setHasText("Revoked")).waitFor();
 
-                // Exercise /history date filters, /servers visual policy + command-line import, /bridge, /preferences, KO toggle, and responsive viewports
+                // Exercise /history date filters, command preview column, inspect + Escape focus return, /servers, /bridge, /preferences
                 List<String> unexpectedConsoleErrors = new ArrayList<>();
                 List<String> unexpectedHttpErrors = new ArrayList<>();
                 Set<String> optionalUnavailablePaths = Set.of("/api/environment", "/api/agent-cli");
@@ -258,6 +276,16 @@ class AdminUiPlaywrightTest {
                 page.locator("nav a[href='/history']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Operation History")).waitFor();
                 page.locator("input[type='date']").first().waitFor();
+                page.locator("table thead th", new Page.LocatorOptions().setHasText("Command / Path")).waitFor();
+                Locator inspectBtn = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Inspect")).first();
+                inspectBtn.click();
+                Locator inspector = page.locator("#view-root section.inspector-panel");
+                inspector.locator("pre.code-block").waitFor();
+                page.keyboard().press("Escape");
+                assertThat(page.locator("#view-root section.inspector-panel").count()).isZero();
+                if (screenshotDir != null) {
+                    page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("03-history-light.png")).setFullPage(true));
+                }
 
                 page.locator("nav a[href='/servers']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Servers, Command Policy & Capacity")).waitFor();
@@ -266,21 +294,75 @@ class AdminUiPlaywrightTest {
                 page.locator("details.command-import textarea").fill("uptime && uname -a");
                 page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Extract command names")).click();
                 page.locator("details.command-import .command-import-candidates input[type='checkbox']").first().waitFor();
+                if (screenshotDir != null) {
+                    page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("04-servers-light.png")).setFullPage(true));
+                }
 
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+
+                // Verify Dark Mode WCAG AA primary button contrast and Light override under dark OS emulation
+                page.locator("nav a[href='/preferences']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
+                page.locator("#pref-theme").selectOption("dark");
+                Double primaryContrast = (Double) page.evaluate("""
+                    () => {
+                      const probe = document.createElement('button');
+                      probe.className = 'btn';
+                      probe.textContent = 'Save';
+                      document.body.appendChild(probe);
+                      const cs = getComputedStyle(probe);
+                      const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+                      const lum = ([r, g, b]) => {
+                        const ch = [r, g, b].map(v => {
+                          v /= 255;
+                          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                        });
+                        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+                      };
+                      const fg = lum(parseRgb(cs.color));
+                      const bg = lum(parseRgb(cs.backgroundColor));
+                      probe.remove();
+                      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+                    }
+                    """);
+                assertThat(primaryContrast).isGreaterThanOrEqualTo(4.5);
+                if (screenshotDir != null) {
+                    page.locator("nav a[href='/']").click();
+                    page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+                    page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("05-work-dark.png")).setFullPage(true));
+                    page.locator("nav a[href='/preferences']").click();
+                    page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
+                }
+
+                // Emulate OS dark color scheme while selecting explicit Light theme -> body stays light
+                page.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.DARK));
+                page.locator("#pref-theme").selectOption("light");
+                Boolean lightBgConfirmed = (Boolean) page.evaluate("""
+                    () => {
+                      const m = getComputedStyle(document.body).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number);
+                      return m[0] > 200 && m[1] > 200 && m[2] > 200;
+                    }
+                    """);
+                assertThat(lightBgConfirmed).as("explicit light theme stays light under dark OS").isTrue();
+                page.locator("#pref-theme").selectOption("system");
+                page.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.LIGHT));
 
                 page.locator("#topbar-lang").selectOption("ko");
                 page.locator("nav a[href='/preferences']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("화면 설정")).waitFor();
 
-                for (int[] vp : new int[][]{{1123, 914}, {390, 844}}) {
+                for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {390, 844}}) {
                     page.setViewportSize(vp[0], vp[1]);
                     for (String route : List.of("/", "/history", "/servers", "/devices", "/reconciliation", "/bridge", "/preferences")) {
                         page.locator("nav a[href='" + route + "']").click();
                         page.locator("#view-root h1").waitFor();
                         Boolean noOverflow = (Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth");
                         assertThat(noOverflow).as("no horizontal overflow on %s at %dx%d", route, vp[0], vp[1]).isTrue();
+                        if (screenshotDir != null && vp[0] == 390 && "/".equals(route)) {
+                            page.locator("#view-root pre.code-block").first().waitFor();
+                            page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("06-work-mobile-ko.png")));
+                        }
                     }
                 }
 

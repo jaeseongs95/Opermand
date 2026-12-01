@@ -1,6 +1,6 @@
 import { apiRequest } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY, createCommandLineImport } from './command-line-import.js';
-import { alertBox, el, runLocked } from './dom.js';
+import { alertBox, el, runLocked, showToast } from './dom.js';
 import { t } from './i18n.js';
 
 function linesToArray(text) {
@@ -26,7 +26,7 @@ function consumeImportDraft() {
 }
 
 export function renderCommandPolicyPanel(container, { targets = [], policySnapshot }) {
-  const feedbackSlot = el('div');
+  const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const reviewSlot = el('div');
   const formHost = el('div');
 
@@ -37,19 +37,69 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
   }
   let selectedIdx = draftDoc.targets.length > 0 ? 0 : -1;
   let reviewToken = '';
+  let confirmingRemoveIdx = -1;
 
+  const revisionMeta = el('p', {
+    className: 'muted small-meta',
+    textContent: t('commandPolicyRevision', { revision }),
+  });
   const jsonArea = el('textarea', { rows: 10, spellcheck: 'false' });
   const ackCheck = el('input', { type: 'checkbox' });
   const reviewBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('policyReviewBtn') });
   const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('savePolicy') });
+  const saveHint = el('p', { className: 'muted small-meta', textContent: t('policySaveHint') });
+
+  function syncSaveAvailability() {
+    const ready = Boolean(reviewToken) && ackCheck.checked;
+    saveBtn.disabled = !ready;
+    saveHint.hidden = ready;
+  }
 
   function invalidateReview() {
     reviewToken = '';
     reviewSlot.replaceChildren();
+    syncSaveAvailability();
+  }
+
+  function syncRevisionText() {
+    revisionMeta.textContent = t('commandPolicyRevision', { revision });
   }
 
   function syncJsonFromDraft() {
     jsonArea.value = JSON.stringify(draftDoc, null, 2);
+  }
+
+  function createEmptyRule(targetId, platform = 'linux') {
+    return {
+      targetId,
+      profile: 'default',
+      os: platform || 'linux',
+      commands: [],
+      deniedCommands: [],
+      automaticUploads: false,
+      automaticDownloads: false,
+      automaticSudo: false,
+      testServer: false,
+      sourceExecutionContract: 'none',
+    };
+  }
+
+  function ensureTargetRuleForImport(targetId) {
+    if (!targetId) return false;
+    const rules = draftDoc.targets;
+    let idx = rules.findIndex(r => r.targetId === targetId);
+    if (idx < 0) {
+      const metaTarget = targets.find(tgt => tgt.id === targetId);
+      rules.push(createEmptyRule(targetId, metaTarget?.platform || 'linux'));
+      idx = rules.length - 1;
+      syncJsonFromDraft();
+      invalidateReview();
+    }
+    if (idx !== selectedIdx) {
+      selectedIdx = idx;
+      return true;
+    }
+    return false;
   }
 
   function renderVisualForm() {
@@ -60,10 +110,14 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
     if (selectedIdx >= rules.length) {
       selectedIdx = rules.length - 1;
     }
+    if (confirmingRemoveIdx !== selectedIdx) {
+      confirmingRemoveIdx = -1;
+    }
     ruleSelect.value = selectedIdx >= 0 ? String(selectedIdx) : '';
     ruleSelect.disabled = rules.length === 0;
     ruleSelect.addEventListener('change', () => {
       selectedIdx = Number(ruleSelect.value);
+      confirmingRemoveIdx = -1;
       renderVisualForm();
     });
 
@@ -73,24 +127,19 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
       className: 'btn secondary small',
       textContent: t('addTargetRule', { target: tgt.id }),
       onClick: () => {
-        rules.push({
-          targetId: tgt.id,
-          profile: 'default',
-          os: tgt.platform || 'linux',
-          commands: [],
-          deniedCommands: [],
-          automaticUploads: false,
-          automaticDownloads: false,
-          automaticSudo: false,
-          testServer: false,
-          sourceExecutionContract: 'none',
-        });
+        rules.push(createEmptyRule(tgt.id, tgt.platform || 'linux'));
         selectedIdx = rules.length - 1;
+        confirmingRemoveIdx = -1;
         invalidateReview();
         syncJsonFromDraft();
         renderVisualForm();
       },
     }));
+
+    const pendingImport = consumeImportDraft();
+    if (pendingImport?.targetId && ensureTargetRuleForImport(pendingImport.targetId)) {
+      // Re-render once on the target rule matching pendingImport.targetId
+    }
 
     if (selectedIdx < 0 || !rules[selectedIdx]) {
       formHost.replaceChildren(
@@ -156,25 +205,49 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
     allowArea.addEventListener('input', commitRuleEdits);
     denyArea.addEventListener('input', commitRuleEdits);
 
-    const removeBtn = el('button', {
-      type: 'button',
-      className: 'btn danger small',
-      textContent: t('removeTargetRule'),
-      onClick: () => {
-        rules.splice(selectedIdx, 1);
-        selectedIdx = rules.length ? 0 : -1;
-        invalidateReview();
-        syncJsonFromDraft();
-        renderVisualForm();
-      },
-    });
+    const removeActionNodes = [];
+    if (confirmingRemoveIdx === selectedIdx) {
+      const confirmRemoveBtn = el('button', {
+        type: 'button',
+        className: 'btn danger small',
+        textContent: t('confirmRemoveRule'),
+        onClick: () => {
+          rules.splice(selectedIdx, 1);
+          selectedIdx = rules.length ? 0 : -1;
+          confirmingRemoveIdx = -1;
+          invalidateReview();
+          syncJsonFromDraft();
+          renderVisualForm();
+        },
+      });
+      const cancelRemoveBtn = el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('cancelAction'),
+        onClick: () => {
+          confirmingRemoveIdx = -1;
+          renderVisualForm();
+        },
+      });
+      removeActionNodes.push(confirmRemoveBtn, cancelRemoveBtn);
+    } else {
+      removeActionNodes.push(el('button', {
+        type: 'button',
+        className: 'btn danger small',
+        textContent: t('removeTargetRule'),
+        onClick: () => {
+          confirmingRemoveIdx = selectedIdx;
+          renderVisualForm();
+        },
+      }));
+    }
 
     formHost.replaceChildren(
       el('div', { className: 'row' },
         el('label', { className: 'field inline-field' }, t('policyTargetRuleLabel'), ruleSelect),
-        el('div', { className: 'actions' }, ...addButtons, removeBtn)
+        el('div', { className: 'actions inline-controls' }, ...addButtons, ...removeActionNodes)
       ),
-      el('p', { className: 'muted', textContent: `${t('policyProfileLabel')}: ${rule.profile || 'default'}` }),
+      el('p', { className: 'muted small-meta', textContent: `${t('policyProfileLabel')}: ${rule.profile || 'default'}` }),
       el('div', { className: 'grid-two' },
         el('label', { className: 'field' }, t('policyOsLabel'), osSelect),
         el('label', { className: 'field' }, t('policySourceContractLabel'), sourceSelect)
@@ -192,17 +265,7 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
       importer.panel
     );
 
-    const pendingImport = consumeImportDraft();
     if (pendingImport) {
-      const idx = rules.findIndex(r => r.targetId === pendingImport.targetId);
-      if (idx >= 0 && idx !== selectedIdx) {
-        selectedIdx = idx;
-        renderVisualForm();
-        // Re-apply command after switching target
-        globalThis.sessionStorage?.setItem?.(COMMAND_IMPORT_DRAFT_KEY, JSON.stringify(pendingImport));
-        renderVisualForm();
-        return;
-      }
       importer.open(pendingImport.command);
     }
   }
@@ -219,6 +282,7 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
       draftDoc = rev.policy;
       syncJsonFromDraft();
       renderVisualForm();
+      syncSaveAvailability();
       reviewSlot.replaceChildren(alertBox('info', t('policyReviewSummary', {
         added: (rev.addedTargets || []).join(', ') || t('noneText'),
         removed: (rev.removedTargets || []).join(', ') || t('noneText'),
@@ -238,6 +302,7 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
       try {
         draftDoc = JSON.parse(jsonArea.value);
         selectedIdx = draftDoc?.targets?.length ? 0 : -1;
+        confirmingRemoveIdx = -1;
         invalidateReview();
         renderVisualForm();
       } catch (err) {
@@ -247,6 +312,7 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
   });
 
   jsonArea.addEventListener('input', invalidateReview);
+  ackCheck.addEventListener('change', syncSaveAvailability);
 
   const policyForm = el('form', {
     onSubmit: async ev => {
@@ -266,17 +332,23 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
           revision = saved.revision;
           draftDoc = saved.policy;
           ackCheck.checked = false;
+          confirmingRemoveIdx = -1;
+          syncRevisionText();
           invalidateReview();
           syncJsonFromDraft();
           renderVisualForm();
-          feedbackSlot.replaceChildren(alertBox('success', t('commandPolicySaved', { revision: saved.revision })));
+          const msg = t('commandPolicySaved', { revision: saved.revision });
+          feedbackSlot.replaceChildren(alertBox('success', msg));
+          showToast(msg, 'success');
         } catch (err) {
           feedbackSlot.replaceChildren(alertBox('error', err.message));
+        } finally {
+          syncSaveAvailability();
         }
       });
     },
   },
-  el('p', { className: 'muted', textContent: t('commandPolicyRevision', { revision }) }),
+  revisionMeta,
   feedbackSlot,
   formHost,
   el('details', { className: 'policy-details' },
@@ -286,9 +358,11 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
   ),
   reviewSlot,
   el('label', { className: 'inline-check' }, ackCheck, ` ${t('acknowledgePolicyChange')}`),
+  saveHint,
   el('div', { className: 'actions' }, reviewBtn, saveBtn));
 
   syncJsonFromDraft();
   renderVisualForm();
+  syncSaveAvailability();
   container.replaceChildren(policyForm);
 }

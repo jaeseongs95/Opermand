@@ -1,24 +1,35 @@
 import { apiRequest, probeSession } from './api.js';
-import { alertBox, el, runLocked } from './dom.js';
+import {
+  alertBox,
+  attachImeSafeEnter,
+  createLoadingState,
+  el,
+  makePageHeader,
+  makeStatusPill,
+  runLocked,
+  showToast,
+} from './dom.js';
 import { formatDateTime, t } from './i18n.js';
 
-export async function renderBridgeView(root, { registerCleanup } = {}) {
-  const feedbackSlot = el('div');
-  const versionSlot = el('div');
-  const formSlot = el('div');
+export async function renderBridgeView(root, { registerCleanup, isStale = () => false } = {}) {
+  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const versionSlot = el('div', {}, createLoadingState());
+  const formSlot = el('div', {}, createLoadingState());
   let pollTimer = null;
+  let pollInFlight = false;
 
   function stopPolling() {
     if (pollTimer) {
       globalThis.clearInterval(pollTimer);
       pollTimer = null;
     }
+    pollInFlight = false;
   }
   registerCleanup?.(stopPolling);
 
   root.replaceChildren(
     el('section', { className: 'card' },
-      el('h1', { textContent: t('envTitle') }),
+      makePageHeader({ title: t('envTitle'), subtitle: t('envSubtitle') }),
       feedbackSlot,
       versionSlot
     ),
@@ -28,6 +39,7 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
   async function loadVersion(refresh = false) {
     try {
       const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`);
+      if (isStale()) return;
       const checkBtn = el('button', {
         type: 'button',
         className: 'btn secondary small',
@@ -39,19 +51,27 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
         : v.status === 'unavailable'
           ? t('versionUnavailableCheck', { current: v.currentVersion })
           : t('versionUpToDate', { current: v.currentVersion });
+      const statusPill = v.updateAvailable
+        ? makeStatusPill('pending', summary)
+        : v.status === 'unavailable'
+          ? el('span', { className: 'pill', textContent: summary })
+          : makeStatusPill('completed', summary);
       versionSlot.replaceChildren(
         el('div', { className: 'row' },
           el('div', {},
-            el('strong', { textContent: t('versionCardTitle') }),
+            el('div', { className: 'actions inline-controls' },
+              el('strong', { textContent: t('versionCardTitle') }),
+              statusPill
+            ),
             el('p', {
-              className: 'muted',
-              textContent: `${summary} · ${t('versionCheckedLabel', { time: formatDateTime(v.checkedAt) })}`,
+              className: 'muted small-meta',
+              textContent: t('versionCheckedLabel', { time: formatDateTime(v.checkedAt) }),
             })
           ),
           el('div', { className: 'actions inline-controls' },
             checkBtn,
             v.releaseUrl ? el('a', {
-              className: 'link',
+              className: 'link small-link',
               href: v.releaseUrl,
               target: '_blank',
               rel: 'noopener noreferrer',
@@ -61,29 +81,54 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
         )
       );
     } catch {
-      versionSlot.replaceChildren(el('p', { className: 'muted', textContent: t('versionUnavailable') }));
+      if (!isStale()) {
+        versionSlot.replaceChildren(el('p', { className: 'muted', textContent: t('versionUnavailable') }));
+      }
     }
   }
 
   function startReadinessPoll() {
     stopPolling();
     let attempts = 0;
-    feedbackSlot.replaceChildren(alertBox('info', t('restartPolling')));
+    const maxAttempts = 30;
+    const statusMsg = alertBox('info', t('restartPolling'));
+    feedbackSlot.replaceChildren(statusMsg);
+
     pollTimer = globalThis.setInterval(async () => {
+      if (pollInFlight) return;
       attempts++;
-      if (!root.isConnected || attempts > 30) {
+      if (!root.isConnected || isStale()) {
         stopPolling();
         return;
       }
+      if (attempts > maxAttempts) {
+        stopPolling();
+        const retryBtn = el('button', {
+          type: 'button',
+          className: 'btn secondary small',
+          textContent: t('checkReadinessAgain'),
+          onClick: () => startReadinessPoll(),
+        });
+        feedbackSlot.replaceChildren(
+          alertBox('error', t('restartTimeout')),
+          el('div', { className: 'actions' }, retryBtn)
+        );
+        return;
+      }
+      statusMsg.textContent = t('readinessProgress', { attempt: attempts, max: maxAttempts });
+      pollInFlight = true;
       try {
         const s = await probeSession();
-        if (s && typeof s.authenticated === 'boolean') {
+        if (s && typeof s.authenticated === 'boolean' && !isStale()) {
           stopPolling();
           feedbackSlot.replaceChildren(alertBox('success', t('restartOnline')));
+          showToast(t('restartOnline'), 'success');
           await loadEnv();
         }
       } catch {
         // Still restarting; keep polling cleanly.
+      } finally {
+        pollInFlight = false;
       }
     }, 2000);
   }
@@ -91,17 +136,41 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
   async function loadEnv() {
     try {
       const state = await apiRequest('/api/environment');
+      if (isStale()) return;
       const inputs = new Map();
       const ack = el('input', { type: 'checkbox' });
-      const rows = [];
+      const editableRows = [];
+      const readonlyRows = [];
+      const dirtyBadge = el('span', { className: 'pill warn', hidden: true });
+
+      function computeChanges() {
+        const changes = {};
+        for (const [key, info] of inputs.entries()) {
+          if (info.secret ? info.input.value !== '' : info.input.value !== info.original) {
+            changes[key] = info.input.value;
+          }
+        }
+        return changes;
+      }
+
+      function updateDirtyState() {
+        const count = Object.keys(computeChanges()).length;
+        if (count > 0) {
+          dirtyBadge.textContent = t('unsavedChanges', { count });
+          dirtyBadge.hidden = false;
+        } else {
+          dirtyBadge.hidden = true;
+        }
+      }
+
       for (const entry of state.entries ?? []) {
         if (!entry.editable) {
           const statusText = entry.secret
             ? (entry.configured ? t('secretConfigured') : t('secretUnset'))
             : t('terminalOnly');
-          rows.push(el('div', { className: 'row env-readonly-row' },
+          readonlyRows.push(el('div', { className: 'row env-readonly-row' },
             el('code', { textContent: entry.key }),
-            el('span', { className: 'muted', textContent: statusText })
+            el('span', { className: 'muted small-meta', textContent: statusText })
           ));
           continue;
         }
@@ -110,8 +179,10 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
           value: entry.secret ? '' : (entry.value ?? ''),
           placeholder: entry.secret && entry.configured ? t('secretKeepPlaceholder') : '',
         });
+        attachImeSafeEnter(input);
+        input.addEventListener('input', updateDirtyState);
         inputs.set(entry.key, { input, original: entry.value ?? '', secret: entry.secret });
-        rows.push(el('label', { className: 'field' }, entry.key, input));
+        editableRows.push(el('label', { className: 'field' }, entry.key, input));
       }
 
       const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('save') });
@@ -127,13 +198,16 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
                 method: 'POST',
                 body: { expectedRevision: state.revision, acknowledged: ack.checked },
               });
+              if (isStale()) return;
               if (res.restartRequested) {
                 startReadinessPoll();
               } else {
                 feedbackSlot.replaceChildren(alertBox('info', res.message));
               }
             } catch (err) {
-              feedbackSlot.replaceChildren(alertBox('error', err.message));
+              if (!isStale()) {
+                feedbackSlot.replaceChildren(alertBox('error', err.message));
+              }
             }
           });
         },
@@ -143,11 +217,10 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
         onSubmit: async ev => {
           ev.preventDefault();
           feedbackSlot.replaceChildren();
-          const changes = {};
-          for (const [key, info] of inputs.entries()) {
-            if (info.secret ? info.input.value !== '' : info.input.value !== info.original) {
-              changes[key] = info.input.value;
-            }
+          const changes = computeChanges();
+          if (Object.keys(changes).length === 0) {
+            feedbackSlot.replaceChildren(alertBox('info', t('noChangesToSave')));
+            return;
           }
           await runLocked(saveBtn, async () => {
             try {
@@ -155,24 +228,33 @@ export async function renderBridgeView(root, { registerCleanup } = {}) {
                 method: 'POST',
                 body: { expectedRevision: state.revision, changes, acknowledged: ack.checked },
               });
-              feedbackSlot.replaceChildren(
-                alertBox('success', res.message || t('restartHintAfterSave')),
-                alertBox('info', t('restartHintAfterSave'))
-              );
+              if (isStale()) return;
+              const msg = res.message || t('restartHintAfterSave');
+              feedbackSlot.replaceChildren(alertBox('success', msg));
+              showToast(msg, 'success');
               await loadEnv();
             } catch (err) {
-              feedbackSlot.replaceChildren(alertBox('error', err.message));
+              if (!isStale()) {
+                feedbackSlot.replaceChildren(alertBox('error', err.message));
+              }
             }
           });
         },
       },
-      el('p', { className: 'muted', textContent: t('envRevision', { revision: state.revision }) }),
-      ...rows,
+      el('div', { className: 'row' },
+        el('p', { className: 'muted small-meta', textContent: t('envRevision', { revision: state.revision }) }),
+        dirtyBadge
+      ),
+      editableRows.length ? el('h2', { className: 'env-section-title', textContent: t('envEditableSection') }) : null,
+      ...editableRows,
+      readonlyRows.length ? el('h3', { className: 'env-section-title', textContent: t('envReadonlySection') }) : null,
+      ...readonlyRows,
       el('label', { className: 'inline-check' }, ack, ` ${t('acknowledgeEnvRestart')}`),
       el('div', { className: 'actions' }, saveBtn, restartBtn));
 
       formSlot.replaceChildren(form);
     } catch (err) {
+      if (isStale()) return;
       if (err.status === 404) {
         formSlot.replaceChildren(alertBox('info', t('envUnavailable')));
       } else {

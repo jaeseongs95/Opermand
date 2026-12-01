@@ -1,33 +1,52 @@
 import { apiRequest } from './api.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
-import { alertBox, el, runLocked } from './dom.js';
-import { formatDateTime, t } from './i18n.js';
+import {
+  alertBox,
+  attachImeSafeEnter,
+  createEmptyState,
+  createLoadingState,
+  el,
+  makePageHeader,
+  makeStatusPill,
+  runLocked,
+  showToast,
+} from './dom.js';
+import { formatDateTime, formatOpState, t } from './i18n.js';
 
-export async function renderServersView(root) {
-  const feedbackSlot = el('div');
-  const targetsSlot = el('div');
-  const capacityCard = el('section', { className: 'card' });
-  const policyCard = el('section', { className: 'card' });
-  const desktopCard = el('section', { className: 'card' });
-  const agentCliCard = el('section', { className: 'card' });
+export async function renderServersView(root, { isStale = () => false } = {}) {
+  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const targetsSlot = el('div', {}, createLoadingState());
+  const capacityCard = el('section', { className: 'card', id: 'sec-capacity' }, createLoadingState());
+  const policyCard = el('section', { className: 'card', id: 'sec-policy' }, createLoadingState());
+  const desktopCard = el('section', { className: 'card', id: 'sec-desktop' }, createLoadingState());
+  const agentCliCard = el('section', { className: 'card', id: 'sec-agent-cli' }, createLoadingState());
+
+  const jumpNav = el('nav', { className: 'section-jump-nav', 'aria-label': t('serversTitle') },
+    el('a', { href: '#sec-targets', textContent: t('sectionTargets') }),
+    el('a', { href: '#sec-policy', textContent: t('sectionPolicy') }),
+    el('a', { href: '#sec-capacity', textContent: t('sectionCapacity') }),
+    el('a', { href: '#sec-desktop', textContent: t('sectionDesktop') }),
+    el('a', { href: '#sec-agent-cli', textContent: t('sectionAgentCli') })
+  );
 
   root.replaceChildren(
-    el('section', { className: 'card' },
-      el('h1', { textContent: t('serversTitle') }),
+    el('section', { className: 'card', id: 'sec-targets' },
+      makePageHeader({ title: t('serversTitle'), subtitle: t('serversSubtitle') }),
       feedbackSlot,
       targetsSlot
     ),
-    capacityCard,
+    jumpNav,
     policyCard,
-    el('div', { className: 'grid-two' }, desktopCard, agentCliCard)
+    capacityCard,
+    desktopCard,
+    agentCliCard
   );
 
   function renderTargetsInventory(targets) {
     if (!targets.length) {
-      targetsSlot.replaceChildren(el('p', { className: 'muted', textContent: t('noneText') }));
+      targetsSlot.replaceChildren(createEmptyState({ title: t('noneText') }));
       return;
     }
-    const listText = targets.map(x => x.id).join(', ');
     const cards = el('div', { className: 'target-chip-grid' });
     for (const tgt of targets) {
       const caps = Object.entries(tgt.capabilities || {})
@@ -37,24 +56,24 @@ export async function renderServersView(root) {
       cards.append(el('article', { className: 'target-chip' },
         el('div', { className: 'row' },
           el('strong', { textContent: tgt.displayName ? `${tgt.displayName} (${tgt.id})` : tgt.id }),
-          el('span', { className: `pill ${tgt.enabled ? 'ok' : ''}`, textContent: tgt.enabled ? t('targetEnabledBadge') : t('targetDisabledBadge') })
+          el('span', { className: `pill status-pill ${tgt.enabled ? 'ok' : ''}`, textContent: tgt.enabled ? t('targetEnabledBadge') : t('targetDisabledBadge') })
         ),
         el('p', {
-          className: 'muted',
+          className: 'muted small-meta',
           textContent: `${tgt.platform || 'linux'}${tgt.revision ? ` · ${t('targetRevisionLabel', { rev: tgt.revision.slice(0, 12) })}` : ''}`,
         }),
         caps ? el('small', { className: 'muted', textContent: caps }) : null
       ));
     }
     targetsSlot.replaceChildren(
-      el('p', { textContent: t('registeredTargets', { count: targets.length, list: listText }) }),
+      el('p', { className: 'muted small-meta', textContent: t('registeredTargets', { count: targets.length }) }),
       cards
     );
   }
 
   function renderCapacityPanel(cap, targets) {
     let capacityVersion = cap.version;
-    const capStatus = el('div');
+    const capStatus = el('div', { 'aria-live': 'polite' });
     const queueInput = el('input', { type: 'number', min: 1, value: String(cap.queueCapacity) });
     const concInput = el('input', { type: 'number', min: 1, value: String(cap.maxConcurrency) });
     const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('saveCapacity') });
@@ -68,12 +87,14 @@ export async function renderServersView(root) {
         type: 'number',
         min: 1,
         placeholder: t('targetOverrideInherit'),
+        'aria-label': t('capacityTargetLabel', { field: t('queueCapacity'), target: tgt.id }),
         value: current.queueCapacity ?? '',
       });
       const cOv = el('input', {
         type: 'number',
         min: 1,
         placeholder: t('targetOverrideInherit'),
+        'aria-label': t('capacityTargetLabel', { field: t('maxConcurrency'), target: tgt.id }),
         value: current.maxConcurrency ?? '',
       });
       overrideInputs.set(tgt.id, { qOv, cOv });
@@ -87,11 +108,11 @@ export async function renderServersView(root) {
     const overridesBlock = targets.length
       ? el('div', { className: 'table-wrap' },
         el('h3', { textContent: t('targetCapacityOverridesTitle') }),
-        el('table', {},
+        el('table', { 'aria-label': t('targetCapacityOverridesTitle') },
           el('thead', {}, el('tr', {},
-            el('th', { textContent: t('colTarget') }),
-            el('th', { textContent: t('queueCapacity') }),
-            el('th', { textContent: t('maxConcurrency') })
+            el('th', { scope: 'col', textContent: t('colTarget') }),
+            el('th', { scope: 'col', textContent: t('queueCapacity') }),
+            el('th', { scope: 'col', textContent: t('maxConcurrency') })
           )),
           tableBody
         )
@@ -125,10 +146,15 @@ export async function renderServersView(root) {
                 targets: targetOverrides,
               },
             });
+            if (isStale()) return;
             capacityVersion = updated.version;
-            capStatus.replaceChildren(alertBox('success', t('capacityUpdated', { version: updated.version })));
+            const msg = t('capacityUpdated', { version: updated.version });
+            capStatus.replaceChildren(alertBox('success', msg));
+            showToast(msg, 'success');
           } catch (err) {
-            capStatus.replaceChildren(alertBox('error', err.message));
+            if (!isStale()) {
+              capStatus.replaceChildren(alertBox('error', err.message));
+            }
           }
         });
       },
@@ -141,23 +167,57 @@ export async function renderServersView(root) {
     overridesBlock,
     el('div', { className: 'actions' }, saveBtn));
 
-    capacityCard.replaceChildren(el('h2', { textContent: t('capacityTitle') }), capForm);
+    capacityCard.replaceChildren(
+      el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
+      capForm
+    );
   }
 
   function renderDesktopPanel(targets) {
     const desktopTargets = targets.filter(tgt => tgt.capabilities?.desktop || tgt.gui);
     const selectableTargets = desktopTargets.length ? desktopTargets : targets;
     const targetSelect = el('select', { 'aria-label': t('desktopTargetLabel') },
-      ...selectableTargets.map(tgt => el('option', { value: tgt.id, textContent: tgt.id }))
+      ...selectableTargets.map(tgt => el('option', {
+        value: tgt.id,
+        textContent: tgt.displayName ? `${tgt.displayName} (${tgt.id})` : tgt.id,
+      }))
     );
-    const dStatus = el('div');
-    const frameMeta = el('p', { className: 'muted' });
-    const frameImg = el('img', { className: 'desktop-frame', alt: t('desktopPanelTitle'), hidden: 'hidden' });
-    const textInput = el('input', { type: 'text', placeholder: t('desktopTextLabel') });
-    const authInput = el('input', { type: 'password', placeholder: t('desktopAuthValueLabel') });
+    const dStatus = el('div', { 'aria-live': 'polite' });
+    const frameMeta = el('p', { className: 'muted small-meta', textContent: t('desktopNoSessionHint') });
+    const frameImg = el('img', { className: 'desktop-frame', alt: t('desktopPanelTitle'), hidden: true });
+    const canvasWrap = el('div', { className: 'desktop-canvas-wrap', tabindex: '0', 'aria-label': t('desktopClickHint'), hidden: true }, frameImg);
+    const textInput = el('input', {
+      type: 'text',
+      placeholder: t('desktopTextLabel'),
+      'aria-label': t('desktopInputLabel'),
+    });
+    const authInput = el('input', {
+      type: 'password',
+      placeholder: t('desktopAuthValueLabel'),
+      'aria-label': t('desktopAuthLabel'),
+    });
 
     let session = null;
     let lastFrame = null;
+    let desktopInFlight = false;
+
+    const openBtn = el('button', { type: 'button', className: 'btn small', textContent: t('desktopOpenBtn') });
+    const observeBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopObserveBtn') });
+    const closeBtn = el('button', { type: 'button', className: 'btn danger small', textContent: t('desktopCloseBtn') });
+    const sendTextBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopSendTextBtn') });
+    const authBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopAuthBtn') });
+
+    function syncSessionButtons() {
+      const hasSession = Boolean(session);
+      const hasFrame = Boolean(session && lastFrame);
+      openBtn.disabled = selectableTargets.length === 0 || desktopInFlight;
+      observeBtn.disabled = !hasSession || desktopInFlight;
+      closeBtn.disabled = !hasSession || desktopInFlight;
+      sendTextBtn.disabled = !hasFrame || desktopInFlight;
+      authBtn.disabled = !hasFrame || desktopInFlight;
+      textInput.disabled = !hasFrame;
+      authInput.disabled = !hasFrame;
+    }
 
     function updateFrameView(res, detailObj) {
       session = res;
@@ -165,7 +225,7 @@ export async function renderServersView(root) {
         lastFrame = detailObj;
         frameMeta.textContent = t('desktopSessionState', {
           id: res.sessionId,
-          state: res.state,
+          state: formatOpState(res.state) || res.state,
           width: detailObj.width,
           height: detailObj.height,
           geo: detailObj.geometryRevision,
@@ -173,35 +233,50 @@ export async function renderServersView(root) {
         if (detailObj.data) {
           frameImg.src = `data:${detailObj.mimeType || 'image/png'};base64,${detailObj.data}`;
           frameImg.hidden = false;
+          canvasWrap.hidden = false;
         }
       } else {
-        frameMeta.textContent = `Session ${res.sessionId} · ${res.state}`;
+        frameMeta.textContent = t('desktopSessionHeader', {
+          id: res.sessionId,
+          state: formatOpState(res.state) || res.state,
+        });
       }
+      syncSessionButtons();
     }
 
     async function callDesktop(action, payload) {
+      if (desktopInFlight) return false;
+      desktopInFlight = true;
+      syncSessionButtons();
       dStatus.replaceChildren();
       try {
         const res = await apiRequest(`/api/desktop/${action}`, { method: 'POST', body: payload });
+        if (isStale()) return false;
         let parsedDetail = null;
         if (res.detail && res.detail.startsWith('{')) {
           try { parsedDetail = JSON.parse(res.detail); } catch { /* ignore */ }
         }
         updateFrameView(res, parsedDetail);
+        return true;
       } catch (err) {
+        if (isStale()) return false;
         if (err.status === 404) {
           desktopCard.replaceChildren(
-            el('h2', { textContent: t('desktopPanelTitle') }),
+            el('div', { className: 'section-header' }, el('h2', { textContent: t('desktopPanelTitle') })),
             alertBox('info', t('desktopUnavailable'))
           );
-          return;
+          return false;
         }
         dStatus.replaceChildren(alertBox('error', err.message));
+        return false;
+      } finally {
+        desktopInFlight = false;
+        syncSessionButtons();
       }
     }
 
     frameImg.addEventListener('click', ev => {
-      if (!session || !lastFrame || !frameImg.clientWidth || !frameImg.clientHeight) return;
+      if (desktopInFlight || !session || !lastFrame || !frameImg.clientWidth || !frameImg.clientHeight) return;
       const rect = frameImg.getBoundingClientRect();
       const x = Math.round(((ev.clientX - rect.left) / rect.width) * lastFrame.width);
       const y = Math.round(((ev.clientY - rect.top) / rect.height) * lastFrame.height);
@@ -217,103 +292,105 @@ export async function renderServersView(root) {
           { type: 'pointer', x, y, buttons: 1 },
           { type: 'pointer', x, y, buttons: 0 },
         ],
-      }).then(() => callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch }));
+      }).then(ok => ok && callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch }));
     });
 
-    const openBtn = el('button', {
-      type: 'button',
-      className: 'btn small',
-      textContent: t('desktopOpenBtn'),
-      onClick: () => {
-        const chosen = selectableTargets.find(tgt => tgt.id === targetSelect.value);
-        if (!chosen?.revision) return;
-        void runLocked(openBtn, () => callDesktop('open', { target: chosen.id, expectedTargetRevision: chosen.revision }));
-      },
+    openBtn.addEventListener('click', () => {
+      const chosen = selectableTargets.find(tgt => tgt.id === targetSelect.value);
+      if (!chosen?.revision) return;
+      void runLocked(openBtn, () => callDesktop('open', { target: chosen.id, expectedTargetRevision: chosen.revision }));
     });
-    const observeBtn = el('button', {
-      type: 'button',
-      className: 'btn secondary small',
-      textContent: t('desktopObserveBtn'),
-      onClick: () => session && void runLocked(observeBtn, () => callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch })),
+    observeBtn.addEventListener('click', () => {
+      if (!session) return;
+      void runLocked(observeBtn, () => callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch }));
     });
-    const closeBtn = el('button', {
-      type: 'button',
-      className: 'btn danger small',
-      textContent: t('desktopCloseBtn'),
-      onClick: () => session && void runLocked(closeBtn, async () => {
-        await callDesktop('close', { sessionId: session.sessionId, epoch: session.epoch });
-        session = null;
-        lastFrame = null;
-        frameImg.hidden = true;
-      }),
+    closeBtn.addEventListener('click', () => {
+      if (!session) return;
+      void runLocked(closeBtn, async () => {
+        const ok = await callDesktop('close', { sessionId: session.sessionId, epoch: session.epoch });
+        if (ok) {
+          session = null;
+          lastFrame = null;
+          frameImg.hidden = true;
+          canvasWrap.hidden = true;
+          frameMeta.textContent = t('desktopNoSessionHint');
+          syncSessionButtons();
+        }
+      });
     });
-    const sendTextBtn = el('button', {
-      type: 'button',
-      className: 'btn secondary small',
-      textContent: t('desktopSendTextBtn'),
-      onClick: () => {
-        if (!session || !lastFrame || !textInput.value) return;
-        const seq = Number(lastFrame.nextInputSequence ?? 1);
-        void runLocked(sendTextBtn, async () => {
-          await callDesktop('input', {
-            sessionId: session.sessionId,
-            epoch: session.epoch,
-            frameId: lastFrame.frameId,
-            geometryRevision: lastFrame.geometryRevision,
-            sequence: seq,
-            requestKey: `text-${Date.now()}-${seq}`,
-            actions: [{ type: 'text', text: textInput.value }],
-          });
+
+    async function handleSendText() {
+      if (!session || !lastFrame || !textInput.value) return;
+      const seq = Number(lastFrame.nextInputSequence ?? 1);
+      await runLocked(sendTextBtn, async () => {
+        const ok = await callDesktop('input', {
+          sessionId: session.sessionId,
+          epoch: session.epoch,
+          frameId: lastFrame.frameId,
+          geometryRevision: lastFrame.geometryRevision,
+          sequence: seq,
+          requestKey: `text-${Date.now()}-${seq}`,
+          actions: [{ type: 'text', text: textInput.value }],
+        });
+        if (ok) {
           textInput.value = '';
           await callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch });
+        }
+      });
+    }
+
+    async function handleAuthenticate() {
+      if (!session || !lastFrame) return;
+      const seq = Number(lastFrame.nextInputSequence ?? 1);
+      await runLocked(authBtn, async () => {
+        const ok = await callDesktop('authenticate', {
+          sessionId: session.sessionId,
+          epoch: session.epoch,
+          frameId: lastFrame.frameId,
+          geometryRevision: lastFrame.geometryRevision,
+          sequence: seq,
+          requestKey: `auth-${Date.now()}-${seq}`,
+          action: 'unlock',
+          confirmed: true,
+          value: authInput.value || null,
         });
-      },
-    });
-    const authBtn = el('button', {
-      type: 'button',
-      className: 'btn secondary small',
-      textContent: t('desktopAuthBtn'),
-      onClick: () => {
-        if (!session || !lastFrame) return;
-        const seq = Number(lastFrame.nextInputSequence ?? 1);
-        void runLocked(authBtn, async () => {
-          await callDesktop('authenticate', {
-            sessionId: session.sessionId,
-            epoch: session.epoch,
-            frameId: lastFrame.frameId,
-            geometryRevision: lastFrame.geometryRevision,
-            sequence: seq,
-            requestKey: `auth-${Date.now()}-${seq}`,
-            action: 'unlock',
-            confirmed: true,
-            value: authInput.value || null,
-          });
+        if (ok) {
           authInput.value = '';
           await callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch });
-        });
-      },
-    });
+        }
+      });
+    }
 
+    sendTextBtn.addEventListener('click', () => void handleSendText());
+    authBtn.addEventListener('click', () => void handleAuthenticate());
+    attachImeSafeEnter(textInput, () => void handleSendText());
+    attachImeSafeEnter(authInput, () => void handleAuthenticate());
+
+    syncSessionButtons();
     desktopCard.replaceChildren(
-      el('h2', { textContent: t('desktopPanelTitle') }),
+      el('div', { className: 'section-header' }, el('h2', { textContent: t('desktopPanelTitle') })),
       dStatus,
-      el('label', { className: 'field' }, t('desktopTargetLabel'), targetSelect),
-      el('div', { className: 'actions' }, openBtn, observeBtn, closeBtn),
+      el('div', { className: 'row' },
+        el('label', { className: 'field inline-field' }, t('desktopTargetLabel'), targetSelect),
+        el('div', { className: 'actions inline-controls' }, openBtn, observeBtn, closeBtn)
+      ),
       frameMeta,
-      frameImg,
-      el('p', { className: 'muted', textContent: t('desktopClickHint') }),
-      el('div', { className: 'actions inline-controls' }, textInput, sendTextBtn),
-      el('div', { className: 'actions inline-controls' }, authInput, authBtn)
+      canvasWrap,
+      el('p', { className: 'muted small-meta', textContent: t('desktopClickHint') }),
+      el('div', { className: 'grid-two' },
+        el('div', { className: 'actions inline-controls' }, textInput, sendTextBtn),
+        el('div', { className: 'actions inline-controls' }, authInput, authBtn)
+      )
     );
   }
 
   async function renderAgentCliPanel() {
-    agentCliCard.replaceChildren(el('h2', { textContent: t('agentCliTitle') }), el('p', { className: 'muted', textContent: t('loadingApp') }));
     try {
       const overview = await apiRequest('/api/agent-cli');
+      if (isStale()) return;
       const providers = overview?.providers ?? [];
       const eligibleTargets = overview?.targets ?? [];
-      const cStatus = el('div');
+      const cStatus = el('div', { 'aria-live': 'polite' });
       const resultSlot = el('div');
 
       const targetSelect = el('select', { 'aria-label': t('colTarget') },
@@ -322,7 +399,11 @@ export async function renderServersView(root) {
       const providerSelect = el('select', { 'aria-label': t('agentCliProviderLabel') },
         ...providers.map(p => el('option', { value: p.id, textContent: `${p.id} (${p.command})` }))
       );
-      const lookupInput = el('input', { type: 'text', placeholder: t('agentCliLookupKeyLabel') });
+      const lookupInput = el('input', {
+        type: 'text',
+        placeholder: t('agentCliLookupKeyLabel'),
+        'aria-label': t('agentCliLookupLabel'),
+      });
 
       const historyBtn = el('button', {
         type: 'button',
@@ -330,32 +411,41 @@ export async function renderServersView(root) {
         textContent: t('agentCliLoadHistoryBtn'),
         onClick: () => void runLocked(historyBtn, async () => {
           cStatus.replaceChildren();
-          if (!targetSelect.value || !providerSelect.value) return;
+          if (!targetSelect.value || !providerSelect.value) {
+            cStatus.replaceChildren(alertBox('info', t('agentCliNoHistory')));
+            return;
+          }
           try {
             const page = await apiRequest(
               `/api/agent-cli/history?targetId=${encodeURIComponent(targetSelect.value)}&provider=${encodeURIComponent(providerSelect.value)}`
             );
+            if (isStale()) return;
             const entries = page?.entries ?? [];
             if (!entries.length) {
-              resultSlot.replaceChildren(el('p', { className: 'muted', textContent: t('agentCliNoHistory') }));
+              resultSlot.replaceChildren(createEmptyState({ title: t('agentCliNoHistory') }));
               return;
             }
-            resultSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', {},
+            resultSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { 'aria-label': t('agentCliTitle') },
               el('thead', {}, el('tr', {},
-                el('th', { textContent: t('colId') }),
-                el('th', { textContent: t('agentCliProviderLabel') }),
-                el('th', { textContent: t('colState') }),
-                el('th', { textContent: t('colCreated') })
+                el('th', { scope: 'col', textContent: t('colId') }),
+                el('th', { scope: 'col', textContent: t('agentCliProviderLabel') }),
+                el('th', { scope: 'col', textContent: t('colState') }),
+                el('th', { scope: 'col', textContent: t('colCreated') })
               )),
-              el('tbody', {}, ...entries.map(item => el('tr', {},
-                el('td', {}, el('code', { textContent: item.install.operationId.slice(0, 12) + '...' })),
-                el('td', { textContent: `${item.install.provider} ${item.install.version || ''}` }),
-                el('td', { textContent: item.job?.state || item.install.remoteState }),
-                el('td', { textContent: formatDateTime(item.job?.createdAt) })
-              )))
+              el('tbody', {}, ...entries.map(item => {
+                const state = item.job?.state || item.install.remoteState || '';
+                return el('tr', {},
+                  el('td', {}, el('code', { title: item.install.operationId, textContent: item.install.operationId.slice(0, 12) + '...' })),
+                  el('td', { textContent: `${item.install.provider} ${item.install.version || ''}`.trim() }),
+                  el('td', {}, makeStatusPill(state, formatOpState(state) || state)),
+                  el('td', { textContent: formatDateTime(item.job?.createdAt) })
+                );
+              }))
             )));
           } catch (err) {
-            cStatus.replaceChildren(alertBox('error', err.message));
+            if (!isStale()) {
+              cStatus.replaceChildren(alertBox('error', err.message));
+            }
           }
         }),
       });
@@ -364,29 +454,45 @@ export async function renderServersView(root) {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('agentCliLookupBtn'),
-        onClick: () => void runLocked(lookupBtn, async () => {
-          cStatus.replaceChildren();
-          const key = lookupInput.value.trim();
-          if (!key || !targetSelect.value || !providerSelect.value) return;
+      });
+
+      async function runLookup() {
+        cStatus.replaceChildren();
+        const key = lookupInput.value.trim();
+        if (!key) {
+          cStatus.replaceChildren(alertBox('error', t('agentCliEmptyInput')));
+          lookupInput.focus();
+          return;
+        }
+        if (!targetSelect.value || !providerSelect.value) {
+          return;
+        }
+        await runLocked(lookupBtn, async () => {
           try {
             const res = await apiRequest(
               `/api/agent-cli/lookup?key=${encodeURIComponent(key)}&targetId=${encodeURIComponent(targetSelect.value)}&provider=${encodeURIComponent(providerSelect.value)}`
             );
+            if (isStale()) return;
             if (!res.found) {
-              resultSlot.replaceChildren(el('p', { className: 'muted', textContent: t('agentCliLookupNotFound') }));
+              resultSlot.replaceChildren(createEmptyState({ title: t('agentCliLookupNotFound') }));
               return;
             }
             resultSlot.replaceChildren(el('pre', { className: 'code-block', textContent: JSON.stringify(res, null, 2) }));
           } catch (err) {
-            cStatus.replaceChildren(alertBox('error', err.message));
+            if (!isStale()) {
+              cStatus.replaceChildren(alertBox('error', err.message));
+            }
           }
-        }),
-      });
+        });
+      }
+
+      lookupBtn.addEventListener('click', () => void runLookup());
+      attachImeSafeEnter(lookupInput, () => void runLookup());
 
       agentCliCard.replaceChildren(
-        el('h2', { textContent: t('agentCliTitle') }),
+        el('div', { className: 'section-header' }, el('h2', { textContent: t('agentCliTitle') })),
         cStatus,
-        el('p', { className: 'muted', textContent: t('agentCliProvidersLabel', { providers: providers.map(p => p.id).join(', ') || t('noneText') }) }),
+        el('p', { className: 'muted small-meta', textContent: t('agentCliProvidersLabel', { providers: providers.map(p => p.id).join(', ') || t('noneText') }) }),
         el('div', { className: 'grid-two' },
           el('label', { className: 'field' }, t('colTarget'), targetSelect),
           el('label', { className: 'field' }, t('agentCliProviderLabel'), providerSelect)
@@ -396,34 +502,57 @@ export async function renderServersView(root) {
         resultSlot
       );
     } catch (err) {
+      if (isStale()) return;
       if (err.status === 404) {
         agentCliCard.replaceChildren(
-          el('h2', { textContent: t('agentCliTitle') }),
+          el('div', { className: 'section-header' }, el('h2', { textContent: t('agentCliTitle') })),
           alertBox('info', t('agentCliUnavailable'))
         );
       } else {
         agentCliCard.replaceChildren(
-          el('h2', { textContent: t('agentCliTitle') }),
+          el('div', { className: 'section-header' }, el('h2', { textContent: t('agentCliTitle') })),
           alertBox('error', err.message)
         );
       }
     }
   }
 
-  try {
-    const [targetsData, cap, policySnapshot] = await Promise.all([
-      apiRequest('/api/targets'),
-      apiRequest('/api/capacity'),
-      apiRequest('/api/command-policy'),
-    ]);
-    const targets = targetsData?.targets ?? [];
+  const [targetsRes, capRes, policyRes] = await Promise.allSettled([
+    apiRequest('/api/targets'),
+    apiRequest('/api/capacity'),
+    apiRequest('/api/command-policy'),
+  ]);
+  if (isStale()) return;
+
+  const targets = targetsRes.status === 'fulfilled' ? (targetsRes.value?.targets ?? []) : [];
+  if (targetsRes.status === 'fulfilled') {
     renderTargetsInventory(targets);
-    renderCapacityPanel(cap, targets);
-    policyCard.replaceChildren(el('h2', { textContent: t('commandPolicyTitle') }), el('div'));
-    renderCommandPolicyPanel(policyCard.lastElementChild, { targets, policySnapshot });
-    renderDesktopPanel(targets);
-    await renderAgentCliPanel();
-  } catch (err) {
-    feedbackSlot.replaceChildren(alertBox('error', err.message));
+  } else {
+    targetsSlot.replaceChildren(alertBox('error', targetsRes.reason?.message || 'Failed to load targets'));
   }
+
+  if (capRes.status === 'fulfilled') {
+    renderCapacityPanel(capRes.value, targets);
+  } else {
+    capacityCard.replaceChildren(
+      el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
+      alertBox('error', capRes.reason?.message || 'Failed to load capacity')
+    );
+  }
+
+  if (policyRes.status === 'fulfilled') {
+    policyCard.replaceChildren(
+      el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
+      el('div')
+    );
+    renderCommandPolicyPanel(policyCard.lastElementChild, { targets, policySnapshot: policyRes.value });
+  } else {
+    policyCard.replaceChildren(
+      el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
+      alertBox('error', policyRes.reason?.message || 'Failed to load command policy')
+    );
+  }
+
+  renderDesktopPanel(targets);
+  await renderAgentCliPanel();
 }

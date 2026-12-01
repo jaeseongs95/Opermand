@@ -8,6 +8,27 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-01
+
+> Detailed EN/KO release notes for `v3.2.0` are available in [docs/releases/v3.2.0.md](docs/releases/v3.2.0.md) ([한국어](docs/releases/v3.2.0.ko.md)).
+
+### Highlights
+- **Admin Console UI/UX Overhaul**: Reworked information hierarchy across all views with unified page headers, semantic status pills with non-color indicators, dismissible Escape-to-close inspector panels with focus restoration, and live sidebar badges for pending approvals and unknown operations.
+- **Accessibility, Theme Fidelity & Mobile Navigation**: Fixed dark-OS light-theme override and dark-mode primary button WCAG AA contrast (`>= 4.5:1`), added reduced-motion rules, complete `:focus-visible` outlines, IME-safe Enter handling across forms, and a compact horizontal mobile tab bar.
+- **Async Race Protection & Operational Ergonomics**: Prevented stale responses from overwriting route/filter/inspector views, preserved open dropdowns during live Work polling, added cursor-stack Previous/Next History pagination and Command/Path preview, isolated partial `/servers` panel failures, and eliminated toast/scroll carry-over across route switches.
+
+### Added
+- **Unified UI Primitives & Live Feedback**: Added `mountInspectorPanel`, toast notifications (`#toast-region`), live route announcements (`#route-announcer`), copy-token button on one-time Device Token reveals, token show/hide toggle on login, and interactive theme cards in Preferences.
+- **History Command Preview & Pagination**: Added a `Command / Path` preview column, Previous/Next cursor pagination, labeled filter controls, and date-range validation in History.
+- **Playwright Accessibility & Visual Regression Coverage**: Extended Playwright browser tests for dark-mode button contrast, dark-OS explicit light theme override, inspector Escape-close focus return, and mobile/desktop viewport overflow checks.
+
+### Changed
+- **Servers, Command Policy & Remote Desktop Layout**: Added a sticky section jump bar on `/servers`, placed Remote Desktop and Agent CLI full-width, updated Policy revision badges immediately after save, gated Policy save until Step 1 preview and acknowledgement, added two-step target rule removal confirmation, and created missing target rules automatically when importing commands from History.
+- **Bridge Environment & Terminological Alignment**: Separated editable vs. terminal-managed environment keys with an unsaved-change badge and explicit polling timeout retry button, fixed `never_ran` reconciliation state formatting, and aligned EN/KO terminology across all views.
+
+### Fixed
+- **Theme, Contrast & Inspector Race Bugs**: Fixed `@media (prefers-color-scheme: dark)` overriding explicit light mode, removed duplicate DOM utilities from `views.js`, prevented remote desktop error alerts from being overwritten by chained `observe` calls on failed inputs, and prevented closed async inspectors from re-opening on late responses.
+
 ## [3.1.0] - 2026-12-01
 
 > Detailed EN/KO release notes for `v3.1.0` are available in [docs/releases/v3.1.0.md](docs/releases/v3.1.0.md) ([한국어](docs/releases/v3.1.0.ko.md)).
@@ -169,7 +190,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...develop
+[3.2.0]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...v3.0.0
