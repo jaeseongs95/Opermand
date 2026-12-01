@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.app.storage.ProtectionCheck;
 import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
 
 /**
- * Refuses to start the application when the guard of the file stores fails (case RC-B-004). 2.x opened its output store and the maintenance state in the constructor of the
+ * Refuses to start the application when the guard of the file stores fails. 2.x opened its output store and the maintenance state in the constructor of the
  * application and let a damaged guard fail the whole start, with the expired output bytes untouched; here the check runs once every singleton exists and before the context
  * is started, so a failure stops the start and no scheduled reaper ever runs. The reapers check the same guard before each run as well ({@code ReapGate}), so a folder whose
  * protection is lost <em>after</em> the start also keeps its bytes.

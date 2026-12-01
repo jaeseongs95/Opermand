@@ -19,7 +19,7 @@ class AgentCliReceiptIntentTest {
     private final AgentCliFixture fx = new AgentCliFixture();
 
     @Test
-    @DisplayName("RC-A-907 the receipt digest of the fixed install plan equals the CanonicalForm SHA-256")
+    @DisplayName("the receipt digest of the fixed install plan equals the CanonicalForm SHA-256")
     void digestMatchesTheFixedVector() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliReceiptIntent receipt = new AgentCliReceiptIntent(AgentCliAction.INSTALL, release, fx.installed, Instant.ofEpochMilli(301_000));
@@ -36,7 +36,7 @@ class AgentCliReceiptIntentTest {
     }
 
     @Test
-    @DisplayName("RC-B-552 the receipt digest binds all six fields deterministically via CanonicalForm")
+    @DisplayName("the receipt digest binds all six fields deterministically via CanonicalForm")
     void digestHasTheFixedKeyOrderAndLineFeed() {
         String zeroIntegrity = fx.integrityOf(0);
         AgentRelease release = fx.release(fx.codex, "1.2.3", zeroIntegrity);

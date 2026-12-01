@@ -89,7 +89,7 @@ public final class WindowsCommandWrapper {
     /**
      * Tagged variant of {@link #prepare(CommandText, WorkingDirectory)} whose encoded command line begins with a
      * fixed 6-byte-aligned base64 token encoding {@code executionTag}, enabling deterministic {@code Win32_Process}
-     * process-tree termination on cancel (SSH_PORTAL-D-0091).
+     * process-tree termination on cancel.
      */
     public PreparedCommand prepare(CommandText command, WorkingDirectory workdir, String executionTag) {
         if (executionTag == null || executionTag.isBlank()) {
@@ -122,7 +122,7 @@ public final class WindowsCommandWrapper {
 
     /**
      * Builds the deterministic remote process-tree termination command ({@code taskkill.exe /PID ... /T /F}) for any
-     * Windows {@code Win32_Process} whose command line contains {@code matchToken}, excluding the cleanup host {@code $PID} (SSH_PORTAL-D-0091).
+     * Windows {@code Win32_Process} whose command line contains {@code matchToken}, excluding the cleanup host {@code $PID}.
      * Exit code {@code 0} means at least one matching tree was killed; {@code 3} means no matching process remained running.
      */
     public PreparedCommand processTreeKillCommand(String matchToken) {

@@ -49,7 +49,7 @@ public record ResolvedTarget(Target target, ConnectionProfile reader, Connection
     }
 
     /**
-     * The resolved target whose revision and connection identity cover the jump profiles too, nearest first (defect D-0083): the route of the connection is part of what an
+     * The resolved target whose revision and connection identity cover the jump profiles too, nearest first: the route of the connection is part of what an
      * approval and a rule are bound to.
      *
      * @throws IllegalArgumentException when the jump profiles do not fit the {@code via} links of the profiles

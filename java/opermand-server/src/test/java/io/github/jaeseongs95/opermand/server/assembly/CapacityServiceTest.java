@@ -42,7 +42,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * The runtime capacity override on the real stores (RC-B-410 and its neighbours): the first read stores the installation defaults, a change is one compare-and-set under the
+ * The runtime capacity override on the real stores: the first read stores the installation defaults, a change is one compare-and-set under the
  * revision the administrator saw, and no refusal changes the stored value. Lowering the limits below the work that runs or waits leaves that work as it is.
  */
 @AssemblyTest
@@ -79,7 +79,7 @@ class CapacityServiceTest {
     }
 
     @Test
-    @DisplayName("S3-UC-08 / RC-B-410: the first read stores the installation defaults (ten queued requests and one operation per CPU, and the limits of each configured target) at version 1")
+    @DisplayName("S3-UC-08: the first read stores the installation defaults (ten queued requests and one operation per CPU, and the limits of each configured target) at version 1")
     void theFirstReadStoresTheDefaults() {
         CapacityState state = service.current();
 
@@ -91,7 +91,7 @@ class CapacityServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-410: lowering the limits to 1 and 1 while one operation runs and one waits changes no operation and advances @Version by 1")
+    @DisplayName("lowering the limits to 1 and 1 while one operation runs and one waits changes no operation and advances @Version by 1")
     void loweringTheLimitsLeavesTheWorkAlone() {
         Operation running = running();
         Operation queued = queued();
@@ -108,7 +108,7 @@ class CapacityServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-410: a stale version, a target that appears twice and a target that is not configured are refused with their own codes, and the stored value is not changed by any of them")
+    @DisplayName("a stale version, a target that appears twice and a target that is not configured are refused with their own codes, and the stored value is not changed by any of them")
     void aRefusedChangeLeavesTheStoredValueAlone() {
         CapacityState stored = service.current();
         TargetId unknown = new TargetId("not-configured");
@@ -124,7 +124,7 @@ class CapacityServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-410: while a maintenance reservation holds the installation the limits cannot be changed (MAINTENANCE_ACTIVE) and the stored value stays; after the release the change goes through")
+    @DisplayName("while a maintenance reservation holds the installation the limits cannot be changed (MAINTENANCE_ACTIVE) and the stored value stays; after the release the change goes through")
     void maintenanceRefusesAChange() {
         CapacityState stored = service.current();
         maintenance.reserve(clock.instant());

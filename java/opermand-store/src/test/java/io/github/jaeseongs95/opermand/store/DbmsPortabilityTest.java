@@ -34,10 +34,10 @@ import io.github.jaeseongs95.opermand.store.journal.OperationRow;
  * they agree on, and the difference is named in the test.
  *
  * <p>Neighbouring cases of the store suite, by their ids, that state the same agreement of the DBMSs and run on H2 only like this class (the suite has no external DBMS since
- * defect D-0103): S2-DB-02 ({@code SchemaChecksTest}: the CASE form of CHECK refuses a value that is in no list, on every enum column), S2-DB-03
+ * ): S2-DB-02 ({@code SchemaChecksTest}: the CASE form of CHECK refuses a value that is in no list, on every enum column), S2-DB-03
  * ({@code JdbcOperationJournalTest}: the second writer of a version loses, optimistic locking by the version check), S2-DB-05 and S2-DB-06 ({@code JdbcClaimStoreTest},
  * {@code JdbcClaimStoreConcurrencyTest}: slot and fence collisions between claims). Where a case reads what the driver says about its database (the folding of unquoted names in
- * {@code unquotedNamesAreFoldedAndFound}), only the branch of H2 is run here; the other branch is written for the user's driver and is not tested (defect D-0148).
+ * {@code unquotedNamesAreFoldedAndFound}), only the branch of H2 is run here; the other branch is written for the user's driver and is not tested.
  */
 @StoreTest
 class DbmsPortabilityTest {

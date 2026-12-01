@@ -8,7 +8,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 
 /**
- * The owner's way out of operations of unknown result (defect D-0153; 2.x had none, defect D-0152): list what waits, see how close the installation is to refusing new
+ * The owner's way out of operations of unknown result (2.x had none): list what waits, see how close the installation is to refusing new
  * work, and settle one operation by what the owner found on the target. This is the port that the entrance of the owner (the management API and screen) calls; it is
  * the only place where an {@code UNKNOWN} operation leaves that state ({@code Operation.reconcile}).
  *

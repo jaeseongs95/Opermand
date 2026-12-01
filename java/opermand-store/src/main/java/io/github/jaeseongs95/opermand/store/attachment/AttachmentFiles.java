@@ -2,17 +2,12 @@ package io.github.jaeseongs95.opermand.store.attachment;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -25,12 +20,13 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Disk layout and owner-only file operations for encrypted operation-body attachments (stage 4 design B-15).
  *
  * <p>Files live at {@code <attachments>/<id[0..2]>/<id>} with zero path metadata in the database. Writes go to a temporary file in the same bucket created private to
- * the owner via {@link PrivateStorages}, are {@code force(true)}d, and are moved into place with {@code REPLACE_EXISTING} (never {@code ATOMIC_MOVE}, D-0150).
+ * the owner via {@link PrivateStorages}, are {@code force(true)}d, and are moved into place with {@code REPLACE_EXISTING} (never {@code ATOMIC_MOVE}).
  */
 @Component
 public class AttachmentFiles {
@@ -40,12 +36,12 @@ public class AttachmentFiles {
     private static final Pattern ID_NAME = Pattern.compile("[a-f0-9]{48}");
 
     private final StorageRoots roots;
-    private final PrivateStorages storages;
+    private final PrivateFileVault vault;
     private final SecureRandom random;
 
     public AttachmentFiles(StorageRoots roots, PrivateStorages storages, SecureRandom random) {
         this.roots = Objects.requireNonNull(roots, "roots");
-        this.storages = Objects.requireNonNull(storages, "storages");
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"));
         this.random = Objects.requireNonNull(random, "random");
     }
 
@@ -61,45 +57,18 @@ public class AttachmentFiles {
         return roots.attachments().resolve(QUARANTINE_FOLDER).resolve(id.value());
     }
 
-    /** Writes {@code ciphertext} to a private temp file, calls {@code force(true)}, and moves it into place without {@code ATOMIC_MOVE} (D-0150). */
+    /** Writes {@code ciphertext} to a private temp file, calls {@code force(true)}, and moves it into place without {@code ATOMIC_MOVE}. */
     public void write(AttachmentId id, byte[] ciphertext) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(ciphertext, "ciphertext");
         Path root = roots.attachments();
         Path bucket = root.resolve(id.bucket());
         Path target = bucket.resolve(id.value());
-        Path tmp = null;
         try {
-            if (!Files.isDirectory(root)) {
-                storages.createFolder(root);
-            }
-            storages.requireFolder(root);
-            if (!Files.isDirectory(bucket)) {
-                storages.createFolder(bucket);
-            }
-            storages.requireFolder(bucket);
-            byte[] suffix = new byte[8];
-            random.nextBytes(suffix);
-            tmp = bucket.resolve(".tmp-" + id.value() + "-" + HexFormat.of().formatHex(suffix));
-            try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ByteBuffer buffer = ByteBuffer.wrap(ciphertext);
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
-                channel.force(true);
-            }
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-            tmp = null;
+            vault.ensureDirectory(root);
+            vault.writePrivateTempAndReplace(bucket, id.value(), target, ciphertext, random);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to write attachment file " + id.value(), e);
-        } finally {
-            if (tmp != null) {
-                try {
-                    Files.deleteIfExists(tmp);
-                } catch (IOException ignored) {
-                    // Best-effort temp cleanup.
-                }
-            }
         }
     }
 
@@ -127,7 +96,7 @@ public class AttachmentFiles {
     public void deleteIfExists(AttachmentId id) {
         Objects.requireNonNull(id, "id");
         try {
-            Files.deleteIfExists(pathOf(id));
+            vault.deleteIfExists(pathOf(id));
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to discard prepared attachment " + id.value(), e);
         }
@@ -171,14 +140,11 @@ public class AttachmentFiles {
         Objects.requireNonNull(id, "id");
         Path source = pathOf(id);
         Path quarantineDir = roots.attachments().resolve(QUARANTINE_FOLDER);
-        Path destination = quarantineDir.resolve(id.value());
         try {
             if (!Files.exists(source)) {
                 return;
             }
-            storages.createFolder(quarantineDir);
-            storages.requireFolder(quarantineDir);
-            Files.move(source, destination, StandardCopyOption.REPLACE_EXISTING);
+            vault.quarantineUnique(source, quarantineDir, id.value());
         } catch (NoSuchFileException ignored) {
             // Already removed or quarantined.
         } catch (IOException e) {

@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Waits for the answer of the server to one channel open and decides what becomes of a channel whose open the owner gave up (stage 3 design 3.2 P2, the late channel of
- * defect D-0021, case RC-A-718). It is the one place the channels that are opened without a command ({@code direct-tcpip}) and the exec channel of a stream wait for their
+ * ). It is the one place the channels that are opened without a command ({@code direct-tcpip}) and the exec channel of a stream wait for their
  * open, so the waiting, the cancel and the time limit are written once.
  *
  * <p>The wait ends with the first of four events, all of them events and not polls: the server answers (the channel is open, or the server refused it), the

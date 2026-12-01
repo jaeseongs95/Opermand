@@ -103,7 +103,7 @@ public final class ArtifactSink implements PayloadSink {
             return state;
         }
         if (announced < 0 || written + data.length > announced) {
-            // Without a size the budget cannot be kept, and bytes beyond the announced size were never reserved (defect D-0012).
+            // Without a size the budget cannot be kept, and bytes beyond the announced size were never reserved.
             state = new SinkResult.Failed(new IllegalStateException(announced < 0 ? "The size of the file was not announced before its bytes" : "The bytes exceed the announced size"));
             return state;
         }

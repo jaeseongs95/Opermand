@@ -1,0 +1,1731 @@
+package io.github.jaeseongs95.opermand.web.admin;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.MediaType;
+import org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.app.admission.AdmissionGate;
+import io.github.jaeseongs95.opermand.app.admission.IntakeRateLimiter;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactBudget;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactDirection;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactImporter;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactOrigin;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactProvenance;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRetention;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactSpec;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactState;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactSubmission;
+import io.github.jaeseongs95.opermand.app.artifact.BindingKind;
+import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
+import io.github.jaeseongs95.opermand.app.artifact.ConsumeReason;
+import io.github.jaeseongs95.opermand.app.artifact.ConsumeState;
+import io.github.jaeseongs95.opermand.app.artifact.ContentDigest;
+import io.github.jaeseongs95.opermand.app.artifact.ReleaseReason;
+import io.github.jaeseongs95.opermand.app.artifact.StagedAction;
+import io.github.jaeseongs95.opermand.app.artifact.StagedActionState;
+import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
+import io.github.jaeseongs95.opermand.app.artifact.UnpinReason;
+import io.github.jaeseongs95.opermand.app.capacity.CapacityService;
+import io.github.jaeseongs95.opermand.app.capacity.CapacityState;
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.capacity.RuntimeCapacityStore;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
+import io.github.jaeseongs95.opermand.app.event.ChangeWaiters;
+import io.github.jaeseongs95.opermand.app.event.OperationEvents;
+import io.github.jaeseongs95.opermand.app.execution.SourcePlanRegistry;
+import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
+import io.github.jaeseongs95.opermand.app.file.StagedBegin;
+import io.github.jaeseongs95.opermand.app.file.StagedFileService;
+import io.github.jaeseongs95.opermand.app.history.HistoryService;
+import io.github.jaeseongs95.opermand.app.journal.HistoryCursor;
+import io.github.jaeseongs95.opermand.app.journal.HistoryFilter;
+import io.github.jaeseongs95.opermand.app.journal.HistoryPage;
+import io.github.jaeseongs95.opermand.app.journal.HistoryQuery;
+import io.github.jaeseongs95.opermand.app.journal.JournalInsert;
+import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
+import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
+import io.github.jaeseongs95.opermand.app.lifecycle.MaintenanceService;
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.operation.ApprovalJudge;
+import io.github.jaeseongs95.opermand.app.operation.AuditGate;
+import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
+import io.github.jaeseongs95.opermand.app.operation.ExpiryTimers;
+import io.github.jaeseongs95.opermand.app.operation.MaintenanceView;
+import io.github.jaeseongs95.opermand.app.operation.Observation;
+import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
+import io.github.jaeseongs95.opermand.app.operation.OperationWrites;
+import io.github.jaeseongs95.opermand.app.operation.OperationsService;
+import io.github.jaeseongs95.opermand.app.operation.OutcomeAudit;
+import io.github.jaeseongs95.opermand.app.operation.OwnerReconciliation;
+import io.github.jaeseongs95.opermand.app.operation.ReconcileOutcome;
+import io.github.jaeseongs95.opermand.app.operation.ReconciliationBacklog;
+import io.github.jaeseongs95.opermand.app.operation.RunningExecutions;
+import io.github.jaeseongs95.opermand.app.operation.TerminalNotifier;
+import io.github.jaeseongs95.opermand.app.output.FormatSpan;
+import io.github.jaeseongs95.opermand.app.output.OutputBinding;
+import io.github.jaeseongs95.opermand.app.output.OutputBudget;
+import io.github.jaeseongs95.opermand.app.output.OutputFormat;
+import io.github.jaeseongs95.opermand.app.output.OutputFormats;
+import io.github.jaeseongs95.opermand.app.output.OutputId;
+import io.github.jaeseongs95.opermand.app.output.OutputLookup;
+import io.github.jaeseongs95.opermand.app.output.OutputManifest;
+import io.github.jaeseongs95.opermand.app.output.OutputManifestStore;
+import io.github.jaeseongs95.opermand.app.output.OutputPayloadStore;
+import io.github.jaeseongs95.opermand.app.output.OutputReservation;
+import io.github.jaeseongs95.opermand.app.output.OutputState;
+import io.github.jaeseongs95.opermand.app.output.OutputTarget;
+import io.github.jaeseongs95.opermand.app.output.RetainedBytes;
+import io.github.jaeseongs95.opermand.app.output.StreamFrame;
+import io.github.jaeseongs95.opermand.app.output.StreamInfo;
+import io.github.jaeseongs95.opermand.app.policy.CommandPolicyService;
+import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
+import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
+import io.github.jaeseongs95.opermand.app.remote.CancelToken;
+import io.github.jaeseongs95.opermand.app.remote.CommandKind;
+import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
+import io.github.jaeseongs95.opermand.app.remote.ExecReply;
+import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
+import io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision;
+import io.github.jaeseongs95.opermand.app.remote.PermissionSupport;
+import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
+import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
+import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
+import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
+import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
+import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
+import io.github.jaeseongs95.opermand.app.storage.PayloadWrite;
+import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
+import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
+import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
+import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
+import io.github.jaeseongs95.opermand.domain.approval.MaintenanceState;
+import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
+import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
+import io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier;
+import io.github.jaeseongs95.opermand.domain.command.CommandLineAnalysis;
+import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
+import io.github.jaeseongs95.opermand.domain.command.CommandPolicyDocument;
+import io.github.jaeseongs95.opermand.domain.command.Completeness;
+import io.github.jaeseongs95.opermand.domain.command.LinuxPolicyName;
+import io.github.jaeseongs95.opermand.domain.command.NormalizedName;
+import io.github.jaeseongs95.opermand.domain.command.PolicySnapshot;
+import io.github.jaeseongs95.opermand.domain.command.RuleApprovalPolicy;
+import io.github.jaeseongs95.opermand.domain.command.SudoUse;
+import io.github.jaeseongs95.opermand.domain.command.TargetPolicy;
+import io.github.jaeseongs95.opermand.domain.command.TargetRule;
+import io.github.jaeseongs95.opermand.domain.device.DeviceToken;
+import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
+import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.domain.file.FileBinding;
+import io.github.jaeseongs95.opermand.domain.file.FileName;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactUuidGenerator;
+import io.github.jaeseongs95.opermand.domain.id.Digest;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.operation.Admission;
+import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
+import io.github.jaeseongs95.opermand.domain.operation.AuditState;
+import io.github.jaeseongs95.opermand.domain.operation.CancellationRequest;
+import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
+import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
+import io.github.jaeseongs95.opermand.domain.operation.Deadline;
+import io.github.jaeseongs95.opermand.domain.operation.DecisionRecord;
+import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
+import io.github.jaeseongs95.opermand.domain.operation.Elevation;
+import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
+import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
+import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
+import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
+import io.github.jaeseongs95.opermand.domain.operation.OperationSnapshot;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import io.github.jaeseongs95.opermand.domain.operation.OutcomeCertainty;
+import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
+import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
+import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
+import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
+import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
+import io.github.jaeseongs95.opermand.domain.operation.Settlement;
+import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
+import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
+import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
+import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
+import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
+import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
+import io.github.jaeseongs95.opermand.domain.path.RemotePath;
+import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.domain.schedule.OperationScheduler;
+import io.github.jaeseongs95.opermand.domain.schedule.SchedulingView;
+import io.github.jaeseongs95.opermand.domain.target.AccessMode;
+import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
+import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
+import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
+import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.SourceRuntime;
+import io.github.jaeseongs95.opermand.domain.target.Target;
+import io.github.jaeseongs95.opermand.domain.target.TargetCapabilities;
+import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
+import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
+import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.domain.text.SourceText;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
+import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
+import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
+import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+
+/** Standalone MockMvc behavioral and boundary tests for admin controllers. */
+class AdminControllersCoverageTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
+    private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    private static final Digester DIGESTER = new Sha256Digester();
+    private static final Digest SHA = DIGESTER.digestUtf8("sample");
+    private static final String ADMIN_TOKEN = "admin-test-secret-token-1234";
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @Test
+    @DisplayName("AdminSystemController validates capacity, command-policy, maintenance, and per-target automation metrics")
+    void exercisesAdminSystemControllerBranches() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        AtomicReference<CapacityState> capRow = new AtomicReference<>();
+        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
+            @Override
+            public Optional<CapacityState> read() {
+                return Optional.ofNullable(capRow.get());
+            }
+
+            @Override
+            public CapacityState initialize(CapacityState initial) {
+                capRow.compareAndSet(null, initial);
+                return capRow.get();
+            }
+
+            @Override
+            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
+                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
+                capRow.set(saved);
+                return saved;
+            }
+        };
+        CapacityService capacityService = new CapacityService(capStore, maintStore, ct, () -> 4);
+
+        AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
+        CommandPolicyStore policyStore = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return policyRef.get();
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
+                policyRef.set(updated);
+                return updated;
+            }
+        };
+        CommandPolicyService policyService = new CommandPolicyService(policyStore, maintStore, DIGESTER);
+
+        List<Operation> metricsOps = new ArrayList<>();
+        int seq = 0;
+        for (OperationState st : OperationState.values()) {
+            metricsOps.add(operationInState(String.format("%048x", ++seq), "metric_key_000000000" + seq, defTarget, OperationKind.COMMAND,
+                new CommandInput(new CommandText("echo"), new Utf8Text(""), new Utf8Text("")), st));
+        }
+        AtomicBoolean reportRunningCounts = new AtomicBoolean(false);
+        OperationQueueView queueView = new OperationQueueView() {
+            @Override
+            public StateCounts counts() {
+                if (!reportRunningCounts.get()) {
+                    return StateCounts.none();
+                }
+                Map<OperationState, Integer> map = new EnumMap<>(OperationState.class);
+                map.put(OperationState.PENDING, 1);
+                map.put(OperationState.RUNNING, 2);
+                return new StateCounts(map);
+            }
+
+            @Override
+            public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+
+            @Override
+            public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return metricsOps;
+            }
+        };
+        MaintenanceService maintenanceService = new MaintenanceService(maintStore, queueView, CLOCK);
+        AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
+        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, "up_to_date", ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
+
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new AdminSystemController(releasePort, capacityService, policyService, maintenanceService, queueView, helper))
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        // Version
+        mvc.perform(get("/api/version?refresh=1")).andExpect(status().isOk());
+
+        // Capacity valid & invalid branches
+        mvc.perform(get("/api/capacity")).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
+        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":null}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
+        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"expectedVersion\":2,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"default\",\"queueCapacity\":10,\"maxConcurrency\":null}]}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3));
+
+        for (String badCap : List.of(
+            "{\"queueCapacity\":50,\"maxConcurrency\":4}",
+            "{\"version\":\"bad\",\"queueCapacity\":50,\"maxConcurrency\":4}",
+            "{\"version\":0,\"queueCapacity\":50,\"maxConcurrency\":4}",
+            "{\"version\":3,\"queueCapacity\":\"bad\",\"maxConcurrency\":4}",
+            "{\"version\":3,\"queueCapacity\":0,\"maxConcurrency\":4}",
+            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":{}}",
+            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[\"not-obj\"]}",
+            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":123}]}",
+            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"BAD TARGET!\"}]}"
+        )) {
+            mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON).content(badCap))
+                .andExpect(status().isBadRequest());
+        }
+
+        // Command policy review & set: valid (explicit Linux & Windows rules, omitted connection fallback, null/explicit toggles & source contracts)
+        mvc.perform(get("/api/command-policy")).andExpect(status().isOk());
+        String connHex = defTarget.connection().hex();
+        String validPolicyJson = "{\"policy\":{\"targets\":["
+            + "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"linux\","
+            + "\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,"
+            + "\"automaticSudo\":null,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}"
+            + "]},\"expectedRevision\":0}";
+        String reviewResp = mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).content(validPolicyJson))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String reviewToken = JSON.readTree(reviewResp).path("reviewToken").asString();
+
+        mvc.perform(post("/api/command-policy").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"policy\":{\"targets\":["
+                + "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"linux\","
+                + "\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,"
+                + "\"automaticSudo\":null,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}"
+                + "]},\"expectedRevision\":0,\"reviewToken\":\"" + reviewToken + "\",\"acknowledged\":true}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1));
+
+        // Policy with Windows rule, fallback target resolution, and null targets -> empty doc
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"policy\":{\"targets\":null},\"expectedRevision\":1}"))
+            .andExpect(status().isOk());
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"none\"}]},\"expectedRevision\":1}"))
+            .andExpect(status().isOk());
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"policy\":{\"targets\":[{\"targetId\":\"win1\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"windows\",\"commands\":[\"dir.exe\"]}]},\"expectedRevision\":1}"))
+            .andExpect(status().isOk());
+
+        // Invalid policy payloads covering all parse errors
+        for (String badSet : List.of(
+            "{\"policy\":{},\"expectedRevision\":-1,\"reviewToken\":\"t\",\"acknowledged\":true}",
+            "{\"policy\":{},\"expectedRevision\":\"x\",\"reviewToken\":\"t\",\"acknowledged\":true}",
+            "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":123,\"acknowledged\":true}",
+            "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":\"t\",\"acknowledged\":\"yes\"}"
+        )) {
+            mvc.perform(post("/api/command-policy").contentType(MediaType.APPLICATION_JSON).content(badSet))
+                .andExpect(status().isBadRequest());
+        }
+        for (String badReview : List.of(
+            "{\"policy\":\"not-obj\",\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":{}},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[\"bad\"]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":123}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"BAD!\"}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"macos\"}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":{}}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[123]}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[\"\"]}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[\"ls\",\"ls\"]}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"automaticUploads\":\"yes\"}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":123}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"ruby-v1\"}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\"},{\"targetId\":\"default\"}]},\"expectedRevision\":1}"
+        )) {
+            mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).content(badReview))
+                .andExpect(status().isBadRequest());
+        }
+
+        // Maintenance lifecycle + invalid X-Maintenance-Compare-Required header
+        mvc.perform(get("/api/maintenance/capabilities")).andExpect(status().isOk());
+        mvc.perform(get("/api/maintenance/status")).andExpect(status().isOk());
+        mvc.perform(post("/api/maintenance/reserve").header("X-Maintenance-Owner", "op-1")).andExpect(status().isOk());
+        mvc.perform(post("/api/maintenance/preservation/capture").header("X-Maintenance-Owner", "op-1")).andExpect(status().isOk());
+        mvc.perform(get("/api/maintenance/preservation/compare").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Preservation-Contract", "durable-v1")).andExpect(status().isOk());
+        mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Compare-Required", "0"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Compare-Required", "1").header("X-Maintenance-Preservation-Contract", "durable-v1"))
+            .andExpect(status().isOk());
+
+        // Automation metrics: unfiltered, empty target, and per-target across all states
+        reportRunningCounts.set(true);
+        mvc.perform(get("/api/automation-metrics")).andExpect(status().isOk()).andExpect(jsonPath("$.pending").value(1));
+        mvc.perform(get("/api/automation-metrics?target=")).andExpect(status().isOk());
+        mvc.perform(get("/api/automation-metrics?target=default")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.pending").value(1))
+            .andExpect(jsonPath("$.queued").value(1))
+            .andExpect(jsonPath("$.running").value(3))
+            .andExpect(jsonPath("$.completed").value(1))
+            .andExpect(jsonPath("$.failed").value(1))
+            .andExpect(jsonPath("$.denied").value(1))
+            .andExpect(jsonPath("$.unknown").value(1));
+    }
+
+    @Test
+    @DisplayName("Covers FileTransferAdminController, StagedFileAdminController, and DownloadCapabilityController branches")
+    void exercisesFileTransferStagedAndDownloadControllers() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        CurrentTargets currentTargets = new CurrentTargets(source);
+        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        InMemoryJournal journal = new InMemoryJournal();
+        InMemoryArtifactRegistry registry = new InMemoryArtifactRegistry();
+        InMemoryArtifactPayloadStore payloads = new InMemoryArtifactPayloadStore();
+        OperationIdGenerator idGen = new OperationIdGenerator(new SecureRandom());
+        OperationIntake intake = newIntake(journal, maintStore, currentTargets, platforms, idGen);
+
+        AtomicBoolean refuseDirectBegin = new AtomicBoolean();
+        AtomicBoolean throwCloseVerified = new AtomicBoolean();
+        AtomicBoolean returnUnassignedDownload = new AtomicBoolean();
+        AtomicReference<DirectTransferService.TransferStatusView> overrideStatus = new AtomicReference<>();
+
+        DirectTransferService directTransfer = new DirectTransferService(
+            registry, payloads, maintStore, currentTargets, platforms,
+            StagingTimes.defaults(), DIGESTER, idGen, CLOCK, (spec, id) -> intake.submit(spec, id).id(), journal
+        ) {
+            @Override
+            public DirectBegin beginUpload(
+                OwnerId owner, RequestKey operationKey, TargetId targetId, TargetRevision expectedRevision,
+                RemotePath remotePath, FileName fileName, long sizeBytes, Digest expectedSha256,
+                OverwriteMode overwrite, Elevation elevation, UploadProtocol protocol
+            ) {
+                if (refuseDirectBegin.get()) {
+                    return new DirectBegin.Refused(ArtifactRefusal.of(new ArtifactReservation.DiskSpaceInsufficient(100L, 10L, 10L)));
+                }
+                return super.beginUpload(owner, operationKey, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol);
+            }
+
+            @Override
+            public TransferStatusView status(ArtifactId id, OwnerId ownerFilter) {
+                TransferStatusView custom = overrideStatus.getAndSet(null);
+                if (custom != null) {
+                    return custom;
+                }
+                return super.status(id, ownerFilter);
+            }
+
+            @Override
+            public VerifiedDownload requireVerifiedDownload(OperationId operationId, OwnerId ownerFilter) {
+                return buildVerified(operationId);
+            }
+
+            @Override
+            public VerifiedDownload requireVerifiedDownload(OperationId operationId) {
+                return buildVerified(operationId);
+            }
+
+            private VerifiedDownload buildVerified(OperationId opId) {
+                byte[] bytes = "dl-body".getBytes(StandardCharsets.UTF_8);
+                Digest sha = DIGESTER.digest(bytes);
+                ArtifactDestination dest = returnUnassignedDownload.get()
+                    ? new ArtifactDestination.Unassigned()
+                    : new ArtifactDestination.Assigned(new PosixRemotePath("/tmp/dl.bin"), defTarget.target().id(), defTarget.revision(), BindingKind.BOUND);
+                ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, new FileName("dl.bin"), bytes.length,
+                    new ArtifactOrigin.Transfer(), dest, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.UNSPECIFIED,
+                    ArtifactRetention.RELEASABLE, Duration.ofMinutes(5), sha);
+                ArtifactRecord rec = new ArtifactRecord(new ArtifactId("a".repeat(48)), spec, ArtifactState.READY,
+                    bytes.length, 1, new ContentDigest.Sealed(sha), new ArtifactSubmission.SubmittedAs(opId),
+                    new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(300));
+                ReadableByteChannel ch = new ReadableByteChannel() {
+                    private final ByteArrayInputStream in = new ByteArrayInputStream(bytes);
+                    private boolean open = true;
+
+                    @Override
+                    public int read(ByteBuffer dst) throws IOException {
+                        byte[] buf = new byte[dst.remaining()];
+                        int n = in.read(buf);
+                        if (n > 0) {
+                            dst.put(buf, 0, n);
+                        }
+                        return n;
+                    }
+
+                    @Override
+                    public boolean isOpen() {
+                        return open;
+                    }
+
+                    @Override
+                    public void close() throws IOException {
+                        open = false;
+                        if (throwCloseVerified.get()) {
+                            throw new IOException("close boom");
+                        }
+                    }
+                };
+                return new VerifiedDownload(rec, sha, new PayloadRead(ch, bytes.length));
+            }
+        };
+
+        AtomicBoolean refuseStagedBegin = new AtomicBoolean();
+        StagedFileService stagedFiles = new StagedFileService(
+            registry, payloads, new ArtifactImporter(registry, payloads, DIGESTER, CLOCK),
+            maintStore, (spec, id) -> intake.submit(spec, id).id(), journal, StagingTimes.defaults(),
+            new ArtifactUuidGenerator(new SecureRandom()), idGen, DIGESTER, CLOCK
+        ) {
+            @Override
+            public StagedBegin begin(OwnerId owner, String operationKey, FileName fileName, long sizeBytes, Digest expectedSha256) {
+                if (refuseStagedBegin.get()) {
+                    return new StagedBegin.Refused(ArtifactRefusal.of(new ArtifactReservation.DiskSpaceInsufficient(100L, 10L, 10L)));
+                }
+                return super.begin(owner, operationKey, fileName, sizeBytes, expectedSha256);
+            }
+        };
+
+        WebSecuritySettings sec = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
+            "", "", null, "", SecretValue.of("ticket-signing-secret-1234"), "", "", false
+        );
+        UiTicketSigner ticketSigner = new UiTicketSigner(sec, CLOCK);
+        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), registry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider());
+        AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                new FileTransferAdminController(directTransfer, intake, DIGESTER, ticketSigner, presenter, helper),
+                new StagedFileAdminController(stagedFiles, presenter, helper),
+                new DownloadCapabilityController(directTransfer, ticketSigner)
+            )
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+
+        byte[] data = "upload-bytes".getBytes(StandardCharsets.UTF_8);
+        String shaHex = DIGESTER.digest(data).hex();
+        String b64 = Base64.getEncoder().encodeToString(data);
+
+        // FileTransferAdminController: begin refusal, validation errors, valid begin/status/chunk/finish/download/link
+        refuseDirectBegin.set(true);
+        mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"fileName\":\"a.txt\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":null,\"overwrite\":null,\"elevate\":true}"))
+            .andExpect(status().isInsufficientStorage());
+        refuseDirectBegin.set(false);
+
+        for (String badUpload : List.of(
+            "{\"fileName\":123,\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
+            "{\"fileName\":\"a.txt\",\"size\":-1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
+            "{\"fileName\":\"a.txt\",\"size\":\"bad\",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
+            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":123}",
+            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"overwrite\":\"yes\"}",
+            "{\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
+            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"bad-sha\",\"remotePath\":\"/tmp/a.txt\"}"
+        )) {
+            mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(badUpload))
+                .andExpect(status().isBadRequest());
+        }
+
+        String begunJson = mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"fileName\":\"a.txt\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"overwrite\":true,\"elevate\":true}"))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String transferId = JSON.readTree(begunJson).path("transferId").asString();
+
+        // Status variants: normal staging, submitted operation, expired + unassigned + pending digest
+        mvc.perform(get("/api/files/uploads/" + transferId).principal(ownerAuth)).andExpect(status().isOk());
+        Operation dummyOp = operationInState("1".repeat(48), "status_op_key_000001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("ls"), new Utf8Text(""), new Utf8Text("")), OperationState.COMPLETED);
+        ArtifactRecord rawRec = registry.find(new ArtifactId(transferId)).orElseThrow();
+        overrideStatus.set(new DirectTransferService.TransferStatusView(rawRec, dummyOp, false));
+        mvc.perform(get("/api/files/uploads/" + transferId).principal(ownerAuth)).andExpect(status().isOk()).andExpect(jsonPath("$.job.id").value("1".repeat(48)));
+
+        ArtifactSpec unassignedSpec = new ArtifactSpec(ArtifactDirection.UPLOAD, new FileName("u.bin"), 4L,
+            new ArtifactOrigin.Transfer(), new ArtifactDestination.Unassigned(), OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE,
+            UploadProtocol.UNSPECIFIED, ArtifactRetention.RELEASABLE, Duration.ofMinutes(5), null);
+        ArtifactRecord unassignedRec = new ArtifactRecord(new ArtifactId(transferId), unassignedSpec, ArtifactState.STAGING, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(),
+            new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(60));
+        overrideStatus.set(new DirectTransferService.TransferStatusView(unassignedRec, null, true));
+        mvc.perform(get("/api/files/uploads/" + transferId).principal(ownerAuth)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.transfer.state").value("expired"));
+
+        // Upload chunks: invalid sequence, bad base64 (empty, non-mod4, invalid chars, non-canonical), valid chunk, finish
+        for (String badChunk : List.of(
+            "{\"sequence\":\"bad\",\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":-1,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":999999999999,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":0,\"data\":\"\"}",
+            "{\"sequence\":0,\"data\":\"abc\"}",
+            "{\"sequence\":0,\"data\":\"!!!!\"}",
+            "{\"sequence\":0,\"data\":\"AB==\"}"
+        )) {
+            mvc.perform(post("/api/files/uploads/" + transferId + "/chunks").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(badChunk))
+                .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post("/api/files/uploads/" + transferId + "/chunks").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"sequence\":0,\"data\":\"" + b64 + "\"}"))
+            .andExpect(status().isOk());
+        mvc.perform(post("/api/files/uploads/" + transferId + "/finish").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isOk());
+
+        // Request download + createDownloadLink (valid, unassigned, IOException on close)
+        mvc.perform(post("/api/files/downloads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"remotePath\":\"/tmp/dl.bin\",\"elevate\":true}"))
+            .andExpect(status().isOk());
+
+        String dlOpId = "2".repeat(48);
+        String dlLinkJson = mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String dlUrl = JSON.readTree(dlLinkJson).path("downloadUrl").asString();
+
+        // DownloadCapabilityController: valid HEAD, valid GET, invalid ticket (403), unassigned (409), close IOException
+        mvc.perform(head(dlUrl)).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(get(dlUrl)).andExpect(status().isOk());
+        mvc.perform(get(dlUrl)).andExpect(status().isForbidden());
+
+        returnUnassignedDownload.set(true);
+        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().isConflict());
+        mvc.perform(head(dlUrl)).andExpect(status().isConflict());
+        returnUnassignedDownload.set(false);
+
+        throwCloseVerified.set(true);
+        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().is5xxServerError());
+        mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
+        throwCloseVerified.set(false);
+
+        // StagedFileAdminController: begin refusal, validation errors, valid begin/stat/putChunk errors/complete
+        refuseStagedBegin.set(true);
+        mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\"}"))
+            .andExpect(status().isInsufficientStorage());
+        refuseStagedBegin.set(false);
+
+        for (String badArt : List.of(
+            "{\"operationKey\":123,\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"" + shaHex + "\"}",
+            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-1,\"sha256\":\"" + shaHex + "\"}",
+            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":\"x\",\"sha256\":\"" + shaHex + "\"}",
+            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\"}",
+            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"bad\"}"
+        )) {
+            mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(badArt))
+                .andExpect(status().isBadRequest());
+        }
+
+        String stagedResp = mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"operationKey\":\"staged_op_key_000002\",\"fileName\":\"s.bin\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\"}"))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String uuid = JSON.readTree(stagedResp).path("uuid").asString();
+
+        mvc.perform(get("/api/artifacts/" + uuid).principal(ownerAuth)).andExpect(status().isOk());
+        // putChunk: seq overflow, bad sha header, empty bytes, valid chunk, complete
+        mvc.perform(put("/api/artifacts/" + uuid + "/chunks/999999999999999999999999").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
+            .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/artifacts/" + uuid + "/chunks/99999999999").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
+            .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", "not-hex").content(data))
+            .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(new byte[0]))
+            .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
+            .andExpect(status().isOk());
+        mvc.perform(post("/api/artifacts/" + uuid + "/complete").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Covers Operation, Reconciliation, Output, DeviceToken, and History admin controllers")
+    void exercisesOperationReconciliationOutputDeviceAndHistoryControllers() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        CurrentTargets currentTargets = new CurrentTargets(source);
+        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        InMemoryJournal journal = new InMemoryJournal();
+        InMemoryOutputManifestStore outputManifests = new InMemoryOutputManifestStore();
+        InMemoryOutputPayloadStore outputPayloads = new InMemoryOutputPayloadStore();
+        OperationIdGenerator idGen = new OperationIdGenerator(new SecureRandom());
+        OperationIntake intake = newIntake(journal, maintStore, currentTargets, platforms, idGen);
+
+        OperationId opCmdId = new OperationId("1".repeat(48));
+        OperationId opSrcId = new OperationId("2".repeat(48));
+        OperationId opUpId = new OperationId("3".repeat(48));
+        OperationId opDlId = new OperationId("4".repeat(48));
+        OperationId opUnkId = new OperationId("5".repeat(48));
+
+        Operation opCmd = operationInState(opCmdId.value(), "op_cmd_key_000000001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo needle-cmd"), new Utf8Text(""), new Utf8Text("")), OperationState.PENDING);
+        Operation opSrc = operationInState(opSrcId.value(), "op_src_key_000000001", defTarget, OperationKind.SOURCE,
+            new SourceInput(new CommandText("python3 -"), SHA, SHA, 8, new Utf8Text("[]"), new Utf8Text("/tmp"), Elevation.NONE, defTarget.revision().value(), new Utf8Text(""), new Utf8Text("")),
+            OperationState.COMPLETED);
+        Operation opUp = operationInState(opUpId.value(), "op_up_key_0000000001", defTarget, OperationKind.UPLOAD,
+            new UploadInput(new ArtifactId("a".repeat(48)), new PosixRemotePath("/srv/up-path.bin"), new FileName("up-file.bin"), 4L, SHA, OverwriteMode.REPLACE, Elevation.NONE, FileBinding.of("default", defTarget.revision().hex()), UploadProtocol.MCP_JSON_V1),
+            OperationState.COMPLETED);
+        Operation opDl = operationInState(opDlId.value(), "op_dl_key_0000000001", defTarget, OperationKind.DOWNLOAD,
+            new DownloadInput(new PosixRemotePath("/srv/dl-path.bin"), Elevation.NONE, FileBinding.of("default", defTarget.revision().hex()), new Utf8Text(""), new Utf8Text("")),
+            OperationState.COMPLETED);
+        Operation opUnk = operationInState(opUnkId.value(), "op_unk_key_000000001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("sleep 5"), new Utf8Text(""), new Utf8Text("")), OperationState.UNKNOWN);
+
+        journal.put(opCmd);
+        journal.put(opSrc);
+        journal.put(opUp);
+        journal.put(opDl);
+        journal.put(opUnk);
+
+        byte[] outBytes = "hello-output".getBytes(StandardCharsets.UTF_8);
+        OutputId outId = new OutputId("9".repeat(48));
+        FormatSpan outSpan = new FormatSpan(0L, outBytes.length, DIGESTER.digest(outBytes), List.of(DIGESTER.digest(outBytes)));
+        outputManifests.byOperation.put(opCmdId, new OutputManifest(outId, new OutputBinding(opCmdId, new OutputTarget.Bound(defTarget.target().id(), defTarget.revision())),
+            OutputState.READY, NOW.plusSeconds(600), outBytes.length, outBytes.length, new OutputFormats(Map.of(OutputFormat.TEXT, outSpan)), new StreamInfo.NoStream(), 1L));
+        outputPayloads.byOutput.put(outId, outBytes);
+
+        SourcePlanRegistry sourcePlans = new SourcePlanRegistry(10);
+        sourcePlans.register(opSrcId, new SourceText("print(42)"));
+
+        AtomicReference<Throwable> nextObserveFail = new AtomicReference<>();
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+            @Override
+            public void ended(Operation op) {
+            }
+        }, new ExpiryTimers(scheduler, null));
+        OperationsService opsService = new OperationsService(
+            journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(e -> { }), journal, CLOCK), CLOCK
+        ) {
+            @Override
+            public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
+                Throwable fail = nextObserveFail.getAndSet(null);
+                if (fail != null) {
+                    return CompletableFuture.failedFuture(fail);
+                }
+                return CompletableFuture.completedFuture(new Observation(journal.find(id).orElseThrow(), false));
+            }
+        };
+
+        AtomicReference<ReconcileOutcome> nextReconcile = new AtomicReference<>();
+        OwnerReconciliation reconciliation = new OwnerReconciliation() {
+            @Override
+            public ReconciliationBacklog backlog() {
+                return new ReconciliationBacklog(1, 10);
+            }
+
+            @Override
+            public List<Operation> awaiting(TargetFilter target, int limit) {
+                return List.of(opUnk, opCmd);
+            }
+
+            @Override
+            public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
+                ReconcileOutcome custom = nextReconcile.getAndSet(null);
+                if (custom != null) {
+                    return custom;
+                }
+                return new ReconcileOutcome.Reconciled(opSrc, new ReconciliationBacklog(0, 10));
+            }
+        };
+
+        InMemoryDeviceStore deviceStore = new InMemoryDeviceStore();
+        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK);
+        OperationQueueView queueView = new OperationQueueView() {
+            @Override
+            public StateCounts counts() {
+                return StateCounts.none();
+            }
+
+            @Override
+            public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+
+            @Override
+            public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of(opCmd);
+            }
+        };
+
+        List<Operation> historyList = List.of(opCmd, opSrc, opUp, opDl);
+        HistoryQuery historyQuery = new HistoryQuery() {
+            @Override
+            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
+                return new HistoryPage(historyList, new HistoryCursor.End());
+            }
+
+            @Override
+            public Optional<Operation> publicMetadata(OperationId id) {
+                return journal.find(id);
+            }
+        };
+        HistoryService historyService = new HistoryService(historyQuery, source);
+
+        WebSecuritySettings sec = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
+            "", "", null, "", SecretValue.of("ticket-signing-secret-1234"), "", "", false
+        );
+        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(), outputManifests, outputPayloads, journal, CLOCK, emptyProvider(), emptyProvider());
+        AdminRequestHelper helper = new AdminRequestHelper(JSON, deviceService, new BrowserSessionAdapter(CLOCK), sec, ct, source);
+
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                new OperationAdminController(queueView, journal, opsService, intake, sourcePlans, presenter, helper),
+                new ReconciliationAdminController(reconciliation, presenter, helper, CLOCK),
+                new OutputAdminController(presenter, helper),
+                new DeviceTokenAdminController(deviceService, helper),
+                new HistoryAdminController(historyService, presenter, helper)
+            )
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+
+        // OperationAdminController
+        mvc.perform(get("/api/pending?target=")).andExpect(status().isOk());
+        mvc.perform(get("/api/requests?target=default")).andExpect(status().isOk());
+        mvc.perform(get("/api/operations/by-key?operationKey=short").principal(ownerAuth)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/operations/by-key?operationKey=op_cmd_key_000000001&waitMs=1").principal(ownerAuth)
+            .header("Authorization", "Bearer " + ADMIN_TOKEN)).andExpect(status().isOk());
+        mvc.perform(get("/api/" + opCmdId.value() + "?observe=0").principal(ownerAuth)).andExpect(status().isBadRequest());
+
+        nextObserveFail.set(new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+        mvc.perform(get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isNotFound());
+        nextObserveFail.set(new IllegalStateException("non-portal"));
+        mvc.perform(get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isConflict());
+
+        mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true));
+        sourcePlans.remove(opSrcId);
+        mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(false));
+        mvc.perform(get("/api/" + opCmdId.value() + "/source")).andExpect(status().isBadRequest());
+
+        // Approve with non-async Prefer, without Prefer (200), and with respond-async (202)
+        mvc.perform(post("/api/" + opCmdId.value() + "/approve").header("Prefer", "wait=5")).andExpect(status().isOk());
+        Operation opPending2 = operationInState("6".repeat(48), "op_pend2_key_0000001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo 2"), new Utf8Text(""), new Utf8Text("")), OperationState.PENDING);
+        journal.put(opPending2);
+        mvc.perform(post("/api/" + opPending2.id().value() + "/approve").header("Prefer", "wait=1, respond-async"))
+            .andExpect(status().isAccepted()).andExpect(header().string("Preference-Applied", "respond-async"));
+
+        // ReconciliationAdminController
+        mvc.perform(get("/api/operations/reconciliation")).andExpect(status().isOk());
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":123}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"bogus\"}"))
+            .andExpect(status().isBadRequest());
+        for (String outcome : List.of("completed", "failed", "never_ran")) {
+            mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"outcome\":\"" + outcome + "\"}")).andExpect(status().isOk());
+        }
+        nextReconcile.set(new ReconcileOutcome.NotFound(opUnkId));
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+            .andExpect(status().isNotFound());
+        nextReconcile.set(new ReconcileOutcome.NotWaiting(opSrc));
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+            .andExpect(status().isConflict());
+        nextReconcile.set(new ReconcileOutcome.Conflicted(opSrc));
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+            .andExpect(status().isConflict());
+
+        // OutputAdminController
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=text&offset=0&limit=10")).andExpect(status().isOk());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=json")).andExpect(status().isOk());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=xml")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=abc")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=-1")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=abc")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=0")).andExpect(status().isBadRequest());
+
+        // DeviceTokenAdminController
+        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":123}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"   \"}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + "x".repeat(200) + "\"}"))
+            .andExpect(status().isBadRequest());
+        String issuedResp = mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"laptop\"}"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String devId = JSON.readTree(issuedResp).path("id").asString();
+        mvc.perform(get("/api/devices")).andExpect(status().isOk()).andExpect(jsonPath("$.devices.length()").value(1));
+        mvc.perform(post("/api/devices/" + devId + "/revoke").principal(ownerAuth)).andExpect(status().isOk());
+        mvc.perform(post("/api/devices/" + "A".repeat(22) + "/revoke").principal(ownerAuth)).andExpect(status().isNotFound());
+
+        // HistoryAdminController search, range, filter, cursor, and empty param branches
+        mvc.perform(get("/api/history?target=&from=&to=&state=&cursor=&q=")).andExpect(status().isOk());
+        mvc.perform(get("/api/history?state=COMPLETED&q=up-file.bin")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(1));
+        mvc.perform(get("/api/history?q=dl-path.bin")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(1));
+        mvc.perform(get("/api/history?q=op_src_key_000000001")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(1));
+        mvc.perform(get("/api/history?q=default")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(4));
+        mvc.perform(get("/api/history?q=unmatched-needle")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
+        mvc.perform(get("/api/history?target=default&from=" + (NOW.toEpochMilli() + 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
+        mvc.perform(get("/api/history?to=" + (NOW.toEpochMilli() - 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
+        mvc.perform(get("/api/history?cursor=" + NOW.toEpochMilli() + ":" + opCmdId.value())).andExpect(status().isOk());
+        mvc.perform(get("/api/history?from=200&to=100")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/history?from=-1")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/history?from=notnum")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/history?target=BAD!")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/history?state=UNKNOWN_STATE")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/history?cursor=bad-cursor")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/history?q=" + "a".repeat(257))).andExpect(status().is(413));
+
+        // OperationAdminController: GET /api/{id}, POST /api/{id}/deny, approve without Prefer, and device-scoped observe/get
+        mvc.perform(get("/api/" + opSrcId.value()).principal(ownerAuth)).andExpect(status().isOk());
+        Operation opPending3 = operationInState("7".repeat(48), "op_pend3_key_0000001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo 3"), new Utf8Text(""), new Utf8Text("")), OperationState.PENDING);
+        journal.put(opPending3);
+        mvc.perform(post("/api/" + opPending3.id().value() + "/approve")).andExpect(status().isOk());
+        Operation opPending4 = operationInState("8".repeat(48), "op_pend4_key_0000001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo 4"), new Utf8Text(""), new Utf8Text("")), OperationState.PENDING);
+        journal.put(opPending4);
+        mvc.perform(post("/api/" + opPending4.id().value() + "/deny")).andExpect(status().isOk());
+
+        var issuedDev = deviceService.issue("ops-cli", "owner");
+        TestingAuthenticationToken devAuth = new TestingAuthenticationToken(new AdminPrincipal.Device(issuedDev.id(), "ops-cli"), null, "ROLE_DEVICE");
+        devAuth.setAuthenticated(true);
+        // Device cannot access owner's operation
+        mvc.perform(get("/api/" + opSrcId.value() + "?observe=1").principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + opSrcId.value()).principal(devAuth)).andExpect(status().isNotFound());
+        // Device CAN access its own operation
+        Operation devOp = Operation.restore(new OperationSnapshot(
+            new OperationId("9".repeat(48)), new RequestKey("op_dev_own_000000001"), new OwnerId("device:" + issuedDev.id().value()),
+            defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo dev"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
+            new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
+        ));
+        journal.put(devOp);
+        mvc.perform(get("/api/" + devOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
+        mvc.perform(get("/api/" + devOp.id().value()).principal(devAuth)).andExpect(status().isOk());
+    }
+
+    private static AdminRequestHelper newHelper(ConfiguredTargets ct, TargetSource source, DeviceTokenStore deviceStore) {
+        WebSecuritySettings sec = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
+            "", "", null, "", null, "", "", false
+        );
+        return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+    }
+
+    private static OperationIntake newIntake(
+        OperationJournal journal,
+        MaintenanceStore maintStore,
+        CurrentTargets currentTargets,
+        TargetPlatformRegistry platforms,
+        OperationIdGenerator idGen
+    ) {
+        OperationQueueView qv = new OperationQueueView() {
+            @Override
+            public StateCounts counts() {
+                return StateCounts.none();
+            }
+
+            @Override
+            public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+
+            @Override
+            public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of();
+            }
+        };
+        CommandPolicyStore ps = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return new PolicySnapshot(0L, CommandPolicyDocument.empty());
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                return new PolicySnapshot(expectedRevision + 1L, next);
+            }
+        };
+        AuditGate auditGate = new AuditGate(e -> { });
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+            @Override
+            public void ended(Operation op) {
+            }
+        }, new ExpiryTimers(scheduler, null));
+        return new OperationIntake(
+            journal, qv, new MaintenanceView(maintStore) {
+                @Override
+                public MaintenanceState state() {
+                    return new MaintenanceState.Open();
+                }
+            }, currentTargets, new ApprovalPolicy(new Capacity(100)),
+            new ApprovalJudge(ps, platforms, new RuleApprovalPolicy()), idGen, new OperationScheduler(),
+            ConcurrencyLimits.defaults(), new AdmissionGate(), auditGate, new OutcomeAudit(auditGate, journal, CLOCK),
+            writes, IntakeRateLimiter.unlimited(CLOCK), CLOCK
+        );
+    }
+
+    private static Operation operationInState(
+        String idHex,
+        String key,
+        ResolvedTarget target,
+        OperationKind kind,
+        OperationInput input,
+        OperationState state
+    ) {
+        Settlement settlement = switch (state) {
+            case PENDING, QUEUED, STARTING, RUNNING, TERMINATING -> new Settlement.Unsettled();
+            case UNKNOWN -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.UNKNOWN, Reconciliation.REQUIRED, NOW);
+            case COMPLETED, FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+        };
+        ApprovalMode mode = (state == OperationState.PENDING || state == OperationState.DENIED || state == OperationState.EXPIRED)
+            ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
+        CancellationRequest cancel = state == OperationState.TERMINATING
+            ? new CancellationRequest.RequestedAt(NOW) : new CancellationRequest.NotRequested();
+        return Operation.restore(new OperationSnapshot(
+            new OperationId(idHex), new RequestKey(key), new OwnerId("owner"), target.target().id(), target.revision(),
+            kind, input, SHA, NOW, new Deadline.None(), new ConflictKey.None(), state, 1L, NOW, mode,
+            new DecisionRecord.NoDecision(), settlement, RecoveryReason.NONE, cancel,
+            target.target().writeProfile(), AuditState.NONE, null
+        ));
+    }
+
+    private static ResolvedTarget resolvedLinuxTarget(String id) {
+        ConnectionProfile ro = new ConnectionProfile("127.0.0.1", 22, "ops",
+            Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
+            Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_ONLY, TtyMode.NO_TTY);
+        ConnectionProfile rw = new ConnectionProfile("127.0.0.1", 22, "ops",
+            Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
+            Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_WRITE, TtyMode.NO_TTY);
+        Target target = new Target(
+            new TargetId(id), new TargetDisplayName(id), new ProfileAlias("ro"), new ProfileAlias("rw"), new ProfileAlias("rev1"),
+            Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+            new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop()
+        );
+        return ResolvedTarget.of(target, ro, rw, DIGESTER);
+    }
+
+    private static TargetPlatform platform(TargetOs os) {
+        VendorCommandClassifier classifier = new VendorCommandClassifier();
+        return new TargetPlatform() {
+            @Override
+            public TargetOs os() {
+                return os;
+            }
+
+            @Override
+            public PathSyntax pathSyntax() {
+                return os == TargetOs.WINDOWS ? PathSyntax.WINDOWS : PathSyntax.POSIX;
+            }
+
+            @Override
+            public TargetCapabilities capabilities(Target target) {
+                return target.capabilities();
+            }
+
+            @Override
+            public CommandClassification classify(CommandText command) {
+                return classifier.classify(command);
+            }
+
+            @Override
+            public CommandLineGrammar commandLineGrammar() {
+                return new CommandLineGrammar() {
+                    @Override
+                    public CommandLineAnalysis analyze(CommandText command) {
+                        return new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO);
+                    }
+
+                    @Override
+                    public NormalizedName normalize(String proposedName) {
+                        return new NormalizedName.Accepted(new LinuxPolicyName(proposedName));
+                    }
+
+                    @Override
+                    public TargetOs platform() {
+                        return os;
+                    }
+                };
+            }
+
+            @Override
+            public boolean deniesName(TargetRule rule, CommandText command) {
+                return false;
+            }
+
+            @Override
+            public PreparedCommand prepareCommand(CommandText command, WorkingDirectory workdir) {
+                return new PreparedCommand(command.value(), StdinBytes.none(), CommandKind.COMMAND);
+            }
+
+            @Override
+            public PreparedCommand prepareSource(SourceText source, SourceArguments arguments, WorkingDirectory workingDirectory, SourceRuntime runtime, Elevation elevation) {
+                return new PreparedCommand("python3 -", new StdinBytes(source.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE);
+            }
+
+            @Override
+            public PathPolicyBinding pathPolicy(Target target) {
+                throw new IllegalStateException("unused");
+            }
+
+            @Override
+            public PermissionSupport permissionSupport() {
+                throw new IllegalStateException("unused");
+            }
+
+            @Override
+            public ElevationPlan elevationPlan() {
+                throw new IllegalStateException("unused");
+            }
+
+            @Override
+            public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
+                throw new IllegalStateException("unused");
+            }
+
+            @Override
+            public ExecReply execReply() {
+                return ExecReply.AWAITED;
+            }
+        };
+    }
+
+    private static <T> ObjectProvider<T> emptyProvider() {
+        return new ObjectProvider<>() {
+            @Override
+            public T getIfAvailable() {
+                return null;
+            }
+        };
+    }
+
+    private static final class InMemoryMaintenanceStore implements MaintenanceStore {
+        private Instant reservedAt;
+
+        @Override
+        public boolean occupied() {
+            return reservedAt != null;
+        }
+
+        @Override
+        public Optional<Instant> reservedAt() {
+            return Optional.ofNullable(reservedAt);
+        }
+
+        @Override
+        public void reserve(Instant at) {
+            this.reservedAt = at;
+        }
+
+        @Override
+        public void release() {
+            this.reservedAt = null;
+        }
+    }
+
+    private static final class InMemoryDeviceStore implements DeviceTokenStore {
+        private final Map<DeviceTokenId, DeviceToken> tokens = new LinkedHashMap<>();
+
+        @Override
+        public void insert(DeviceToken token) {
+            tokens.put(token.id(), token);
+        }
+
+        @Override
+        public Optional<DeviceToken> findById(DeviceTokenId id) {
+            return Optional.ofNullable(tokens.get(id));
+        }
+
+        @Override
+        public List<DeviceTokenSummary> listAll() {
+            return tokens.values().stream()
+                .map(t -> new DeviceTokenSummary(t.id(), t.name(), t.createdAt(), t.revokedAt()))
+                .toList();
+        }
+
+        @Override
+        public boolean appendRevocationIfAbsent(DeviceTokenId id, Instant revokedAt, String revokedBy) {
+            DeviceToken existing = tokens.get(id);
+            if (existing == null || existing.revokedAt() != null) {
+                return false;
+            }
+            tokens.put(id, new DeviceToken(existing.id(), existing.name(), existing.secretSha256(), existing.createdAt(), existing.createdBy(), revokedAt, revokedBy));
+            return true;
+        }
+    }
+
+    private static final class InMemoryJournal implements OperationJournal {
+        private final Map<OperationId, Operation> byId = new ConcurrentHashMap<>();
+        private final AtomicInteger seq = new AtomicInteger(100);
+
+        void put(Operation op) {
+            byId.put(op.id(), op);
+        }
+
+        @Override
+        public JournalInsert accept(NewOperation spec, Admission admission) {
+            return accept(spec, admission, new OperationId(String.format("%048x", seq.incrementAndGet())), NOW, () -> { });
+        }
+
+        @Override
+        public JournalInsert accept(NewOperation spec, Admission admission, OperationId id, Instant at, Runnable beforeInsert) {
+            Optional<Operation> existing = findByRequestKey(spec.requestKey());
+            if (existing.isPresent()) {
+                return new JournalInsert.Existing(existing.get());
+            }
+            beforeInsert.run();
+            Operation created = Operation.admit(spec, id, at, admission);
+            byId.put(id, created);
+            return new JournalInsert.Inserted(created);
+        }
+
+        @Override
+        public Optional<Operation> find(OperationId id) {
+            return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public Optional<Operation> findByRequestKey(RequestKey key) {
+            return byId.values().stream().filter(o -> o.requestKey().equals(key)).findFirst();
+        }
+
+        @Override
+        public Operation save(Operation next, long expectedVersion) {
+            byId.put(next.id(), next);
+            return next;
+        }
+
+        @Override
+        public Operation save(Operation next, long expectedVersion, Runnable beforeWrite) {
+            beforeWrite.run();
+            return save(next, expectedVersion);
+        }
+
+        @Override
+        public List<OperationEvent> events(OperationId id) {
+            return List.of();
+        }
+    }
+
+    private static final class InMemoryArtifactRegistry implements ArtifactRegistry {
+        private final AtomicInteger seq = new AtomicInteger(1);
+        private final Map<ArtifactId, ArtifactRecord> records = new ConcurrentHashMap<>();
+        private final Map<ArtifactId, List<ChunkDigest>> chunkLists = new ConcurrentHashMap<>();
+
+        @Override
+        public ArtifactReservation reserve(ArtifactSpec spec, Instant at, DiskCheck disk) {
+            ArtifactId id = new ArtifactId(String.format("%048x", seq.getAndIncrement()));
+            ArtifactRecord rec = new ArtifactRecord(
+                id, spec, ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(),
+                new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(),
+                new ConsumeState.NotConsumed(), 1L, at, at.plus(spec.timeToLive())
+            );
+            records.put(id, rec);
+            chunkLists.put(id, new ArrayList<>());
+            return new ArtifactReservation.Reserved(id);
+        }
+
+        @Override
+        public ArtifactRecord append(ArtifactId id, int chunkNo, ChunkDigest chunk) {
+            ArtifactRecord cur = records.get(id);
+            chunkLists.get(id).add(chunk);
+            ArtifactRecord next = new ArtifactRecord(cur.id(), cur.spec(), cur.state(), cur.receivedBytes() + chunk.sizeBytes(),
+                cur.chunkCount() + 1, cur.content(), cur.submission(), cur.provenance(), cur.consumption(),
+                cur.version() + 1L, cur.createdAt(), cur.expiresAt());
+            records.put(id, next);
+            return next;
+        }
+
+        @Override
+        public ArtifactRecord markReady(ArtifactId id, Digest sha256) {
+            ArtifactRecord cur = records.get(id);
+            ArtifactRecord next = new ArtifactRecord(cur.id(), cur.spec(), ArtifactState.READY, cur.receivedBytes(),
+                cur.chunkCount(), new ContentDigest.Sealed(sha256), cur.submission(), cur.provenance(), cur.consumption(),
+                cur.version() + 1L, cur.createdAt(), cur.expiresAt());
+            records.put(id, next);
+            return next;
+        }
+
+        @Override
+        public ArtifactRecord completeDownload(ArtifactId id, Digest sha256) {
+            return markReady(id, sha256);
+        }
+
+        @Override
+        public ArtifactReservation sizeDownload(ArtifactId id, long sizeBytes, DiskCheck disk) {
+            return new ArtifactReservation.Reserved(id);
+        }
+
+        @Override
+        public Optional<ArtifactRecord> find(ArtifactId id) {
+            return Optional.ofNullable(records.get(id));
+        }
+
+        @Override
+        public Optional<ArtifactRecord> findStaged(ArtifactUuid publicUuid) {
+            return records.values().stream()
+                .filter(r -> r.spec().origin() instanceof ArtifactOrigin.Staged s && s.publicUuid().equals(publicUuid))
+                .findFirst();
+        }
+
+        @Override
+        public Optional<ArtifactRecord> findStagedByKey(OwnerId owner, String operationKey) {
+            return records.values().stream()
+                .filter(r -> r.spec().origin() instanceof ArtifactOrigin.Staged s && s.owner().equals(owner) && s.operationKey().equals(operationKey))
+                .findFirst();
+        }
+
+        @Override
+        public Optional<ArtifactRecord> findByOperation(OperationId operationId) {
+            return Optional.empty();
+        }
+
+        @Override
+        public List<ArtifactRecord> holding() {
+            return List.copyOf(records.values());
+        }
+
+        @Override
+        public List<ChunkDigest> chunks(ArtifactId id) {
+            return chunkLists.getOrDefault(id, List.of());
+        }
+
+        @Override
+        public ArtifactBudget budget() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ArtifactRecord> expired(Instant now) {
+            return List.of();
+        }
+
+        @Override
+        public List<ArtifactRecord> deleting() {
+            return List.of();
+        }
+
+        @Override
+        public ArtifactRecord submit(ArtifactId id, OperationId operationId) {
+            ArtifactRecord cur = records.get(id);
+            ArtifactRecord next = new ArtifactRecord(cur.id(), cur.spec(), cur.state(), cur.receivedBytes(), cur.chunkCount(),
+                cur.content(), new ArtifactSubmission.SubmittedAs(operationId), cur.provenance(), cur.consumption(),
+                cur.version() + 1L, cur.createdAt(), cur.expiresAt());
+            records.put(id, next);
+            return next;
+        }
+
+        @Override
+        public ArtifactRecord attachDownload(ArtifactId id, OperationId operationId) {
+            return records.get(id);
+        }
+
+        @Override
+        public ArtifactRecord unpin(ArtifactId id, UnpinReason reason) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ArtifactRecord beginConsume(ArtifactId id, ConsumeReason reason) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ArtifactRecord completeConsume(ArtifactId id, ConsumeReason reason) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ArtifactRecord> consuming() {
+            return List.of();
+        }
+
+        @Override
+        public ArtifactRecord beginDelete(ArtifactId id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean beginDeleteIfPresent(ArtifactId id) {
+            return false;
+        }
+
+        @Override
+        public void release(ArtifactId id, ReleaseReason reason) {
+        }
+
+        @Override
+        public void addAction(StagedAction action) {
+        }
+
+        @Override
+        public List<StagedAction> actions(ArtifactId id) {
+            return List.of();
+        }
+
+        @Override
+        public Optional<StagedAction> actionOf(OperationId operation) {
+            return Optional.empty();
+        }
+
+        @Override
+        public void updateAction(ArtifactId id, String operationKey, StagedActionState state) {
+        }
+    }
+
+    private static final class InMemoryArtifactPayloadStore implements ArtifactPayloadStore {
+        private final Map<ArtifactId, byte[]> payloads = new ConcurrentHashMap<>();
+
+        @Override
+        public PayloadWrite append(ArtifactId id, long offset, byte[] data) {
+            byte[] existing = payloads.getOrDefault(id, new byte[0]);
+            byte[] next = new byte[existing.length + data.length];
+            System.arraycopy(existing, 0, next, 0, existing.length);
+            System.arraycopy(data, 0, next, existing.length, data.length);
+            payloads.put(id, next);
+            return new PayloadWrite(next.length);
+        }
+
+        @Override
+        public void truncate(ArtifactId id, long length) {
+        }
+
+        @Override
+        public long length(ArtifactId id) {
+            return payloads.getOrDefault(id, new byte[0]).length;
+        }
+
+        @Override
+        public PayloadRead open(ArtifactId id) {
+            byte[] data = payloads.getOrDefault(id, new byte[0]);
+            return new PayloadRead(Channels.newChannel(new ByteArrayInputStream(data)), data.length);
+        }
+
+        @Override
+        public void delete(ArtifactId id) {
+            payloads.remove(id);
+        }
+
+        @Override
+        public void quarantine(ArtifactId id) {
+        }
+
+        @Override
+        public Set<ArtifactId> stored() {
+            return payloads.keySet();
+        }
+
+        @Override
+        public DiskSpace usable() {
+            return new DiskSpace(10_000_000L);
+        }
+    }
+
+    private static final class InMemoryOutputManifestStore implements OutputManifestStore {
+        final Map<OperationId, OutputManifest> byOperation = new ConcurrentHashMap<>();
+
+        @Override
+        public OutputLookup find(OutputId id, Instant now) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<OutputManifest> findByOperation(OperationId operationId) {
+            return Optional.ofNullable(byOperation.get(operationId));
+        }
+
+        @Override
+        public OutputReservation reserve(OutputBinding binding, long expectedBytes, Instant at, DiskSpace disk) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OutputManifest recordStream(OutputId id, StreamInfo stream) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OutputManifest markReady(OutputId id, OutputFormats formats, long sizeBytes) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void markUnavailable(OutputId id, Instant expiresAt, RetainedBytes retained) {
+        }
+
+        @Override
+        public OutputBudget budget() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<OutputManifest> expired(Instant now) {
+            return List.of();
+        }
+
+        @Override
+        public List<OutputManifest> inState(OutputState state) {
+            return List.of();
+        }
+
+        @Override
+        public void delete(OutputId id) {
+        }
+    }
+
+    private static final class InMemoryOutputPayloadStore implements OutputPayloadStore {
+        final Map<OutputId, byte[]> byOutput = new ConcurrentHashMap<>();
+
+        @Override
+        public long append(OutputId id, StreamFrame frame) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OutputFormats finish(OutputId id, byte[] json, byte[] text) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public PayloadRead openFormat(OutputId id, OutputFormat format, FormatSpan span) {
+            byte[] data = byOutput.getOrDefault(id, new byte[0]);
+            return new PayloadRead(Channels.newChannel(new ByteArrayInputStream(data)), data.length);
+        }
+
+        @Override
+        public PayloadRead openStream(OutputId id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Digest streamDigest(OutputId id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void delete(OutputId id) {
+        }
+
+        @Override
+        public long retainedBytes(OutputId id) {
+            return 0L;
+        }
+
+        @Override
+        public void quarantine(OutputId id) {
+        }
+
+        @Override
+        public Set<OutputId> stored() {
+            return byOutput.keySet();
+        }
+
+        @Override
+        public DiskSpace usable() {
+            return new DiskSpace(10_000_000L);
+        }
+    }
+
+    private static final class EmptyOutputManifestStore implements OutputManifestStore {
+        @Override
+        public OutputLookup find(OutputId id, Instant now) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<OutputManifest> findByOperation(OperationId operationId) {
+            return Optional.empty();
+        }
+
+        @Override
+        public OutputReservation reserve(OutputBinding binding, long expectedBytes, Instant at, DiskSpace disk) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OutputManifest recordStream(OutputId id, StreamInfo stream) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OutputManifest markReady(OutputId id, OutputFormats formats, long sizeBytes) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void markUnavailable(OutputId id, Instant expiresAt, RetainedBytes retained) {
+        }
+
+        @Override
+        public OutputBudget budget() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<OutputManifest> expired(Instant now) {
+            return List.of();
+        }
+
+        @Override
+        public List<OutputManifest> inState(OutputState state) {
+            return List.of();
+        }
+
+        @Override
+        public void delete(OutputId id) {
+        }
+    }
+
+    private static final class EmptyOutputPayloadStore implements OutputPayloadStore {
+        @Override
+        public long append(OutputId id, StreamFrame frame) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OutputFormats finish(OutputId id, byte[] json, byte[] text) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public PayloadRead openFormat(OutputId id, OutputFormat format, FormatSpan span) {
+            return new PayloadRead(Channels.newChannel(new ByteArrayInputStream(new byte[0])), 0L);
+        }
+
+        @Override
+        public PayloadRead openStream(OutputId id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Digest streamDigest(OutputId id) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void delete(OutputId id) {
+        }
+
+        @Override
+        public long retainedBytes(OutputId id) {
+            return 0L;
+        }
+
+        @Override
+        public void quarantine(OutputId id) {
+        }
+
+        @Override
+        public Set<OutputId> stored() {
+            return Set.of();
+        }
+
+        @Override
+        public DiskSpace usable() {
+            return new DiskSpace(10_000_000L);
+        }
+    }
+}

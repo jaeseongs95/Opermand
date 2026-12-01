@@ -27,7 +27,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-02 RC-A-423 a denied name is refused, also inside sudo /bin/rm; the deny list wins over the allow list")
+    @DisplayName("S-D0119-02 a denied name is refused, also inside sudo /bin/rm; the deny list wins over the allow list")
     void deniedIsRefused() {
         TargetRule rule = RuleFixture.rule().commands("sudo", "rm").denied("rm").sudo().build();
         assertThat(command(rule, "sudo /bin/rm /tmp/x", sudoNames("sudo", "rm"), false)).isEqualTo(DecisionReason.POLICY_DENIED);

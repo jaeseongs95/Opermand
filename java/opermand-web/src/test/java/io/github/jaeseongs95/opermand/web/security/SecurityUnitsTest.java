@@ -154,54 +154,338 @@ class SecurityUnitsTest {
     }
 
     @Test
-    @DisplayName("W6-SEC-04 / B-4a: SourceAddressKey resolves loopback proxy headers rightmost-first, rejects untrusted hops, and normalizes IPv6/zones")
+    @DisplayName("SourceAddressKey ignores forwarding headers by default, resolves loopback proxy headers rightmost-first when opted in, and normalizes IPv6/zones")
     void sourceAddressKeyNormalizesAndResolvesForwardedHeadersSafely() {
         assertThatThrownBy(() -> new SourceAddressKey(" ")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SourceAddressKey("a".repeat(65))).isInstanceOf(IllegalArgumentException.class);
 
         assertThat(SourceAddressKey.fromRequest(null).value()).isEqualTo("unknown");
+        assertThat(SourceAddressKey.fromRequest(null, true).value()).isEqualTo("unknown");
         assertThat(SourceAddressKey.fromRemoteAddr("").value()).isEqualTo("unknown");
         assertThat(SourceAddressKey.fromRemoteAddr("non-ip-peer").value()).isEqualTo("non-ip-peer");
         assertThat(SourceAddressKey.fromRemoteAddr("fe80::1ff:fe23:4567:890a%eth0").value()).isEqualTo("fe80:0:0:0:0:0:0:0/64");
         assertThat(SourceAddressKey.fromRemoteAddr("h".repeat(80)).value()).hasSize(64);
         assertThat(SourceAddressKey.fromRemoteAddr("198.51.100.7").scoped("bearer").value()).isEqualTo("bearer:198.51.100.7");
 
-        // Loopback peer trusts rightmost valid X-Forwarded-For IP, skipping malformed entries.
+        // By default (trustProxyHeaders=false), forwarding headers are ignored even on loopback peers.
         MockHttpServletRequest loopbackXff = new MockHttpServletRequest();
         loopbackXff.setRemoteAddr("127.0.0.1");
         loopbackXff.addHeader("X-Forwarded-For", "192.0.2.1");
         loopbackXff.addHeader("X-Forwarded-For", "198.51.100.1, 203.0.113.9, not-an-ip");
-        assertThat(SourceAddressKey.fromRequest(loopbackXff).value()).isEqualTo("203.0.113.9");
+        assertThat(SourceAddressKey.fromRequest(loopbackXff).value()).isEqualTo("127.0.0.1");
+        assertThat(SourceAddressKey.fromRequest(loopbackXff, false).value()).isEqualTo("127.0.0.1");
+        // When trustProxyHeaders=true, loopback peer resolves rightmost valid X-Forwarded-For IP, skipping malformed entries.
+        assertThat(SourceAddressKey.fromRequest(loopbackXff, true).value()).isEqualTo("203.0.113.9");
 
-        // Falls back to RFC 7239 Forwarded when X-Forwarded-For has no valid literal.
+        // ::1 ignores X-Forwarded-For and Forwarded by default; falls back to RFC 7239 Forwarded when trustProxyHeaders=true.
         MockHttpServletRequest loopbackForwarded = new MockHttpServletRequest();
         loopbackForwarded.setRemoteAddr("::1");
         loopbackForwarded.addHeader("X-Forwarded-For", "invalid-only");
         loopbackForwarded.addHeader("Forwarded", "for=unknown, proto=https;for=\"[2001:db8:1:2::99]:8443\"");
-        assertThat(SourceAddressKey.fromRequest(loopbackForwarded).value()).isEqualTo("2001:db8:1:2:0:0:0:0/64");
+        assertThat(SourceAddressKey.fromRequest(loopbackForwarded).value()).isEqualTo("0:0:0:0:0:0:0:0/64");
+        assertThat(SourceAddressKey.fromRequest(loopbackForwarded, false).value()).isEqualTo("0:0:0:0:0:0:0:0/64");
+        assertThat(SourceAddressKey.fromRequest(loopbackForwarded, true).value()).isEqualTo("2001:db8:1:2:0:0:0:0/64");
 
-        // Forwarded with IPv4:port, missing for= param, or malformed brackets falls back cleanly.
+        // Forwarded with IPv4:port, missing for= param, or malformed brackets falls back cleanly when trustProxyHeaders=true.
         MockHttpServletRequest ipv4Forwarded = new MockHttpServletRequest();
         ipv4Forwarded.setRemoteAddr("127.0.0.1");
         ipv4Forwarded.addHeader("Forwarded", "proto=https;for=198.51.100.42:443");
-        assertThat(SourceAddressKey.fromRequest(ipv4Forwarded).value()).isEqualTo("198.51.100.42");
+        assertThat(SourceAddressKey.fromRequest(ipv4Forwarded).value()).isEqualTo("127.0.0.1");
+        assertThat(SourceAddressKey.fromRequest(ipv4Forwarded, true).value()).isEqualTo("198.51.100.42");
 
         MockHttpServletRequest badForwarded = new MockHttpServletRequest();
         badForwarded.setRemoteAddr("127.0.0.1");
         badForwarded.addHeader("Forwarded", "proto=https;by=proxy, for=[broken");
         assertThat(SourceAddressKey.fromRequest(badForwarded).value()).isEqualTo("127.0.0.1");
+        assertThat(SourceAddressKey.fromRequest(badForwarded, true).value()).isEqualTo("127.0.0.1");
 
-        // Non-loopback peer never trusts client-supplied forwarding headers.
+        // Non-loopback peer never trusts client-supplied forwarding headers even when trustProxyHeaders=true.
         MockHttpServletRequest directPeer = new MockHttpServletRequest();
         directPeer.setRemoteAddr("203.0.113.50");
         directPeer.addHeader("X-Forwarded-For", "10.0.0.1");
         assertThat(SourceAddressKey.fromRequest(directPeer).value()).isEqualTo("203.0.113.50");
+        assertThat(SourceAddressKey.fromRequest(directPeer, true).value()).isEqualTo("203.0.113.50");
 
         // Non-IP remoteAddr falls back to raw remoteAddr rather than trusting headers.
         MockHttpServletRequest namedPeer = new MockHttpServletRequest();
         namedPeer.setRemoteAddr("proxy.internal");
         namedPeer.addHeader("X-Forwarded-For", "203.0.113.99");
         assertThat(SourceAddressKey.fromRequest(namedPeer).value()).isEqualTo("proxy.internal");
+        assertThat(SourceAddressKey.fromRequest(namedPeer, true).value()).isEqualTo("proxy.internal");
+
+        // IPv4-mapped IPv6 address (Inet4Address), unresolvable colon string, blank remoteAddr, blank XFF,
+        // unquoted/short/portless Forwarded values, overly long IP literal, and malformed IPv6 literal.
+        assertThat(SourceAddressKey.fromRemoteAddr("::ffff:192.0.2.1").value()).isEqualTo("::ffff:192.0.2.1");
+        assertThat(SourceAddressKey.fromRemoteAddr("bad:host:literal").value()).isEqualTo("bad:host:literal");
+
+        MockHttpServletRequest blankRemote = new MockHttpServletRequest();
+        blankRemote.setRemoteAddr("   ");
+        blankRemote.addHeader("X-Forwarded-For", "203.0.113.5");
+        assertThat(SourceAddressKey.fromRequest(blankRemote, true).value()).isEqualTo("unknown");
+
+        MockHttpServletRequest blankHeaders = new MockHttpServletRequest();
+        blankHeaders.setRemoteAddr("127.0.0.1");
+        blankHeaders.addHeader("X-Forwarded-For", "   ");
+        blankHeaders.addHeader("Forwarded", "for=\"a\", for=12345, for=1::2::3, for=" + "1".repeat(65));
+        assertThat(SourceAddressKey.fromRequest(blankHeaders, true).value()).isEqualTo("127.0.0.1");
+
+        MockHttpServletRequest portlessForwarded = new MockHttpServletRequest();
+        portlessForwarded.setRemoteAddr("127.0.0.1");
+        portlessForwarded.addHeader("Forwarded", "for=198.51.100.77");
+        assertThat(SourceAddressKey.fromRequest(portlessForwarded, true).value()).isEqualTo("198.51.100.77");
+
+        MockHttpServletRequest unclosedQuoteForwarded = new MockHttpServletRequest();
+        unclosedQuoteForwarded.setRemoteAddr("127.0.0.1");
+        unclosedQuoteForwarded.addHeader("Forwarded", "for=\"");
+        assertThat(SourceAddressKey.fromRequest(unclosedQuoteForwarded, true).value()).isEqualTo("127.0.0.1");
+    }
+
+    @Test
+    @DisplayName("Covers WebSecuritySettings validation, OwnerSubjectPolicy edge checks, AdminAuthMode parsing, and ticket error branches")
+    void coversSecuritySettingsPolicyTicketAndFilterEdgeBranches() throws Exception {
+        // AdminAuthMode.parse
+        assertThat(AdminAuthMode.parse(null)).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("   ")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("token")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("OIDC")).isEqualTo(AdminAuthMode.OIDC);
+        assertThatThrownBy(() -> AdminAuthMode.parse("kerberos")).isInstanceOf(IllegalArgumentException.class);
+
+        // WebSecuritySettings constructors, length/distinct validation, null normalization, constant-time matchers
+        WebSecuritySettings thirteenArg = new WebSecuritySettings(
+            AdminAuthMode.TOKEN,
+            SecretValue.of("mcp-token-12345678"),
+            SecretValue.of("admin-token-123456"),
+            null, null, null, null, null, null, null, null, false, true
+        );
+        assertThat(thirteenArg.uiEnabled()).isTrue();
+        assertThat(thirteenArg.trustProxy()).isFalse();
+        assertThat(thirteenArg.adminOrigin()).isEmpty();
+        assertThat(thirteenArg.oidcIssuer()).isEmpty();
+        assertThat(thirteenArg.oidcClientId()).isEmpty();
+        assertThat(thirteenArg.oidcOwnerSubject()).isEmpty();
+        assertThat(thirteenArg.bridgeDisplayName()).isEmpty();
+        assertThat(thirteenArg.targetDisplayName()).isEmpty();
+        assertThat(thirteenArg.matchesMcpToken(null)).isFalse();
+        assertThat(thirteenArg.matchesMcpToken("")).isFalse();
+        assertThat(thirteenArg.matchesMcpToken("mcp-token-12345678")).isTrue();
+        assertThat(thirteenArg.matchesAdminToken("admin-token-123456")).isTrue();
+
+        WebSecuritySettings noTokens = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false
+        );
+        assertThat(noTokens.matchesMcpToken("anything")).isFalse();
+        assertThat(noTokens.matchesAdminToken("anything")).isFalse();
+
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, SecretValue.of("short"), null, "", "", "", null, "", null, "", "", false
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of("short"), "", "", "", null, "", null, "", "", false
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, SecretValue.of("same-token-123456"), SecretValue.of("same-token-123456"),
+            "", "", "", null, "", null, "", "", false
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        // OwnerSubjectPolicy missing issuer, missing subject, whitespace subject, and TOKEN-mode non-owner checks
+        WebSecuritySettings noIssuerOidc = new WebSecuritySettings(
+            AdminAuthMode.OIDC, null, null, "https://a.test", "", "cid", SecretValue.of("sec"), "sub1", null, "", "", false
+        );
+        assertThatThrownBy(() -> new OwnerSubjectPolicy(noIssuerOidc)).isInstanceOf(IllegalStateException.class);
+        WebSecuritySettings noSubjectOidc = new WebSecuritySettings(
+            AdminAuthMode.OIDC, null, null, "https://a.test", "https://idp.test", "cid", SecretValue.of("sec"), "", null, "", "", false
+        );
+        assertThatThrownBy(() -> new OwnerSubjectPolicy(noSubjectOidc)).isInstanceOf(IllegalStateException.class);
+        WebSecuritySettings spaceSubjectOidc = new WebSecuritySettings(
+            AdminAuthMode.OIDC, null, null, "https://a.test", "https://idp.test", "cid", SecretValue.of("sec"), "sub 1", null, "", "", false
+        );
+        assertThatThrownBy(() -> new OwnerSubjectPolicy(spaceSubjectOidc)).isInstanceOf(IllegalStateException.class);
+
+        OwnerSubjectPolicy tokenModePolicy = new OwnerSubjectPolicy(noTokens);
+        assertThat(tokenModePolicy.isAllowedOwner("https://idp.test", "sub1")).isFalse();
+
+        WebSecuritySettings validOidc = new WebSecuritySettings(
+            AdminAuthMode.OIDC, null, null, "https://a.test", "https://idp.test", "cid", SecretValue.of("sec"), "sub1", null, "", "", false
+        );
+        OwnerSubjectPolicy oidcPolicy = new OwnerSubjectPolicy(validOidc);
+        assertThat(oidcPolicy.isAllowedOwner(null, "sub1")).isFalse();
+        assertThat(oidcPolicy.isAllowedOwner("https://idp.test", null)).isFalse();
+
+        // UiTicketSigner ephemeral key, shorter artifact expiry, malformed download/card tickets, consumed HEAD, expired pruning
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-30T00:00:00Z"));
+        UiTicketSigner ephemeralSigner = new UiTicketSigner(noTokens, clock);
+        String shortDl = ephemeralSigner.signDownloadTicket("a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), clock.instant().plusSeconds(60));
+        assertThat(ephemeralSigner.verifyDownloadTicket(null, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+        assertThat(ephemeralSigner.verifyDownloadTicket("   ", "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+        assertThat(ephemeralSigner.verifyDownloadTicket("nodot", "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+        assertThat(ephemeralSigner.verifyDownloadTicket(".leading", "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+        assertThat(ephemeralSigner.verifyDownloadTicket("1.2.3", "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+        assertThat(ephemeralSigner.verifyDownloadTicket("abc.sig", "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+
+        assertThat(ephemeralSigner.verifyDownloadTicket(shortDl, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), true)).isTrue();
+        // HEAD after consumed returns false
+        assertThat(ephemeralSigner.verifyDownloadTicket(shortDl, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+
+        // Advance past shortDl expiry so pruneExpiredConsumed removes it when verifying a newer ticket
+        String laterDl = ephemeralSigner.signDownloadTicket("a".repeat(48), "b".repeat(64), "f".repeat(32), "prod", "d".repeat(64), clock.instant().plusSeconds(300));
+        clock.advance(Duration.ofSeconds(120));
+        assertThat(ephemeralSigner.verifyDownloadTicket(laterDl, "a".repeat(48), "b".repeat(64), "f".repeat(32), "prod", "d".repeat(64), false)).isTrue();
+
+        assertThat(ephemeralSigner.verifyCardTicket(null, "s", "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket(" ", "s", "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket("nodot", "s", "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket(".sig", "s", "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket("1.2.3", "s", "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket("notnum.sig", "s", "id")).isFalse();
+        String card = ephemeralSigner.signCardTicket("s", "id", Duration.ofSeconds(30));
+        clock.advance(Duration.ofSeconds(60));
+        assertThat(ephemeralSigner.verifyCardTicket(card, "s", "id")).isFalse();
+
+        // LoginThrottle expiry reset + eviction above 4096 entries
+        LoginThrottle throttle = new LoginThrottle(clock);
+        SourceAddressKey src = SourceAddressKey.fromRemoteAddr("198.51.100.1");
+        for (int i = 0; i < 5; i++) {
+            throttle.recordFailure(src);
+        }
+        assertThat(throttle.checkRetryAfterSeconds(src)).isPositive();
+        clock.advance(Duration.ofSeconds(20));
+        assertThat(throttle.checkRetryAfterSeconds(src)).isZero();
+        clock.advance(Duration.ofMinutes(16));
+        assertThat(throttle.recordFailure(src)).isZero();
+
+        for (int i = 0; i < 4096; i++) {
+            throttle.recordFailure(new SourceAddressKey("src-" + i));
+        }
+        clock.advance(Duration.ofMinutes(16));
+        assertThat(throttle.recordFailure(new SourceAddressKey("src-evict-trigger"))).isZero();
+
+        // PreAuthSessionGuard re-registering existing session, null release, and sessionDestroyed
+        PreAuthSessionGuard guard = new PreAuthSessionGuard();
+        MockHttpSession pre = new MockHttpSession();
+        assertThat(guard.registerPreAuthSession(pre)).isTrue();
+        assertThat(guard.registerPreAuthSession(pre)).isTrue();
+        guard.release(null);
+        guard.sessionDestroyed(null);
+        guard.sessionDestroyed(new jakarta.servlet.http.HttpSessionEvent(pre));
+        assertThat(guard.activePreAuthCount()).isZero();
+
+        // BrowserSessionAdapter null session & missing timestamp attributes
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
+        assertThat(sessionAdapter.isAuthenticatedSession(null)).isFalse();
+        MockHttpSession corruptSession = new MockHttpSession();
+        corruptSession.setAttribute("opermand.session.authenticated", Boolean.TRUE);
+        assertThat(sessionAdapter.isExpired(corruptSession)).isTrue();
+
+        // AdminRequestPolicy empty adminOrigin & null method
+        AdminRequestPolicy emptyOriginPolicy = new AdminRequestPolicy(noTokens);
+        assertThat(emptyOriginPolicy.isUnsafeMethod(null)).isFalse();
+        MockHttpServletRequest reqWithOrigin = new MockHttpServletRequest("POST", "/api/x");
+        reqWithOrigin.addHeader("Origin", "https://evil.example");
+        assertThat(emptyOriginPolicy.hasMatchingRequiredOrigin(reqWithOrigin)).isFalse();
+        assertThat(emptyOriginPolicy.isOptionalOriginAllowed(reqWithOrigin)).isFalse();
+
+        // AdminRouteMatchers edge paths
+        AdminRouteMatchers routes = new AdminRouteMatchers();
+        MockHttpServletRequest maintBearer = new MockHttpServletRequest("GET", "/api/maintenance/status");
+        maintBearer.setServletPath("/api/maintenance/status");
+        maintBearer.addHeader("Authorization", "Bearer tok");
+        assertThat(routes.bearerApi().matches(maintBearer)).isFalse();
+
+        MockHttpServletRequest emptyAsset = new MockHttpServletRequest("GET", "/assets/");
+        emptyAsset.setServletPath("/assets/");
+        assertThat(routes.staticResources().matches(emptyAsset)).isFalse();
+        MockHttpServletRequest badExtAsset = new MockHttpServletRequest("GET", "/assets/readme.txt");
+        badExtAsset.setServletPath("/assets/readme.txt");
+        assertThat(routes.staticResources().matches(badExtAsset)).isFalse();
+        MockHttpServletRequest dotSegAsset = new MockHttpServletRequest("GET", "/assets/.hidden.js");
+        dotSegAsset.setServletPath("/assets/.hidden.js");
+        assertThat(routes.staticResources().matches(dotSegAsset)).isFalse();
+        MockHttpServletRequest postAsset = new MockHttpServletRequest("POST", "/assets/app.js");
+        postAsset.setServletPath("/assets/app.js");
+        assertThat(routes.staticResources().matches(postAsset)).isFalse();
+        MockHttpServletRequest okAsset = new MockHttpServletRequest("HEAD", "/assets/sub/app.js");
+        okAsset.setServletPath("/assets/sub/app.js");
+        assertThat(routes.staticResources().matches(okAsset)).isTrue();
+
+        MockHttpServletRequest oidcStartReq = new MockHttpServletRequest("GET", OidcAdminAuthMethod.AUTHORIZATION_START_PATH);
+        oidcStartReq.setServletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH);
+        assertThat(routes.loginEndpoints().matches(oidcStartReq)).isTrue();
+        MockHttpServletRequest oidcCbReq = new MockHttpServletRequest("GET", OidcAdminAuthMethod.CALLBACK_PATH);
+        oidcCbReq.setServletPath(OidcAdminAuthMethod.CALLBACK_PATH);
+        assertThat(routes.loginEndpoints().matches(oidcCbReq)).isTrue();
+        MockHttpServletRequest withPathInfo = new MockHttpServletRequest("GET", "/api/targets");
+        withPathInfo.setServletPath(null);
+        withPathInfo.setPathInfo("/api/targets");
+        assertThat(routes.pathOf(withPathInfo)).isEqualTo("/api/targets");
+        MockHttpServletRequest nullBoth = new MockHttpServletRequest();
+        nullBoth.setServletPath(null);
+        assertThat(routes.pathOf(nullBoth)).isEmpty();
+
+        // AdminPrincipal, OwnerSubjectRejectedException, TokenLoginFilter edge paths
+        AdminPrincipal.OwnerSession os = new AdminPrincipal.OwnerSession("s1");
+        assertThat(os.subject()).isEqualTo("s1");
+        AdminPrincipal.OwnerToken ot = new AdminPrincipal.OwnerToken();
+        assertThat(ot.ownerIdentity()).isEqualTo("owner");
+        OwnerSubjectRejectedException osre = new OwnerSubjectRejectedException(null, null);
+        assertThat(osre.issuer()).isEmpty();
+        assertThat(osre.subject()).isEmpty();
+
+        WebSecuritySettings tokenSettings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of("admin-secret-token-1234"),
+            "https://admin.opermand.test", "", "", null, "", null, "", "", false
+        );
+        LoginThrottle filterThrottle = new LoginThrottle(clock);
+        io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog noopStreakLog = new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
+            @Override
+            public void record(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
+            }
+
+            @Override
+            public void closeOpen(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, Instant at) {
+            }
+        };
+        TokenLoginFilter filter = new TokenLoginFilter(
+            tokenSettings,
+            new AdminRequestPolicy(tokenSettings),
+            filterThrottle,
+            new LoginRefusalRecorder(noopStreakLog, clock),
+            new PreAuthSessionGuard(),
+            new BrowserSessionAdapter(clock),
+            new SecurityRefusal(tools.jackson.databind.json.JsonMapper.builder().build())
+        );
+
+        // Missing/bad Origin -> 403 ORIGIN_REJECTED
+        MockHttpServletRequest badOriginLogin = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        badOriginLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        org.springframework.mock.web.MockHttpServletResponse badOriginResp = new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(badOriginLogin, badOriginResp, new org.springframework.mock.web.MockFilterChain());
+        assertThat(badOriginResp.getStatus()).isEqualTo(403);
+
+        // Trigger throttle and hit throttled branch
+        for (int i = 0; i < 6; i++) {
+            MockHttpServletRequest badTok = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+            badTok.setServletPath(TokenLoginFilter.LOGIN_PATH);
+            badTok.setRemoteAddr("198.51.100.88");
+            badTok.addHeader("Origin", "https://admin.opermand.test");
+            badTok.setParameter("token", "wrong");
+            org.springframework.mock.web.MockHttpServletResponse resp = new org.springframework.mock.web.MockHttpServletResponse();
+            filter.doFilter(badTok, resp, new org.springframework.mock.web.MockFilterChain());
+            if (i >= 4) {
+                assertThat(resp.getStatus()).isEqualTo(429);
+            }
+        }
+
+        // Valid login with existing session promotes previousSessionId
+        MockHttpServletRequest okLogin = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        okLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        okLogin.setRemoteAddr("198.51.100.89");
+        okLogin.addHeader("Origin", "https://admin.opermand.test");
+        okLogin.setParameter("token", "admin-secret-token-1234");
+        okLogin.setSession(new MockHttpSession());
+        org.springframework.mock.web.MockHttpServletResponse okResp = new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(okLogin, okResp, new org.springframework.mock.web.MockFilterChain());
+        assertThat(okResp.getStatus()).isEqualTo(302);
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 
     private static final class MutableClock extends Clock {

@@ -10,7 +10,7 @@ import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
 /**
  * The two renderings of a finished command output (the JSON document and the text) and the most bytes they can take together. The renderings are what the output store keeps
  * and what its size limits count, so the reservation made before the command starts has to be as large as the largest rendering the output limits can produce, not as large
- * as the raw streams (defect D-0154: a reservation of the raw size left a command whose output was mostly control characters or invalid UTF-8 with a rendering larger than
+ * as the raw streams (a reservation of the raw size left a command whose output was mostly control characters or invalid UTF-8 with a rendering larger than
  * its reservation, and that output was lost as {@code OUTPUT_CAPTURE_FAILED}).
  *
  * <p><b>The bound.</b> Each stream is decoded as UTF-8 (a byte that is not part of a valid sequence becomes U+FFFD, three bytes), redacted as a whole, and written twice: into the

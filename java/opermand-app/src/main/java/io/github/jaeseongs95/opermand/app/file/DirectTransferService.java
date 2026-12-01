@@ -237,7 +237,7 @@ public class DirectTransferService {
         return appendChunk(id, sequence, bytes, claimedSha256, expectedProtocol, null);
     }
 
-    /** Appends an upload chunk outside any write transaction, enforcing {@code requiredOwner} when non-null (SEC-04). */
+    /** Appends an upload chunk outside any write transaction, enforcing {@code requiredOwner} when non-null. */
     public ArtifactRecord appendChunk(ArtifactId id, int sequence, byte[] bytes, Digest claimedSha256, UploadProtocol expectedProtocol, OwnerId requiredOwner) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(bytes, "bytes");
@@ -289,7 +289,7 @@ public class DirectTransferService {
         return status(id, null);
     }
 
-    /** Reads the status of a transfer upload, enforcing {@code requiredOwner} when non-null (SEC-04). */
+    /** Reads the status of a transfer upload, enforcing {@code requiredOwner} when non-null. */
     public TransferStatusView status(ArtifactId id, OwnerId requiredOwner) {
         Objects.requireNonNull(id, "id");
         return Objects.requireNonNull(readTx.execute(status -> {
@@ -311,7 +311,7 @@ public class DirectTransferService {
         return finishUpload(id, owner, false);
     }
 
-    /** Verifies SHA-256 and submits an upload operation, enforcing transfer ownership when {@code enforceOwner} is true (SEC-04). */
+    /** Verifies SHA-256 and submits an upload operation, enforcing transfer ownership when {@code enforceOwner} is true. */
     public Operation finishUpload(ArtifactId id, OwnerId owner, boolean enforceOwner) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(owner, "owner");
@@ -373,7 +373,7 @@ public class DirectTransferService {
         return readDownloadPage(operationId, offsetBytes, maxBytes, null);
     }
 
-    /** Reads one Base64 page of a completed download operation's artifact, enforcing {@code requiredOwner} when non-null (W6-SEC-02). */
+    /** Reads one Base64 page of a completed download operation's artifact, enforcing {@code requiredOwner} when non-null. */
     public ArtifactPage readDownloadPage(OperationId operationId, long offsetBytes, int maxBytes, OwnerId requiredOwner) {
         Objects.requireNonNull(operationId, "operationId");
         if (offsetBytes < 0 || maxBytes < 1 || maxBytes > ChunkDigest.MAX_CHUNK_BYTES) {
@@ -429,7 +429,7 @@ public class DirectTransferService {
         return requireVerifiedDownload(operationId, null);
     }
 
-    /** Finds and validates a completed download's artifact, enforcing {@code requiredOwner} when non-null (SEC-04). */
+    /** Finds and validates a completed download's artifact, enforcing {@code requiredOwner} when non-null. */
     public VerifiedDownload requireVerifiedDownload(OperationId operationId, OwnerId requiredOwner) {
         Objects.requireNonNull(operationId, "operationId");
         ArtifactRecord artifact = Objects.requireNonNull(readTx.execute(status -> {

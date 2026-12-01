@@ -66,7 +66,7 @@ class ErrorCodeBaselineTest {
     }
 
     @Test
-    @DisplayName("S2-CO-01 S3-UC-07 S4-CB-12 the categories hold the counted number of codes: 31, 24, 45, 9, 13, 69, 18 and 8 (D-0124 removed MAINTENANCE_OWNER_USED, contract 3.0 removed the three open request codes)")
+    @DisplayName("S2-CO-01 S3-UC-07 S4-CB-12 the categories hold the counted number of codes: 31, 24, 45, 9, 13, 69, 18 and 8 (removed MAINTENANCE_OWNER_USED, contract 3.0 removed the three open request codes)")
     void categoriesHoldTheCountedCodes() {
         assertThat(RequestErrorCode.values()).hasSize(31);
         assertThat(OperationErrorCode.values()).hasSize(24);

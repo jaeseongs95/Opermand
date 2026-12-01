@@ -12,7 +12,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 
 /**
- * Settles the use of a staged file when its operation reaches a final state (RC-B-130 to RC-B-132): the action of the staged file ends, and a move consumes the staged file only
+ * Settles the use of a staged file when its operation reaches a final state: the action of the staged file ends, and a move consumes the staged file only
  * when the operation completed with the evidence that this very content was published. It is a listener of {@link TerminalOperationListener}, so the dispatcher knows nothing
  * of staged files. The evidence is the one the executor recorded with the result; an operation that ended without an executor (denied, expired, refused by a guard) has none,
  * which is a settled action that consumed nothing. An {@code UNKNOWN} operation is not final and leaves the action open (see {@link StagedFileService}).

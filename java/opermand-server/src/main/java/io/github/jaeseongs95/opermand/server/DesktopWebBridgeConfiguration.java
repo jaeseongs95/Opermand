@@ -8,12 +8,14 @@ import org.springframework.context.annotation.Import;
 import io.github.jaeseongs95.opermand.desktop.runtime.DesktopActionOutcome;
 import io.github.jaeseongs95.opermand.desktop.runtime.DesktopAdminHandler;
 import io.github.jaeseongs95.opermand.desktop.runtime.DesktopRuntimeConfiguration;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminPort;
+import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
 
 /**
- * Optional integration bridge wiring {@link DesktopRuntimeConfiguration} to {@link DesktopAdminPort}
- * when {@code opermand.desktop.enabled=true}. Left inactive by default so {@code /api/desktop/*} returns
- * 404 when desktop runtime is unconfigured ({@code S4-AD-05}).
+ * Optional integration bridge wiring {@link DesktopRuntimeConfiguration} to both {@link DesktopAdminPort}
+ * and {@link DesktopMcpPort} when {@code opermand.desktop.enabled=true}. Left inactive by default so
+ * {@code /api/desktop/*} returns 404 when the desktop runtime is not enabled.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "opermand.desktop", name = "enabled", havingValue = "true")
@@ -35,5 +37,10 @@ public class DesktopWebBridgeConfiguration {
                 out.detail()
             );
         };
+    }
+
+    @Bean
+    public DesktopMcpPort desktopMcpPort(DesktopSessionCoordinator coordinator) {
+        return new DesktopMcpBridge(coordinator);
     }
 }

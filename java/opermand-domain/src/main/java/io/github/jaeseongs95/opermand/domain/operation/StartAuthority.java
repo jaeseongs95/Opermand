@@ -37,7 +37,7 @@ public sealed interface StartAuthority permits StartAuthority.Owner, StartAuthor
 
         /**
          * The authority a stored decision stands for: the read authority for {@link DecisionReason#READ_ONLY}, otherwise the one the kind of operation has. The scope is
-         * not stored; it follows from the reason and the kind, so nothing has to infer it from the profile or the absence of a decision (defect D-0119, A6).
+         * not stored; it follows from the reason and the kind, so nothing has to infer it from the profile or the absence of a decision (A6).
          */
         public static Policy of(DecisionReason reason, OperationKind kind) {
             Objects.requireNonNull(reason, "reason");

@@ -4,7 +4,10 @@ import java.util.HexFormat;
 import java.util.Objects;
 import java.util.random.RandomGenerator;
 
+import org.springframework.stereotype.Component;
+
 /** Makes artifact ids: 24 random bytes as 48 lowercase hex characters (2.x artifacts.mjs). */
+@Component
 public final class ArtifactIdGenerator {
 
     private static final int RANDOM_BYTES = 24;

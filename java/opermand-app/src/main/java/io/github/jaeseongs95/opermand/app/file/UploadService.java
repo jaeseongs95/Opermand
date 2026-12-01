@@ -39,7 +39,7 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 
 /**
- * Publishes an approved artifact on a target and says how it ended (design 4.1 to 4.6, defects D-0035 and D-0013). The use case checks that the stored artifact is the one
+ * Publishes an approved artifact on a target and says how it ended (design 4.1 to 4.6). The use case checks that the stored artifact is the one
  * the owner approved, opens its bytes (outside any transaction: the adapter reads the payload, it never sees the registry), and turns the transfer's answer into the
  * outcome the operation settles from. Nothing here sends a request twice.
  *
@@ -150,7 +150,7 @@ public class UploadService {
 
     /**
      * The file guard says no: the stored artifact is not what the owner approved (another digest or size, not ready, another path or target, or gone). The reason is
-     * {@code AUTHORITY}, the approval no longer covers what would be sent, and not {@code UNKNOWN}, which is what a guard says when it cannot tell (defect D-0054).
+     * {@code AUTHORITY}, the approval no longer covers what would be sent, and not {@code UNKNOWN}, which is what a guard says when it cannot tell.
      */
     private DispatchRefusedException fileGuardRefusal() {
         return new DispatchRefusedException(DispatchFailure.refused(DispatchReason.AUTHORITY, DispatchStage.FILE_GUARD));

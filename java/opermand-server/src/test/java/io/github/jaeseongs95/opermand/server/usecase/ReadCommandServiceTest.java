@@ -76,7 +76,7 @@ class ReadCommandServiceTest {
     }
 
     @Test
-    @DisplayName("RC-A-469 a read-only command is a durable operation of the read profile, started by the read authority; the audit lines are submitted, execution-queued, policy-execution-started, completed")
+    @DisplayName("a read-only command is a durable operation of the read profile, started by the read authority; the audit lines are submitted, execution-queued, policy-execution-started, completed")
     void aReadCommandIsADurableOperation() throws Exception {
         Operation done = reads.run(request("cat /tmp/a"));
         assertThat(done.state()).isEqualTo(OperationState.COMPLETED);
@@ -88,7 +88,7 @@ class ReadCommandServiceTest {
     }
 
     @Test
-    @DisplayName("RC-A-469 a command that fails to exit cleanly comes back as the failed operation with its result, not as an exception")
+    @DisplayName("a command that fails to exit cleanly comes back as the failed operation with its result, not as an exception")
     void aFailedReadCommandIsReturned() throws Exception {
         executor.when("cat /tmp/missing", executor.exits(1, "cat: no such file\n"));
         Operation done = reads.run(request("cat /tmp/missing"));
@@ -97,7 +97,7 @@ class ReadCommandServiceTest {
     }
 
     @Test
-    @DisplayName("RC-A-469 a command that is not read-only is READ_COMMAND_REQUIRES_APPROVAL and writes nothing; a maintenance window is MAINTENANCE_ACTIVE")
+    @DisplayName("a command that is not read-only is READ_COMMAND_REQUIRES_APPROVAL and writes nothing; a maintenance window is MAINTENANCE_ACTIVE")
     void onlyReadOnlyCommandsRunWithoutApproval() {
         RequestKey key = kit.newKey();
         assertThatThrownBy(() -> reads.run(request(key, FixedTargets.ID, "sudo id"))).isInstanceOfSatisfying(RequestRefusedException.class,
@@ -115,7 +115,7 @@ class ReadCommandServiceTest {
     }
 
     @Test
-    @DisplayName("RC-A-468 an execution-queued audit that does not become durable is READ_COMMAND_NOT_STARTED without the audit's text; nothing is stored and nothing ran")
+    @DisplayName("an execution-queued audit that does not become durable is READ_COMMAND_NOT_STARTED without the audit's text; nothing is stored and nothing ran")
     void aQueuedAuditFailureIsNotStarted() {
         audit.failOn(AuditAction.EXECUTION_QUEUED);
         RequestKey key = kit.newKey();
@@ -124,12 +124,12 @@ class ReadCommandServiceTest {
             assertThat(e.getMessage()).doesNotContain("SECRET-AUDIT-DETAIL");
             assertThat(e.attempt()).isEqualTo(ExecutionAttempt.NOT_ATTEMPTED);
         });
-        assertThat(journal.findByRequestKey(key)).as("the audit comes before the row (D-0119): nothing was stored").isEmpty();
+        assertThat(journal.findByRequestKey(key)).as("the audit comes before the row: nothing was stored").isEmpty();
         assertThat(executor.requestsSent()).isZero();
     }
 
     @Test
-    @DisplayName("RC-A-468 RC-B-358 a start audit that fails sends nothing and fails the operation; the capacity is given back and the next command completes")
+    @DisplayName("a start audit that fails sends nothing and fails the operation; the capacity is given back and the next command completes")
     void aStartAuditFailureReturnsTheCapacity() throws Exception {
         audit.failOn(AuditAction.POLICY_EXECUTION_STARTED);
         Operation failed = reads.run(request("cat /tmp/a"));
@@ -145,7 +145,7 @@ class ReadCommandServiceTest {
     }
 
     @Test
-    @DisplayName("RC-A-468 RC-A-471 a final audit that fails returns the original outcome: completed, run once, and marked so that it is not retried")
+    @DisplayName("a final audit that fails returns the original outcome: completed, run once, and marked so that it is not retried")
     void aFinalAuditFailureKeepsTheOutcome() throws Exception {
         audit.failOn(AuditAction.COMPLETED);
         Operation done = reads.run(request("cat /tmp/a"));
@@ -155,7 +155,7 @@ class ReadCommandServiceTest {
     }
 
     @Test
-    @DisplayName("RC-A-467 an execution of unknown outcome is READ_COMMAND_EXECUTION_UNKNOWN without the text of the transport, in the exception and in the audit; the next read runs")
+    @DisplayName("an execution of unknown outcome is READ_COMMAND_EXECUTION_UNKNOWN without the text of the transport, in the exception and in the audit; the next read runs")
     void anUnknownOutcomeHidesTheTransportText() throws Exception {
         executor.when("cat /tmp/explodes", executor.failsUnexpectedly());
         assertThatThrownBy(() -> reads.run(request("cat /tmp/explodes"))).isInstanceOfSatisfying(RequestRefusedException.class, e -> {
@@ -170,7 +170,7 @@ class ReadCommandServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-356 a NUL in the command is refused when the command is made, and an unregistered target is TARGET_UNAVAILABLE; nothing is queued or run")
+    @DisplayName("a NUL in the command is refused when the command is made, and an unregistered target is TARGET_UNAVAILABLE; nothing is queued or run")
     void badInputIsRefusedWithoutDetails() {
         assertThatThrownBy(() -> new CommandText("cat /tmp/x\0")).isInstanceOf(IllegalArgumentException.class);
         RequestKey key = kit.newKey();

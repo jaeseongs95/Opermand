@@ -5,7 +5,7 @@ import java.util.Objects;
 
 /**
  * The profile configuration cannot be used: it is not readable, it is not TOML, it breaks the schema, two profile names would share one credential prefix, the secret
- * environment file has an entry that does not fit, or the file of known hosts is not a regular file. Who may use a file or who owns it is not a reason (decision D-0117). It is raised while the configuration is
+ * environment file has an entry that does not fit, or the file of known hosts is not a regular file. Who may use a file or who owns it is not a reason (decision). It is raised while the configuration is
  * loaded, so the product does not start with a configuration it would misread (2.x {@code OperatorError}). The {@link #code()} names the category; the text names the file
  * and the keys, never a value of the file. The hierarchy is sealed: {@link ConfigNotFoundException} is the one kind that has a member of its own.
  */

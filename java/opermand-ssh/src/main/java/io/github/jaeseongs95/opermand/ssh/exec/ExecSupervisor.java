@@ -205,7 +205,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                 executor.execute(this::writeStdin);
             } catch (RuntimeException e) {
                 // The input was never written: a command that waits for it would wait for ever, and the run must not look as if the input had been delivered. It is the same
-                // stop as a failed write (INPUT_FAILED), which the stop procedure below carries out (defect SSH_PORTAL-D-0052).
+                // stop as a failed write (INPUT_FAILED), which the stop procedure below carries out.
                 LOG.warn("The executor refused to write the standard input of a command; the command is stopped", e);
                 if (stop == StopReason.NONE) {
                     stop = StopReason.INPUT_FAILED;

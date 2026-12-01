@@ -58,7 +58,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * The history use case on a plain list of operations in the order the query gives them (RC-B-394, RC-B-396, RC-B-397, RC-B-399, S3-UC-02 neighbours): pages of 20 that are
+ * The history use case on a plain list of operations in the order the query gives them (S3-UC-02 neighbours): pages of 20 that are
  * walked without a gap or a repeat, targets that are not registered are not listed, the status of the target is told, an installation is listed only while it is bound to
  * the target as it is, and a page that is too large ends early with a cursor that continues after its last entry.
  */
@@ -72,7 +72,7 @@ class HistoryServiceTest {
     private final Targets targets = new Targets();
 
     @Test
-    @DisplayName("RC-B-394: 41 operations are walked in pages of 20, 20 and 1, newest first, each once, and the last page has no cursor")
+    @DisplayName("41 operations are walked in pages of 20, 20 and 1, newest first, each once, and the last page has no cursor")
     void pagesAreWalkedWithoutAGapOrARepeat() {
         List<Operation> history = new ArrayList<>();
         for (int i = 41; i >= 1; i--) {
@@ -95,7 +95,7 @@ class HistoryServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-399: a page that is too large ends early with a cursor that continues after its last entry, and walking all pages visits 20 large entries once each")
+    @DisplayName("a page that is too large ends early with a cursor that continues after its last entry, and walking all pages visits 20 large entries once each")
     void aLargePageEndsEarlyAndContinuesExactly() {
         String large = "가".repeat(9000);
         List<Operation> history = new ArrayList<>();
@@ -121,7 +121,7 @@ class HistoryServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-399: an entry that is larger than the response limit by itself is HISTORY_ENTRY_TOO_LARGE, in a page and when read alone")
+    @DisplayName("an entry that is larger than the response limit by itself is HISTORY_ENTRY_TOO_LARGE, in a page and when read alone")
     void anEntryThatAloneIsTooLargeIsRefused() {
         Operation big = settledWithTexts(1, "x".repeat(300_000));
         HistoryService service = new HistoryService(new ListQuery(List.of(big)), targets);
@@ -133,7 +133,7 @@ class HistoryServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-396: an operation of a target that is no longer registered is not listed; the others tell whether their target is as it ran, changed, or switched off")
+    @DisplayName("an operation of a target that is no longer registered is not listed; the others tell whether their target is as it ran, changed, or switched off")
     void theTargetStatusIsToldAndUnregisteredTargetsAreLeftOut() {
         Operation active = command(3, KNOWN, targets.current().revision(), WRITE, "echo active");
         Operation changed = command(2, KNOWN, TargetRevision.of("b".repeat(64)), WRITE, "echo changed");
@@ -152,7 +152,7 @@ class HistoryServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-397: an agent CLI installation is listed only while its target is enabled with the revision and the write profile it was approved for")
+    @DisplayName("an agent CLI installation is listed only while its target is enabled with the revision and the write profile it was approved for")
     void anInstallationIsListedOnlyWhileItIsBoundToTheTarget() {
         Operation bound = agentCli(2, targets.current().revision(), WRITE);
         Operation otherRevision = agentCli(1, TargetRevision.of("d".repeat(64)), WRITE);
@@ -167,7 +167,7 @@ class HistoryServiceTest {
     }
 
     @Test
-    @DisplayName("S-D0160-01 D-0160: more than 10,000 rows that are not listed before a listed one never end the history; the cursor goes on after the last row read, and the walk reaches the old entry")
+    @DisplayName("S-D0160-01 more than 10,000 rows that are not listed before a listed one never end the history; the cursor goes on after the last row read, and the walk reaches the old entry")
     void aLongRunOfUnlistedRowsIsNotTheEndOfTheHistory() {
         TargetId gone = new TargetId("gone-1");
         List<Operation> history = new ArrayList<>();

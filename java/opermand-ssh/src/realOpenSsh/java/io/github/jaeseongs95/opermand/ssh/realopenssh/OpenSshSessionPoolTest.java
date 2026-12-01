@@ -67,7 +67,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  * Case S-D0038-01 (docs/migration/regression-cases.part-b.md, section 2, "S cases"): the session pool of the product ({@link SshSessionPool} with its
  * {@link SessionConnector} and the {@link MinaRemoteExecutor}, wired as the Spring context wires them) against a real OpenSSH server that closes an idle session by itself.
  *
- * <p><b>This test fixes a category; it does not explain the defect.</b> Defect SSH_PORTAL-D-0038 was recorded against 2.x as "the next request fails after the SSH session
+ * <p><b>This test fixes a category; it does not explain the defect.</b> Defect was recorded against 2.x as "the next request fails after the SSH session
  * was closed on the server side". Its cause was never confirmed: the 2.x test asserted only a hypothesis, and the CI pilot of stage 3 (OpenSshSessionPilotTest) used a bare MINA
  * session and never passed through the pool. This test is the first one that runs the 3.0 pool against a real {@code sshd} that closed a session: after the close, the next request must
  * succeed on a session other than the closed one and run its command once (the marker of the command appears exactly once in the output; the number of connections made is not counted). A green result shows that this scenario works on the 3.0 pool; it does not show what went wrong in 2.x.
@@ -174,7 +174,7 @@ class OpenSshSessionPoolTest {
     }
 
     @Test
-    @DisplayName("S-D0038-01 (cause of D-0038 not confirmed; this fixes the category) the real sshd closes the idle session of the pool: the next request through the pool succeeds on a session other than the closed one and runs once")
+    @DisplayName("S-D0038-01 (cause of not confirmed; this fixes the category) the real sshd closes the idle session of the pool: the next request through the pool succeeds on a session other than the closed one and runs once")
     void aRequestAfterTheServerClosedTheSession() throws Exception {
         startAdapter();
 

@@ -77,6 +77,24 @@ class AttachmentReaperTest {
         assertThat(store.quarantined).doesNotContain(referenced, recent);
     }
 
+    @Test
+    @DisplayName("AttachmentReaper rejects negative gracePeriod, returns empty report when no stale candidates exist, and runs reapOnSchedule")
+    void validatesGracePeriodHandlesEmptyCandidatesAndSchedule() {
+        FakeAttachmentStore store = new FakeAttachmentStore();
+        ReapGate openGate = new ReapGate(new StubMaintenance(false), ProtectionCheck.Protected::new);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new AttachmentReaper(store, openGate, CLOCK, Duration.ofSeconds(-1)))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        AttachmentReaper custom = new AttachmentReaper(store, openGate, CLOCK, Duration.ofMinutes(10));
+        assertThat(custom.reap()).isEqualTo(new ReapReport.Reaped(0, 0));
+
+        AttachmentId stale = new AttachmentId("e".repeat(48));
+        store.disk.put(stale, NOW.minus(Duration.ofMinutes(20)));
+        custom.reapOnSchedule();
+        assertThat(store.quarantined).containsExactly(stale);
+    }
+
     private static final class StubMaintenance implements MaintenanceStore {
         private final boolean occupied;
 

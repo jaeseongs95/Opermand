@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 class RemotePathTest {
 
     @Test
-    @DisplayName("RC-B-580 a Windows path: three accepted forms come back as written and the basename is the last part")
+    @DisplayName("a Windows path: three accepted forms come back as written and the basename is the last part")
     void windowsPathAccepted() {
         for (String path : List.of("C:\\\uc2b9\uc778 \ud30c\uc77c\\\ud55c\uae00.bin", "d:/\uc2b9\uc778 \ud30c\uc77c/\ud55c\uae00.bin", "C:/files/single'quote.bin")) {
             assertThat(new WindowsRemotePath(path).value()).isEqualTo(path);
@@ -22,7 +22,7 @@ class RemotePathTest {
     }
 
     @Test
-    @DisplayName("RC-B-580 S2-VA-04 a Windows path: the drive root, dot parts, doubled separators, stream names, reserved device names and unsafe endings are refused")
+    @DisplayName("S2-VA-04 a Windows path: the drive root, dot parts, doubled separators, stream names, reserved device names and unsafe endings are refused")
     void windowsPathRefused() {
         String longPath = "C:\\" + "a".repeat(4094);
         List<String> refused = List.of("", "C:", "C:relative.bin", "C:/", "C:\\", "/tmp/file", "\\\\server\\share\\file", "\\\\?\\C:\\file", "\\\\.\\NUL", "C:/file:stream",
@@ -38,7 +38,7 @@ class RemotePathTest {
     }
 
     @Test
-    @DisplayName("RC-B-581 S2-VA-03 a POSIX path: spaces, backslashes and empty parts are fine, the basename drops trailing slashes")
+    @DisplayName("S2-VA-03 a POSIX path: spaces, backslashes and empty parts are fine, the basename drops trailing slashes")
     void posixPathAccepted() {
         for (String path : List.of("/tmp/\ud55c\uae00.bin", "/tmp/back\\slash.bin", "//a", "/a//b", "///")) {
             assertThat(new PosixRemotePath(path).value()).isEqualTo(path);
@@ -61,7 +61,7 @@ class RemotePathTest {
     }
 
     @Test
-    @DisplayName("RC-B-581 a Windows path is no POSIX path and C:/NUL.txt is no path at all")
+    @DisplayName("a Windows path is no POSIX path and C:/NUL.txt is no path at all")
     void syntaxesDoNotMix() {
         assertThatThrownBy(() -> new PosixRemotePath("C:/files/file.bin")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> RemotePath.parse("C:/NUL.txt")).isInstanceOf(IllegalArgumentException.class);

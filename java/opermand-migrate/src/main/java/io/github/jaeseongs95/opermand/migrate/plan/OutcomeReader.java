@@ -29,7 +29,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Truncation;
  * Reads the {@code result} of a 2.x job (the executor's outcome: {@code failed}, {@code texts}, {@code failure} and the {@code execution} object) into the 3.0
  * {@link ExecutionOutcome}, and the pre-dispatch refusal that 2.x kept in the {@code decision} object into a {@link DispatchFailure}. A value this tool does not know rejects
  * the row; a value that is absent takes the careful reading (a flag that was not recorded as true is not taken as true, so a missing cleanup flag means the cleanup is not
- * confirmed), and the domain then decides the state from the outcome: an unconfirmed outcome is unknown, never completed (defect D-0035).
+ * confirmed), and the domain then decides the state from the outcome: an unconfirmed outcome is unknown, never completed.
  */
 final class OutcomeReader {
 

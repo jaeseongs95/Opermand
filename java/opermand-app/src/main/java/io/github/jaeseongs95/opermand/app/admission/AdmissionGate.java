@@ -12,7 +12,7 @@ import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
 
 /**
  * Turns the answers of the queue's judgements into the contract errors, so that a full request store, a full execution queue, an exhausted reconciliation budget, a
- * closed window of maintenance and a lost transport are five different answers (defect D-0038; 2.x answered the first with the code-less text "Queue full").
+ * closed window of maintenance and a lost transport are five different answers (2.x answered the first with the code-less text "Queue full").
  * Every refusal here is given before anything was sent to a target ({@link ExecutionAttempt#NOT_ATTEMPTED}), and the ones that a later try can overcome say so.
  */
 @Component

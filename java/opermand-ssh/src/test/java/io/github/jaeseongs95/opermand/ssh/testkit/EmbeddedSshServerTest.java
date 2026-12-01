@@ -266,7 +266,7 @@ class EmbeddedSshServerTest {
     }
 
     @Test
-    @DisplayName("S3-TK-15 SSH_PORTAL-D-0131 a plain SFTP rename of two files onto one new name at the same moment: exactly one wins in every round, as OpenSSH's sftp-server (link, then unlink) does")
+    @DisplayName("S3-TK-15 a plain SFTP rename of two files onto one new name at the same moment: exactly one wins in every round, as OpenSSH's sftp-server (link, then unlink) does")
     void aPlainRenameOntoANewNameHasOneWinner() throws Exception {
         server = EmbeddedSshServer.builder().password(USER, PASSWORD).sftp(root).start();
         int rounds = 400;

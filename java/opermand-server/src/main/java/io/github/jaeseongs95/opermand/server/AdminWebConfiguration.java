@@ -101,8 +101,7 @@ import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
     AdminSecurityConfiguration.class,
     SessionProbeController.class,
     AdminApiConfiguration.class,
-    WebUiAndReleaseConfiguration.class,
-    DesktopWebBridgeConfiguration.class
+    WebUiAndReleaseConfiguration.class
 })
 public class AdminWebConfiguration {
 

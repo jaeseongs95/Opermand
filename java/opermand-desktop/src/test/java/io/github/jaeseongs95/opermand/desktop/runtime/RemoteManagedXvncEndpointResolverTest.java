@@ -1,0 +1,489 @@
+package io.github.jaeseongs95.opermand.desktop.runtime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
+import io.github.jaeseongs95.opermand.app.output.StreamFrame;
+import io.github.jaeseongs95.opermand.app.output.StreamKind;
+import io.github.jaeseongs95.opermand.app.remote.CancelSource;
+import io.github.jaeseongs95.opermand.app.remote.ExecReply;
+import io.github.jaeseongs95.opermand.app.remote.ExecutionReport;
+import io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline;
+import io.github.jaeseongs95.opermand.app.remote.ForwardHandle;
+import io.github.jaeseongs95.opermand.app.remote.ForwardOpenResult;
+import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
+import io.github.jaeseongs95.opermand.app.remote.RemoteExecutor;
+import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
+import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
+import io.github.jaeseongs95.opermand.desktop.model.DesktopFrame;
+import io.github.jaeseongs95.opermand.desktop.model.RfbClientFactory;
+import io.github.jaeseongs95.opermand.desktop.model.RfbClientPort;
+import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopRuntimeSettings;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionSnapshot;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
+import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionStage;
+import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.operation.CaptureState;
+import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
+import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
+import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
+import io.github.jaeseongs95.opermand.domain.operation.OutputState;
+import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
+import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
+import io.github.jaeseongs95.opermand.domain.operation.ResultFlag;
+import io.github.jaeseongs95.opermand.domain.operation.SignalDelivery;
+import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
+import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
+import io.github.jaeseongs95.opermand.domain.target.AccessMode;
+import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
+import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
+import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
+import io.github.jaeseongs95.opermand.domain.target.DesktopGeometry;
+import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
+import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.Target;
+import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
+import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
+import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+
+class RemoteManagedXvncEndpointResolverTest {
+
+    private static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
+
+    private final Digester digester = new Sha256Digester();
+    private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
+
+    @Test
+    @DisplayName("Resolves labeled and plain RFB ports over RemoteExecutor and validates command and target guard")
+    void resolvesPortsAndHandlesExecutionOutcomes(@TempDir Path tmpDir) {
+        ResolvedTarget xvncResolved = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, new DesktopGeometry(1280, 720)));
+        ResolvedTarget rfbResolved = resolvedTarget("linux-rfb", new DesktopSettings.AttachedRfb(Toggle.ON, 5901, DesktopGeometry.standard()));
+        TargetSource source = id -> {
+            if (id.equals(xvncResolved.target().id())) {
+                return new TargetLookup.Found(xvncResolved);
+            }
+            if (id.equals(rfbResolved.target().id())) {
+                return new TargetLookup.Found(rfbResolved);
+            }
+            return new TargetLookup.NotRegistered(id);
+        };
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+
+        AtomicReference<RemoteExecution> captured = new AtomicReference<>();
+        RemoteExecutor labeledExecutor = (req, sink, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            captured.set(req);
+            sink.accept(new StreamFrame(StreamKind.STDOUT, "starting\nRFB_PORT=5910\n".getBytes(StandardCharsets.UTF_8)));
+            sink.accept(new StreamFrame(StreamKind.STDERR, new byte[0]));
+            return exitReport(0);
+        };
+
+        RemoteManagedXvncEndpointResolver resolver = new RemoteManagedXvncEndpointResolver(labeledExecutor, source, classifier, settings);
+        int port = resolver.resolveLoopbackRfbPort(xvncResolved.target(), "session-1", new CancelSource());
+        assertThat(port).isEqualTo(5910);
+        assertThat(captured.get().reply()).isEqualTo(ExecReply.AWAITED);
+        assertThat(captured.get().target().access()).isEqualTo(AccessMode.READ_WRITE);
+        assertThat(captured.get().command().commandLine()).contains("-geometry 1280x720").contains("Xvnc");
+
+        // Plain integer port output
+        RemoteManagedXvncEndpointResolver plainResolver = new RemoteManagedXvncEndpointResolver(
+            (req, sink, ctrl) -> {
+                sink.accept(new StreamFrame(StreamKind.STDOUT, "5915\n".getBytes(StandardCharsets.UTF_8)));
+                return exitReport(0);
+            },
+            source, classifier, settings
+        );
+        assertThat(plainResolver.resolveLoopbackRfbPort(xvncResolved.target(), "session-2", new CancelSource())).isEqualTo(5915);
+
+        // Non-ManagedXvnc target rejected as DESKTOP_NOT_CONFIGURED
+        assertThatThrownBy(() -> resolver.resolveLoopbackRfbPort(rfbResolved.target(), "session-3", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_CONFIGURED));
+
+        // Disabled and NotRegistered target lookups
+        Target missingTarget = resolvedTarget("missing-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard())).target();
+        assertThatThrownBy(() -> resolver.resolveLoopbackRfbPort(missingTarget, "session-4", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_FOUND));
+
+        RemoteManagedXvncEndpointResolver disabledResolver = new RemoteManagedXvncEndpointResolver(
+            labeledExecutor,
+            id -> new TargetLookup.Disabled(id),
+            classifier,
+            settings
+        );
+        assertThatThrownBy(() -> disabledResolver.resolveLoopbackRfbPort(xvncResolved.target(), "session-5", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_UNAVAILABLE));
+
+        // Target revision drift and target disappearance before dispatch -> DESKTOP_STALE_TARGET
+        AtomicInteger lookupCalls = new AtomicInteger();
+        ResolvedTarget mutatedXvnc = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, new DesktopGeometry(1024, 768)));
+        TargetSource driftingSource = id -> lookupCalls.getAndIncrement() == 0
+            ? new TargetLookup.Found(xvncResolved)
+            : new TargetLookup.Found(mutatedXvnc);
+        RemoteManagedXvncEndpointResolver driftResolver = new RemoteManagedXvncEndpointResolver(labeledExecutor, driftingSource, classifier, settings);
+        assertThatThrownBy(() -> driftResolver.resolveLoopbackRfbPort(xvncResolved.target(), "session-6", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_TARGET));
+
+        AtomicInteger vanishCalls = new AtomicInteger();
+        TargetSource vanishingSource = id -> vanishCalls.getAndIncrement() == 0
+            ? new TargetLookup.Found(xvncResolved)
+            : new TargetLookup.NotRegistered(id);
+        RemoteManagedXvncEndpointResolver vanishResolver = new RemoteManagedXvncEndpointResolver(labeledExecutor, vanishingSource, classifier, settings);
+        assertThatThrownBy(() -> vanishResolver.resolveLoopbackRfbPort(xvncResolved.target(), "session-7", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_TARGET));
+    }
+
+    @Test
+    @DisplayName("Maps deadline, cancel, SSH failure, non-zero exit, signals, and invalid port outputs cleanly")
+    void classifiesAllRemoteXvncFailureModes(@TempDir Path tmpDir) {
+        ResolvedTarget xvncResolved = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
+        TargetSource source = id -> new TargetLookup.Found(xvncResolved);
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+
+        // DEADLINE -> DESKTOP_START_TIMEOUT
+        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+            ExecutionOutcome.notDispatched(ExecutionReason.DEADLINE, List.of()), timeline()
+        ), DesktopErrorCode.DESKTOP_START_TIMEOUT, "DESKTOP_START_TIMEOUT");
+
+        // CANCEL -> DESKTOP_CLOSED
+        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+            ExecutionOutcome.notDispatched(ExecutionReason.CANCEL, List.of()), timeline()
+        ), DesktopErrorCode.DESKTOP_CLOSED, "DESKTOP_CLOSED");
+
+        // TRANSPORT_LOST -> DESKTOP_TUNNEL_UNAVAILABLE
+        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+            ExecutionOutcome.transportLost(
+                new ExecutionFailure.Classified(ExecutionStage.SSH_CONNECT, ExecutionErrorCode.SSH_CONNECT_FAILED, RemoteOutcome.NOT_STARTED),
+                List.of()
+            ), timeline()
+        ), DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE, "DESKTOP_TUNNEL_UNAVAILABLE");
+
+        // Exit 127 (Xvnc missing) -> DESKTOP_XVNC_START_FAILED
+        DesktopFailureException missingExe = assertError(xvncResolved, source, settings,
+            (req, sink, ctrl) -> exitReport(127),
+            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+        assertThat(missingExe.diagnosticMessage()).contains("Xvnc executable is not installed");
+
+        // Non-zero exit with safe stderr detail
+        DesktopFailureException stderrFailure = assertError(xvncResolved, source, settings,
+            (req, sink, ctrl) -> {
+                sink.accept(new StreamFrame(StreamKind.STDERR, "X11 socket directory locked\n".getBytes(StandardCharsets.UTF_8)));
+                return exitReport(1);
+            },
+            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+        assertThat(stderrFailure.diagnosticMessage()).contains("X11 socket directory locked");
+
+        // Non-zero exit with empty stderr
+        DesktopFailureException emptyStderr = assertError(xvncResolved, source, settings,
+            (req, sink, ctrl) -> exitReport(2),
+            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+        assertThat(emptyStderr.diagnosticMessage()).contains("status 2");
+
+        // Signaled exit
+        DesktopFailureException signaled = assertError(xvncResolved, source, settings,
+            (req, sink, ctrl) -> new ExecutionReport(
+                customExitOutcome(new ExitStatus.Signaled("KILL")),
+                timeline()
+            ), DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+        assertThat(signaled.diagnosticMessage()).contains("terminated by a signal");
+
+        // NoExit status
+        DesktopFailureException noExit = assertError(xvncResolved, source, settings,
+            (req, sink, ctrl) -> new ExecutionReport(
+                customExitOutcome(new ExitStatus.NoExit()),
+                timeline()
+            ), DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+        assertThat(noExit.diagnosticMessage()).contains("before reporting a display port");
+
+        // CHANNEL_OPEN_FAILED -> DESKTOP_TUNNEL_UNAVAILABLE
+        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+            ExecutionOutcome.notDispatched(ExecutionReason.CHANNEL_OPEN_FAILED, List.of()), timeline()
+        ), DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE, "DESKTOP_TUNNEL_UNAVAILABLE");
+
+        // Invalid/missing/out-of-range port on exit 0 + multi-chunk oversized stream cap
+        for (String badStdout : List.of("", "no-port-here", "RFB_PORT=0\n", "RFB_PORT=70000\n", "x".repeat(3000))) {
+            assertError(xvncResolved, source, settings,
+                (req, sink, ctrl) -> {
+                    byte[] chunk = badStdout.getBytes(StandardCharsets.UTF_8);
+                    sink.accept(new StreamFrame(StreamKind.STDOUT, chunk));
+                    sink.accept(new StreamFrame(StreamKind.STDOUT, chunk));
+                    return exitReport(0);
+                },
+                DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+        }
+    }
+
+    @Test
+    @DisplayName("DesktopRuntimeConfiguration wires live RemoteManagedXvncEndpointResolver when RemoteExecutor exists and falls back cleanly without it")
+    void springConfigurationWiresRemoteExecutorIntoXvncResolver(@TempDir Path tmpDir) {
+        Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
+        ResolvedTarget xvncResolved = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
+        TargetSource targetSource = id -> id.equals(xvncResolved.target().id()) ? new TargetLookup.Found(xvncResolved) : new TargetLookup.NotRegistered(id);
+        AtomicInteger forwardedPort = new AtomicInteger();
+
+        RemoteExecutor executor = (req, sink, ctrl) -> {
+            sink.accept(new StreamFrame(StreamKind.STDOUT, "RFB_PORT=5921\n".getBytes(StandardCharsets.UTF_8)));
+            return exitReport(0);
+        };
+        RemoteForwarder forwarder = (req, ctrl) -> {
+            forwardedPort.set(req.port());
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override
+                public int localPort() {
+                    return 45921;
+                }
+
+                @Override
+                public CleanupState release() {
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+        RfbClientFactory rfbFactory = (host, port, opts, cancel) -> new RfbClientPort() {
+            @Override
+            public DesktopFrame observe(Duration timeout) {
+                return new DesktopFrame(640, 480, 1L, new byte[] {1, 2, 3});
+            }
+
+            @Override
+            public void sendInput(DesktopActions actions) {
+                // No-op stub.
+            }
+
+            @Override
+            public boolean releaseHeldInputs() {
+                return true;
+            }
+
+            @Override
+            public DesktopReadiness readState(Instant observedAt) {
+                return DesktopReadiness.transportReady(observedAt);
+            }
+
+            @Override
+            public boolean isClosed() {
+                return false;
+            }
+
+            @Override
+            public void close() {
+                // No-op stub.
+            }
+        };
+
+        // 1. Full wiring with live RemoteExecutor resolves remote Xvnc port and forwards to it
+        new ApplicationContextRunner()
+            .withUserConfiguration(DesktopRuntimeConfiguration.class)
+            .withBean(DesktopLeaseService.class, () -> new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock))
+            .withBean(TargetSource.class, () -> targetSource)
+            .withBean(RemoteExecutor.class, () -> executor)
+            .withBean(RemoteForwarder.class, () -> forwarder)
+            .withBean(RfbClientFactory.class, () -> rfbFactory)
+            .withBean(X11PreflightCheck.class, () -> new X11PreflightCheck(
+                tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)))
+            .withBean(Digester.class, () -> digester)
+            .withBean(Clock.class, () -> clock)
+            .withBean(JsonMapper.class, () -> jsonMapper)
+            .withAllowBeanDefinitionOverriding(true)
+            .run(ctx -> {
+                assertThat(ctx).hasNotFailed();
+                DesktopSessionCoordinator.ManagedXvncEndpointResolver resolver =
+                    ctx.getBean(DesktopSessionCoordinator.ManagedXvncEndpointResolver.class);
+                assertThat(resolver).isInstanceOf(RemoteManagedXvncEndpointResolver.class);
+
+                DesktopSessionCoordinator coordinator = ctx.getBean(DesktopSessionCoordinator.class);
+                DesktopSessionSnapshot opened = coordinator.open(
+                    "owner", xvncResolved.target().id(), xvncResolved.revision(), new RequestKey("op-xvnc-wired-000001")
+                );
+                assertThat(opened.state()).isEqualTo("open");
+                assertThat(forwardedPort.get()).isEqualTo(5921);
+                coordinator.closeAll();
+            });
+
+        // 2. Standalone context without RemoteExecutor boots cleanly and refuses Xvnc resolution
+        new ApplicationContextRunner()
+            .withUserConfiguration(DesktopRuntimeConfiguration.class)
+            .withBean(DesktopLeaseService.class, () -> new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock))
+            .withBean(TargetSource.class, () -> targetSource)
+            .withBean(Digester.class, () -> digester)
+            .withBean(Clock.class, () -> clock)
+            .withBean(JsonMapper.class, () -> jsonMapper)
+            .run(ctx -> {
+                assertThat(ctx).hasNotFailed();
+                DesktopSessionCoordinator.ManagedXvncEndpointResolver resolver =
+                    ctx.getBean(DesktopSessionCoordinator.ManagedXvncEndpointResolver.class);
+                assertThat(resolver).isNotInstanceOf(RemoteManagedXvncEndpointResolver.class);
+                assertThatThrownBy(() -> resolver.resolveLoopbackRfbPort(xvncResolved.target(), "s-1", new CancelSource()))
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE));
+            });
+    }
+
+    private DesktopFailureException assertError(
+        ResolvedTarget resolved,
+        TargetSource source,
+        DesktopRuntimeSettings settings,
+        RemoteExecutor executor,
+        DesktopErrorCode expectedCode,
+        String expectedDiagnosticCode
+    ) {
+        RemoteManagedXvncEndpointResolver resolver = new RemoteManagedXvncEndpointResolver(executor, source, classifier, settings);
+        AtomicReference<DesktopFailureException> caught = new AtomicReference<>();
+        assertThatThrownBy(() -> resolver.resolveLoopbackRfbPort(resolved.target(), "sess-err", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                DesktopFailureException dfe = (DesktopFailureException) ex;
+                assertThat(dfe.errorCode()).isEqualTo(expectedCode);
+                assertThat(dfe.diagnosticCode()).isEqualTo(expectedDiagnosticCode);
+                caught.set(dfe);
+            });
+        return caught.get();
+    }
+
+    private static ExecutionReport exitReport(int exitCode) {
+        return new ExecutionReport(ExecutionOutcome.exited(exitCode, List.of()), timeline());
+    }
+
+    private static ExecutionOutcome customExitOutcome(ExitStatus status) {
+        return new ExecutionOutcome(
+            ExecutionReason.EXIT, RemoteState.EXITED, status, SignalDelivery.NOT_SENT, CleanupState.COMPLETE,
+            Reconciliation.NOT_REQUIRED, OutputState.COMPLETE, CaptureState.OK, new TimeoutMs.None(),
+            new StreamCapture.NotCaptured(), new StreamCapture.NotCaptured(),
+            new ExecutionFailure.Unclassified(), ResultFlag.FAILED, List.of(), new CompletionEvidence.NoEvidence()
+        );
+    }
+
+    private static ExecutionTimeline timeline() {
+        return ExecutionTimeline.empty();
+    }
+
+    private static DesktopRuntimeSettings testSettings(Path tmpDir) {
+        return new DesktopRuntimeSettings(
+            Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(5),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 1, 4_194_304, true, tmpDir
+        );
+    }
+
+    private ResolvedTarget resolvedTarget(String id, DesktopSettings desktop) {
+        Target target = new Target(
+            new TargetId(id), TargetDisplayName.of(id),
+            new ProfileAlias("read"), new ProfileAlias("write"), new ProfileAlias("rev1"),
+            Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(), Setting.given(PosixPythonExecutable.DEFAULT),
+            new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), desktop
+        );
+        ConnectionProfile read = new ConnectionProfile(
+            "127.0.0.1", 22, "ops",
+            Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
+            Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"),
+            Setting.given("/home/ops"), AccessMode.READ_ONLY, TtyMode.NO_TTY
+        );
+        ConnectionProfile write = new ConnectionProfile(
+            "127.0.0.1", 22, "ops",
+            Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
+            Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"),
+            Setting.given("/home/ops"), AccessMode.READ_WRITE, TtyMode.NO_TTY
+        );
+        return ResolvedTarget.of(target, read, write, digester);
+    }
+
+    private static final class InMemoryLeaseStore implements DesktopLeaseStore {
+        private final Map<String, DesktopLeaseRecord> bySession = new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+            return bySession.values().stream().filter(r -> r.operationKey().equals(operationKey)).findFirst();
+        }
+
+        @Override
+        public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+            return Optional.ofNullable(bySession.get(sessionId));
+        }
+
+        @Override
+        public void insert(DesktopLeaseRecord record) {
+            bySession.put(record.sessionId(), record);
+        }
+
+        @Override
+        public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+            DesktopLeaseRecord current = bySession.get(sessionId);
+            if (current == null || current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
+                return false;
+            }
+            bySession.put(sessionId, new DesktopLeaseRecord(
+                current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
+                current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
+                current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L
+            ));
+            return true;
+        }
+
+        @Override
+        public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+            return false;
+        }
+
+        @Override
+        public int expireAllOpen(Instant expiredAt) {
+            return 0;
+        }
+
+        @Override
+        public List<DesktopLeaseRecord> listOpen() {
+            return List.of();
+        }
+
+        @Override
+        public long countOpen() {
+            return 0;
+        }
+    }
+}

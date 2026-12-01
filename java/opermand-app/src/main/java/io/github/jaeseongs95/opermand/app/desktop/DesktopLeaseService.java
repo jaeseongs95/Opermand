@@ -69,7 +69,7 @@ public class DesktopLeaseService {
         return open(operationKey, DEFAULT_OWNER, targetId, targetRevision, backend, DEFAULT_LEASE_TTL);
     }
 
-    /** Opens a lease owned by {@code owner} with the default lease TTL (W6-SEC-02). */
+    /** Opens a lease owned by {@code owner} with the default lease TTL. */
     public DesktopLeaseRecord open(RequestKey operationKey, OwnerId owner, TargetId targetId, TargetRevision targetRevision, DesktopLeaseBackend backend) {
         return open(operationKey, owner, targetId, targetRevision, backend, DEFAULT_LEASE_TTL);
     }
@@ -134,7 +134,7 @@ public class DesktopLeaseService {
         return close(sessionId, expectedEpoch, null);
     }
 
-    /** Closes an open lease enforcing {@code requiredOwner} when non-null (W6-SEC-02). */
+    /** Closes an open lease enforcing {@code requiredOwner} when non-null. */
     public DesktopLeaseRecord close(String sessionId, long expectedEpoch, OwnerId requiredOwner) {
         Objects.requireNonNull(sessionId, "sessionId");
         DesktopLeaseRecord current = readTx.execute(status -> store.findBySessionId(sessionId).orElse(null));
@@ -168,7 +168,7 @@ public class DesktopLeaseService {
         return readTx.execute(status -> store.findBySessionId(sessionId));
     }
 
-    /** Finds a lease by session id only when owned by {@code requiredOwner} (W6-SEC-02). */
+    /** Finds a lease by session id only when owned by {@code requiredOwner}. */
     public Optional<DesktopLeaseRecord> findOwned(String sessionId, OwnerId requiredOwner) {
         Objects.requireNonNull(sessionId, "sessionId");
         Objects.requireNonNull(requiredOwner, "requiredOwner");

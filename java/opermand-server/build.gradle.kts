@@ -70,6 +70,9 @@ val uiPlaywrightTest = tasks.register<Test>("uiPlaywrightTest") {
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName = "opermand-server.jar"
     manifest {
-        attributes("Implementation-Version" to project.version)
+        attributes(
+            "Implementation-Version" to project.version,
+            "Enable-Native-Access" to "ALL-UNNAMED"
+        )
     }
 }

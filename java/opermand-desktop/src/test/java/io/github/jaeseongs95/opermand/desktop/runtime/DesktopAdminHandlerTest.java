@@ -219,10 +219,77 @@ class DesktopAdminHandlerTest {
             .isInstanceOf(RequestRefusedException.class);
         assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"s\",\"epoch\":\"bad\"}"), "admin:1"))
             .isInstanceOf(RequestRefusedException.class);
+
+        // Null payload, null owner, missing fields, null optionalText, non-string optionalText, missing/non-int/underflow int, >128 actions
+        assertThatThrownBy(() -> handler.handle("open", null, "admin:1"))
+            .isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree("{}"), null))
+            .isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"epoch\":1}"), "admin:1"))
+            .isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"\",\"epoch\":1}"), "admin:1"))
+            .isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"s\"}"), "admin:1"))
+            .isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(
+            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":123}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("authenticate", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\"}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\"}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":{}}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65}]}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"y\":0,\"buttons\":0}]}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":\"bad\",\"y\":0,\"buttons\":0}]}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-999999999999,\"y\":0,\"buttons\":0}]}"
+        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+
+        StringBuilder tooManyActions = new StringBuilder("[");
+        for (int i = 0; i < 129; i++) {
+            if (i > 0) {
+                tooManyActions.append(',');
+            }
+            tooManyActions.append("{\"type\":\"key\",\"keysym\":65,\"down\":true}");
+        }
+        tooManyActions.append(']');
+        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":" + tooManyActions + "}"
+        ), "admin:1"))
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+
+        // Explicit null optional operationKey and explicit null value on SAS authenticate succeed
+        DesktopActionOutcome openedNullOpKey = handler.handle("open", jsonMapper.readTree(
+            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":null}"
+        ), "admin:2");
+        DesktopActionOutcome obsNullOp = handler.handle("observe", jsonMapper.readTree(
+            "{\"sessionId\":\"" + openedNullOpKey.sessionId() + "\",\"epoch\":1}"
+        ), "admin:2");
+        String nullOpFrame = jsonMapper.readTree(obsNullOp.detail()).get("frameId").asString();
+        DesktopActionOutcome sasNullVal = handler.handle("authenticate", jsonMapper.readTree(
+            "{\"sessionId\":\"" + openedNullOpKey.sessionId() + "\",\"epoch\":1,\"frameId\":\"" + nullOpFrame
+                + "\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k-null-val\",\"action\":\"sas\",\"confirmed\":true,\"value\":null}"
+        ), "admin:2");
+        assertThat(jsonMapper.readTree(sasNullVal.detail()).get("sequence").asLong()).isEqualTo(1L);
+        handler.handle("close", jsonMapper.readTree(
+            "{\"sessionId\":\"" + openedNullOpKey.sessionId() + "\",\"epoch\":1}"
+        ), "admin:2");
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0022: DesktopAdminHandler maps start timeout to DESKTOP_START_TIMEOUT and expired lease to DESKTOP_EXPIRED")
+    @DisplayName("DesktopAdminHandler maps start timeout to DESKTOP_START_TIMEOUT and expired lease to DESKTOP_EXPIRED")
     void translatesStartTimeoutAndLeaseExpirationToDistinctErrorCodes(@TempDir Path tmpDir) throws Exception {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();

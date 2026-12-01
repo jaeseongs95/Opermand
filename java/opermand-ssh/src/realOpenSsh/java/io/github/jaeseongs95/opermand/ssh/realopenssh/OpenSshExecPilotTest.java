@@ -117,7 +117,7 @@ class OpenSshExecPilotTest {
     }
 
     @Test
-    @DisplayName("S3-RO-03 P3-3 a signal request (INT) to a running command: Linux ends it with exit-signal INT; on Windows the command ends (by the signal or by itself) and then the channel closes; the test does not close the channel while the command runs (D-0091)")
+    @DisplayName("S3-RO-03 P3-3 a signal request (INT) to a running command: Linux ends it with exit-signal INT; on Windows the command ends (by the signal or by itself) and then the channel closes; the test does not close the channel while the command runs")
     void aSignalRequestToARunningCommand() throws Exception {
         String longRunning = switch (target.platform()) {
             case LINUX -> "sleep " + COMMAND_SECONDS;
@@ -139,7 +139,7 @@ class OpenSshExecPilotTest {
                     case WINDOWS -> {
                         // Whether Win32-OpenSSH acts on the signal is not recorded or asserted here (neither the exit status nor the exit signal is read); the test asserts only that
                         // the channel closes within the time limit, which on a command of COMMAND_SECONDS happens after the signal or after the command ended by itself. The test waits for that with a time limit and does not close the channel while the command runs: a channel
-                        // closed by the client did not end the command on Win32-OpenSSH (SSH_PORTAL-D-0091), and a command left running was followed by a failure of S-D0038-01 in the
+                        // closed by the client did not end the command on Win32-OpenSSH, and a command left running was followed by a failure of S-D0038-01 in the
                         // same run (observed; the mechanism is not confirmed, see S-D0038-02 in regression-cases.part-b.md).
                         Set<ClientChannelEvent> events = channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), LIMIT);
                         assertThat(events).contains(ClientChannelEvent.CLOSED);

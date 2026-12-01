@@ -3,8 +3,10 @@ package io.github.jaeseongs95.opermand.domain.command;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
 import java.util.Objects;
 
+import org.springframework.stereotype.Component;
+
 /**
- * Judges a request by the owner's rule alone, at intake (defect D-0119, decision "rule auto-approval by default"). It holds no state and asks nobody: the rule, the
+ * Judges a request by the owner's rule alone, at intake (decision "rule auto-approval by default"). It holds no state and asks nobody: the rule, the
  * request and whether the command is read-only are values. The answer is the {@link DecisionReason}, which fixes what happens: {@link DecisionReason#kind()} is
  * {@code EXECUTE} (the operation is queued), {@code DENY} (it ends at once) or {@code REVIEW} (it waits for the owner's button). A request no rule covers is a review: nothing is
  * pre-approved by default, and nothing is refused except by the owner's deny list.
@@ -22,6 +24,7 @@ import java.util.Objects;
  * </ol>
  * An upload or a download is never refused by a rule; it runs only under its switch, otherwise the owner decides (2.x files.mjs:34, app.mjs:273-284).
  */
+@Component
 public final class RuleApprovalPolicy {
 
     /**

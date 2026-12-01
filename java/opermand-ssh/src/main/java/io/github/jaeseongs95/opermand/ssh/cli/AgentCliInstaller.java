@@ -75,7 +75,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Installs an agent CLI on a target and reads its state (stage 3 design 6.2, decision Q3, ruling of the review of external programs). It works over SFTP and in Java; the
- * one command it runs on the target is the unpacking of the package ({@link AgentCliStep#UNPACK}). The order is the one that makes the result honest (defect D-0035):
+ * one command it runs on the target is the unpacking of the package ({@link AgentCliStep#UNPACK}). The order is the one that makes the result honest:
  * <ol>
  *   <li>this server checks the SHA-512 integrity of the package against the release the owner approved, before anything is sent: a package that does not match is
  *       {@code Refused(PACKAGE_INTEGRITY_MISMATCH)} and the target is never contacted;</li>

@@ -28,7 +28,7 @@ import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 
 /**
- * {@link OwnerReconciliation} over the journal (defects D-0153, B-10a, B-12). The domain decides the transition ({@code Operation.reconcile}: the only way out of
+ * {@link OwnerReconciliation} over the journal (B-10a, B-12). The domain decides the transition ({@code Operation.reconcile}: the only way out of
  * {@code UNKNOWN}, keeping the recorded result); this service persists the transition and {@code OPERATION_RECONCILED} audit record in one transaction (audit failure
  * rolls back the reconciliation), then announces the committed state via {@link OperationWrites#announce(Operation)}.
  */

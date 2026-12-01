@@ -63,7 +63,7 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 /**
  * The file operations through the whole use case path with the real journal, artifact registry and payload stores: a copy of a staged file is admitted by
  * {@link OperationUploadAdmission} (the request entrance and the intake every request goes through), approved, dispatched to the upload runner, and settled from what
- * the SFTP boundary answers (stage 3 design 8.5: S3-SF-04 to S3-SF-06, S3-SF-09; defects D-0035 and D-0013). Only the SFTP and the SSH boundaries are plain test classes.
+ * the SFTP boundary answers (stage 3 design 8.5: S3-SF-04 to S3-SF-06, S3-SF-09). Only the SFTP and the SSH boundaries are plain test classes.
  */
 @UseCaseTest
 class FileOperationsTest {
@@ -167,7 +167,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S3-SF-04 S3-SF-05 RC-D-0035 a failure after the replacement is never a completion: rolled back is FAILED, an original that cannot be confirmed back or a content that is not the approved one is UNKNOWN to reconcile, and no COMPLETED is ever written")
+    @DisplayName("S3-SF-04 S3-SF-05 a failure after the replacement is never a completion: rolled back is FAILED, an original that cannot be confirmed back or a content that is not the approved one is UNKNOWN to reconcile, and no COMPLETED is ever written")
     void aFailureAfterTheReplacementIsNeverCompleted() throws Exception {
         transfer.onUpload(transfer.rollsBack());
         Operation rolledBack = approvedAndDone(place("rolled back".getBytes(java.nio.charset.StandardCharsets.UTF_8), "/srv/app/rolled.txt"));
@@ -208,7 +208,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S3-SF-09 RC-D-0013 a connection lost while a file is read is FAILED with nothing to reconcile, not UNKNOWN: a download changes nothing on the target; it is not sent again")
+    @DisplayName("S3-SF-09 a connection lost while a file is read is FAILED with nothing to reconcile, not UNKNOWN: a download changes nothing on the target; it is not sent again")
     void aDownloadThatLosesItsConnectionIsFailedNotUnknown() throws Exception {
         transfer.onDownload(transfer.disconnects());
 
@@ -224,7 +224,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0013-37 D-0013 a download whose adapter throws a runtime exception after the guard settles as FAILED and NOT_DISPATCHED, with nothing to reconcile and never UNKNOWN")
+    @DisplayName("S-D0013-37 a download whose adapter throws a runtime exception after the guard settles as FAILED and NOT_DISPATCHED, with nothing to reconcile and never UNKNOWN")
     void aDownloadWhoseAdapterThrowsARuntimeExceptionSettlesAsFailed() throws Exception {
         transfer.onDownload((request, sink) -> {
             throw new IllegalStateException("injected: an unexpected error inside the adapter");
@@ -247,7 +247,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0013-38 D-0013 a runtime exception thrown inside the dispatch guard (START_AUDIT) settles the download as FAILED directly from STARTING without entering RUNNING")
+    @DisplayName("S-D0013-38 a runtime exception thrown inside the dispatch guard (START_AUDIT) settles the download as FAILED directly from STARTING without entering RUNNING")
     void aDownloadWhoseDispatchGuardThrowsARuntimeExceptionSettlesFromStarting() throws Exception {
         audit.whenWritten(event -> {
             if (event.action() == AuditAction.APPROVED) {
@@ -268,7 +268,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S3-SS-03 RC-A-469 the admission is the intake of every request: in a maintenance window it is MAINTENANCE_ACTIVE and writes nothing, after the window the same upload is accepted once, and only an upload is admitted")
+    @DisplayName("S3-SS-03 the admission is the intake of every request: in a maintenance window it is MAINTENANCE_ACTIVE and writes nothing, after the window the same upload is accepted once, and only an upload is admitted")
     void theAdmissionIsTheIntakeOfEveryRequest() {
         UploadInput input = new UploadInput(new ArtifactId("b".repeat(48)), PathSyntax.POSIX.path("/srv/app/window.txt"), new FileName("window.txt"), 10, new Digest("d".repeat(64)),
             OverwriteMode.REPLACE, Elevation.NONE, new FileBinding.Bound(new FileTargetBinding(FixedTargets.ID, targets.current().revision())), UploadProtocol.UNSPECIFIED);
@@ -305,7 +305,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0149-01 D-0149 a Windows download runs the link probe and then the SFTP read under one start check: completed once, one RUNNING event, one start audit")
+    @DisplayName("S-D0149-01 a Windows download runs the link probe and then the SFTP read under one start check: completed once, one RUNNING event, one start audit")
     void aWindowsDownloadPassesBothGuardCallsAndCompletes() throws Exception {
         byte[] content = "windows-download-bytes".getBytes(StandardCharsets.UTF_8);
         transfer.onDownload(transfer.fetches(content));
@@ -329,7 +329,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0149-02 D-0149 an elevated Windows upload runs the link probe, the administrator probe and the SFTP write under one start check: completed once, one RUNNING event, one start audit")
+    @DisplayName("S-D0149-02 an elevated Windows upload runs the link probe, the administrator probe and the SFTP write under one start check: completed once, one RUNNING event, one start audit")
     void anElevatedWindowsUploadPassesAllThreeGuardCallsAndCompletes() throws Exception {
         byte[] content = "windows-elevated-upload".getBytes(StandardCharsets.UTF_8);
         OperationId id = placeWindows(content, "C:\\srv\\app\\elevated.bin", Elevation.SUDO);
@@ -349,7 +349,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0149-04 D-0149 a cancel after the first step entered RUNNING moves the operation to TERMINATING and the second step's guard passes so the adapter settles from the cancel token")
+    @DisplayName("S-D0149-04 a cancel after the first step entered RUNNING moves the operation to TERMINATING and the second step's guard passes so the adapter settles from the cancel token")
     void aCancelBetweenTwoStepsDoesNotThrowRequestStateAtTheSecondGuard() throws Exception {
         CountDownLatch probeStarted = new CountDownLatch(1);
         CountDownLatch cancelDone = new CountDownLatch(1);

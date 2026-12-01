@@ -293,6 +293,21 @@ class NpmRegistryCatalogTest {
         // Unreachable port returns Unavailable cleanly without throwing
         NpmRegistryCatalog deadCatalog = new NpmRegistryCatalog(RestClient.create(), "http://127.0.0.1:1");
         assertThat(deadCatalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+
+        // Empty metadata body, oversized metadata, and missing tarball field return Unavailable
+        RestClient.Builder edgeBuilder = RestClient.builder();
+        MockRestServiceServer edgeServer = MockRestServiceServer.bindTo(edgeBuilder).build();
+        edgeServer.expect(requestTo("https://registry.npmjs.org/@openai/codex/1.0.0"))
+            .andRespond(withSuccess(new byte[0], MediaType.APPLICATION_JSON));
+        edgeServer.expect(requestTo("https://registry.npmjs.org/@openai/codex/1.0.0"))
+            .andRespond(withSuccess("{\"dist\":{\"integrity\":\"" + integrity + "\"}}", MediaType.APPLICATION_JSON));
+        edgeServer.expect(requestTo("https://registry.npmjs.org/@openai/codex/1.0.0"))
+            .andRespond(withSuccess(("{\"pad\":\"" + "z".repeat(1_100_000) + "\"}").getBytes(StandardCharsets.UTF_8), MediaType.APPLICATION_JSON));
+        NpmRegistryCatalog edgeCatalog = new NpmRegistryCatalog(edgeBuilder);
+        assertThat(edgeCatalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+        assertThat(edgeCatalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+        assertThat(edgeCatalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+        edgeServer.verify();
     }
 
     private static String sriSha512(byte[] bytes) throws Exception {

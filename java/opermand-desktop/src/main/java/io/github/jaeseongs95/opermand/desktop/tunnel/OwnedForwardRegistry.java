@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 
 /**
- * Deterministic SSH local-forward ownership tracker and teardown verifier ({@code SSH_PORTAL-D-0021}).
+ * Deterministic SSH local-forward ownership tracker and teardown verifier.
  * Every {@link ForwardHandle} opened for a desktop session is bound to that session's id; closing the
  * session releases every owned forward, awaits cleanup confirmation, and reports an explicit
  * {@link TeardownReceipt} ({@link TeardownStatus#CLEAN}, {@link TeardownStatus#PARTIAL}, or

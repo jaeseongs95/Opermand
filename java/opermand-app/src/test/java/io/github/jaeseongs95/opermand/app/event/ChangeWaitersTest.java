@@ -49,7 +49,7 @@ class ChangeWaitersTest {
     }
 
     @Test
-    @DisplayName("RC-A-142 RC-B-196 a waiter is woken by the event of its operation with a newer version, and by no other event")
+    @DisplayName("a waiter is woken by the event of its operation with a newer version, and by no other event")
     void onlyANewerVersionOfTheSameOperationWakes() {
         ChangeWaiters waiters = waiters(4);
         CompletableFuture<WaitResult> waiting = waiters.await(ID, 2, Duration.ofSeconds(30), new CancelSource());
@@ -62,7 +62,7 @@ class ChangeWaitersTest {
     }
 
     @Test
-    @DisplayName("RC-A-146 RC-A-155 when the time runs out first the wait ends as timed out, once, and the waiter is gone; a later event wakes nobody")
+    @DisplayName("when the time runs out first the wait ends as timed out, once, and the waiter is gone; a later event wakes nobody")
     void timeoutEndsTheWait() {
         ChangeWaiters waiters = waiters(4);
         CompletableFuture<WaitResult> waiting = waiters.await(ID, 2, Duration.ofMillis(30), new CancelSource());
@@ -73,7 +73,7 @@ class ChangeWaitersTest {
     }
 
     @Test
-    @DisplayName("RC-B-193 RC-A-154 an abort ends only the wait with OPERATION_OBSERVER_ABORTED; the waiter is gone, and a change after the abort wakes nobody")
+    @DisplayName("an abort ends only the wait with OPERATION_OBSERVER_ABORTED; the waiter is gone, and a change after the abort wakes nobody")
     void abortEndsOnlyTheWait() {
         ChangeWaiters waiters = waiters(4);
         CancelSource abort = new CancelSource();
@@ -87,7 +87,7 @@ class ChangeWaitersTest {
     }
 
     @Test
-    @DisplayName("RC-A-148 as many waiters as the observer capacity may wait; the next is refused with OPERATION_OBSERVER_CAPACITY until one leaves")
+    @DisplayName("as many waiters as the observer capacity may wait; the next is refused with OPERATION_OBSERVER_CAPACITY until one leaves")
     void waitersAreBounded() {
         ChangeWaiters waiters = waiters(2);
         CancelSource first = new CancelSource();
@@ -101,7 +101,7 @@ class ChangeWaitersTest {
     }
 
     @Test
-    @DisplayName("RC-A-154 one event wakes every waiter of the operation that saw an older version, each exactly once")
+    @DisplayName("one event wakes every waiter of the operation that saw an older version, each exactly once")
     void oneEventWakesAllWaitersOnce() {
         ChangeWaiters waiters = waiters(4);
         CompletableFuture<WaitResult> early = waiters.await(ID, 1, Duration.ofSeconds(30), new CancelSource());

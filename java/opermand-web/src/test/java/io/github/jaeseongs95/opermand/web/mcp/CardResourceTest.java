@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class CardResourceTest {
 
     @Test
-    @DisplayName("D-0097: CardResource uses injected Digester for resource URI and serves card HTML")
+    @DisplayName("CardResource uses injected Digester for resource URI and serves card HTML")
     void cardResourceUsesDigesterAndBuildsSpecification() {
         Sha256Digester digester = new Sha256Digester();
         CardResource defaultCard = new CardResource();
@@ -19,7 +19,11 @@ class CardResourceTest {
 
         assertThat(defaultCard.uri()).isEqualTo(injectedCard.uri());
         assertThat(defaultCard.uri()).startsWith("ui://opermand/card-").endsWith(".html");
-        assertThat(defaultCard.html()).contains("data-contract=\"3.0\"");
+        String html = defaultCard.html();
+        assertThat(html).contains("data-contract=\"3.0\"");
+        assertThat(html).contains("ui-decide-request").contains("ui-upload-begin").contains("ui-read-command-output").contains("ui-download-link");
+        assertThat(html).contains("SSH 승인 및 요청 상세").contains("SSH Approval & Request");
+        assertThat(html).doesNotContain("http://").doesNotContain("https://");
         assertThat(defaultCard.specification().resource().uri()).isEqualTo(defaultCard.uri());
         assertThat(defaultCard.specification().resource().mimeType()).isEqualTo(CardResource.CARD_MIME_TYPE);
 

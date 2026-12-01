@@ -42,7 +42,7 @@ sealed interface PathInspection permits PathInspection.Absent, PathInspection.Pr
     /**
      * The connection was lost while the path was being looked at.
      *
-     * @param cause the exception that showed the loss; the transfer that decides it is a lost connection logs it, so that a loss of unknown origin can be diagnosed (defect D-0013)
+     * @param cause the exception that showed the loss; the transfer that decides it is a lost connection logs it, so that a loss of unknown origin can be diagnosed
      */
     record Lost(IOException cause) implements PathInspection {
         public Lost {

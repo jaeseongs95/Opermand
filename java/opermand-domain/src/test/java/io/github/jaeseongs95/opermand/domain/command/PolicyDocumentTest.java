@@ -117,7 +117,7 @@ class PolicyDocumentTest {
     }
 
     @Test
-    @DisplayName("RC-A-423 a denied name is found among the names of the line and among the words of the text, even inside a path")
+    @DisplayName("a denied name is found among the names of the line and among the words of the text, even inside a path")
     void deniedNamesInWords() {
         TargetRule rule = RuleFixture.rule().denied("rm").build();
         CommandLineAnalysis names = new CommandLineAnalysis(List.of("sudo"), Completeness.INCOMPLETE, SudoUse.USES_SUDO);

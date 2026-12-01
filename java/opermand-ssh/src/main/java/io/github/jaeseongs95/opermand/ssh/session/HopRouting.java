@@ -14,7 +14,7 @@ import org.apache.sshd.common.util.net.SshdSocketAddress;
  * Tells which server of a connection a MINA session is for. MINA's one client asks its host key verifier and its identity providers about every session of a chain
  * (the jump sessions and the target's), and the answer differs by server: the credential and the pinned host key are the profile's.
  *
- * <p>Matching is fail-closed (defect SSH_PORTAL-D-0055): an unidentified session never falls back to {@link #target()}. Each session is bound once by matching its
+ * <p>Matching is fail-closed: an unidentified session never falls back to {@link #target}. Each session is bound once by matching its
  * {@code (host, port, user)} against the {@code remoteAddress} MINA reports (which carries the {@code TARGET_SERVER} address for forwarded hops) or its
  * {@code connectAddress}, and cached for subsequent credential and lifecycle callbacks on the same {@link ClientSession}. If MINA invokes a callback for a forwarded hop
  * over a loopback forwarding port before {@code TARGET_SERVER} is visible, it binds only when there is a single remaining unbound forwarded hop with the same user.

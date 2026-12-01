@@ -85,7 +85,7 @@ class PrivateStoragesPolicyTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0145: FAT/exFAT and unprotected stores return structured StoreCapability diagnostics and throw UnsafeStorageException")
+    @DisplayName("FAT/exFAT and unprotected stores return structured StoreCapability diagnostics and throw UnsafeStorageException")
     void handlesUnprotectedAndFatExfatStoresExplicitly(@TempDir Path dir) throws IOException {
         Path key = Files.writeString(dir.resolve("id_ed25519"), "key");
 
@@ -119,7 +119,7 @@ class PrivateStoragesPolicyTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0084: PosixPrivateStorage and AclPrivateStorage enforce strict owner-only permissions on private key files")
+    @DisplayName("PosixPrivateStorage and AclPrivateStorage enforce strict owner-only permissions on private key files")
     void enforcesOwnerOnlyPermissionsOnPosixAndAcl(@TempDir Path dir) throws IOException {
         Path key = Files.writeString(dir.resolve("id_key"), "key-material");
 
@@ -177,6 +177,14 @@ class PrivateStoragesPolicyTest {
         assertThatThrownBy(() -> missingView.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no access control list view");
+
+        AclPrivateStorage nullAcl = new AclPrivateStorage(p -> fakeAclView(owner, null));
+        assertThatThrownBy(() -> nullAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("no access control list entries");
+        assertThatThrownBy(() -> ownerOnlyAcl.verifyOwnerOnly(dir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("not a regular file");
 
         PrivateStorages enforcedPosix = new PrivateStorages(List.of(wideGroup), p -> fakeStore("ext4", true, false));
         assertThatThrownBy(() -> enforcedPosix.requireOwnerOnlyFile(key)).isInstanceOf(UnsafeStorageException.class);

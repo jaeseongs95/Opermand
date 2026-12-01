@@ -78,8 +78,8 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
 
 /**
- * Cases S3-EX-01 .. S3-EX-14 of docs/migration/stage3-design.md (8.5), with the vendor cases they stand for (RC-B-481 .. RC-B-491, RC-A-483) and the cases of defect
- * D-0038 rewritten for decision D3-08 (RC-B-475 .. RC-B-477): the real {@link MinaRemoteExecutor}, session pool and MINA client against the MINA test server.
+ * Cases S3-EX-01 .. S3-EX-14 of docs/migration/stage3-design.md (8.5), with the vendor cases they stand for (..) and the cases of defect
+ * rewritten for decision D3-08 (..): the real {@link MinaRemoteExecutor}, session pool and MINA client against the MINA test server.
  */
 @Timeout(120)
 class MinaRemoteExecutorTest {
@@ -179,7 +179,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-02 / RC-B-482 the deadline: the partial output is kept, INT, TERM and KILL are requested in order, and without an exit the result is UNKNOWN with the time limit reported")
+    @DisplayName("S3-EX-02 the deadline: the partial output is kept, INT, TERM and KILL are requested in order, and without an exit the result is UNKNOWN with the time limit reported")
     void theDeadline() throws Exception {
         startAll(serverBuilder().script("hang", ScriptedCommand.printsThenHangs("before")));
         CollectingSink sink = CollectingSink.accepting();
@@ -197,7 +197,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-03 / RC-B-483 b a cancel before the run starts: nothing is dispatched and the server accepts no connection")
+    @DisplayName("S3-EX-03 b a cancel before the run starts: nothing is dispatched and the server accepts no connection")
     void aCancelBeforeConnecting() throws Exception {
         startAll(serverBuilder());
         CancelSource cancel = new CancelSource();
@@ -213,7 +213,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-04 / RC-B-483 a the cancel of a command that ignores signals: INT, TERM, KILL in order, SignalDelivery REQUESTED, and no exit evidence means UNKNOWN, not CANCELLED")
+    @DisplayName("S3-EX-04 a the cancel of a command that ignores signals: INT, TERM, KILL in order, SignalDelivery REQUESTED, and no exit evidence means UNKNOWN, not CANCELLED")
     void aCancelWithoutEvidence() throws Exception {
         startAll(serverBuilder().script("hang", ScriptedCommand.printsThenHangs("failure detail")));
         CancelSource cancel = new CancelSource();
@@ -233,7 +233,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-04 / RC-B-484 a command that ends on INT: the cancel sends INT after the input was closed, the exit status is the evidence, and the result is CANCELLED")
+    @DisplayName("S3-EX-04 a command that ends on INT: the cancel sends INT after the input was closed, the exit status is the evidence, and the result is CANCELLED")
     void aCancelWithEvidence() throws Exception {
         startAll(serverBuilder().script("dies on INT", ScriptedCommand.endsOnSignal(Signal.INT, 130)));
         CancelSource cancel = new CancelSource();
@@ -251,7 +251,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-05 / RC-B-489 a sink that fails on the second frame: capture FAILED, output PARTIAL, the channel is emptied to its end, and the next command on the same session works")
+    @DisplayName("S3-EX-05 a sink that fails on the second frame: capture FAILED, output PARTIAL, the channel is emptied to its end, and the next command on the same session works")
     void aSinkThatFails() throws Exception {
         startAll(serverBuilder().script("big", ScriptedCommand.emitsBytes(100_000, 0, 0)).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         CollectingSink sink = CollectingSink.failingFromFrame(2);
@@ -271,7 +271,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-06 / RC-B-488 the output cap is per stream: 2 MiB on stdout is cut at 1 MiB and counted, stderr below the cap is whole")
+    @DisplayName("S3-EX-06 the output cap is per stream: 2 MiB on stdout is cut at 1 MiB and counted, stderr below the cap is whole")
     void theOutputCap() throws Exception {
         startAll(serverBuilder().script("big", ScriptedCommand.emitsBytes(2L * 1024 * 1024, 300_000, 0)));
         CollectingSink sink = CollectingSink.accepting();
@@ -301,7 +301,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-08 / RC-B-490 a failure while writing the standard input is INPUT_FAILED while the session lives, and the run is settled after the channel is gone")
+    @DisplayName("S3-EX-08 a failure while writing the standard input is INPUT_FAILED while the session lives, and the run is settled after the channel is gone")
     void aFailedInput() throws Exception {
         startAll(serverBuilder().script("hang", ScriptedCommand.closesChannel()));
         PreparedCommand command = new PreparedCommand("hang", new StdinBytes(new byte[16 * 1024 * 1024]), CommandKind.SOURCE);
@@ -317,7 +317,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-08 / D-0038 when the session is lost while the input is being written, the cause is the lost transport, not the failed write: TRANSPORT_LOST wins over INPUT_FAILED")
+    @DisplayName("S3-EX-08 when the session is lost while the input is being written, the cause is the lost transport, not the failed write: TRANSPORT_LOST wins over INPUT_FAILED")
     void aLostSessionWinsOverAFailedInput() throws Exception {
         startAll(serverBuilder().script("hang", ScriptedCommand.hangs()));
         PreparedCommand command = new PreparedCommand("hang", new StdinBytes(new byte[16 * 1024 * 1024]), CommandKind.SOURCE);
@@ -333,7 +333,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-08 / RC-B-491 the standard input of a source command reaches the command, and the end of the input is sent")
+    @DisplayName("S3-EX-08 the standard input of a source command reaches the command, and the end of the input is sent")
     void theStandardInputIsDelivered() throws Exception {
         startAll(serverBuilder().script("python3 -", ScriptedCommand.echoesInput(0)));
         PreparedCommand command = new PreparedCommand("python3 -", new StdinBytes("print('ok')\n".getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE);
@@ -361,7 +361,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-10 / RC-B-475 the server refuses a channel: NOT_STARTED with SSH_CHANNEL_OPEN_FAILED, one attempt, the session lives and the next command runs on it")
+    @DisplayName("S3-EX-10 the server refuses a channel: NOT_STARTED with SSH_CHANNEL_OPEN_FAILED, one attempt, the session lives and the next command runs on it")
     void aRefusedChannelOpen() throws Exception {
         startAll(serverBuilder().script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
@@ -380,7 +380,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-10 / RC-B-476 a refused open, a non-zero exit and a zero exit in a row never replace the session")
+    @DisplayName("S3-EX-10 a refused open, a non-zero exit and a zero exit in a row never replace the session")
     void refusalsAndFailuresKeepTheSession() throws Exception {
         startAll(serverBuilder().script("exit 7", ScriptedCommand.exits(7, "", "")).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
@@ -393,7 +393,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-10 / RC-B-477 (decision D3-08) a command that is running is not touched by a refused open on its session, and no special rule blocks the next command after it")
+    @DisplayName("S3-EX-10 (decision D3-08) a command that is running is not touched by a refused open on its session, and no special rule blocks the next command after it")
     void aRunningCommandSurvivesARefusedOpen() throws Exception {
         startAll(serverBuilder().script("work", ScriptedCommand.printsThenHangs("started")).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         CancelSource cancelWork = new CancelSource();
@@ -412,7 +412,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-11 / RC-B-486 the server cuts the connection while the command runs: transport lost, UNKNOWN, reconciliation required, the bytes read so far are kept")
+    @DisplayName("S3-EX-11 the server cuts the connection while the command runs: transport lost, UNKNOWN, reconciliation required, the bytes read so far are kept")
     void aTransportLostWhileRunning() throws Exception {
         startAll(serverBuilder().script("hang", ScriptedCommand.printsThenHangs("before")).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         CollectingSink sink = CollectingSink.accepting();
@@ -455,7 +455,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-13 / RC-B-481 a multibyte character cut between two packets is kept as bytes and is whole when the bytes are decoded together")
+    @DisplayName("S3-EX-13 a multibyte character cut between two packets is kept as bytes and is whole when the bytes are decoded together")
     void aMultibyteCharacterCutBetweenFrames() throws Exception {
         byte[] text = "가🙂".getBytes(StandardCharsets.UTF_8);
         byte[] first = java.util.Arrays.copyOfRange(text, 0, 2);
@@ -470,7 +470,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-14 / RC-A-483 a command of 32768 bytes reaches the server whole, in ASCII and in multibyte text; 32769 is refused by CommandText (use case, not here)")
+    @DisplayName("S3-EX-14 a command of 32768 bytes reaches the server whole, in ASCII and in multibyte text; 32769 is refused by CommandText (use case, not here)")
     void aCommandOf32KiB() throws Exception {
         String ascii = "printf " + "x".repeat(32768 - "printf ".length());
         String multibyte = "printf " + "가".repeat(10920) + "1";
@@ -483,7 +483,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("U20 / SSH_PORTAL-D-0091: cancelling a Windows execution invokes ProcessTreeKill on a separate SSH channel and observes COMPLETE cleanup")
+    @DisplayName("U20: cancelling a Windows execution invokes ProcessTreeKill on a separate SSH channel and observes COMPLETE cleanup")
     void windowsCancelRunsProcessTreeKillAndObservesCleanup() throws Exception {
         RemoteScripts scripts = new RemoteScripts();
         WindowsTargetPlatform platform = new WindowsTargetPlatform(
@@ -524,7 +524,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("U20 / SSH_PORTAL-D-0091: when remote ProcessTreeKill fails with non-zero exit code, cleanup stays INCOMPLETE")
+    @DisplayName("U20: when remote ProcessTreeKill fails with non-zero exit code, cleanup stays INCOMPLETE")
     void windowsCancelCleanupFailureReportsIncomplete() throws Exception {
         RemoteScripts scripts = new RemoteScripts();
         WindowsTargetPlatform platform = new WindowsTargetPlatform(
@@ -555,7 +555,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0135: OpenSSH certificate attached to a private key credential is presented and accepted by the SSH server")
+    @DisplayName("OpenSSH certificate attached to a private key credential is presented and accepted by the SSH server")
     void opensshCertificateAuthenticatesAgainstServer() throws Exception {
         KeyPair caKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
         KeyPair userKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
@@ -596,7 +596,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0135: non-certificate entry supplied as certificate is rejected by HopIdentities without fallback")
+    @DisplayName("non-certificate entry supplied as certificate is rejected by HopIdentities without fallback")
     void nonCertificateEntryIsRejected() throws Exception {
         KeyPair userKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
         ByteArrayOutputStream pemOut = new ByteArrayOutputStream();
@@ -627,7 +627,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0143: KeyAndPassword tries private key first and falls back cleanly to password auth when server rejects the key")
+    @DisplayName("KeyAndPassword tries private key first and falls back cleanly to password auth when server rejects the key")
     void keyAndPasswordFallsBackToPasswordOnKeyRejection() throws Exception {
         KeyPair userKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
         ByteArrayOutputStream pemOut = new ByteArrayOutputStream();

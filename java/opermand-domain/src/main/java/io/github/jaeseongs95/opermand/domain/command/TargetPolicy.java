@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import java.util.Objects;
 
 /**
- * The stored policy rule for a single target together with its monotonic {@code ruleRevision} (defect D-0121). When no rule exists for the target, {@code rule}
+ * The stored policy rule for a single target together with its monotonic {@code ruleRevision}. When no rule exists for the target, {@code rule}
  * is {@link RuleLookup.NoRule} and {@code ruleRevision} is {@code 0}; when a rule exists, {@code ruleRevision} is at least {@code 1}.
  */
 public record TargetPolicy(long ruleRevision, RuleLookup rule) {

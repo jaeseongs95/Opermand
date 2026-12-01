@@ -12,7 +12,7 @@ Windows PowerShell 예시입니다. 경로와 origin은 실제 값을 사용합�
 
 ```powershell
 $node = 'C:/Program Files/nodejs/node.exe'
-$source = 'C:/Downloads/ssh-approval-portal-client-2.4.2'
+$source = 'C:/Downloads/opermand-client-2.4.2'
 $pin = (Get-FileHash -LiteralPath "$source/client-manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
 & $node "$source/scripts/install-client.mjs" --source $source --manifest-sha256 $pin --hosts codex,claude-code,antigravity --claude 'C:/Users/USER/.local/bin/claude.exe' --cloudflared 'C:/Tools/cloudflared.exe' --test-origin 'https://test-approve.example.com' --prod-origin 'https://approve.example.com'
 ```
@@ -20,7 +20,7 @@ $pin = (Get-FileHash -LiteralPath "$source/client-manifest.json" -Algorithm SHA2
 Linux/macOS 예시입니다. Node·Claude 경로는 해당 PC의 실제 절대 경로로 바꿉니다.
 
 ```sh
-node /downloads/ssh-approval-portal-client-2.4.2/scripts/install-client.mjs \
+node /downloads/opermand-client-2.4.2/scripts/install-client.mjs \
   --manifest-sha256 TRUSTED_MANIFEST_SHA256 \
   --node /opt/node/bin/node \
   --hosts codex,claude-code,antigravity --claude /home/USER/.local/bin/claude \
@@ -28,7 +28,7 @@ node /downloads/ssh-approval-portal-client-2.4.2/scripts/install-client.mjs \
   --test-origin https://test-approve.example.com --prod-origin https://approve.example.com
 ```
 
-`--hosts` 기본값은 `none`입니다. 원하는 호스트만 쉼표로 나열합니다. Antigravity Native는 `antigravity`이며 Gemini CLI로 대체하지 않습니다. `--install-root`를 지정하지 않으면 Windows에서는 `%LOCALAPPDATA%/Programs/ssh-approval-portal-client`, Linux/macOS에서는 `~/.local/share/ssh-approval-portal-client`를 사용하고 그 아래 manifest 버전의 새 디렉터리를 만듭니다. 다른 버전은 보존합니다. `--home`으로 Codex·Antigravity 설정 기준 디렉터리를 바꿀 수 있습니다. Claude 등록에는 현재 사용자의 실제 home만 지원합니다.
+`--hosts` 기본값은 `none`입니다. 원하는 호스트만 쉼표로 나열합니다. Antigravity Native는 `antigravity`이며 Gemini CLI로 대체하지 않습니다. `--install-root`를 지정하지 않으면 Windows에서는 `%LOCALAPPDATA%/Programs/opermand-client`, Linux/macOS에서는 `~/.local/share/opermand-client`를 사용하고 그 아래 manifest 버전의 새 디렉터리를 만듭니다. 다른 버전은 보존합니다. `--home`으로 Codex·Antigravity 설정 기준 디렉터리를 바꿀 수 있습니다. Claude 등록에는 현재 사용자의 실제 home만 지원합니다.
 
 plan JSON에서 설치 대상, 각 파일 해시, 설정 변경 여부, 백업 대상, Claude argv와 재적재 안내를 확인합니다. Claude를 선택하면 공식 `plugin list --json`과 `plugin marketplace list --json`의 읽기 전용 선택 메타데이터도 조회해 plan SHA에 고정합니다. 그 뒤 선택 상태·source·다른 plugin 상태가 바뀌면 새 계획을 검토하도록 중단합니다. 계획은 인증 값·기존 설정 본문을 출력하지 않습니다. `--test-origin` 또는 `--prod-origin`을 주면 `--cloudflared`도 필요합니다. HTTPS origin만 허용하며 URL의 인증정보·경로·query·fragment는 거부합니다.
 

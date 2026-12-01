@@ -42,7 +42,7 @@ class OwnedForwardRegistryTest {
     private final Clock fixedClock = Clock.fixed(T0, ZoneOffset.UTC);
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0021: tracks owned forwards and confirms CLEAN teardown idempotently")
+    @DisplayName("tracks owned forwards and confirms CLEAN teardown idempotently")
     void tracksAndConfirmsCleanTeardown() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger releases = new AtomicInteger();
@@ -71,7 +71,7 @@ class OwnedForwardRegistryTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0021: distinguishes PARTIAL and FAILED teardown when forward cleanup is unconfirmed")
+    @DisplayName("distinguishes PARTIAL and FAILED teardown when forward cleanup is unconfirmed")
     void reportsPartialAndFailedTeardown() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger releases = new AtomicInteger();
@@ -107,7 +107,7 @@ class OwnedForwardRegistryTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0021: releases late or post-close forwards immediately without leaving orphans")
+    @DisplayName("releases late or post-close forwards immediately without leaving orphans")
     void releasesLateAndPostCloseForwardsImmediately() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger lateReleases = new AtomicInteger();
@@ -137,7 +137,7 @@ class OwnedForwardRegistryTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0022: separates lease expiration (DESKTOP_EXPIRED) from forward start deadline (DESKTOP_START_TIMEOUT)")
+    @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from forward start deadline (DESKTOP_START_TIMEOUT)")
     void separatesLeaseExpirationFromForwardStartDeadline() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         RemoteForwarder deadlineForwarder = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
@@ -166,6 +166,77 @@ class OwnedForwardRegistryTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
 
         assertThat(registry.teardownAll()).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("handles mid-flight lease expiry, null cleanup state, throwing quiet release, and forgetSession on open sessions")
+    void handlesMidFlightExpiryNullCleanupAndOpenForget() {
+        var now = new java.util.concurrent.atomic.AtomicReference<>(T0);
+        Clock steppingClock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, steppingClock);
+        AtomicInteger releases = new AtomicInteger();
+
+        // Lease expires while forwarder.open() returns Opened -> releases handle quietly and throws DESKTOP_EXPIRED
+        Instant deadline = T0.plusSeconds(10);
+        RemoteForwarder expiringOpened = (req, ctrl) -> {
+            now.set(T0.plusSeconds(20));
+            return new ForwardOpenResult.Opened(handle(42001, CleanupState.COMPLETE, releases));
+        };
+        assertThatThrownBy(() -> registry.openAndTrack("sess-exp-open", expiringOpened, forwardRequest(), control(), deadline))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertThat(releases.get()).isEqualTo(1);
+
+        // Lease expires while forwarder.open() returns Refused -> maps refusal to DESKTOP_EXPIRED
+        now.set(T0);
+        RemoteForwarder expiringRefused = (req, ctrl) -> {
+            now.set(T0.plusSeconds(20));
+            return new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
+        };
+        assertThatThrownBy(() -> registry.openAndTrack("sess-exp-refused", expiringRefused, forwardRequest(), control(), deadline))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+
+        // forgetSession on an open session does not remove active handles; null CleanupState maps to INCOMPLETE
+        now.set(T0);
+        registry.register("sess-null-state", handle(42002, null, releases));
+        registry.forgetSession("sess-null-state");
+        assertThat(registry.activeForwardCount("sess-null-state")).isEqualTo(1);
+        TeardownReceipt nullStateReceipt = registry.teardownSession("sess-null-state", false);
+        assertThat(nullStateReceipt.status()).isEqualTo(TeardownStatus.FAILED);
+        assertThat(nullStateReceipt.incompleteForwards()).isEqualTo(1);
+
+        // Rejecting late handle whose release() throws RuntimeException is swallowed cleanly
+        ForwardHandle throwingLate = new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 42003;
+            }
+
+            @Override
+            public CleanupState release() {
+                releases.incrementAndGet();
+                throw new IllegalStateException("close failed");
+            }
+        };
+        assertThatThrownBy(() -> registry.register("sess-null-state", throwingLate))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
     }
 
     private static ForwardRequest forwardRequest() {

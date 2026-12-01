@@ -40,7 +40,7 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
 
 /**
- * The local forward of the SSH adapter (stage 3 design 2.2, defects D-0021 and D-0022) with the cases of 2.x it replaces (RC-A-715 to RC-A-725): the real
+ * The local forward of the SSH adapter (stage 3 design 2.2) with the cases of 2.x it replaces: the real
  * {@link MinaRemoteForwarder}, session pool and MINA client against the MINA test server, whose {@code direct-tcpip} channels connect to a real {@link EchoTarget}.
  *
  * <p>The races are made by the server, not by the start order of threads: {@link EmbeddedSshServer#holdChannelOpens()} leaves a request to open a channel unanswered until the
@@ -159,7 +159,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-715 RC-A-719 a forward carries bytes both ways to the fixed target, only the first client gets it, and its release confirms the listener, the channel and the threads closed")
+    @DisplayName("a forward carries bytes both ways to the fixed target, only the first client gets it, and its release confirms the listener, the channel and the threads closed")
     void bytesBothWaysAndAConfirmedClose() throws Exception {
         startAll(1);
         ForwardHandle handle = opened(open(target.port()));
@@ -192,7 +192,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-716 a forward that nobody connected to is released too: listener closed, target connection ended, threads gone")
+    @DisplayName("a forward that nobody connected to is released too: listener closed, target connection ended, threads gone")
     void releaseWithoutAClient() throws Exception {
         startAll(8);
         ForwardHandle handle = opened(open(target.port()));
@@ -209,7 +209,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("D-0022 a target that refuses the connection is Refused(CHANNEL_OPEN_FAILED) at the open, with no listener and no thread, the session is kept and the slot is back")
+    @DisplayName("a target that refuses the connection is Refused(CHANNEL_OPEN_FAILED) at the open, with no listener and no thread, the session is kept and the slot is back")
     void aTargetThatRefuses() throws Exception {
         startAll(1);
         ForwardOpenResult refused = open(EchoTarget.refusedPort());
@@ -223,7 +223,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("D-0022 the server not allowing forwards is a refused channel too, and no unknown profile or session is a connection failure")
+    @DisplayName("the server not allowing forwards is a refused channel too, and no unknown profile or session is a connection failure")
     void forbiddenAndUnreachable() throws Exception {
         server = EmbeddedSshServer.builder().password(USER, PASSWORD).start(); // the default refuses direct-tcpip
         target = EchoTarget.start();
@@ -237,7 +237,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-718 the time limit of the open: Refused(DEADLINE), not a lost transport; the session is kept, and the channel the server opens later is closed, then the slot is back")
+    @DisplayName("the time limit of the open: Refused(DEADLINE), not a lost transport; the session is kept, and the channel the server opens later is closed, then the slot is back")
     void theOpenTimesOut() throws Exception {
         startAll(1);
         ClientSession session = poolSession();
@@ -264,7 +264,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-718 RC-A-723 the owner's cancel of a pending open: Refused(CANCELLED), not a lost transport; the session is kept, the late channel is closed and nothing stays open")
+    @DisplayName("the owner's cancel of a pending open: Refused(CANCELLED), not a lost transport; the session is kept, the late channel is closed and nothing stays open")
     void theOpenIsCancelled() throws Exception {
         startAll(1);
         ClientSession session = poolSession();
@@ -291,7 +291,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-720 a cancel before the open sends nothing and connects to nothing")
+    @DisplayName("a cancel before the open sends nothing and connects to nothing")
     void cancelledBeforeTheOpen() throws Exception {
         startAll(8);
         CancelSource cancel = new CancelSource();
@@ -302,7 +302,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("D-0022 a session lost while the open is pending is Unconfirmed(TransportLost): the one case that is a lost transport, and the next forward makes a new session")
+    @DisplayName("a session lost while the open is pending is Unconfirmed(TransportLost): the one case that is a lost transport, and the next forward makes a new session")
     void theSessionIsLostDuringTheOpen() throws Exception {
         startAll(1);
         ClientSession session = poolSession();
@@ -320,7 +320,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("D-0021 a session that goes away first: the listener and the threads of the forward end by themselves, and the release that follows says COMPLETE")
+    @DisplayName("a session that goes away first: the listener and the threads of the forward end by themselves, and the release that follows says COMPLETE")
     void theSessionGoesAwayFirst() throws Exception {
         startAll(1);
         ForwardHandle handle = opened(open(target.port()));
@@ -337,7 +337,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-717 a close that the server does not answer in time is INCOMPLETE, never COMPLETE: the owner learns that the channel is not confirmed closed")
+    @DisplayName("a close that the server does not answer in time is INCOMPLETE, never COMPLETE: the owner learns that the channel is not confirmed closed")
     void aCloseThatIsNotConfirmed() throws Exception {
         startAll(8);
         ForwardHandle first = opened(open(target.port(), limits(30_000, 400), AdapterFixture.control()));
@@ -357,7 +357,7 @@ class ForwardTest {
     }
 
     @Test
-    @DisplayName("D-0068 a guard that refuses and a failing open give the slot back at once: the next forward opens with the only permit, and nothing was sent for the refused one")
+    @DisplayName("a guard that refuses and a failing open give the slot back at once: the next forward opens with the only permit, and nothing was sent for the refused one")
     void theSlotIsReturnedOnEveryPath() throws Exception {
         startAll(1);
         ExecutionControl refusing = new ExecutionControl(new CancelSource(), () -> {

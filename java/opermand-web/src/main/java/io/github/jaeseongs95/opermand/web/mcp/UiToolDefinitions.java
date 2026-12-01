@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.web.mcp;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.math.BigInteger;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,6 +15,8 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
@@ -23,6 +26,7 @@ import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
+import io.github.jaeseongs95.opermand.app.output.OutputFormat;
 import io.github.jaeseongs95.opermand.domain.contract.OutputPage;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -50,6 +54,8 @@ import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
@@ -134,9 +140,13 @@ public class UiToolDefinitions {
     private CallToolResult handleShowApproval(CallToolRequest request) {
         return formatter.executeUi(() -> {
             Map<String, Object> args = safeArgs(request);
+            OwnerId callerOwner = resolveCallerOwner();
             OperationId opId = new OperationId(requireString(args, "id"));
             Operation op = journal.find(opId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+            if (!callerOwner.equals(op.owner())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
             boolean enabled = isUiInteractiveEnabled();
             String scope = enabled ? ticketScopeForApproval(op) : null;
             String ticket = scope != null ? ticketSigner.signCardTicket(scope, op.id().value(), CARD_TICKET_TTL) : null;
@@ -204,6 +214,7 @@ public class UiToolDefinitions {
     private CallToolResult handleUiDecideRequest(CallToolRequest request) {
         return formatter.executeUi(() -> {
             requireUiInteractiveEnabled();
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             OperationId opId = new OperationId(requireString(args, "id"));
             String action = requireString(args, "action");
@@ -213,6 +224,9 @@ public class UiToolDefinitions {
             }
             Operation current = journal.find(opId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+            if (!callerOwner.equals(current.owner())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
             if (current.state() != OperationState.PENDING) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
@@ -228,6 +242,7 @@ public class UiToolDefinitions {
     private CallToolResult handleUiUploadBegin(CallToolRequest request) {
         return formatter.executeUi(() -> {
             requireUiInteractiveEnabled();
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             Object transferObj = args.get("transfer");
             if (!(transferObj instanceof Map<?, ?> rawTransfer)) {
@@ -249,13 +264,15 @@ public class UiToolDefinitions {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             String fileNameRaw = requireString(args, "fileName");
-            long size = ((Number) args.get("size")).longValue();
+            long size = requireExactLong(args, "size", 0L, UploadInput.MAX_BYTES);
             String sha256Hex = requireString(args, "sha256");
 
             TargetId targetId = resolveTargetId(targetName);
             ResolvedTarget resolved = currentTargets.require(targetId);
             RemotePath remotePath = directTransfers.parseRemotePath(resolved, remotePathRaw);
             DirectTransferService.DirectBegin begun = directTransfers.beginUpload(
+                callerOwner,
+                null,
                 resolved.target().id(),
                 resolved.revision(),
                 remotePath,
@@ -281,15 +298,16 @@ public class UiToolDefinitions {
     private CallToolResult handleUiUploadChunk(CallToolRequest request) {
         return formatter.executeUi(() -> {
             requireUiInteractiveEnabled();
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = new ArtifactId(requireString(args, "id"));
             String ticket = requireString(args, "ticket");
             if (!ticketSigner.verifyCardTicket(ticket, "upload", id.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
-            int sequence = ((Number) args.get("sequence")).intValue();
+            int sequence = requireExactInt(args, "sequence", 0, Integer.MAX_VALUE);
             byte[] decoded = chunkCodec.decodeCanonicalChunk(requireString(args, "data"));
-            ArtifactRecord updated = directTransfers.appendChunk(id, sequence, decoded, null, UploadProtocol.MCP_JSON_V1);
+            ArtifactRecord updated = directTransfers.appendChunk(id, sequence, decoded, null, UploadProtocol.MCP_JSON_V1, callerOwner);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("sequence", sequence);
             payload.put("received", updated.receivedBytes());
@@ -300,13 +318,14 @@ public class UiToolDefinitions {
     private CallToolResult handleUiUploadFinish(CallToolRequest request) {
         return formatter.executeUi(() -> {
             requireUiInteractiveEnabled();
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = new ArtifactId(requireString(args, "id"));
             String ticket = requireString(args, "ticket");
             if (!ticketSigner.verifyCardTicket(ticket, "upload", id.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
-            Operation op = directTransfers.finishUpload(id, UI_OWNER);
+            Operation op = directTransfers.finishUpload(id, callerOwner, true);
             String opTicket = op.state() == OperationState.PENDING
                 ? ticketSigner.signCardTicket(SCOPE_DECIDE, op.id().value(), CARD_TICKET_TTL)
                 : null;
@@ -321,6 +340,7 @@ public class UiToolDefinitions {
     private CallToolResult handleUiDownloadLink(CallToolRequest request) {
         return formatter.executeUi(() -> {
             requireUiInteractiveEnabled();
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             OperationId opId = new OperationId(requireString(args, "id"));
             String ticket = requireString(args, "ticket");
@@ -329,7 +349,7 @@ public class UiToolDefinitions {
             }
             ArtifactRecord rec;
             Digest sha256;
-            try (DirectTransferService.VerifiedDownload verified = directTransfers.requireVerifiedDownload(opId)) {
+            try (DirectTransferService.VerifiedDownload verified = directTransfers.requireVerifiedDownload(opId, callerOwner)) {
                 rec = verified.artifact();
                 sha256 = verified.sha256();
             } catch (IOException ex) {
@@ -337,6 +357,9 @@ public class UiToolDefinitions {
             }
             String nonce = sha256.hex().substring(0, 32);
             Operation op = journal.find(opId).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
+            if (!callerOwner.equals(op.owner())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
             String dlTicket = ticketSigner.signDownloadTicket(
                 rec.id().value(),
                 sha256.hex(),
@@ -358,6 +381,7 @@ public class UiToolDefinitions {
     private CallToolResult handleUiReadCommandOutput(CallToolRequest request) {
         return formatter.executeUi(() -> {
             requireUiInteractiveEnabled();
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             OperationId opId = new OperationId(requireString(args, "id"));
             String outputId = requireString(args, "outputId");
@@ -366,9 +390,17 @@ public class UiToolDefinitions {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             Operation op = journal.find(opId).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-            long offsetBytes = args.get("offsetBytes") instanceof Number n ? n.longValue() : 0L;
-            int maxBytes = args.get("maxBytes") instanceof Number n ? n.intValue() : OperationViewPresenter.OUTPUT_PAGE_BYTES;
-            OutputPage page = presenter.readAdminOutputPage(op.id(), offsetBytes, maxBytes);
+            if (!callerOwner.equals(op.owner())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
+            var presented = presenter.presentOperation(op, false, null);
+            if (presented == null || presented.output() == null || !outputId.equals(presented.output().id())) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            long offsetBytes = optionalExactLong(args, "offsetBytes", 0L, Long.MAX_VALUE, 0L);
+            int maxBytes = optionalExactInt(args, "maxBytes", 4, OperationViewPresenter.OUTPUT_PAGE_BYTES, OperationViewPresenter.OUTPUT_PAGE_BYTES);
+            OutputFormat format = "json".equals(args.get("format")) ? OutputFormat.JSON : OutputFormat.TEXT;
+            OutputPage page = presenter.readAdminOutputPage(op.id(), offsetBytes, maxBytes, format);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("outputId", outputId);
             payload.put("bytes", page.bytes());
@@ -438,6 +470,23 @@ public class UiToolDefinitions {
         if (op.settlement() instanceof Settlement.Settled settled) {
             job.put("finishedAt", settled.finishedAt().toEpochMilli());
         }
+        if (op.kind() == OperationKind.COMMAND || op.kind() == OperationKind.SOURCE) {
+            var presented = presenter.presentOperation(op, false, null);
+            if (presented != null && presented.output() != null && presented.output().id() != null) {
+                Map<String, Object> outRef = new LinkedHashMap<>();
+                outRef.put("id", presented.output().id());
+                outRef.put("state", presented.output().state().wire());
+                if (presented.output().bytes() != null) {
+                    outRef.put("bytes", presented.output().bytes());
+                }
+                Map<String, Object> structured = new LinkedHashMap<>();
+                structured.put("output", outRef);
+                Map<String, Object> res = new LinkedHashMap<>();
+                res.put("content", List.of());
+                res.put("structuredContent", structured);
+                job.put("result", res);
+            }
+        }
         return job;
     }
 
@@ -461,9 +510,67 @@ public class UiToolDefinitions {
     }
 
     private boolean isUiInteractiveEnabled() {
-        return securitySettings != null
+        return callerIsHumanOwner()
+            && securitySettings != null
             && securitySettings.uiEnabled()
             && (maintenanceStore == null || !maintenanceStore.occupied());
+    }
+
+    private static boolean callerIsHumanOwner() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        return auth.getAuthorities().stream()
+            .anyMatch(a -> BearerTokenAuthenticationProvider.ROLE_OWNER.equals(a.getAuthority()));
+    }
+
+    private static OwnerId resolveCallerOwner() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof AdminPrincipal principal) {
+            return new OwnerId(principal.ownerIdentity());
+        }
+        return UI_OWNER;
+    }
+
+    private static long requireExactLong(Map<String, Object> args, String key, long min, long max) {
+        Object raw = args.get(key);
+        long value = switch (raw) {
+            case Integer i -> i.longValue();
+            case Long l -> l;
+            case Short s -> s.longValue();
+            case Byte b -> b.longValue();
+            case BigInteger bi -> {
+                if (bi.compareTo(BigInteger.valueOf(min)) < 0 || bi.compareTo(BigInteger.valueOf(max)) > 0) {
+                    throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+                }
+                yield bi.longValueExact();
+            }
+            default -> throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+        };
+        if (value < min || value > max) {
+            throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+        }
+        return value;
+    }
+
+    private static int requireExactInt(Map<String, Object> args, String key, int min, int max) {
+        long val = requireExactLong(args, key, min, max);
+        return (int) val;
+    }
+
+    private static long optionalExactLong(Map<String, Object> args, String key, long min, long max, long fallback) {
+        if (!args.containsKey(key) || args.get(key) == null) {
+            return fallback;
+        }
+        return requireExactLong(args, key, min, max);
+    }
+
+    private static int optionalExactInt(Map<String, Object> args, String key, int min, int max, int fallback) {
+        if (!args.containsKey(key) || args.get(key) == null) {
+            return fallback;
+        }
+        return requireExactInt(args, key, min, max);
     }
 
     private void requireUiInteractiveEnabled() {

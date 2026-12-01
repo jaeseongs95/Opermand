@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,8 @@ import org.springframework.stereotype.Component;
 import io.github.jaeseongs95.opermand.app.remote.CredentialLookup;
 import io.github.jaeseongs95.opermand.app.remote.CredentialMiss;
 import io.github.jaeseongs95.opermand.app.remote.CredentialPart;
+import io.github.jaeseongs95.opermand.app.remote.KeychainCredentialProvider;
+import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SshCredential;
 import io.github.jaeseongs95.opermand.app.remote.SshCredentialSource;
@@ -50,7 +53,7 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
  * unreadable is a {@link CredentialLookup.Missing} that names the place where the key was named ({@code keyRef of the profile}, {@code <prefix>_KEY} or
  * {@code SSH_MCP_KEY}) and never the value, which may be a key text (2.x skipped a missing file silently); the lookup of an {@code agent} profile does not go on to the
  * password then. An unreadable file is logged with the name of that place and the kind of the error. Who may use a key file, who owns it and whether the path is a link
- * are not asked (decision D-0117); a link is followed. A leading {@code ~} name of a key path is the home folder ({@code HOME}, else
+ * are not asked (decision); a link is followed. A leading {@code ~} name of a key path is the home folder ({@code HOME}, else
  * {@code user.home}); a name that starts with {@code ~} and a user name is not expanded. Nothing is made of {@code SSH_MCP_SUDO_PASSWORD}: 2.x never read it (EV-03).
  *
  * <p>The secrets are {@link SecretValue}s from the moment they are read, and nothing here logs, prints or puts them in a message: a {@link CredentialMiss} names the
@@ -93,7 +96,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         record NotRegular() implements FileRead {
         }
 
-        /** Private key file permits access to group, others, or non-owner principals (SSH_PORTAL-D-0084). */
+        /** Private key file permits access to group, others, or non-owner principals. */
         record UnsafePermissions() implements FileRead {
         }
 
@@ -105,16 +108,36 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private final Environment environment;
     private final ProfileCatalog catalog;
     private final PrivateStorages storages;
+    private final KeychainCredentialProvider keychain;
 
     @Autowired
-    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages) {
+    public EnvironmentCredentialSource(
+        Environment environment,
+        ProfileCatalog catalog,
+        PrivateStorages storages,
+        ObjectProvider<KeychainCredentialProvider> keychain
+    ) {
+        this(
+            environment,
+            catalog,
+            storages,
+            Objects.requireNonNull(keychain, "keychain").getIfAvailable(() -> KeychainCredentialProvider.UNAVAILABLE)
+        );
+    }
+
+    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages, KeychainCredentialProvider keychain) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.storages = Objects.requireNonNull(storages, "storages");
+        this.keychain = Objects.requireNonNull(keychain, "keychain");
+    }
+
+    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages) {
+        this(environment, catalog, storages, KeychainCredentialProvider.UNAVAILABLE);
     }
 
     public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog) {
-        this(environment, catalog, new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
+        this(environment, catalog, new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())), KeychainCredentialProvider.UNAVAILABLE);
     }
 
     @Override
@@ -126,13 +149,51 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             case AGENT -> agent(alias, prefix, profile);
             case PASSWORD -> password(prefix);
             case KEY -> privateKey(alias, prefix, profile);
-            case KEYCHAIN -> new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN);
+            case KEYCHAIN -> keychain(alias, prefix, profile);
+        };
+    }
+
+    private CredentialLookup keychain(ProfileAlias alias, CredentialPrefix prefix, ConnectionProfile profile) {
+        Setting<String> entrySetting = catalog.find(alias).map(entry -> entry.options().keychainEntry()).orElseGet(Setting::unset);
+        String service = "ssh-mcp";
+        String account = alias.value();
+        if (entrySetting instanceof Setting.Given<String> given) {
+            String raw = given.value();
+            int slash = raw.indexOf('/');
+            String rawService = slash >= 0 ? raw.substring(0, slash) : "";
+            String rawAccount = slash >= 0 ? raw.substring(slash + 1) : raw;
+            if (!rawService.isBlank()) {
+                service = rawService.trim();
+            }
+            if (!rawAccount.isBlank()) {
+                account = rawAccount.trim();
+            }
+        }
+        return switch (keychain.lookup(service, account)) {
+            case KeychainLookupResult.Found found -> {
+                if (keyReference(profile).isPresent()) {
+                    Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE"))
+                        .or(() -> secret(GLOBAL_PASSPHRASE))
+                        .<Setting<SecretValue>>map(Setting::given)
+                        .orElseGet(Setting::unset);
+                    yield new CredentialLookup.Resolved(new SshCredential.PrivateKey(found.secret(), passphrase, Setting.unset()));
+                }
+                yield new CredentialLookup.Resolved(new SshCredential.Password(found.secret()));
+            }
+            case KeychainLookupResult.NotFound ignored -> {
+                CredentialPart part = keyReference(profile).isPresent() ? CredentialPart.PRIVATE_KEY : CredentialPart.PASSWORD;
+                yield missing(part, "OS keychain entry " + service + "/" + account);
+            }
+            case KeychainLookupResult.Unavailable unavailable -> {
+                LOG.debug("OS keychain unavailable for profile {}: {}", alias.value(), unavailable.reason());
+                yield new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN);
+            }
         };
     }
 
     /**
      * The agent method: when both a valid key and a password are configured, returns {@link SshCredential.KeyAndPassword} so MINA tries the key first
-     * and falls back to the password if the server rejects the key (SSH_PORTAL-D-0143). A key that is named but unreadable/missing still fails closed as a miss.
+     * and falls back to the password if the server rejects the key. A key that is named but unreadable/missing still fails closed as a miss.
      */
     private CredentialLookup agent(ProfileAlias alias, CredentialPrefix prefix, ConnectionProfile profile) {
         return namedKey(profile, prefix)
@@ -289,7 +350,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
 
     /**
      * Reads a credential file without ever logging its raw path (which may hold pasted key material or local filesystem topology).
-     * When {@code requireOwnerOnly} is true (non-public private keys), verifies strict owner-only permissions via {@link PrivateStorages} (SSH_PORTAL-D-0084).
+     * When {@code requireOwnerOnly} is true (non-public private keys), verifies strict owner-only permissions via {@link PrivateStorages}.
      */
     private FileRead read(Path file, String source, boolean requireOwnerOnly) {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {

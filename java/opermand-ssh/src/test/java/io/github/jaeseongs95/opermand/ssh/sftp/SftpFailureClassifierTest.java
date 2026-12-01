@@ -12,7 +12,7 @@ import org.apache.sshd.sftp.common.SftpException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-/** The meaning of an SFTP failure (stage 3 design 4.5): which status is which code, and what is never mixed with what (defects D-0013 and D-0034). */
+/** The meaning of an SFTP failure (stage 3 design 4.5): which status is which code, and what is never mixed with what. */
 class SftpFailureClassifierTest {
 
     private final SftpFailureClassifier classifier = new SftpFailureClassifier();
@@ -36,7 +36,7 @@ class SftpFailureClassifierTest {
     }
 
     @Test
-    @DisplayName("S3-SF-19 RC-B-512 D-0013 status 3 is PERMISSION_DENIED with the status as the fact, at every part of the path")
+    @DisplayName("S3-SF-19 status 3 is PERMISSION_DENIED with the status as the fact, at every part of the path")
     void permissionDeniedIsItsOwnCode() {
         for (SftpFailureClassifier.Site site : SftpFailureClassifier.Site.values()) {
             SftpFailureClassifier.Verdict.Refusal refusal = refusalOfStatus(SftpConstants.SSH_FX_PERMISSION_DENIED, site);
@@ -53,7 +53,7 @@ class SftpFailureClassifierTest {
     }
 
     @Test
-    @DisplayName("S3-SF-10 D-0034 status 14 and 15 are a full file system, not a permission problem and not a lost connection")
+    @DisplayName("S3-SF-10 status 14 and 15 are a full file system, not a permission problem and not a lost connection")
     void noSpaceIsNeitherPermissionNorTransport() {
         for (int status : new int[] {SftpConstants.SSH_FX_NO_SPACE_ON_FILESYSTEM, SftpConstants.SSH_FX_QUOTA_EXCEEDED}) {
             SftpFailureClassifier.Verdict.Refusal refusal = refusalOfStatus(status, SftpFailureClassifier.Site.OWN_FILE);
@@ -73,7 +73,7 @@ class SftpFailureClassifierTest {
     }
 
     @Test
-    @DisplayName("S3-SF-19 D-0013 status 6 and 7 and a failure without a status are a lost connection, never a refusal")
+    @DisplayName("S3-SF-19 status 6 and 7 and a failure without a status are a lost connection, never a refusal")
     void transportFailures() {
         assertThat(verdictOfStatus(SftpConstants.SSH_FX_NO_CONNECTION, SftpFailureClassifier.Site.TARGET_FILE)).isInstanceOf(SftpFailureClassifier.Verdict.Lost.class);
         assertThat(verdictOfStatus(SftpConstants.SSH_FX_CONNECTION_LOST, SftpFailureClassifier.Site.TARGET_FILE)).isInstanceOf(SftpFailureClassifier.Verdict.Lost.class);

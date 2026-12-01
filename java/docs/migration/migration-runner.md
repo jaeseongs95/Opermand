@@ -1,7 +1,7 @@
-# 3.0.0 마이그레이션 적용기 (장부 SSH_PORTAL-D-0109·D-0088·D-0103)
+# 3.0.0 마이그레이션 적용기
 
 사용자 원문: 「내가 그래서 쿼리빌더 만든거 아닌가?」, 「h2 기반이긴하지만 dbms 연동 가능하다. <- 이 정책 고수해.」, 「애초에 하위호환성 다 버리라고 했을텐데?」.
-형식: 세 제품(AGS(Agent Governance Suite)·장부·SSH)이 같은 마이그레이션 적용기 형식(공통 형식 판 4)을 쓴다. 이 문서의 「구성과 형식」 절이 이 제품이 따르는 그 내용이다. 사례표: `regression-cases.part-b.md` 6.1절(S-D0109-01~).
+형식: 세 제품(기준 공통 형식·장부·SSH)이 같은 마이그레이션 적용기 형식(공통 형식 판 4)을 쓴다. 이 문서의 「구성과 형식」 절이 이 제품이 따르는 그 내용이다. 사례표: `regression-cases.part-b.md` 6.1절(S-D0109-01~).
 구현: `portal-store`의 `io.github.jaeseongs95.portal.store.migration`(`MigrationRunner`, `MigrationScript`, `Migrations`, `ExpandOnStart`, `MigrationException`, `MigrationConfiguration`, `MigrationInitializerDetector`). 스크립트는 `portal-store/src/main/resources/db/expand/V1~V7`이다.
 
 ## Flyway를 쓰지 않는 이유
@@ -23,34 +23,34 @@
 - 바뀐 파일(`MIGRATION_CHANGED`)과 jar에 없는 번호(`MIGRATION_MISSING`)는 아무것도 적용하기 전에 멈추고 이력에 행을 더하지 않는다.
 - 자리표시자 `${long_text}`는 `SqlBuilder`의 방언이 정한 선언으로 바뀐다(`SqlBuilder.generateLongText(Database)`: 행 수 제한 `generateLimit`과 같이 `Database` enum의 default 없는 완전 switch이고, 선언마다 DBMS 공식 문서 주소가 주석에 있다. 길이를 생략하면 한도가 작아지는 DBMS는 길이를 적는다. 예: Db2 `CLOB(2147483647)`). 적용기는 연결의 제품 이름을 `SqlBuilder.ofProductName`에 넘겨 방언을 정한다. 드라이버의 `getTypeInfo()`는 쓰지 않는다. `CREATE_PARAMS`가 드라이버마다 형식이 자유로운 문자열이라(MariaDB 드라이버 3.5.10은 `LONGTEXT`에 길이가 아닌 `[CHARACTER SET charset_name] [COLLATE collation_name]`을 보고한다) 그것으로 길이의 필요 여부를 가를 수 없기 때문이다. digest는 치환 전 파일의 SHA-256이다. 설정 키는 없다.
 - 시작할 때 DB 인코딩이 UTF-8인지 확인한다(`verifyEncoding`). 질의는 `SqlBuilder`의 방언이 정한다(`SqlBuilder.generateEncodingProbe(Database)`, 공통 `SqlBuilder`와 같은 이름·모양). 스키마가 쓰는 가변 문자 형(`VARCHAR`, Oracle `VARCHAR2`)으로 형변환한 "한글"의 문자 수와 값을 함께 돌려받아, 문자 수가 2가 아니면(바이트를 세는 DB) 거절하고 값이 "한글"이 아니면(코드 페이지가 한글을 잃는 형, `??`) 거절한다. 둘 다 `DB_ENCODING_MISMATCH`다. SQL Server에는 `CHAR_LENGTH`가 없어 방언이 `LEN`을 쓴다. 질의가 실패하는 경우도 같은 코드다. 이 검사에 쓰는 방언 분기는 `SqlBuilder`에만 있다. H2는 항상 UTF-8이라 거절 경로를 실제 DB로 재현할 수 없어, 판정은 DB 없이(S-D0109-30), 질의 실패는 오류 주입으로(S-D0109-31) 시험했고 다른 DBMS는 시험하지 않았다(개발원칙 7.3). 미검증.
-- 스크립트 위치: `db/expand`(기동마다 적용), `db/contract`(명령으로만 적용. 3.0.0에는 contract 스크립트가 없다). DBMS별 폴더는 없다(D-0088).
+- 스크립트 위치: `db/expand`(기동마다 적용), `db/contract`(명령으로만 적용. 3.0.0에는 contract 스크립트가 없다). DBMS별 폴더는 없다.
 
 ## expand 실행 방식 선택
 
 공통 형식의 규칙: contract는 명시 명령으로만 적용하고, expand를 누가 실행하는지는 제품의 DB 계정 구조로 정한다.
 
 - 확인한 것(코드·설정): 저장소는 Boot의 `spring.datasource.*` 하나로 연결한다. 제품 코드에 DDL 계정과 앱 계정을 나누는 설정, `ROLE`·`GRANT`·`CREATE ROLE` 문은 없다(`java/` 아래 `*.sql`·`*.java`·`*.md`를 `GRANT`·`CREATE ROLE`로 검색, 해당 없음). 이전 Flyway도 같은 `DataSource`로 스키마를 바꿨다.
-- 결정: 계정이 하나이므로 AGS 방식이다. 기동마다 expand를 적용한다(`ExpandOnStart`). 실패하면 시작을 멈춘다. 계정 구조는 바꾸지 않았다.
+- 결정: 계정이 하나이므로 기준 형식 방식이다. 기동마다 expand를 적용한다(`ExpandOnStart`). 실패하면 시작을 멈춘다. 계정 구조는 바꾸지 않았다.
 - 시작 순서: `MigrationInitializerDetector`가 Boot의 「데이터베이스 초기화를 기다리는 빈」 확장(`DatabaseInitializerDetector`, `META-INF/spring.factories`)으로 `ExpandOnStart`를 초기화기로 알려, JdbcTemplate·JdbcClient와 그 위의 빈이 expand 뒤에 만들어진다(S-D0109-17).
 - contract: `Migrations.contract()`가 있고 기동은 부르지 않는다(S-D0109-16). 이를 부르는 명령줄은 아직 없다(contract 스크립트가 없고, 설치·업그레이드 명령군(feature-map의 `InstallCommand`·`UpgradeCommand`)이 정해진 뒤 연결한다). 미검증.
 - 설치 문서: 3.0.0의 설치 문서는 아직 없어 계정 구조를 설치 문서로 대조하지 못했다. 미검증.
 
-## 대응표(이식 출처와 AGS 원본)
+## 대응표(이식 출처와 기준 형식 원본)
 
-출처: AGS(Agent Governance Suite)의 `MigrationRunner`(와 같은 패키지의 `MigrationScript`, `Migrations`). 형식은 공통 형식(판 4)이고, 클래스 구성·이름·메서드 흐름은 원본을 따랐다. 원본과 공통 형식이 다른 부분(이력 PK, 실패 행 삭제, 번호 규칙)은 아래 「공통 형식 반영분」이다.
+출처: 기준 공통 형식의 `MigrationRunner`(와 같은 패키지의 `MigrationScript`, `Migrations`). 형식은 공통 형식(판 4)이고, 클래스 구성·이름·메서드 흐름은 원본을 따랐다. 원본과 공통 형식이 다른 부분(이력 PK, 실패 행 삭제, 번호 규칙)은 아래 「공통 형식 반영분」이다.
 
-| AGS 원본 | SSH | 비고 |
+| 기준 형식 원본 | SSH | 비고 |
 |---|---|---|
 | `StoreException`·`StoreCode`(`MIGRATION_*`, `DB_ENCODING_MISMATCH`) | `MigrationException`·`MigrationException.Reason`(`MIGRATION_CHANGED`·`MIGRATION_MISSING`·`MIGRATION_OUT_OF_ORDER`·`MIGRATION_FAILED`·`DB_ENCODING_MISMATCH`) | 공개 계약의 오류 코드(`ErrorCode`)는 더하지 않았다. `DatabaseProductException`처럼 시작·설정 실패이므로 `IllegalStateException`의 하위형이다. 오류 카탈로그 형식이 정해지면 이름을 맞춘다. |
 | `StoreErrors.map(SQLException, …)` | `MigrationException(MIGRATION_FAILED, …, cause)` | 연결·읽기 실패도 이 코드 |
-| `DataSourceFactory.direct(config).getConnection()` | Spring `DataSource.getConnection()`(`spring.datasource.*`) | AGS의 `AgsDatabaseConfig`·`DataSourceFactory`·`JdbcDrivers`는 이식하지 않았다 |
+| `DataSourceFactory.direct(config).getConnection()` | Spring `DataSource.getConnection()`(`spring.datasource.*`) | AGS의 `CommonDatabaseConfig`·`DataSourceFactory`·`JdbcDrivers`는 이식하지 않았다 |
 | `DataSourceFactory.verifyEncoding(connection)`·`judgeEncoding` | `MigrationRunner.verifyEncoding(connection, database)`·`judgeEncoding` | 같은 질의(`SqlBuilder.generateEncodingProbe`)와 같은 판정. 문장 실행만 `JdbcClient` 대신 plain JDBC |
-| `SqlBuilder.ofProductName`·`SqlBuilder.Database`(`ags-api`) | `portal.store.sql.SqlBuilder.ofProductName`·`Database`·`generateLongText` | 같은 이식본. 적용기가 연결의 제품 이름을 `ofProductName`에 넘겨 방언을 정하고 `generateLongText`로 `${long_text}`를 치환한다. `generateLongText`는 이 이식본이 `generateLimit`과 같은 모양으로 더했다(AGS 원본에는 없다) |
+| `SqlBuilder.ofProductName`·`SqlBuilder.Database`(`common-sql`) | `portal.store.sql.SqlBuilder.ofProductName`·`Database`·`generateLongText` | 같은 이식본. 적용기가 연결의 제품 이름을 `ofProductName`에 넘겨 방언을 정하고 `generateLongText`로 `${long_text}`를 치환한다. `generateLongText`는 이 이식본이 `generateLimit`과 같은 모양으로 더했다(기준 형식 원본에는 없다) |
 | `Timestamps.toTimestamp(Instant)` | `Timestamp.valueOf(LocalDateTime.ofInstant(instant, UTC))` | UTC 필드 |
 | `Digests.sha256Hex(bytes)` | `Sha256Digester.digest(bytes).hex()`(portal-domain) | 같은 SHA-256 |
 | `Migrations(Clock, DataSourceFactory)`·`expand(config)`·`contract(config)` | `Migrations(Clock, DataSource)`·`expand()`·`contract()` | |
-| `StorePreparation`·`PreparingDataSource`·`StorePhase`·`PhaseListener`·`PreparedStore*`·`StoreConfiguration` | (이식하지 않음) | 서버가 listener를 먼저 열고 DB를 뒤에 준비하는 AGS 전용 구조다. SSH는 Spring의 초기화 순서(`ExpandOnStart`)를 쓴다 |
-| `ags_meta` 스키마 | `portal_meta` 스키마 | |
+| `StorePreparation`·`PreparingDataSource`·`StorePhase`·`PhaseListener`·`PreparedStore*`·`StoreConfiguration` | (이식하지 않음) | 서버가 listener를 먼저 열고 DB를 뒤에 준비하는 기준 형식 전용 구조다. SSH는 Spring의 초기화 순서(`ExpandOnStart`)를 쓴다 |
+| `common_meta` 스키마 | `portal_meta` 스키마 | |
 | `ScriptDialect` | (이식하지 않음) | 차이 목록 12 |
 
 ## 차이 목록
@@ -67,15 +67,15 @@
 SSH의 사정에 따른 차이:
 
 7. 이력 표에 outcome CHECK 제약을 두지 않는다(공통 형식 판 4와 같다). 원본은 CHECK를 두었고, H2 2.4.240이 상수 두 개 이상의 IN 목록을 가진 CHECK를 만든 세션에 붙여 두는 문제(마이그레이션 연결이 닫힌 뒤의 첫 삽입이 실패한다. `NoInListInChecksTest`가 같은 이유로 스크립트에서 IN을 금지한다)를 피하려고 `CASE WHEN … END = 1`로 쓴 적이 있다. 제약이 없으므로 그 문제도 없다. 값의 확인은 읽을 때 enum으로 한다(S-D0109-32).
-8. 위 대응표의 형 교체(예외, 연결, 시각, 해시, 스키마 이름)와 이식하지 않은 AGS 전용 클래스.
-9. 인코딩 확인은 AGS 원본과 같은 질의(`SqlBuilder.generateEncodingProbe`)를 쓰고, 오류 형식만 `MigrationException(DB_ENCODING_MISMATCH)`다. 내장 H2에서 `CHAR(10)` 형변환은 10자로 공백 채움되므로, 가변 문자 형(`VARCHAR(10)`)으로 형변환하는 이 질의가 H2에서도 문자 수 2를 준다.
+8. 위 대응표의 형 교체(예외, 연결, 시각, 해시, 스키마 이름)와 이식하지 않은 기준 형식 전용 클래스.
+9. 인코딩 확인은 기준 형식 원본과 같은 질의(`SqlBuilder.generateEncodingProbe`)를 쓰고, 오류 형식만 `MigrationException(DB_ENCODING_MISMATCH)`다. 내장 H2에서 `CHAR(10)` 형변환은 10자로 공백 채움되므로, 가변 문자 형(`VARCHAR(10)`)으로 형변환하는 이 질의가 H2에서도 문자 수 2를 준다.
 10. `MigrationScript.of(version, file, bytes)` 팩토리를 더했다(시험이 스크립트를 만들 때와 `load`가 쓴다).
 11. `ExpandOnStart`·`MigrationConfiguration`·`MigrationInitializerDetector`는 SSH가 Spring 초기화에 연결하려고 더한 것이다(원본에는 `StorePreparation`이 있다).
 12. `ScriptDialect`(MariaDB·MySQL에서 `GENERATED BY DEFAULT AS IDENTITY`를 `AUTO_INCREMENT`로, 맨 `TIMESTAMP`를 `DATETIME(3)`으로 고쳐 쓰는 분기)를 이식하지 않았다. 제품 스크립트는 둘 다 쓰지 않으므로(식별 열이 없고 시각은 `TIMESTAMP(6)`) 이 분기가 바꾸는 것은 이력 표의 `TIMESTAMP`뿐이었고, 그것은 다른 DBMS에서만 일어나 시험할 수 없는(개발원칙 7.3) DBMS별 분기다. 이력 표는 ANSI SQL 그대로 쓴다. 적용기가 연결의 제품 이름을 읽는 것은 `${long_text}`의 선언을 `SqlBuilder`의 방언에서 받고 오류 번역기를 만들기 위해서이고, 적용기 안에 방언 분기는 없다. 결과의 한계는 「한계와 운영자 복구」 3.
 
 ## 긴 텍스트 열
 
-- 목표였던 **0개**(장부 D-0092: 본문을 DB 열에 두지 않음)가 `B5-Crypto1`(`stage4-design.md` B-15·A.9 U18)에서 달성되었다.
+- 목표였던 **0개**(본문을 DB 열에 두지 않음)가 `B5-Crypto1`(`stage4-design.md` B-15·A.9 U18)에서 달성되었다.
   - 이전 `V1__operation_journal.sql`의 10개 `${long_text}` 열(`operation_command.command_text`·`caller_context`·`display_context`, `operation_source.launcher_command`·`argv_json`·`caller_context`·`display_context`, `operation_download.caller_context`·`display_context`, `operation_result.result_texts`)을 모두 제거하고, 외래 키·경로 열이 없는 첨부 메타 표 `attachment(id, role, size_bytes, sha256, created_at)`와 10개 `*_attachment_id CHAR(48) NOT NULL` 참조 열로 대체했다.
   - `ProductScriptsTest`(S-D0109-21·S4-AT-06)는 `db/expand/*.sql`에 `${long_text}`·CLOB·BLOB·BYTEA 열이 0개이며 남은 모든 문자 열 길이가 4096 이하임을 고정한다.
   - `SqlBuilder.generateLongText(Database)`와 `MigrationRunner`의 `${long_text}` 치환 기능 자체는 이식성 기반으로 유지하며 `MigrationRunnerTest`(S-D0109-13)와 `SqlBuilderTest`(S-SQLB-22)가 계속 검증한다.
@@ -99,7 +99,7 @@ SSH의 사정에 따른 차이:
 
 ## 지운 시험
 
-개발원칙 7.3 「다른 DBMS 지원 확인 시험을 하지 않는다(드라이버는 사용자 몫)」가 그 시험 자체를 금지하므로 지웠다. 시험을 줄이는 것이 아니다(PostgreSQL에서 같은 클래스를 다시 돌리는 시험이었다). 장부 D-0103.
+개발원칙 7.3 「다른 DBMS 지원 확인 시험을 하지 않는다(드라이버는 사용자 몫)」가 그 시험 자체를 금지하므로 지웠다. 시험을 줄이는 것이 아니다(PostgreSQL에서 같은 클래스를 다시 돌리는 시험이었다). .
 
 | 지운 것 | 내용 | 근거 |
 |---|---|---|

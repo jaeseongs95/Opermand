@@ -70,7 +70,7 @@ class JdbcArtifactRegistryBudgetGateTest {
     }
 
     @Test
-    @DisplayName("S-D0058-01 (D-0058): a second reservation waits for the first one's transaction on the database's lock, then reads the sum that includes it and is refused; the budget is not passed")
+    @DisplayName("S-D0058-01: a second reservation waits for the first one's transaction on the database's lock, then reads the sum that includes it and is refused; the budget is not passed")
     void twoReservationsAreJudgedOneAfterTheOther() throws Exception {
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);

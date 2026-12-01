@@ -13,8 +13,8 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 
 /**
- * SSH adapter facade over the shared {@link PrivateStorages} in {@code opermand-app} (SSH_PORTAL-D-0128). Creates missing parent folders and an empty owner-only file,
- * turning {@link UnsafeStorageException} into {@link IOException} for SSH host-key/profile callers. Existing paths are left as they are (decision D-0117).
+ * SSH adapter facade over the shared {@link PrivateStorages} in {@code opermand-app}. Creates missing parent folders and an empty owner-only file,
+ * turning {@link UnsafeStorageException} into {@link IOException} for SSH host-key/profile callers. Existing paths are left as they are (decision).
  */
 @Component
 public class PrivateFiles {

@@ -30,8 +30,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * {@link PrivateStorage} for a file store with the {@code acl} view (an NTFS volume), where there are no permission bits.
- * Replaces the ACL of newly created folders/files with full control for the owner only (locale-independent, no hardcoded English account names — SSH_PORTAL-D-0140);
- * existing paths are neither read nor changed (decision D-0117).
+ * Replaces the ACL of newly created folders/files with full control for the owner only (locale-independent, no hardcoded English account names —);
+ * existing paths are neither read nor changed (decision).
  */
 @Component
 @Order(2)
@@ -110,7 +110,7 @@ public final class AclPrivateStorage implements PrivateStorage {
         return channel;
     }
 
-    /** Enforces strict owner-only ACLs on existing private key files: every ALLOW entry must match the file owner (SSH_PORTAL-D-0084). */
+    /** Enforces strict owner-only ACLs on existing private key files: every ALLOW entry must match the file owner. */
     @Override
     public void verifyOwnerOnly(Path file) throws IOException {
         if (!Files.isRegularFile(file)) {

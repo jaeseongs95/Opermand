@@ -15,7 +15,7 @@ class FileTargetBindingTest {
     private static final String REVISION = "b".repeat(64);
 
     @Test
-    @DisplayName("RC-A-801 neither flat field is no binding; both valid fields are a binding")
+    @DisplayName("neither flat field is no binding; both valid fields are a binding")
     void noneOrBoth() {
         assertThat(FileBinding.of(null, null)).isEqualTo(new FileBinding.Unbound());
         FileBinding bound = FileBinding.of("alpha", REVISION);
@@ -23,7 +23,7 @@ class FileTargetBindingTest {
     }
 
     @Test
-    @DisplayName("RC-A-801 a binding with only one field, or with an invalid field, is refused instead of being read as no binding")
+    @DisplayName("a binding with only one field, or with an invalid field, is refused instead of being read as no binding")
     void partialBindingIsRefused() {
         assertThatThrownBy(() -> FileBinding.of("alpha", null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> FileBinding.of(null, REVISION)).isInstanceOf(IllegalArgumentException.class);
@@ -34,7 +34,7 @@ class FileTargetBindingTest {
     }
 
     @Test
-    @DisplayName("RC-A-801 a binding is part of the contract form; no binding differs from a binding")
+    @DisplayName("a binding is part of the contract form; no binding differs from a binding")
     void bindingIsPartOfTheContract() {
         String none = new String(new FileBinding.Unbound().describeTo(new CanonicalForm()).bytes(), StandardCharsets.UTF_8);
         String bound = new String(FileBinding.of("alpha", REVISION).describeTo(new CanonicalForm()).bytes(), StandardCharsets.UTF_8);

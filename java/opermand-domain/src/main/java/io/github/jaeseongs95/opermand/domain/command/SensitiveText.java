@@ -1,19 +1,24 @@
 package io.github.jaeseongs95.opermand.domain.command;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Text that is judged for secrets before it is shown to anyone else (a model evaluator, a log): it may hold credential material, or it may name a place where
- * secrets live. These are the two rules of 2.x (execution-context.mjs:8-22); they are the product's own and do not depend on the output redactor.
+ * Text that is judged for secrets before it is shown to anyone else (a model evaluator, a log) or auto-approved as read-only: it may hold credential material,
+ * or it may name a place where secrets live.
  *
  * <ul>
  *   <li>Credential material: a private key header, a bearer token, or a {@code password}, {@code secret}, {@code token} or {@code api key} assignment. The
  *       normalised reference {@code secret://provider/name} is a public identifier, not a secret, and does not count (a reference followed by a literal
  *       credential does).</li>
- *   <li>A sensitive place: {@code /etc/shadow}, {@code .ssh/id_*}, a {@code secrets} folder, a {@code .env} file. A caller may <em>mention</em> such a place in
- *       a description; a command that reads it still goes to the owner.</li>
+ *   <li>A sensitive place: system shadow/sudoers/proc-environ paths, SSH/cloud/container/package credential files, private keys, {@code .env} files, a
+ *       {@code secrets} folder, and shell-quoted, backslash-escaped, non-canonical, or glob-wildcard variants of those paths. A caller may <em>mention</em>
+ *       such a place in a description; a command that reads it still goes to the owner.</li>
  * </ul>
  */
 public record SensitiveText(String value) {
@@ -24,8 +29,16 @@ public record SensitiveText(String value) {
     /** The normalised secret reference, ending at the end of the text or at a character that cannot be part of the name (execution-context.mjs:13). */
     private static final Pattern SECRET_REFERENCE = Pattern.compile("secret://[a-z][a-z0-9-]{0,31}/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?=$|[\\s\"'`,;)\\]}])");
     private static final Pattern NAME_CHARACTER = Pattern.compile("[A-Za-z0-9_./:-]");
-    /** A separator of a path is {@code /} or {@code \}: the text of a command is the target's, whatever the operating system of the server is (D-0169). */
-    private static final Pattern SENSITIVE_PLACE = Pattern.compile("/etc/shadow|\\.ssh[/\\\\]id_|[/\\\\]secrets(?:[/\\\\]|\\b)|\\.env(?:\\b|[/\\\\])", Pattern.CASE_INSENSITIVE);
+
+    private static final String TOKEN_DELIMITERS = ";&|()<>,`";
+    private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
+    private static final List<String> SYSTEM_SENSITIVE_PATHS = List.of(
+        "/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d/root",
+        "/proc/self/environ", "/proc/1/environ", "/proc/self/cmdline", "/proc/1/cmdline");
+    private static final List<String> SSH_SENSITIVE_FILES = List.of("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys");
+    private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of("shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d");
+    private static final Set<String> SENSITIVE_EXACT_NAMES = Set.of(
+        ".netrc", ".npmrc", ".pypirc", ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys");
 
     public SensitiveText {
         Objects.requireNonNull(value, "value");
@@ -45,7 +58,7 @@ public record SensitiveText(String value) {
 
     /** True when the text holds credential material or names a place where secrets live. */
     public boolean isSensitive() {
-        return containsCredential() || SENSITIVE_PLACE.matcher(value).find();
+        return containsCredential() || containsSensitivePlace();
     }
 
     /** A match of exactly {@code secret:} that starts a name-free position and continues as a well-formed reference is the reference scheme, not an assignment. */
@@ -58,5 +71,353 @@ public record SensitiveText(String value) {
             return false;
         }
         return SECRET_REFERENCE.matcher(value).region(start, value.length()).lookingAt();
+    }
+
+    private boolean containsSensitivePlace() {
+        int len = value.length();
+        int i = 0;
+        while (i < len) {
+            i = skipSeparators(value, i);
+            int start = i;
+            i = scanTokenEnd(value, i);
+            if (i > start && isSensitiveRawToken(value.substring(start, i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int skipSeparators(String text, int start) {
+        int i = start;
+        while (i < text.length() && isTokenSeparator(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static int scanTokenEnd(String text, int start) {
+        int i = start;
+        while (i < text.length() && !isTokenSeparator(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static boolean isTokenSeparator(char c) {
+        return Character.isWhitespace(c) || c == '\u00a0' || c == '\ufeff' || TOKEN_DELIMITERS.indexOf(c) >= 0;
+    }
+
+    private static boolean isSensitiveRawToken(String raw) {
+        if (isSensitiveCandidate(stripQuotesAndNormalizeSeparators(raw))) {
+            return true;
+        }
+        return raw.indexOf('\\') >= 0 && isSensitiveCandidate(unescapePosixWord(raw));
+    }
+
+    private static boolean isSensitiveCandidate(String token) {
+        if (token.isEmpty()) {
+            return false;
+        }
+        if (isSensitiveNormalizedPath(collapsePosixPath(token))) {
+            return true;
+        }
+        int eq = token.indexOf('=');
+        return eq >= 0 && eq + 1 < token.length() && isSensitiveNormalizedPath(collapsePosixPath(token.substring(eq + 1)));
+    }
+
+    /** Strips single and double quotes while turning backslashes into forward slashes so Windows paths stay segmented. */
+    private static String stripQuotesAndNormalizeSeparators(String raw) {
+        StringBuilder out = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c != '\'' && c != '"') {
+                out.append(c == '\\' ? '/' : c);
+            }
+        }
+        return out.toString();
+    }
+
+    /** Resolves POSIX shell quoting and backslash-escaped literal characters (e.g. {@code \s\h\a\d\o\w}, {@code .\e\n\v}). */
+    private static String unescapePosixWord(String raw) {
+        StringBuilder out = new StringBuilder(raw.length());
+        char quote = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            char toggled = nextQuoteState(quote, c);
+            if (toggled != quote) {
+                quote = toggled;
+                continue;
+            }
+            if (c == '\\' && quote != '\'' && i + 1 < raw.length()) {
+                appendEscapedChar(out, quote, raw.charAt(++i));
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static char nextQuoteState(char quote, char c) {
+        if (c == '\'' && quote != '"') {
+            return quote == '\'' ? 0 : '\'';
+        }
+        if (c == '"' && quote != '\'') {
+            return quote == '"' ? 0 : '"';
+        }
+        return quote;
+    }
+
+    private static void appendEscapedChar(StringBuilder out, char quote, char next) {
+        if (quote == '"' && DOUBLE_QUOTE_ESCAPABLES.indexOf(next) < 0) {
+            out.append('\\');
+        }
+        out.append(next);
+    }
+
+    /** Collapses repeated {@code /}, {@code /./}, and simple {@code dir/../} segments in linear time. */
+    private static String collapsePosixPath(String path) {
+        if (path.indexOf('/') < 0) {
+            return path;
+        }
+        boolean absolute = path.startsWith("/");
+        List<String> segments = new ArrayList<>();
+        int i = 0;
+        while (i < path.length()) {
+            int slash = path.indexOf('/', i);
+            String seg = slash < 0 ? path.substring(i) : path.substring(i, slash);
+            applySegment(segments, seg, absolute);
+            if (slash < 0) {
+                break;
+            }
+            i = slash + 1;
+        }
+        if (segments.isEmpty()) {
+            return absolute ? "/" : ".";
+        }
+        String joined = String.join("/", segments);
+        return absolute ? "/" + joined : joined;
+    }
+
+    private static void applySegment(List<String> segments, String seg, boolean absolute) {
+        if (seg.isEmpty() || ".".equals(seg)) {
+            return;
+        }
+        if (!"..".equals(seg)) {
+            segments.add(seg);
+            return;
+        }
+        if (!segments.isEmpty() && canPopSegment(segments.get(segments.size() - 1))) {
+            segments.remove(segments.size() - 1);
+        } else if (!absolute) {
+            segments.add("..");
+        }
+    }
+
+    private static boolean canPopSegment(String segment) {
+        if ("..".equals(segment) || "~".equals(segment)) {
+            return false;
+        }
+        return !(segment.length() == 2 && Character.isLetter(segment.charAt(0)) && segment.charAt(1) == ':');
+    }
+
+    private static boolean isSensitiveNormalizedPath(String normalized) {
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        boolean absolute = lower.startsWith("/");
+        List<String> segments = splitSegments(lower);
+        if (segments.isEmpty()) {
+            return false;
+        }
+        String base = segments.get(segments.size() - 1);
+        return isSensitiveSystemPath(lower, segments, absolute)
+            || isSensitiveDirectoryPath(segments, absolute)
+            || isSensitiveFileName(base);
+    }
+
+    private static List<String> splitSegments(String path) {
+        List<String> segments = new ArrayList<>();
+        int i = 0;
+        while (i < path.length()) {
+            int slash = path.indexOf('/', i);
+            int end = slash < 0 ? path.length() : slash;
+            if (end > i) {
+                segments.add(path.substring(i, end));
+            }
+            i = slash < 0 ? path.length() : slash + 1;
+        }
+        return segments;
+    }
+
+    private static boolean isSensitiveSystemPath(String lower, List<String> segments, boolean absolute) {
+        if (!absolute || segments.size() < 2) {
+            return false;
+        }
+        String first = segments.get(0);
+        String second = segments.get(1);
+        if ("etc".equals(first) && ETC_SENSITIVE_ENTRIES.contains(second)) {
+            return true;
+        }
+        if ("proc".equals(first) && segments.size() >= 3 && isSensitiveProcEntry(segments.get(2))) {
+            return true;
+        }
+        return hasGlobWildcard(lower) && !isOnlyWildcardSegments(segments) && matchesAnyGlob(lower, SYSTEM_SENSITIVE_PATHS);
+    }
+
+    private static boolean isSensitiveProcEntry(String entry) {
+        return "environ".equals(entry) || "cmdline".equals(entry);
+    }
+
+    private static boolean isOnlyWildcardSegments(List<String> segments) {
+        for (String segment : segments) {
+            if (!"*".equals(segment) && !"?".equals(segment)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isSensitiveDirectoryPath(List<String> segments, boolean absolute) {
+        for (int i = 0; i < segments.size(); i++) {
+            String seg = segments.get(i);
+            if ("secrets".equals(seg) && (absolute || i > 0)) {
+                return true;
+            }
+            if (".env".equals(seg)) {
+                return true;
+            }
+            if (i + 1 < segments.size() && isSensitiveChildOfDirectory(seg, segments.get(i + 1))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSensitiveChildOfDirectory(String dir, String child) {
+        return switch (dir) {
+            case ".ssh" -> child.startsWith("id_") || "authorized_keys".equals(child) || "authorized_keys2".equals(child)
+                || (hasGlobWildcard(child) && matchesAnyGlob(child, SSH_SENSITIVE_FILES));
+            case ".aws" -> "credentials".equals(child) || (hasGlobWildcard(child) && globMatches(child, "credentials"));
+            case ".docker" -> "config.json".equals(child) || (hasGlobWildcard(child) && globMatches(child, "config.json"));
+            case ".kube" -> "config".equals(child) || (hasGlobWildcard(child) && globMatches(child, "config"));
+            default -> false;
+        };
+    }
+
+    private static boolean isSensitiveFileName(String base) {
+        if (base.startsWith(".env") || base.endsWith(".env") || base.contains(".env.")) {
+            return true;
+        }
+        if (SENSITIVE_EXACT_NAMES.contains(base) || base.endsWith(".pem") || base.endsWith(".key") || base.contains("credentials")) {
+            return true;
+        }
+        if (!hasGlobWildcard(base)) {
+            return false;
+        }
+        if (base.contains(".env") || base.contains(".pem") || base.contains(".key") || base.contains("shadow")) {
+            return true;
+        }
+        return base.startsWith(".") && !".*".equals(base) && globMatches(base, ".env");
+    }
+
+    private static boolean hasGlobWildcard(String text) {
+        return text.indexOf('*') >= 0 || text.indexOf('?') >= 0 || text.indexOf('[') >= 0;
+    }
+
+    private static boolean matchesAnyGlob(String pattern, List<String> candidates) {
+        for (String candidate : candidates) {
+            if (globMatches(pattern, candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Linear-time iterative glob matcher supporting {@code *}, {@code ?}, and {@code [...]} bracket expressions with no regex backtracking. */
+    private static boolean globMatches(String pattern, String target) {
+        int pLen = pattern.length();
+        int tLen = target.length();
+        int p = 0;
+        int t = 0;
+        int starIdx = -1;
+        int matchIdx = 0;
+        while (t < tLen) {
+            if (p < pLen && pattern.charAt(p) == '*') {
+                p = skipStars(pattern, p);
+                starIdx = p - 1;
+                matchIdx = t;
+                continue;
+            }
+            int nextP = p < pLen ? matchAtom(pattern, p, target.charAt(t)) : -1;
+            if (nextP > p) {
+                p = nextP;
+                t++;
+                continue;
+            }
+            if (starIdx < 0) {
+                return false;
+            }
+            matchIdx++;
+            t = matchIdx;
+            p = starIdx + 1;
+        }
+        return skipStars(pattern, p) == pLen;
+    }
+
+    private static int skipStars(String pattern, int index) {
+        int p = index;
+        while (p < pattern.length() && pattern.charAt(p) == '*') {
+            p++;
+        }
+        return p;
+    }
+
+    /** Matches one non-{@code *} glob atom at {@code p} against {@code c}, returning the index after the atom or {@code -1} on mismatch. */
+    private static int matchAtom(String pattern, int p, char c) {
+        char pc = pattern.charAt(p);
+        if (pc == '?') {
+            return c == '/' ? -1 : p + 1;
+        }
+        if (pc == '[') {
+            return matchBracket(pattern, p, c);
+        }
+        return pc == c ? p + 1 : -1;
+    }
+
+    private static int matchBracket(String pattern, int start, char c) {
+        if (c == '/') {
+            return -1;
+        }
+        int i = start + 1;
+        boolean negate = isBracketNegation(pattern, i);
+        if (negate) {
+            i++;
+        }
+        boolean matched = false;
+        int first = i;
+        while (i < pattern.length()) {
+            char ch = pattern.charAt(i);
+            if (ch == ']' && i > first) {
+                return matched != negate ? i + 1 : -1;
+            }
+            if (isBracketRange(pattern, i)) {
+                matched |= c >= ch && c <= pattern.charAt(i + 2);
+                i += 3;
+            } else {
+                matched |= c == ch;
+                i++;
+            }
+        }
+        return c == '[' ? start + 1 : -1;
+    }
+
+    private static boolean isBracketNegation(String pattern, int index) {
+        if (index >= pattern.length()) {
+            return false;
+        }
+        char ch = pattern.charAt(index);
+        return ch == '!' || ch == '^';
+    }
+
+    private static boolean isBracketRange(String pattern, int i) {
+        return i + 2 < pattern.length() && pattern.charAt(i + 1) == '-' && pattern.charAt(i + 2) != ']';
     }
 }

@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  * kind of file store is a new bean and no change here. The rules are tried in their {@code @Order} (permission bits first). A file store that no rule supports is
  * refused with {@link UnsafeStorageException}: a path is never created with wide rights because the store cannot narrow them.
  *
- * <p>Shared single implementation used by both {@code opermand-store} and {@code opermand-ssh} (SSH_PORTAL-D-0128, D-0145, D-0084).
+ * <p>Shared single implementation used by both {@code opermand-store} and {@code opermand-ssh}.
  */
 @Component
 public class PrivateStorages {
@@ -37,7 +37,7 @@ public class PrivateStorages {
         FileStore resolve(Path existingPath) throws IOException;
     }
 
-    /** Result of inspecting whether a path's backing file store can isolate owner-only storage (SSH_PORTAL-D-0145). */
+    /** Result of inspecting whether a path's backing file store can isolate owner-only storage. */
     public sealed interface StoreCapability permits StoreCapability.Supported, StoreCapability.Unsupported {
 
         record Supported(String storeType, PrivateStorage rule) implements StoreCapability {
@@ -107,7 +107,7 @@ public class PrivateStorages {
     }
 
     /**
-     * Verifies that an existing private key file is a regular file on a permission-enforcing file store and restricted to its owner only (SSH_PORTAL-D-0084).
+     * Verifies that an existing private key file is a regular file on a permission-enforcing file store and restricted to its owner only.
      */
     public void requireOwnerOnlyFile(Path file) throws IOException {
         Objects.requireNonNull(file, "file");
@@ -115,7 +115,7 @@ public class PrivateStorages {
         ruleFor(file).verifyOwnerOnly(file);
     }
 
-    /** Inspects the file store backing {@code path} and returns an explicit capability diagnostic (SSH_PORTAL-D-0145). */
+    /** Inspects the file store backing {@code path} and returns an explicit capability diagnostic. */
     public StoreCapability inspectStore(Path path) throws IOException {
         Objects.requireNonNull(path, "path");
         FileStore store = storeResolver.resolve(nearestExisting(path));
@@ -144,7 +144,7 @@ public class PrivateStorages {
     /**
      * The path itself, or the nearest folder above it, that exists <em>and can be asked for its file store</em>. A link whose target is missing counts as not existing: the file
      * store of a path is that of its target, so asking it for the file store of such a link fails with {@code NoSuchFileException} and the caller would get that, not the answer
-     * "not a regular file" it can give for the link (defect D-0146).
+     * "not a regular file" it can give for the link.
      */
     private Path nearestExisting(Path path) {
         Path existing = path.toAbsolutePath();

@@ -25,22 +25,30 @@ import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
+import io.github.jaeseongs95.opermand.domain.path.RemotePath;
+import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.ssh.testkit.SftpFault;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import org.apache.sshd.sftp.client.SftpClient;
@@ -49,6 +57,7 @@ import org.apache.sshd.sftp.client.SftpVersionSelector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,7 +68,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 /**
- * The upload over the embedded SFTP server (S3-SF-01 to S3-SF-05, S3-SF-10, S3-SF-13, S3-SF-16 to S3-SF-18, S3-SF-20; defects D-0035 and D-0034). Every test says what
+ * The upload over the embedded SFTP server (S3-SF-01 to S3-SF-05, S3-SF-10, S3-SF-13, S3-SF-16 to S3-SF-18, S3-SF-20). Every test says what
  * the result is and what the target and its directory hold afterwards.
  */
 @Timeout(120)
@@ -151,7 +160,7 @@ class UploadTest {
 
     @ParameterizedTest
     @ValueSource(ints = {SftpConstants.SSH_FX_FAILURE, SftpConstants.SSH_FX_PERMISSION_DENIED, SftpConstants.SSH_FX_OP_UNSUPPORTED})
-    @DisplayName("SSH_PORTAL-D-0056 a server that cannot give the new temporary file its 0600 mode ends the upload: nothing is published, the temporary file is removed (it used to go on with the umask's mode)")
+    @DisplayName("a server that cannot give the new temporary file its 0600 mode ends the upload: nothing is published, the temporary file is removed (it used to go on with the umask's mode)")
     void aTemporaryFileThatCannotBeProtectedIsNotUsed(int status) throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().refusingToSetTheModeOfAHandle(client, status));
         byte[] content = pattern(2048);
@@ -166,7 +175,7 @@ class UploadTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    @DisplayName("SSH_PORTAL-D-0067 a replacement that was read back and confirmed stays published when the read handle cannot be closed afterwards: the file is there and no rollback happened")
+    @DisplayName("a replacement that was read back and confirmed stays published when the read handle cannot be closed afterwards: the file is there and no rollback happened")
     void aFailingCloseOfTheConfirmingHandleDoesNotUndoTheReplacement(boolean replacingAnExistingFile) throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseTheReadHandle(client, "/out.bin"));
         if (replacingAnExistingFile) {
@@ -183,7 +192,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0089 a cancel that closes the channel while the temporary file is being created stays NotDispatched(CANCELLED): the live session is kept and nothing is left")
+    @DisplayName("a cancel that closes the channel while the temporary file is being created stays NotDispatched(CANCELLED): the live session is kept and nothing is left")
     void aCancelWhileTheTemporaryFileIsCreatedKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheTemporaryFile(client, cancel::cancel));
@@ -197,7 +206,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0090 a channel for removing the temporary file of a stopped upload that cannot be opened is logged with its cause, and the result says the clean-up is not confirmed")
+    @DisplayName("a channel for removing the temporary file of a stopped upload that cannot be opened is logged with its cause, and the result says the clean-up is not confirmed")
     void aFailedCleanupChannelIsLogged() throws IOException {
         CancelSource cancel = new CancelSource();
         AtomicInteger opened = new AtomicInteger();
@@ -232,7 +241,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0082 replacing an existing file stages the temporary file exclusively over its pinned handle without path-based write, read, or setStat")
+    @DisplayName("replacing an existing file stages the temporary file exclusively over its pinned handle without path-based write, read, or setStat")
     void stagingNeverUsesPathBasedWriteReadOrSetStatOnTemporaryFile() throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().forbiddingPathOperationsOn(client, ".part"));
         Files.write(root.resolve("existing.bin"), OLD);
@@ -248,7 +257,7 @@ class UploadTest {
     // ---- S3-SF-02, S3-SF-03: replacing ----
 
     @Test
-    @DisplayName("S3-SF-02 RC-B-615 an existing file is replaced when that is allowed: posix-rename, one step, the new bytes")
+    @DisplayName("S3-SF-02 an existing file is replaced when that is allowed: posix-rename, one step, the new bytes")
     void replaceWithPosixRename() throws IOException {
         TransferBed testBed = start(true);
         Files.write(root.resolve("out.bin"), OLD);
@@ -282,7 +291,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("RC-B-615 an existing file is kept when replacing is not allowed: DESTINATION_EXISTS, the old bytes stay, nothing is written")
+    @DisplayName("an existing file is kept when replacing is not allowed: DESTINATION_EXISTS, the old bytes stay, nothing is written")
     void destinationExists() throws IOException {
         TransferBed testBed = start(true);
         Files.write(root.resolve("out.bin"), OLD);
@@ -296,7 +305,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-03 D-0035 without posix-rename the original goes to a backup name, the new file is renamed in and the backup is removed")
+    @DisplayName("S3-SF-03 without posix-rename the original goes to a backup name, the new file is renamed in and the backup is removed")
     void replaceWithBackupSwap() throws IOException {
         TransferBed testBed = start(false);
         Files.write(root.resolve("out.bin"), OLD);
@@ -310,10 +319,10 @@ class UploadTest {
         assertThat(leftovers()).as("neither the temporary nor the backup file is left").isEmpty();
     }
 
-    // ---- S3-SF-04, S3-SF-05: what fails after the replacement (D-0035) ----
+    // S3-SF-04, S3-SF-05: what fails after the replacement ----
 
     @Test
-    @DisplayName("S3-SF-04 D-0035 a failing second rename of the backup swap puts the original back: RolledBack, the old bytes, no Published")
+    @DisplayName("S3-SF-04 a failing second rename of the backup swap puts the original back: RolledBack, the old bytes, no Published")
     void failedSecondRenameRestoresTheOriginal() throws IOException {
         TransferBed testBed = start(false);
         Files.write(root.resolve("out.bin"), OLD);
@@ -330,7 +339,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-05 D-0035 (a) a read-back of the replacement that fails: where a backup exists the original is restored, RolledBack, no Published")
+    @DisplayName("S3-SF-05 (a) a read-back of the replacement that fails: where a backup exists the original is restored, RolledBack, no Published")
     void failedReadBackRestoresTheOriginal() throws IOException {
         TransferBed testBed = start(false);
         Files.write(root.resolve("out.bin"), OLD);
@@ -346,7 +355,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-05 D-0035 (a) with the one-step replacement there is no original to put back: a failed read-back is Unconfirmed, never Published")
+    @DisplayName("S3-SF-05 (a) with the one-step replacement there is no original to put back: a failed read-back is Unconfirmed, never Published")
     void failedReadBackAfterPosixRenameIsUnconfirmed() throws IOException {
         TransferBed testBed = start(true);
         Files.write(root.resolve("out.bin"), OLD);
@@ -361,7 +370,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-05 D-0035 (a) a new file whose read-back fails is removed again: the original state (no file) is confirmed, RolledBack")
+    @DisplayName("S3-SF-05 (a) a new file whose read-back fails is removed again: the original state (no file) is confirmed, RolledBack")
     void failedReadBackOfANewFileRemovesIt() throws IOException {
         TransferBed testBed = start(true);
         byte[] content = pattern(1024);
@@ -375,7 +384,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-05 D-0035 (b) a flush that is tried and fails after the replacement: Unconfirmed(DurabilityUnconfirmed), never Published; the file stays in place")
+    @DisplayName("S3-SF-05 (b) a flush that is tried and fails after the replacement: Unconfirmed(DurabilityUnconfirmed), never Published; the file stays in place")
     void failedFlushIsUnconfirmed() throws IOException {
         FlushRefusingChannels channels = new FlushRefusingChannels();
         bed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (target, path) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable());
@@ -389,7 +398,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-05 D-0035 a server that does not offer the flush is no reason for doubt: Published, and no flush is tried")
+    @DisplayName("S3-SF-05 a server that does not offer the flush is no reason for doubt: Published, and no flush is tried")
     void aFlushThatIsNotOfferedIsNotTried() throws IOException {
         FlushRefusingChannels channels = new FlushRefusingChannels(false);
         bed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (target, path) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable());
@@ -404,7 +413,7 @@ class UploadTest {
     // ---- S3-SF-10: the reasons of a failed write ----
 
     @Test
-    @DisplayName("S3-SF-10 D-0034 a full file system in the middle of the transfer is STAGING_UNAVAILABLE with the NoSpace fact, not PERMISSION_DENIED; the temporary file is gone")
+    @DisplayName("S3-SF-10 a full file system in the middle of the transfer is STAGING_UNAVAILABLE with the NoSpace fact, not PERMISSION_DENIED; the temporary file is gone")
     void noSpace() throws IOException {
         TransferBed testBed = start(true);
         byte[] content = pattern(1024 * 1024);
@@ -418,7 +427,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-10 RC-B-512 a directory that refuses the write is PERMISSION_DENIED and the target is not touched")
+    @DisplayName("S3-SF-10 a directory that refuses the write is PERMISSION_DENIED and the target is not touched")
     void permissionDenied() throws IOException {
         TransferBed testBed = start(true);
         byte[] content = pattern(1024);
@@ -432,7 +441,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-EX-09 D-0013 a connection cut in the middle of the transfer is Unconfirmed(TransportLost), the session is discarded and nothing is leased a second time")
+    @DisplayName("S3-EX-09 a connection cut in the middle of the transfer is Unconfirmed(TransportLost), the session is discarded and nothing is leased a second time")
     void connectionLostInTheMiddle() throws IOException {
         TransferBed testBed = start(true);
         byte[] content = pattern(1024 * 1024);
@@ -486,24 +495,114 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-13 a link as the file or as a directory of the path is UNSAFE_PATH and neither the link nor what it points at is changed")
+    @Tag("fs-links")
+    @DisplayName("A symbolic link as the file or as a directory of the path is UNSAFE_PATH and neither the link nor what it points at is changed")
     void links() throws IOException {
         TransferBed testBed = start(true);
         Files.write(root.resolve("real.bin"), OLD);
         Files.createDirectory(root.resolve("realdir"));
         boolean linked = createLink(root.resolve("link.bin"), root.resolve("real.bin")) && createLink(root.resolve("linkdir"), root.resolve("realdir"));
+        TestFiles.requireOrSkip("links", linked, "symbolic link creation requires elevated privileges or Developer Mode on Windows");
         byte[] content = pattern(256);
 
-        // Without the right to make links (Windows without developer mode) there is no link to test here; the Linux build runs this part.
-        if (linked) {
-            UploadResult asFile = testBed.transfer().upload(testBed.upload("/link.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
-            UploadResult asDirectory = testBed.transfer().upload(testBed.upload("/linkdir/x.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+        UploadResult asFile = testBed.transfer().upload(testBed.upload("/link.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+        UploadResult asDirectory = testBed.transfer().upload(testBed.upload("/linkdir/x.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
 
-            assertThat(asFile).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
-            assertThat(asDirectory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
-            assertThat(Files.readAllBytes(root.resolve("real.bin"))).isEqualTo(OLD);
-            assertThat(root.resolve("realdir").resolve("x.bin")).doesNotExist();
+        assertThat(asFile).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(asDirectory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(Files.readAllBytes(root.resolve("real.bin"))).isEqualTo(OLD);
+        assertThat(root.resolve("realdir").resolve("x.bin")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("SFTP lstat reporting a symbolic link on the file or an ancestor directory is refused as UNSAFE_PATH on every OS")
+    void symbolicLinksReportedBySftpAreRefusedAsUnsafePath() throws IOException {
+        Files.write(root.resolve("real.bin"), OLD);
+        Files.createDirectory(root.resolve("realdir"));
+        TransferBed testBed = startWith(client -> reportingSymbolicLinks(client, Set.of("/link.bin", "/linkdir")));
+        byte[] content = pattern(256);
+
+        UploadResult asFile = testBed.transfer().upload(testBed.upload("/link.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+        UploadResult asDirectory = testBed.transfer().upload(testBed.upload("/linkdir/x.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+
+        assertThat(asFile).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(asDirectory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(Files.readAllBytes(root.resolve("real.bin"))).isEqualTo(OLD);
+        assertThat(root.resolve("realdir").resolve("x.bin")).doesNotExist();
+        assertThat(leftovers()).isEmpty();
+    }
+
+    @Test
+    @Tag("fs-acl")
+    @DisplayName("An NTFS directory junction created without admin privileges is detected as a reparse point and refused as UNSAFE_PATH")
+    void rejectsDirectoryJunctionOnWindows() throws IOException, InterruptedException {
+        Path realDir = Files.createDirectory(root.resolve("realdir"));
+        Path junction = root.resolve("junctiondir");
+        createDirectoryJunction(junction, realDir);
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(junction, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            assertThat(attrs.isOther() || attrs.isSymbolicLink()).as("junction is a reparse point").isTrue();
+
+            HiddenLinkProbe localReparseProbe = new HiddenLinkProbe() {
+                @Override
+                public boolean applies(RemotePath path) {
+                    return path instanceof WindowsRemotePath;
+                }
+
+                @Override
+                public Verdict check(io.github.jaeseongs95.opermand.app.remote.RemoteTarget target, RemotePath path, TransferLimits limits,
+                                     io.github.jaeseongs95.opermand.app.remote.ExecutionControl control) {
+                    return hasReparsePointComponent(Path.of(path.value())) ? new Linked() : new Clear();
+                }
+            };
+            bed = TransferBed.start(root, List.of(localReparseProbe));
+            byte[] content = pattern(256);
+            WindowsRemotePath targetPath = new WindowsRemotePath(junction.resolve("x.bin").toAbsolutePath().toString());
+            UploadRequest request = bed.upload(targetPath, content, OverwriteMode.REPLACE, new FileAccess.Direct(), TransferLimits.defaults());
+
+            UploadResult throughJunction = bed.transfer().upload(request, TransferBed.source(content), bed.control());
+
+            assertThat(throughJunction).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(realDir.resolve("x.bin")).doesNotExist();
+            assertThat(bed.sessions().leases()).isZero();
+        } finally {
+            Files.deleteIfExists(junction);
         }
+    }
+
+    private static boolean hasReparsePointComponent(Path fullPath) {
+        Path current = fullPath.getRoot();
+        for (Path part : fullPath) {
+            current = current.resolve(part);
+            if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            try {
+                BasicFileAttributes attrs = Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isOther() || attrs.isSymbolicLink()) {
+                    return true;
+                }
+            } catch (IOException e) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static SftpClient reportingSymbolicLinks(SftpClient real, Set<String> symlinkPaths) {
+        return (SftpClient) Proxy.newProxyInstance(SftpClient.class.getClassLoader(), new Class<?>[] {SftpClient.class}, (proxy, method, args) -> {
+            if ("lstat".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof String path && symlinkPaths.contains(path)) {
+                SftpClient.Attributes attrs = new SftpClient.Attributes();
+                attrs.setType(SftpConstants.SSH_FILEXFER_TYPE_SYMLINK);
+                attrs.setPermissions(SftpConstants.S_IFLNK | 0_777);
+                return attrs;
+            }
+            try {
+                return method.invoke(real, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        });
     }
 
     private static boolean createLink(Path link, Path target) {
@@ -515,10 +614,20 @@ class UploadTest {
         }
     }
 
+    private static void createDirectoryJunction(Path junction, Path target) throws IOException, InterruptedException {
+        Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        boolean finished = process.waitFor(10, TimeUnit.SECONDS);
+        assertThat(finished).as("mklink /J completed within timeout: %s", output).isTrue();
+        assertThat(process.exitValue()).as("mklink /J succeeded: %s", output).isZero();
+    }
+
     // ---- what the stream is, and what the server holds ----
 
     @Test
-    @DisplayName("S3-SF-20 D-0035 a byte changed on the server's side is found when the temporary file is read back: FILE_CHANGED, the target is unchanged, the temporary file is removed")
+    @DisplayName("S3-SF-20 a byte changed on the server's side is found when the temporary file is read back: FILE_CHANGED, the target is unchanged, the temporary file is removed")
     void tamperedTemporaryFile() throws IOException {
         TamperingChannels channels = new TamperingChannels();
         bed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (target, path) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable());
@@ -567,7 +676,7 @@ class UploadTest {
     // ---- S3-SF-16, S3-SF-17: two writers, and the clean-up ----
 
     @Test
-    @DisplayName("S3-SF-16 RC-B-924 two uploads to the same new name at the same time: exactly one is Published, the other is DESTINATION_EXISTS, and the file is one of the two")
+    @DisplayName("S3-SF-16 two uploads to the same new name at the same time: exactly one is Published, the other is DESTINATION_EXISTS, and the file is one of the two")
     void concurrentPublish() throws Exception {
         TransferBed testBed = start(true);
         byte[] first = pattern(300_000);
@@ -700,7 +809,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("RC-B-608 a guard that refuses before the dispatch stops the upload with nothing written and the exception of the guard")
+    @DisplayName("a guard that refuses before the dispatch stops the upload with nothing written and the exception of the guard")
     void guardRefuses() throws IOException {
         TransferBed testBed = start(true);
         byte[] content = pattern(1024);
@@ -729,7 +838,7 @@ class UploadTest {
         assertThat(result).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CONNECT_FAILED));
     }
 
-    // ---- D-0013 (re-audit C1): a stop that ends the channel before the first look of the path ----
+    // (re-audit C1): a stop that ends the channel before the first look of the path ----
 
     private TransferBed startWith(UnaryOperator<SftpClient> fault) throws IOException {
         bed = TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable());
@@ -743,7 +852,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-10 D-0013 a cancel that comes while the path is first looked at and ends the channel stays NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
+    @DisplayName("S-D0013-10 a cancel that comes while the path is first looked at and ends the channel stays NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
     void cancelDuringTheFirstLookKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, cancel::cancel));
@@ -757,7 +866,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-11 D-0013 a cancel that comes while the channel is opened makes the watch close the new client at once: NotDispatched(CANCELLED), the session is kept")
+    @DisplayName("S-D0013-11 a cancel that comes while the channel is opened makes the watch close the new client at once: NotDispatched(CANCELLED), the session is kept")
     void cancelWhileTheChannelIsOpenedKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> {
@@ -774,7 +883,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-12 D-0013 a channel that ends at the first look with nobody having stopped the upload is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
+    @DisplayName("S-D0013-12 a channel that ends at the first look with nobody having stopped the upload is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
     void lossAtTheFirstLookWithoutACauseIsTransportLost() throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         byte[] content = pattern(1024);
@@ -788,7 +897,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-31 D-0013 a loss judged at the first look of an upload logs the cause at WARN with the throwable (no remote path in the message)")
+    @DisplayName("S-D0013-31 a loss judged at the first look of an upload logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAtTheFirstLookIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         byte[] content = pattern(1024);
@@ -801,7 +910,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-32 D-0013 a connection cut while the temporary file is written logs the cause at WARN with the throwable (no remote path in the message)")
+    @DisplayName("S-D0013-32 a connection cut while the temporary file is written logs the cause at WARN with the throwable (no remote path in the message)")
     void lossInTheMiddleIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
         TransferBed testBed = start(true);
         byte[] content = pattern(1024 * 1024);

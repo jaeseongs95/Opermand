@@ -35,18 +35,18 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 
 /**
- * The history of finished operations as the owner reads it (2.x {@code history.mjs}, cases RC-B-394, RC-B-396, RC-B-397 and RC-B-399). The storage reads keyset pages of the journal
+ * The history of finished operations as the owner reads it (2.x {@code history.mjs}). The storage reads keyset pages of the journal
  * ({@link HistoryQuery}); this use case adds what only it knows (the page size and the response limit that the query leaves to it) and what depends on the targets as they are
  * configured now:
  * <ul>
- * <li>an operation whose target is no longer registered is not listed (RC-B-396);</li>
+ * <li>an operation whose target is no longer registered is not listed ;</li>
  * <li>every listed operation says whether its target is still as it ran ({@code ACTIVE}), was changed or is switched off;</li>
- * <li>an agent CLI installation is listed only while its target is enabled with the revision and the write profile it was approved for (RC-B-397);</li>
+ * <li>an agent CLI installation is listed only while its target is enabled with the revision and the write profile it was approved for ;</li>
  * <li>a page holds at most {@value #PAGE_SIZE} entries and about {@value #RESPONSE_BYTES} bytes of text; the first entry that alone is larger than the limit is
- * {@code HISTORY_ENTRY_TOO_LARGE}, and a page that fills up early continues exactly after its last entry (RC-B-394, RC-B-399);</li>
+ * {@code HISTORY_ENTRY_TOO_LARGE}, and a page that fills up early continues exactly after its last entry ;</li>
  * <li>one request reads a bounded number of rows. When that many rows were read and the page is still not full (because the rows that are not listed come in a long run),
  * the page is shorter, perhaps empty, and its cursor continues after the last row that was read: a cursor that is not {@link HistoryCursor.End} always means that more
- * history may follow, and the end of the history is never reported before it is reached (defect D-0160).</li>
+ * history may follow, and the end of the history is never reported before it is reached .</li>
  * </ul>
  * The use case only reads. The size of an entry is the UTF-8 bytes of the texts it carries (the command, its contexts, the paths, the texts of the result) plus a fixed amount
  * for the rest; the answer envelope of stage 4 may measure more exactly, and that measure replaces this one when it exists.
@@ -62,7 +62,7 @@ public class HistoryService {
     static final int ENTRY_OVERHEAD_BYTES = 1024;
     /**
      * How many pages of the query one request walks: a bound on the work of one request, not on the history. When the bound is reached before a page is full, the answer
-     * is the entries found so far and the cursor of the next position, and the next request goes on from there (defect D-0160).
+     * is the entries found so far and the cursor of the next position, and the next request goes on from there.
      */
     private static final int MAX_QUERY_PAGES = 10_000 / PAGE_SIZE;
 

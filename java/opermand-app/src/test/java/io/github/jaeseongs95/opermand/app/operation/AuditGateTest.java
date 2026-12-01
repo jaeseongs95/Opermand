@@ -36,7 +36,7 @@ class AuditGateTest {
     }
 
     @Test
-    @DisplayName("S3-UC-02 RC-A-145 an audit that must come first and fails stops the operation with StepFailed(DECISION_AUDIT, AUDIT_FAILED) and keeps the cause")
+    @DisplayName("S3-UC-02 an audit that must come first and fails stops the operation with StepFailed(DECISION_AUDIT, AUDIT_FAILED) and keeps the cause")
     void decisionAuditFailureIsADispatchRefusal() {
         FailingAudit audit = new FailingAudit();
         AuditGate gate = new AuditGate(audit);
@@ -49,7 +49,7 @@ class AuditGateTest {
     }
 
     @Test
-    @DisplayName("S3-UC-02 RC-A-468 the same conversion at the start step: StepFailed(START_AUDIT, AUDIT_FAILED); no other stage is an audit stage")
+    @DisplayName("S3-UC-02 the same conversion at the start step: StepFailed(START_AUDIT, AUDIT_FAILED); no other stage is an audit stage")
     void startAuditFailureAndTheStageCheck() {
         AuditGate gate = new AuditGate(new FailingAudit());
         assertThatThrownBy(() -> gate.appendBefore(DispatchStage.START_AUDIT, EVENT)).isInstanceOfSatisfying(DispatchRefusedException.class,
@@ -58,7 +58,7 @@ class AuditGateTest {
     }
 
     @Test
-    @DisplayName("S3-UC-02 RC-A-470 RC-A-471 an audit of an outcome that is already stored answers false when it fails, and true when it is written; the exception does not leave")
+    @DisplayName("S3-UC-02 an audit of an outcome that is already stored answers false when it fails, and true when it is written; the exception does not leave")
     void outcomeAuditCannotUndoTheOutcome() {
         List<AuditEvent> written = new ArrayList<>();
         AuditGate working = new AuditGate(written::add);

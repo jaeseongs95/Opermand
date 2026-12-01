@@ -5,7 +5,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Open, vendor-independent identifier for an agent command-line tool provider (SSH_PORTAL-D-0061).
+ * Open, vendor-independent identifier for an agent command-line tool provider.
  * The catalog determines which providers are active; this value object enforces only safe lowercase identifier syntax so new providers require no domain change.
  */
 public record AgentCliProviderId(@JsonValue String wire) {

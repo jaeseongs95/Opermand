@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.0.0 .
+docker build -f docker/Dockerfile.java -t opermand:3.1.0 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.0.0
+  opermand:3.1.0
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 3.0.0:
+Core environment variables supported by Opermand 3.1.0:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -123,7 +123,7 @@ Core environment variables supported by Opermand 3.0.0:
 | `BRIDGE_VAULT_URL` | No | `""` | Optional `https://` HashiCorp Vault endpoint for secret references (`BRIDGE_VAULT_MOUNT`, default `secret`) |
 | `BRIDGE_SOURCE_URL` | No | `""` | Optional `https://` Corresponding Source URL shown in the Admin UI footer and MCP instructions |
 
-> **Upgrading from 2.x**: Opermand 3.0.0 introduces the MCP 3.0 contract and removes legacy Cloudflare Access headers (`BRIDGE_ACCESS_*`) and model-assisted command evaluation (`BRIDGE_JEV_*`). See [v3.0.0 Release Notes](docs/releases/v3.0.0.md) and [CHANGELOG.md](CHANGELOG.md) before upgrading.
+> **Upgrading from 2.x**: Opermand 3.x (current release `3.1.0`) introduces the MCP 3.0 contract and removes legacy Cloudflare Access headers (`BRIDGE_ACCESS_*`) and model-assisted command evaluation (`BRIDGE_JEV_*`). See [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
 
 ## Security Model
 - **Strict Separation of Boundaries**: MCP authentication, administrator authentication (`token` or `oidc`), target SSH account permissions, and optional remote desktop credentials are enforced independently.
@@ -136,6 +136,8 @@ Core environment variables supported by Opermand 3.0.0:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
+| [v3.1.0 Release Notes](docs/releases/v3.1.0.md) | Latest 3.1.0 OS keychain, console workflows, desktop MCP, packaging, and hardening ([한국어](docs/releases/v3.1.0.ko.md)) |
+| [v3.0.1 Release Notes](docs/releases/v3.0.1.md) | 3.0.1 Admin UI localization and ergonomics fixes ([한국어](docs/releases/v3.0.1.ko.md)) |
 | [v3.0.0 Release Notes](docs/releases/v3.0.0.md) | Detailed 3.0.0 highlights and 2.x upgrade guide ([한국어](docs/releases/v3.0.0.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
 | [Architecture](docs/architecture.en.md) | System components and trust boundaries ([한국어](docs/architecture.ko.md)) |

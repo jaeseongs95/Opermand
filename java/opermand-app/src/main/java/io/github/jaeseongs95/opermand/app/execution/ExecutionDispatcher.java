@@ -158,7 +158,7 @@ public class ExecutionDispatcher {
 
     /**
      * Hands the drain to the executor. {@link #draining} was taken by the caller; when the executor refuses the task (it is shut down, its queue is full) the drain never runs and
-     * nothing would ever give the flag back, so every later wake would find the dispatcher "busy" and the queue would stand still for good (defect D-0158). The flag is given back
+     * nothing would ever give the flag back, so every later wake would find the dispatcher "busy" and the queue would stand still for good. The flag is given back
      * here and the failure is logged; the request flag stays set, so the next change of the queue tries again.
      */
     private void startDrain() {
@@ -289,7 +289,7 @@ public class ExecutionDispatcher {
     /**
      * Stops an operation that no runner took across in a single write attempt (Principles 4.4: no whole-transaction retry): a cancel that came first settles as cancelled
      * (nothing ran), any other refusal as failed before dispatch with the reason and the step. A version conflict is reported as {@code OPERATION_DISPATCH_PERSISTENCE_FAILED}
-     * and leaves the operation as the journal has it for recovery after a restart (defect D-0051).
+     * and leaves the operation as the journal has it for recovery after a restart.
      */
     private void refuseOrCancel(OperationId id, DispatchFailure failure) {
         Operation current = readTx.execute(status -> journal.find(id).orElse(null));

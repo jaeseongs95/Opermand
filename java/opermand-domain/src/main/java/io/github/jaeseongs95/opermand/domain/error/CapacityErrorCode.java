@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.domain.error;
 /**
  * Request admission and runtime capacity. {@link #REQUEST_CAPACITY_EXCEEDED} is the one code that 3.0 adds to the 2.x vocabulary (stage 2 design, decision D-07):
  * 2.x answered a full approval-request store with the code-less text "Queue full" (approval-queue.mjs:52); a full request store, a full execution queue and a lost
- * transport are three different facts and each has its own code (defect D-0038).
+ * transport are three different facts and each has its own code.
  */
 public enum CapacityErrorCode implements ErrorCode {
     REQUEST_QUEUE_CLOSED, REQUEST_WAIT_LIMIT, REQUEST_ABORTED, REQUEST_QUEUE_TIMEOUT, REQUEST_QUEUE_FULL, EXECUTION_QUEUE_FULL, INVALID_CAPACITY_STATE,

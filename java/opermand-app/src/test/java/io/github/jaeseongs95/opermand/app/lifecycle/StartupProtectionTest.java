@@ -13,11 +13,11 @@ import io.github.jaeseongs95.opermand.app.storage.ReapFixtures;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
 
-/** RC-B-004 / S3-UC-06: the application does not start when the protection of a file store fails, and starts when it holds ({@link StartupSequence} runs the check). */
+/** S3-UC-06: the application does not start when the protection of a file store fails, and starts when it holds ({@link StartupSequence} runs the check). */
 class StartupProtectionTest {
 
     @Test
-    @DisplayName("S3-UC-06 / RC-B-004: a protection that fails refuses the start, names the folder and keeps the cause")
+    @DisplayName("S3-UC-06: a protection that fails refuses the start, names the folder and keeps the cause")
     void aFailingProtectionRefusesTheStart() {
         ReapFixtures.Protection protection = new ReapFixtures.Protection();
         protection.answer(new ProtectionCheck.Unprotected(StorageArea.OUTPUTS, new IOException("the folder is open to others")));

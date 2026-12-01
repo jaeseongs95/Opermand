@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import org.springframework.stereotype.Component;
+
 /**
  * The redactor of ssh-mcp 2.18.0 ({@code redactText}, guard/redactor.js:32-49, rules RD-01 to RD-12). The seven secret patterns run in a fixed order, each on the
  * result of the one before, then the entropy scan. 2.x always calls the vendor with the entropy scan on and the default threshold 4.5; that is what
@@ -14,7 +16,8 @@ import java.util.regex.Pattern;
  * code points in Java and code units in JavaScript, so a body with characters outside the Basic Multilingual Plane may be longer than 65536 code units and still
  * match. The redactor then replaces more than the vendor does, never less.
  */
-public final class VendorOutputRedactor implements OutputRedactor {
+@Component
+public sealed class VendorOutputRedactor implements OutputRedactor permits VendorOutputRedactor.Configured {
 
     /** The threshold the 2.x call leaves to the vendor default (RD-10). */
     public static final double DEFAULT_ENTROPY_THRESHOLD = 4.5;
@@ -43,33 +46,50 @@ public final class VendorOutputRedactor implements OutputRedactor {
 
     /** The 2.x behavior: the secret patterns, then the entropy scan with the threshold 4.5. */
     public VendorOutputRedactor() {
-        this(true, DEFAULT_ENTROPY_THRESHOLD);
+        this.rules = buildRules(true, DEFAULT_ENTROPY_THRESHOLD);
     }
 
-    private VendorOutputRedactor(boolean entropyScan, double entropyThreshold) {
+    private static List<RedactionRule> buildRules(boolean entropyScan, double entropyThreshold) {
         List<RedactionRule> steps = new ArrayList<>(SECRET_PATTERNS);
         if (entropyScan) {
             steps.add(new EntropyRule(entropyThreshold));
         }
-        this.rules = List.copyOf(steps);
+        return List.copyOf(steps);
     }
 
     /** Only the secret patterns, without the entropy scan (the vendor call without {@code entropyScan}). */
     public static VendorOutputRedactor withoutEntropyScan() {
-        return new VendorOutputRedactor(false, DEFAULT_ENTROPY_THRESHOLD);
+        return new Configured(buildRules(false, DEFAULT_ENTROPY_THRESHOLD));
     }
 
     /** The secret patterns and the entropy scan with a threshold of one's own (the vendor option {@code entropyThreshold}). */
     public static VendorOutputRedactor withEntropyThreshold(double threshold) {
-        return new VendorOutputRedactor(true, threshold);
+        return new Configured(buildRules(true, threshold));
     }
 
     @Override
     public RedactedText redact(String raw) {
+        return applyRules(rules, raw);
+    }
+
+    static RedactedText applyRules(List<RedactionRule> activeRules, String raw) {
         String result = raw;
-        for (RedactionRule rule : rules) {
+        for (RedactionRule rule : activeRules) {
             result = rule.apply(result);
         }
         return new RedactedText(result);
+    }
+
+    static final class Configured extends VendorOutputRedactor {
+        private final List<RedactionRule> customRules;
+
+        private Configured(List<RedactionRule> customRules) {
+            this.customRules = customRules;
+        }
+
+        @Override
+        public RedactedText redact(String raw) {
+            return applyRules(customRules, raw);
+        }
     }
 }

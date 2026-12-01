@@ -25,6 +25,11 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
  * Who waits for an operation to change (2.x {@code scheduler.observe}, cases A-142 to A-155, B-193 to B-196). A waiter is woken by {@link OperationChanged} and by its
  * own deadline, both from the infrastructure, so no thread sleeps or polls. An abort of the waiter ends the wait and nothing else: the operation is never cancelled
  * by a caller that stops waiting (B-193). The number of waiters is bounded by the observer capacity ({@code OPERATION_OBSERVER_CAPACITY}, A-148).
+ *
+ * <p>Why a synchronized {@code byOperation} map over Spring {@code @TransactionalEventListener(AFTER_COMMIT)} rather than
+ * {@code ApplicationEventMulticaster} or JDK blocking queues: waiters require per-operation filtering by {@code afterVersion < event.version()}
+ * (eliminating lost updates between version check and listener registration), post-commit delivery only, bounded capacity enforcement,
+ * and {@link TaskScheduler} + {@link Clock} non-blocking timeout/abort completion.
  */
 @Component
 public class ChangeWaiters {

@@ -26,7 +26,8 @@ public record WebSecuritySettings(
     String bridgeDisplayName,
     String targetDisplayName,
     boolean multiTarget,
-    boolean uiEnabled
+    boolean uiEnabled,
+    boolean trustProxy
 ) {
 
     public static final int MIN_TOKEN_LENGTH = 16;
@@ -58,6 +59,40 @@ public record WebSecuritySettings(
             bridgeDisplayName,
             targetDisplayName,
             multiTarget,
+            false,
+            false
+        );
+    }
+
+    public WebSecuritySettings(
+        AdminAuthMode authMode,
+        SecretValue mcpToken,
+        SecretValue adminToken,
+        String adminOrigin,
+        String oidcIssuer,
+        String oidcClientId,
+        SecretValue oidcClientSecret,
+        String oidcOwnerSubject,
+        SecretValue uiTicketKey,
+        String bridgeDisplayName,
+        String targetDisplayName,
+        boolean multiTarget,
+        boolean uiEnabled
+    ) {
+        this(
+            authMode,
+            mcpToken,
+            adminToken,
+            adminOrigin,
+            oidcIssuer,
+            oidcClientId,
+            oidcClientSecret,
+            oidcOwnerSubject,
+            uiTicketKey,
+            bridgeDisplayName,
+            targetDisplayName,
+            multiTarget,
+            uiEnabled,
             false
         );
     }

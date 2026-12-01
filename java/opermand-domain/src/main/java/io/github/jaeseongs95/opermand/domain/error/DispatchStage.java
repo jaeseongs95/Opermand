@@ -43,7 +43,7 @@ public enum DispatchStage {
 
     /**
      * Maps a pre-dispatch {@link RequestRefusedException} {@link ErrorCode} to the specific {@link DispatchReason} allowed at this stage,
-     * never collapsing known capability, authority, or input refusals into {@link DispatchReason#UNKNOWN} (SSH_PORTAL-D-0054).
+     * never collapsing known capability, authority, or input refusals into {@link DispatchReason#UNKNOWN}.
      */
     public DispatchReason reasonFor(ErrorCode code) {
         if (code == RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED && accepts(DispatchReason.CAPABILITY_UNSUPPORTED)) {

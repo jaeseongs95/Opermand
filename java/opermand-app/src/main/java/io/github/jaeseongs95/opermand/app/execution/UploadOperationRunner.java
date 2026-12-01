@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 
 /**
  * Runs the operations of kind {@code UPLOAD}: it hands the stored input to {@link UploadService}, which publishes the file and answers the outcome the operation settles
- * from (only {@code Published} completes it, defect D-0035). The runner adds nothing to that decision. A refusal of the use case before the first write (the target lacks a
+ * from (only {@code Published} completes it). The runner adds nothing to that decision. A refusal of the use case before the first write (the target lacks a
  * capability the request needs) is a refusal before dispatch, never an unknown result. The phases of the connection are inside the adapter and do not reach the use
  * case, so the report carries no timeline.
  */

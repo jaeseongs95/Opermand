@@ -36,7 +36,7 @@ import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 /**
  * Resolves {@code secret://file/<name>} references from {@code BRIDGE_SECRET_STORE_DIR} (stage 4 design A.2, S4-RK-04).
  * Enforces owner-only directory and file permissions, same owner as the directory, no symbolic links, bounded size,
- * strict UTF-8 decoding, and zeroing of transient byte buffers without leaking secret values (SEC-06).
+ * strict UTF-8 decoding, and zeroing of transient byte buffers without leaking secret values.
  */
 public class LocalFileSecretStore implements SecretProvider {
 

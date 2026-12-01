@@ -105,6 +105,74 @@ class DeviceTokenServiceTest {
         assertThat(svc.revoke(new DeviceTokenId("A".repeat(22)), "owner")).isInstanceOf(DeviceTokenRevocationResult.NotFound.class);
     }
 
+    @Test
+    @DisplayName("handles null/malformed token formats and concurrent revocation races cleanly")
+    void handlesMalformedTokensAndConcurrentRevocationRace() {
+        DeviceTokenService svc = service();
+
+        assertThat(svc.looksLikeDeviceToken(null)).isFalse();
+        assertThat(svc.verify(null)).isInstanceOf(DeviceTokenVerification.InvalidFormat.class);
+        assertThat(svc.verify("pdt1.nodot")).isInstanceOf(DeviceTokenVerification.InvalidFormat.class);
+        assertThat(svc.verify("pdt1..secret")).isInstanceOf(DeviceTokenVerification.InvalidFormat.class);
+        assertThat(svc.verify("pdt1.a.b.c")).isInstanceOf(DeviceTokenVerification.InvalidFormat.class);
+        assertThat(svc.verify("pdt1." + "A".repeat(22) + ".short")).isInstanceOf(DeviceTokenVerification.InvalidFormat.class);
+
+        DeviceTokenId id = new DeviceTokenId("C".repeat(22));
+        Instant earlier = START.minusSeconds(30);
+        DeviceToken unrevoked = new DeviceToken(id, "raced", new io.github.jaeseongs95.opermand.domain.device.DeviceTokenSecretDigest("a".repeat(64)),
+            START.minusSeconds(60), "owner", null, null);
+        DeviceToken revokedElsewhere = new DeviceToken(id, "raced", unrevoked.secretSha256(),
+            START.minusSeconds(60), "owner", earlier, "other-owner");
+
+        DeviceTokenStore racedWithTimestamp = new DeviceTokenStore() {
+            private int lookups;
+
+            @Override
+            public void insert(DeviceToken token) {
+            }
+
+            @Override
+            public Optional<DeviceToken> findById(DeviceTokenId tokenId) {
+                return Optional.of(++lookups == 1 ? unrevoked : revokedElsewhere);
+            }
+
+            @Override
+            public List<DeviceTokenSummary> listAll() {
+                return List.of();
+            }
+
+            @Override
+            public boolean appendRevocationIfAbsent(DeviceTokenId tokenId, Instant revokedAt, String revokedBy) {
+                return false;
+            }
+        };
+        DeviceTokenService racedSvc = new DeviceTokenService(racedWithTimestamp, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC));
+        assertThat(racedSvc.revoke(id, "owner")).isEqualTo(new DeviceTokenRevocationResult.Revoked(id, earlier, true));
+
+        DeviceTokenStore racedFallbackNow = new DeviceTokenStore() {
+            @Override
+            public void insert(DeviceToken token) {
+            }
+
+            @Override
+            public Optional<DeviceToken> findById(DeviceTokenId tokenId) {
+                return Optional.of(unrevoked);
+            }
+
+            @Override
+            public List<DeviceTokenSummary> listAll() {
+                return List.of();
+            }
+
+            @Override
+            public boolean appendRevocationIfAbsent(DeviceTokenId tokenId, Instant revokedAt, String revokedBy) {
+                return false;
+            }
+        };
+        DeviceTokenService fallbackSvc = new DeviceTokenService(racedFallbackNow, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC));
+        assertThat(fallbackSvc.revoke(id, "owner")).isEqualTo(new DeviceTokenRevocationResult.Revoked(id, START, true));
+    }
+
     private static final class InMemoryDeviceTokenStore implements DeviceTokenStore {
         private final Map<DeviceTokenId, DeviceToken> tokens = new LinkedHashMap<>();
 

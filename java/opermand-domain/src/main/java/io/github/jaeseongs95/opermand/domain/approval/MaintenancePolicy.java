@@ -5,7 +5,7 @@ import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
 
 /**
- * The dispatch refusal produced when maintenance holds the bridge for a queued operation (SSH_PORTAL-D-0124).
+ * The dispatch refusal produced when maintenance holds the bridge for a queued operation.
  */
 public final class MaintenancePolicy {
 

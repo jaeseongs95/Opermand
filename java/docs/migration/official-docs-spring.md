@@ -1,4 +1,4 @@
-# 공식 문서 조사: ssh-approval-portal 3.0.0 Java 전환 설계 전제 (Spring Boot 4.1 / Spring AI 2.0 / MCP / Spring Security 7)
+# 공식 문서 조사: opermand 3.0.0 Java 전환 설계 전제 (Spring Boot 4.1 / Spring AI 2.0 / MCP / Spring Security 7)
 
 조사일 2026-11-12. 읽기 전용 조사이며 코드는 실행하지 않았다. 근거는 웹 공식 문서(docs.spring.io, modelcontextprotocol.io, h2database.com, freedesktop.org, developers.cloudflare.com)와 공식 저장소(github.com/modelcontextprotocol/*, github.com/spring-projects/*)뿐이다. 공식 저장소 소스를 근거로 쓴 곳은 「공식 저장소」로 표시했다.
 

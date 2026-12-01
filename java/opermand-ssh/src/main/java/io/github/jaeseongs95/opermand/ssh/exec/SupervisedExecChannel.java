@@ -70,7 +70,7 @@ final class SupervisedExecChannel extends ChannelExec {
 
     /**
      * How the command ended, as far as the server has said: the exit status, or the exit signal (its name without the {@code SIG} prefix, {@code UNKNOWN} when MINA's name is
-     * not one of the contract), or {@link ExitStatus.NoExit}. The only evidence of the end of a command: the close of the channel is none (D-0091).
+     * not one of the contract), or {@link ExitStatus.NoExit}. The only evidence of the end of a command: the close of the channel is none.
      */
     ExitStatus exit() {
         Integer code = getExitStatus();

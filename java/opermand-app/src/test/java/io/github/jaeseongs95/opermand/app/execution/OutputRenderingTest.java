@@ -14,7 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.domain.redact.VendorOutputRedactor;
 
 /**
- * The reservation of a command output has to cover the two renderings that are stored, not the raw streams (defect D-0154). The test renders streams made of one byte value
+ * The reservation of a command output has to cover the two renderings that are stored, not the raw streams. The test renders streams made of one byte value
  * repeated, for every byte value and for both streams at once, and of the shortest secret that the redactor makes longer, with the redactor and the JSON mapper that the
  * application uses, and compares the real size of the renderings with {@link OutputRendering#maxBytes}.
  */
@@ -25,7 +25,7 @@ class OutputRenderingTest {
     private final OutputRendering rendering = new OutputRendering(new VendorOutputRedactor(), JsonMapper.builder().build());
 
     @Test
-    @DisplayName("S-D0154-03 D-0154 for no byte value, on either stream or on both, do the two renderings take more than the reservation of the cap")
+    @DisplayName("S-D0154-03 for no byte value, on either stream or on both, do the two renderings take more than the reservation of the cap")
     void noByteValueExceedsTheReservation() {
         long reserved = OutputRendering.maxBytes(STREAM_BYTES);
         for (int value = 0; value < 256; value++) {
@@ -38,7 +38,7 @@ class OutputRenderingTest {
     }
 
     @Test
-    @DisplayName("S-D0154-04 D-0154 the raw size of the old reservation was too small: control characters on both streams take more than twice the cap plus 256 KiB at the default cap")
+    @DisplayName("S-D0154-04 the raw size of the old reservation was too small: control characters on both streams take more than twice the cap plus 256 KiB at the default cap")
     void theRawReservationWasTooSmall() {
         int cap = 1024 * 1024;
         byte[] controls = new byte[cap];
@@ -51,7 +51,7 @@ class OutputRenderingTest {
     }
 
     @Test
-    @DisplayName("S-D0154-05 D-0154 a secret that the redactor replaces by a longer marker, repeated to the cap, still fits")
+    @DisplayName("S-D0154-05 a secret that the redactor replaces by a longer marker, repeated to the cap, still fits")
     void aSecretThatGrowsStillFits() {
         byte[] stream = "Bearer a\n".repeat(STREAM_BYTES / 9).getBytes(StandardCharsets.UTF_8);
 
@@ -62,7 +62,7 @@ class OutputRenderingTest {
     }
 
     @Test
-    @DisplayName("S-D0154-06 D-0154 the reservation is a bound of the largest rendering, grows with the cap, and does not wrap round for the largest cap the execution limits allow")
+    @DisplayName("S-D0154-06 the reservation is a bound of the largest rendering, grows with the cap, and does not wrap round for the largest cap the execution limits allow")
     void theBoundIsMonotonicAndDoesNotOverflow() {
         assertThat(OutputRendering.maxBytes(0)).isEqualTo(OutputRendering.FIXED_BYTES);
         assertThat(OutputRendering.maxBytes(1_000)).isLessThan(OutputRendering.maxBytes(1_001));

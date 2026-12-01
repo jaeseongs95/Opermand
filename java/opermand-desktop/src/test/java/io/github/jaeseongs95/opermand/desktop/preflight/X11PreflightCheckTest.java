@@ -22,7 +22,7 @@ class X11PreflightCheckTest {
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: detects non-sticky 0755 /tmp and classifies as DESKTOP_XVNC_START_FAILED with actionable message")
+    @DisplayName("detects non-sticky 0755 /tmp and classifies as DESKTOP_XVNC_START_FAILED with actionable message")
     void rejectsNonStickyTmpDirectory(@TempDir Path root) {
         X11PreflightCheck check = new X11PreflightCheck(
             root,
@@ -46,7 +46,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: rejects world-writable 0777 /tmp without sticky bit")
+    @DisplayName("rejects world-writable 0777 /tmp without sticky bit")
     void rejectsWorldWritableWithoutStickyBit(@TempDir Path root) {
         X11PreflightCheck check = new X11PreflightCheck(
             root,
@@ -64,7 +64,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: rejects restrictive /tmp/.X11-unix permissions when /tmp is 1777")
+    @DisplayName("rejects restrictive /tmp/.X11-unix permissions when /tmp is 1777")
     void rejectsNonStickyOrRestrictiveX11SocketDir(@TempDir Path root) throws IOException {
         Path x11Dir = Files.createDirectory(root.resolve(".X11-unix"));
         X11PreflightCheck check = new X11PreflightCheck(
@@ -85,7 +85,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: passes when /tmp and /tmp/.X11-unix have 1777 permissions")
+    @DisplayName("passes when /tmp and /tmp/.X11-unix have 1777 permissions")
     void passesWhenTmpAndX11UnixHave1777(@TempDir Path root) throws IOException {
         Files.createDirectory(root.resolve(".X11-unix"));
         X11PreflightCheck check = new X11PreflightCheck(
@@ -98,7 +98,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: rejects missing tmp directory, regular file as tmp, or file in place of .X11-unix")
+    @DisplayName("rejects missing tmp directory, regular file as tmp, or file in place of .X11-unix")
     void rejectsMissingDirAndNonDirectoryX11Unix(@TempDir Path root) throws IOException {
         X11PreflightCheck missing = new X11PreflightCheck(root.resolve("missing"), classifier);
         assertThatThrownBy(missing::verify)
@@ -153,6 +153,19 @@ class X11PreflightCheckTest {
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticMessage()).contains("instead of 1777"));
 
+        // Mode with sticky + 0777 plus extra setgid bit (03777) is rejected as not 1777
+        X11PreflightCheck setgidTmp = new X11PreflightCheck(
+            x11Parent,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(03777)
+        );
+        assertThatThrownBy(setgidTmp::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticMessage()).contains("3777").contains("instead of 1777"));
+
+        // Non-POSIX mode probe passes when directories exist and are writable
+        new X11PreflightCheck(x11Parent, classifier, path -> new X11PreflightCheck.ModeResult.NonPosix()).verify();
+
         X11PreflightCheck defaultTmp = new X11PreflightCheck(classifier);
         assertThat(defaultTmp).isNotNull();
 
@@ -178,7 +191,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: IOException during mode probe and raw launch failure sanitize internal details")
+    @DisplayName("IOException during mode probe and raw launch failure sanitize internal details")
     void handlesModeProbeIoExceptionAndSanitizesLaunchFailure(@TempDir Path root) {
         X11PreflightCheck ioFailCheck = new X11PreflightCheck(
             root,
@@ -207,7 +220,7 @@ class X11PreflightCheckTest {
 
     @Test
     @Tag("fs-posix")
-    @DisplayName("SSH_PORTAL-D-0048: real POSIX filesystem permissions detect 0755 vs 1777 on tmp and .X11-unix")
+    @DisplayName("real POSIX filesystem permissions detect 0755 vs 1777 on tmp and .X11-unix")
     void realPosixPermissionsCheck(@TempDir Path root) throws IOException {
         Path tmp = Files.createDirectory(root.resolve("tmp"));
         Files.setAttribute(tmp, "unix:mode", 0755, LinkOption.NOFOLLOW_LINKS);
@@ -226,5 +239,142 @@ class X11PreflightCheckTest {
 
         Files.setAttribute(x11Dir, "unix:mode", 01777, LinkOption.NOFOLLOW_LINKS);
         check.verify();
+    }
+
+    @Test
+    @DisplayName("deeply nested >220-char local paths never leak into diagnostics and preserve core reasons under 200-char bounding")
+    void deeplyNestedPathsDoNotLeakAndPreserveDiagnosticReasons(@TempDir Path root) throws IOException {
+        Path cursor = root;
+        int segment = 0;
+        while (cursor.toString().length() <= 220) {
+            cursor = cursor.resolve("deep-nested-seg-" + (++segment) + "-padding-dir");
+        }
+        Path deepTmp = cursor;
+        Files.createDirectories(deepTmp);
+        assertThat(deepTmp.toString().length()).isGreaterThan(220);
+
+        Path missingDeep = deepTmp.resolve("absent");
+        assertThatThrownBy(() -> new X11PreflightCheck(missingDeep, classifier).verify())
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp")
+                    .contains("does not exist or is not a directory")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(deepTmp.toString());
+            });
+
+        X11PreflightCheck nonWritableDeepTmp = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(01777),
+            path -> false
+        );
+        assertThatThrownBy(nonWritableDeepTmp::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp")
+                    .contains("is not writable")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(deepTmp.toString());
+            });
+
+        Path x11File = Files.writeString(deepTmp.resolve(".X11-unix"), "not-a-dir");
+        X11PreflightCheck fileX11Check = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(01777)
+        );
+        assertThatThrownBy(fileX11Check::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("not a directory")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11File.toString());
+            });
+
+        Files.delete(x11File);
+        Path x11Dir = Files.createDirectory(deepTmp.resolve(".X11-unix"));
+
+        X11PreflightCheck nonWritableX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(01777),
+            path -> !path.equals(x11Dir)
+        );
+        assertThatThrownBy(nonWritableX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("is not writable")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
+
+        X11PreflightCheck nonStickyX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> path.equals(x11Dir)
+                ? new X11PreflightCheck.ModeResult.PosixMode(0755)
+                : new X11PreflightCheck.ModeResult.PosixMode(01777)
+        );
+        assertThatThrownBy(nonStickyX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("sticky bit")
+                    .contains("0755")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
+
+        X11PreflightCheck restrictiveX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> path.equals(x11Dir)
+                ? new X11PreflightCheck.ModeResult.PosixMode(01755)
+                : new X11PreflightCheck.ModeResult.PosixMode(01777)
+        );
+        assertThatThrownBy(restrictiveX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("1755")
+                    .contains("instead of 1777")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
+
+        X11PreflightCheck ioFailX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> {
+                if (path.equals(x11Dir)) {
+                    throw new IOException("probe failed");
+                }
+                return new X11PreflightCheck.ModeResult.PosixMode(01777);
+            }
+        );
+        assertThatThrownBy(ioFailX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("Could not inspect permissions for /tmp/.X11-unix.")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
     }
 }

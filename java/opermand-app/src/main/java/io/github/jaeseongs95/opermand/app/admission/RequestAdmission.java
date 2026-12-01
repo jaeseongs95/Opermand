@@ -25,6 +25,11 @@ import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
  * gave their place back. A request that is granted a place keeps it even if it is cancelled at that moment; it gives the place back by {@link AdmissionTicket#release}.
  * Time comes from the injected clock and the timers from the injected scheduler, so nothing sleeps.
  *
+ * <p>Why {@code TaskScheduler} + {@code Clock} FIFO queue rather than {@link java.util.concurrent.Semaphore#tryAcquire}:
+ * per JDK {@code Semaphore} docs, {@code tryAcquire(timeout, unit)} blocks the calling carrier/virtual thread against monotonic wall time
+ * and provides neither non-blocking {@link CompletionStage} admission, injectable {@link Clock} determinism for tests, detached-slot accounting,
+ * nor {@link CancelToken} cancellation while waiting.
+ *
  * <p>Every refusal is a {@link RequestRefusedException} with a {@link CapacityErrorCode}: {@code REQUEST_QUEUE_FULL}, {@code REQUEST_QUEUE_TIMEOUT},
  * {@code REQUEST_ABORTED}, {@code REQUEST_QUEUE_CLOSED}, {@code REQUEST_WAIT_LIMIT}.
  */

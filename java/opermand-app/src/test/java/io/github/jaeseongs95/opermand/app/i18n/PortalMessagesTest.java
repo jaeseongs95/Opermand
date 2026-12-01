@@ -48,7 +48,7 @@ class PortalMessagesTest {
     );
 
     @Test
-    @DisplayName("D-0065: resolves English and Korean messages from MessageSource without hardcoded fallback")
+    @DisplayName("resolves English and Korean messages from MessageSource without hardcoded fallback")
     void resolvesEnglishAndKoreanMessages() {
         PortalMessages messages = new PortalMessages(PortalMessages.defaultMessageSource());
 
@@ -66,7 +66,7 @@ class PortalMessagesTest {
     }
 
     @Test
-    @DisplayName("D-0065: MessagesConfiguration registers MessageSource and PortalMessages beans")
+    @DisplayName("MessagesConfiguration registers MessageSource and PortalMessages beans")
     void registersBeansInContext() {
         new ApplicationContextRunner()
             .withUserConfiguration(MessagesConfiguration.class)

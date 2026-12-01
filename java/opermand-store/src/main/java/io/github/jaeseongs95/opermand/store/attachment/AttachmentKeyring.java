@@ -40,7 +40,7 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
  *
  * <p>Invariants:
  * <ul>
- *   <li>Created private to its owner via {@link PrivateStorages}, written to a temp file + {@code force(true)} + {@code REPLACE_EXISTING} move (no {@code ATOMIC_MOVE}, D-0150).</li>
+ * <li>Created private to its owner via {@link PrivateStorages}, written to a temp file + {@code force(true)} + {@code REPLACE_EXISTING} move (no {@code ATOMIC_MOVE}).</li>
  *   <li>Exactly one key is {@code ACTIVE} at any time; key rotation demotes the previous active key to {@code RETIRED} and retains it permanently so history remains decryptable forever (C2-1).</li>
  * </ul>
  */
@@ -244,7 +244,7 @@ public class AttachmentKeyring {
                 }
                 channel.force(true);
             }
-            // No ATOMIC_MOVE (D-0150): Windows cross-volume / AV-scanner safe replacement after fsync.
+            // No ATOMIC_MOVE: Windows cross-volume / AV-scanner safe replacement after fsync.
             Files.move(tmp, keyFile, StandardCopyOption.REPLACE_EXISTING);
             tmp = null;
         } catch (IOException e) {

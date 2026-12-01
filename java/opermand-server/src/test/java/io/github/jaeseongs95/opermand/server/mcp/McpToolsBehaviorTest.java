@@ -60,7 +60,7 @@ import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 
 /**
- * S4-MC-01..13, S4-CB-03, D-0049, D-0112: end-to-end Streamable HTTP verification of the 24 MCP tools
+ * S4-MC-01..13, S4-CB-03: end-to-end Streamable HTTP verification of the 24 MCP tools
  * and MCP Apps card resource running inside the real two-port {@link PortalServerApplication}.
  */
 class McpToolsBehaviorTest {
@@ -80,7 +80,7 @@ class McpToolsBehaviorTest {
     }
 
     @Test
-    @DisplayName("S4-MC-01..11, S4-MC-13, D-0049, D-0112: exercises live MCP tools, idempotency, strict schemas, and card resource over HTTP")
+    @DisplayName("S4-MC-01..11, S4-MC-13: exercises live MCP tools, idempotency, strict schemas, and card resource over HTTP")
     void fullMcpToolLifecycleAndContracts(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """
@@ -184,7 +184,7 @@ class McpToolsBehaviorTest {
             assertThat(alphaTarget.path("isDefault").asBoolean()).isTrue();
             assertThat(alphaTarget.path("gui")).isNotNull();
 
-            // D-0049 & S4-MC-08: command + elevate=true -> OPERATION_INPUT_CONFLICT + 3-field error + matching text
+            // & S4-MC-08: command + elevate=true -> OPERATION_INPUT_CONFLICT + 3-field error + matching text
             JsonNode elevateErr = session.toolFailure("submit", Map.of(
                 "kind", "command",
                 "operationKey", "cmd-elevate-err-0001",
@@ -216,7 +216,7 @@ class McpToolsBehaviorTest {
             assertThat(session.toolSuccess("cancel", Map.of("id", opId)).path("data").path("state").asString())
                 .isEqualTo("cancelled");
 
-            // D-0112 & S4-MC-05..07, S4-MC-11: desktop-open schema, idempotency, conflict, closed non-reopen
+            // & S4-MC-05..07, S4-MC-11: desktop-open schema, idempotency, conflict, closed non-reopen
             JsonNode rawReqKey = session.call("tools/call", Map.of("name", "desktop-open", "arguments", Map.of(
                 "target", "default", "expectedTargetRevision", alphaRev, "requestKey", "legacy-req-key-00001", "operationKey", "desktop-open-op-0001"
             )));
@@ -245,7 +245,7 @@ class McpToolsBehaviorTest {
                 "target", "default", "expectedTargetRevision", alphaRev, "operationKey", "desktop-open-op-0001"
             )).path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
 
-            // D-0112 & S4-MC-02..04, S4-MC-13: files required operationKey, copy/stat/remove idempotency & cross-action conflict
+            // & S4-MC-02..04, S4-MC-13: files required operationKey, copy/stat/remove idempotency & cross-action conflict
             StagedFileService stagedFiles = portal.parent().getBean(StagedFileService.class);
             Digester digester = portal.parent().getBean(Digester.class);
             byte[] fileBytes = "staged payload".getBytes(StandardCharsets.UTF_8);

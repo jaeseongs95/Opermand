@@ -14,7 +14,7 @@ import java.util.Objects;
  *   <li>the remote state is unknown, or reconciliation is required: {@code UNKNOWN};
  *   <li>the reason is a cancel: {@code CANCELLED};
  *   <li>the executor says failed, or the process did not exit, or it exited for another reason, or its exit was not clean: {@code FAILED};
- *   <li>otherwise {@code COMPLETED}, but only with {@link CompletionEvidence} that confirms it; without it the result is {@code UNKNOWN} (defect D-0035).
+ * <li>otherwise {@code COMPLETED}, but only with {@link CompletionEvidence} that confirms it; without it the result is {@code UNKNOWN}.
  * </ol>
  *
  * @param reason why the execution ended

@@ -73,7 +73,7 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("RC-A-083 S2-SC-03 a request is refused during maintenance, retryably, before the capacity is looked at")
+    @DisplayName("S2-SC-03 a request is refused during maintenance, retryably, before the capacity is looked at")
     void maintenanceRefusesFirst() {
         AdmissionDecision refused = policy.admit(reserved, StateCounts.none());
         assertThat(refused).isEqualTo(new AdmissionDecision.RejectedMaintenance());
@@ -91,7 +91,7 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("RC-A-765 RC-A-083 the owner may start a pending operation; the guards refuse in the order maintenance, state, deadline, authority")
+    @DisplayName("the owner may start a pending operation; the guards refuse in the order maintenance, state, deadline, authority")
     void startGuards() {
         Operation pending = pending();
         assertThat(policy.checkStart(pending, new StartAuthority.Owner(), open, NOW)).isEqualTo(new StartDecision.Startable());
@@ -106,7 +106,7 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("RC-A-157 S2-SC-03 a server policy starts a command only with a decision to execute; a file policy refuses at the file guard")
+    @DisplayName("S2-SC-03 a server policy starts a command only with a decision to execute; a file policy refuses at the file guard")
     void policyAuthorityNeedsADecision() {
         Operation pending = pending();
         StartAuthority command = new StartAuthority.Policy(StartAuthority.PolicyScope.COMMAND);
@@ -119,7 +119,7 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("RC-B-197 the guards are asked again after the claim: a claimed operation past its deadline, or under maintenance, is refused before dispatch")
+    @DisplayName("the guards are asked again after the claim: a claimed operation past its deadline, or under maintenance, is refused before dispatch")
     void dispatchGuards() {
         Operation claimed = starting();
         assertThat(policy.checkDispatch(claimed, open, NOW)).isEqualTo(new StartDecision.Startable());
@@ -132,7 +132,7 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("RC-A-467 RC-A-469 S-D0119-15 the start authority is derived from the stored decision reason and the kind, never from the profile or a missing decision")
+    @DisplayName("S-D0119-15 the start authority is derived from the stored decision reason and the kind, never from the profile or a missing decision")
     void theAuthorityFollowsFromTheStoredDecision() {
         for (DecisionReason reason : List.of(DecisionReason.READ_ONLY, DecisionReason.COMMAND_SET, DecisionReason.TEST_SERVER_BYPASS)) {
             Operation claimed = claimed(admitted(DecisionReason.READ_ONLY == reason ? "read-only" : reason.name(), reason, OperationKind.COMMAND));
@@ -153,7 +153,7 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("RC-A-467 a command that the server started without a decision to execute is never dispatched, whatever its profile")
+    @DisplayName("a command that the server started without a decision to execute is never dispatched, whatever its profile")
     void theCommandAuthorityStillNeedsTheDecision() {
         StartAuthority command = new StartAuthority.Policy(StartAuthority.PolicyScope.COMMAND);
         assertThat(policy.checkStart(pending(), command, open, NOW)).isEqualTo(refused(DispatchReason.AUTHORITY, DispatchStage.AUTHORITY));

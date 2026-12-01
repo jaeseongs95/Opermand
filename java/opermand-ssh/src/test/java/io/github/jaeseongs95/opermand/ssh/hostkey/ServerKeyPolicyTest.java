@@ -397,7 +397,7 @@ class ServerKeyPolicyTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("SSH_PORTAL-D-0146 a link that points nowhere in place of the file of known hosts is refused when the policy is built as a path that is not a regular file (KNOWN_HOSTS_UNSAFE), not as an I/O failure")
+    @DisplayName("a link that points nowhere in place of the file of known hosts is refused when the policy is built as a path that is not a regular file (KNOWN_HOSTS_UNSAFE), not as an I/O failure")
     void aLinkToNowhereIsRefused() throws IOException {
         TestFiles.requireOrSkip("links", TestFiles.canLink(knownHosts, root.resolve("points-nowhere")),
             "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");

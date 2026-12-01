@@ -277,14 +277,14 @@ class ArchitectureRulesTest {
     }
 
     @Test
-    @DisplayName("A-TX-BOUNDARY & A-SWALLOWED-CATCH (D-0114): TX boundaries belong only in app and no @Transactional method performs file I/O or swallows exceptions")
+    @DisplayName("A-TX-BOUNDARY & A-SWALLOWED-CATCH: TX boundaries belong only in app and no @Transactional method performs file I/O or swallows exceptions")
     void a_txBoundary_storeSetsNoTransactionBoundary() {
         check(PortalRules.transactionBoundary(TABLE));
         assertThat(sourceViolations("A-SWALLOWED-CATCH")).isEmpty();
     }
 
     @Test
-    @DisplayName("S4-AS-02 (D-0115): audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, or TRUNCATE against audit_record")
+    @DisplayName("S4-AS-02: audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, or TRUNCATE against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
         java.util.regex.Pattern mutation = java.util.regex.Pattern.compile("(?i)\\b(?:UPDATE\\s+audit_record|DELETE\\s+FROM\\s+audit_record|TRUNCATE\\s+(?:TABLE\\s+)?audit_record)\\b");
         List<String> violations = new ArrayList<>();

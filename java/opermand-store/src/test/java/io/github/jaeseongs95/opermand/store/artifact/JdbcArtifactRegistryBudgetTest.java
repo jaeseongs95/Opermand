@@ -24,7 +24,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 
 /**
  * The registry with a small budget (128 bytes, 64 per file, no disk margin), where the three refusals of {@code reserve} can be provoked with a few rows. The
- * disk is never short here, so a refusal is always the budget's or the per-file limit's (defect D-0012 asked for exactly that separation).
+ * disk is never short here, so a refusal is always the budget's or the per-file limit's (asked for exactly that separation).
  */
 @StoreTest
 @Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
@@ -50,7 +50,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("RC-A-160 / S3-AR-02 (store half): when the budget is used up even a 1 byte file is refused as BudgetExceeded, with the numbers (the live rows), and no row is created")
+    @DisplayName("S3-AR-02 (store half): when the budget is used up even a 1 byte file is refused as BudgetExceeded, with the numbers (the live rows), and no row is created")
     void aSmallFileIsRefusedByTheBudgetAndNothingIsStored() {
         for (int i = 0; i < 4; i++) {
             fixtures.reservedId(reserve(fixtures.upload(32)));
@@ -107,7 +107,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("RC-B-063 (budget half): two 64 byte files fill a 128 byte budget across targets, the third is refused, a release lets it in, releasing all returns the budget to zero")
+    @DisplayName("(budget half): two 64 byte files fill a 128 byte budget across targets, the third is refused, a release lets it in, releasing all returns the budget to zero")
     void theBudgetIsGlobalAcrossTargets() {
         ArtifactId alpha = fixtures.reservedId(reserve(fixtures.upload(64, new PosixRemotePath("/tmp/a.bin"), new TargetId("alpha"))));
         ArtifactId beta = fixtures.reservedId(reserve(fixtures.upload(64, new PosixRemotePath("/tmp/b.bin"), new TargetId("beta"))));
@@ -125,7 +125,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("RC-B-068 (store half): a refused reservation changes nothing, a released one gives its bytes back at once, and the remaining budget is what the next request sees")
+    @DisplayName("(store half): a refused reservation changes nothing, a released one gives its bytes back at once, and the remaining budget is what the next request sees")
     void aRefusedReservationLeavesTheBudgetAlone() {
         ArtifactId first = fixtures.reservedId(reserve(fixtures.upload(64)));
         ArtifactId second = fixtures.reservedId(reserve(fixtures.upload(64)));
@@ -140,7 +140,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("RC-A-172: items are not counted, bytes are: 101 empty files fit, the budget stops at 128 empty files and the 129th is refused")
+    @DisplayName("items are not counted, bytes are: 101 empty files fit, the budget stops at 128 empty files and the 129th is refused")
     void emptyFilesChargeOneByteEach() {
         List<ArtifactId> ids = new ArrayList<>();
         for (int i = 0; i < 128; i++) {
@@ -153,7 +153,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("RC-A-180: a file over the per-file limit is refused as FileTooLarge with the limit, even when the budget has room")
+    @DisplayName("a file over the per-file limit is refused as FileTooLarge with the limit, even when the budget has room")
     void aFileOverTheLimitIsRefused() {
         assertThat(reserve(fixtures.upload(65))).isEqualTo(new ArtifactReservation.FileTooLarge(65, 64));
         assertThat(registry.holding()).isEmpty();
@@ -161,7 +161,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("RC-A-181: with the budget full a further begin is refused; once the expired partial upload is released the capacity is free again")
+    @DisplayName("with the budget full a further begin is refused; once the expired partial upload is released the capacity is free again")
     void releasingAnExpiredUploadFreesTheCapacity() {
         ArtifactId filler = fixtures.reservedId(reserve(fixtures.upload(64)));
         ArtifactId partial = fixtures.reservedId(reserve(fixtures.upload(64)));

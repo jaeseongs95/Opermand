@@ -147,7 +147,7 @@ public final class PythonSourceReceiver {
 
     /**
      * Tagged variant of {@link #prepareWindows(SourceText, SourceArguments, WindowsDirectory, WindowsPythonExecutable, boolean)}
-     * embedding {@code executionTag} in the PowerShell command line for deterministic process-tree termination on cancel (SSH_PORTAL-D-0091).
+     * embedding {@code executionTag} in the PowerShell command line for deterministic process-tree termination on cancel.
      */
     public PreparedCommand prepareWindows(SourceText source, SourceArguments args, WindowsDirectory cwd, WindowsPythonExecutable interpreter, boolean elevate,
                                           String executionTag) {

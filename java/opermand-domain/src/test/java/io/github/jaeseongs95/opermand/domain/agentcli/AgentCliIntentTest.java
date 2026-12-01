@@ -27,7 +27,7 @@ class AgentCliIntentTest {
     private final AgentCliFixture fx = new AgentCliFixture();
 
     @Test
-    @DisplayName("RC-A-093 the intent digest binds release, action, installation snapshot and expiry, but not the request key")
+    @DisplayName("the intent digest binds release, action, installation snapshot and expiry, but not the request key")
     void digestBindsWhatIsInstalledAndNotTheRequestKey() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliIntent first = fx.intent(fx.codex, fx.request(release, AgentCliAction.INSTALL, fx.key(1), fx.installed), release, fx.expiry);
@@ -80,7 +80,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-094 a request for another target, revision or profile is refused as stale")
+    @DisplayName("a request for another target, revision or profile is refused as stale")
     void refusesAStaleTarget() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         String label = release.releaseDigestLabel();
@@ -97,7 +97,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-094 a disabled target, a target id with a path, a revision that is no digest and a profile with a separator are refused")
+    @DisplayName("a disabled target, a target id with a path, a revision that is no digest and a profile with a separator are refused")
     void refusesADisabledOrMalformedBinding() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliRequest request = fx.request(release, AgentCliAction.INSTALL, fx.key(1), fx.installed);
@@ -111,7 +111,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-094 a request for a provider other than the one the intent is made for is refused")
+    @DisplayName("a request for a provider other than the one the intent is made for is refused")
     void refusesAnotherProvider() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliRequest request = fx.request(release, AgentCliAction.INSTALL, fx.key(1), fx.installed);
@@ -120,7 +120,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-095 the request has exactly the eight fields, and the action and provider are closed sets")
+    @DisplayName("the request has exactly the eight fields, and the action and provider are closed sets")
     void requestHasExactlyEightFields() {
         assertThat(Arrays.stream(AgentCliRequest.class.getRecordComponents()).map(RecordComponent::getName).toList())
                 .containsExactly("targetId", "targetRevision", "profile", "provider", "action", "releaseDigest", "expectedInstallationRevision", "requestKey");
@@ -132,7 +132,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-095 a request key that is too short or too long, or a missing installation revision, is refused")
+    @DisplayName("a request key that is too short or too long, or a missing installation revision, is refused")
     void refusesMalformedRequestFields() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
 
@@ -146,7 +146,7 @@ class AgentCliIntentTest {
 
     @ParameterizedTest(name = "[{index}] field {0} missing")
     @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
-    @DisplayName("RC-A-095 a request with any one of the eight fields missing is refused")
+    @DisplayName("a request with any one of the eight fields missing is refused")
     void refusesAMissingField(int missing) {
         String label = fx.release(fx.codex, "1.2.3").releaseDigestLabel();
 
@@ -162,7 +162,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-095 no request at all is refused")
+    @DisplayName("no request at all is refused")
     void refusesNoRequest() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
 
@@ -170,7 +170,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-096 a release whose digest, version, provider, integrity or distribution address was changed is detected")
+    @DisplayName("a release whose digest, version, provider, integrity or distribution address was changed is detected")
     void detectsATamperedRelease() {
         AgentRelease original = fx.release(fx.codex, "1.2.3");
         AgentCliRequest request = fx.request(original, AgentCliAction.INSTALL, fx.key(1), fx.installed);
@@ -194,7 +194,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-096 a request that names a different release digest is refused")
+    @DisplayName("a request that names a different release digest is refused")
     void detectsATamperedRequestDigest() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliRequest request = new AgentCliRequest(fx.targetId, fx.revision, fx.profile, fx.codexId, AgentCliAction.INSTALL,
@@ -204,7 +204,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-097 an expiry one millisecond after now is accepted and an expiry at or before now is refused, with no epsilon")
+    @DisplayName("an expiry one millisecond after now is accepted and an expiry at or before now is refused, with no epsilon")
     void expiryBoundaryHasNoEpsilon() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliRequest request = fx.request(release, AgentCliAction.INSTALL, fx.key(1), fx.installed);
@@ -215,7 +215,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-097 a missing expiry or a missing clock reading is refused")
+    @DisplayName("a missing expiry or a missing clock reading is refused")
     void refusesAMissingTime() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliRequest request = fx.request(release, AgentCliAction.INSTALL, fx.key(1), fx.installed);
@@ -225,7 +225,7 @@ class AgentCliIntentTest {
     }
 
     @Test
-    @DisplayName("RC-A-097 an expiry beyond the largest integer a JavaScript client reads exactly is refused")
+    @DisplayName("an expiry beyond the largest integer a JavaScript client reads exactly is refused")
     void refusesAnExpiryBeyondTheSafeInteger() {
         AgentRelease release = fx.release(fx.codex, "1.2.3");
         AgentCliRequest request = fx.request(release, AgentCliAction.INSTALL, fx.key(1), fx.installed);

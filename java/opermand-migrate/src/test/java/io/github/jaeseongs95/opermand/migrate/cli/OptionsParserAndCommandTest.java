@@ -1,0 +1,124 @@
+package io.github.jaeseongs95.opermand.migrate.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class OptionsParserAndCommandTest {
+
+    private final OptionsParser parser = new OptionsParser();
+
+    @Test
+    @DisplayName("OptionsParser validates positional arguments, unknown options, required options, flags, budgets, and env-file pairs")
+    void optionsParserValidation(@TempDir Path tempDir) throws Exception {
+        Path src = tempDir.resolve("src");
+        Path dst = tempDir.resolve("dst");
+        Path envIn = tempDir.resolve("legacy.env");
+        Path envOut = tempDir.resolve("v3.env");
+        Files.createDirectories(src);
+        Files.writeString(envIn, "BRIDGE_PORT=8080\n", StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> parser.parse(new String[] {"positional"}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("unexpected argument");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--bogus=1"}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("unknown option");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--target=" + dst}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("--source is required");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("--target is required");
+
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=", "--target=" + dst}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("exactly one value");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--source=" + src, "--target=" + dst}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("exactly one value");
+
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + envIn}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("go together");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-out=" + envOut}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("go together");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + envIn, "--env-out=" + envIn}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("never changed");
+
+        // Same file via non-identical path text (hard link)
+        Path hardLink = tempDir.resolve("legacy-link.env");
+        Files.createLink(hardLink, envIn);
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + envIn, "--env-out=" + hardLink}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("never changed");
+
+        // Explicit flag values and invalid flag value
+        MigrateOptions dryTrue = parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--dry-run=true", "--unknown-budget=5"});
+        assertThat(dryTrue.dryRun()).isTrue();
+        assertThat(dryTrue.unknownBudget()).isEqualTo(5);
+        assertThat(dryTrue.storeExists()).isFalse();
+        assertThat(dryTrue.springDefaults()).containsKey("spring.datasource.url");
+
+        MigrateOptions dryFalse = parser.parse(new String[] {"--source=" + src, "--spring.datasource.url=jdbc:h2:mem:custom", "--dry-run=false"});
+        assertThat(dryFalse.dryRun()).isFalse();
+        assertThat(dryFalse.customDatabase()).isTrue();
+        assertThat(dryFalse.storeExists()).isTrue();
+        assertThat(dryFalse.springDefaults()).doesNotContainKey("spring.datasource.url");
+
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--dry-run=maybe"}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("flag");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--dry-run=true", "--dry-run=false"}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("flag");
+
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--unknown-budget=0"}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("at least 1");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--unknown-budget=abc"}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("at least 1");
+    }
+
+    @Test
+    @DisplayName("MigrateCommand reports error exit code when source path is not a directory")
+    void migrateCommandNonDirectorySource(@TempDir Path tempDir) throws Exception {
+        Path notADir = tempDir.resolve("regular-file.txt");
+        Files.writeString(notADir, "hello", StandardCharsets.UTF_8);
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        int exit = new MigrateCommand(new PrintStream(buffer, true, StandardCharsets.UTF_8))
+            .run(new String[] {"--source=" + notADir, "--target=" + tempDir.resolve("dst")});
+        assertThat(exit).isEqualTo(1);
+        assertThat(buffer.toString(StandardCharsets.UTF_8)).contains("not a folder");
+
+        // History present + custom datasource without --target + env-file -> history error prevents settings write
+        Path srcWithOps = tempDir.resolve("src-ops");
+        Files.createDirectories(srcWithOps);
+        Files.writeString(srcWithOps.resolve("operations.sqlite"), "placeholder", StandardCharsets.UTF_8);
+        Path envIn = tempDir.resolve("in.env");
+        Files.writeString(envIn, "BRIDGE_MCP_PORT=39124\n", StandardCharsets.UTF_8);
+        Path envOut = tempDir.resolve("out.env");
+        ByteArrayOutputStream buf2 = new ByteArrayOutputStream();
+        int exit2 = new MigrateCommand(new PrintStream(buf2, true, StandardCharsets.UTF_8))
+            .run(new String[] {
+                "--source=" + srcWithOps,
+                "--spring.datasource.url=jdbc:h2:mem:no_target",
+                "--env-file=" + envIn,
+                "--env-out=" + envOut
+            });
+        assertThat(exit2).isEqualTo(1);
+        assertThat(Files.exists(envOut)).isFalse();
+        assertThat(buf2.toString(StandardCharsets.UTF_8)).contains("not written");
+    }
+}

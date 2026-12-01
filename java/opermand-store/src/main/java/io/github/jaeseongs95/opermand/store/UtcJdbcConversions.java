@@ -33,7 +33,7 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 /**
  * Registers {@link UtcTimestamps} as the conversion of every {@link Instant} that a Spring Data JDBC repository writes and reads, and ensures {@code TIMESTAMP} columns
- * are always extracted as {@link LocalDateTime} via {@code ResultSet.getObject(col, LocalDateTime.class)} rather than {@code java.sql.Timestamp} (defect D-0161).
+ * are always extracted as {@link LocalDateTime} via {@code ResultSet.getObject(col, LocalDateTime.class)} rather than {@code java.sql.Timestamp}.
  *
  * <p>H2's {@code ResultSet.getObject(int)} returns a {@code java.sql.Timestamp} constructed in the JVM default zone, which shifts spring-forward DST gap instants (such as
  * {@code 2026-03-08T02:30:00Z} under {@code America/New_York} or {@code America/Los_Angeles}) by one hour before any {@link ReadingConverter} runs. Wrapping the

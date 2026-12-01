@@ -87,7 +87,7 @@ node @portalArgs output REQUEST_ID --offset NEXT_OFFSET --limit 16384 --format j
 
 ## Docker 설정
 
-컨테이너에서도 같은 `BRIDGE_UPLOAD_SOURCE_HOSTS` 설정을 읽으며 기본값은 비어 있습니다. 관리자가 보호된 `/etc/ssh-approval-portal/docker-secrets.env`를 백업하고 같은 쉼표 구분 목록에 확인한 정확한 hostname 또는 앞에 wildcard가 붙은 패턴을 설정한 뒤, 기존 유지보수·Compose 업데이트 절차로 컨테이너를 다시 생성합니다. 컨테이너에 Docker socket이나 추가 권한을 주지 않습니다.
+컨테이너에서도 같은 `BRIDGE_UPLOAD_SOURCE_HOSTS` 설정을 읽으며 기본값은 비어 있습니다. 관리자가 보호된 `/etc/opermand/docker-secrets.env`를 백업하고 같은 쉼표 구분 목록에 확인한 정확한 hostname 또는 앞에 wildcard가 붙은 패턴을 설정한 뒤, 기존 유지보수·Compose 업데이트 절차로 컨테이너를 다시 생성합니다. 컨테이너에 Docker socket이나 추가 권한을 주지 않습니다.
 
 exact 목록만 지원하는 이전 버전으로 복원하기 전에는 wildcard를 확인된 정확한 hostname으로 바꾸거나 해당 버전에 맞는 보호된 설정 백업을 복원합니다. `BRIDGE_UPLOAD_SOURCE_HOSTS` 키를 해석하는 이전 버전도 wildcard 값은 거부할 수 있습니다. 키 자체를 모르는 이미지로 돌아갈 때도 호환되는 보호된 설정 백업을 복원합니다. 네이티브 전용 설정 스크립트를 실행해 Docker 서비스를 변경하지 않습니다.
 

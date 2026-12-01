@@ -40,7 +40,7 @@ import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 
 /**
  * What the file tests of the profile and host key packages need to stand in for the product's wiring: the {@link PrivateFiles} with both rules, a way to open a path to
- * other accounts (the product does not refuse what exists, decision D-0117, so the tests make wide paths on purpose), the check that a path that the product created is
+ * other accounts (the product does not refuse what exists, decision, so the tests make wide paths on purpose), the check that a path that the product created is
  * private to its owner (a test tool: the product does not look at who may use an existing path), and a file that another account owns. Both file store kinds are served by
  * the same calls, so a test runs on a volume with permission bits and on an NTFS volume without a condition (the choice is made by what the file store offers, as in the
  * product).
@@ -57,7 +57,7 @@ public final class TestFiles {
 
     /**
      * Asserts that a file-system ability ({@code posix}, {@code links}, or {@code acl}) is available when a test tagged {@code fs-<ability>} runs.
-     * Tests for unsupported abilities are excluded by Gradle via JUnit Platform tags instead of skipped via {@code Assumptions.assumeTrue} (SSH_PORTAL-D-0064).
+     * Tests for unsupported abilities are excluded by Gradle via JUnit Platform tags instead of skipped via {@code Assumptions.assumeTrue}.
      */
     public static void requireOrSkip(String ability, boolean available, String message) {
         assertThat(available).as("this test requires file-system ability '%s' (%s)", ability, message).isTrue();
@@ -67,7 +67,7 @@ public final class TestFiles {
      * Whether the machine has an ability of the file system, for a test that checks one thing where it has it and another where it has not (a mode is read back where the
      * file system has permission bits, and the answer says that it cannot be where it has none): the test then runs one of its two sides on every machine, and a side is not
      * skipped. A run that names the ability in {@code portal.test.require} (the Linux CI: {@code posix,links}) fails here when the machine lacks it, instead of quietly taking
-     * the side for machines without it (defects SSH_PORTAL-D-0174 and SSH_PORTAL-D-0064).
+     * the side for machines without it.
      *
      * @param ability {@code posix}, {@code links} or {@code acl}
      * @param available whether the machine has it
@@ -102,7 +102,7 @@ public final class TestFiles {
 
     /**
      * Resolves a Windows well-known SID to its localized {@code NTAccount} name with separated stdout/stderr, 5s timeout, no silent English fallback, and no failure caching
-     * (SSH_PORTAL-D-0140).
+     * .
      */
     public static String resolveWellKnownSid(String sid) {
         if (sid == null || !SID_PATTERN.matcher(sid).matches()) {

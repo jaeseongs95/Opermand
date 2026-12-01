@@ -16,12 +16,12 @@ public enum AuditAction {
     /** The final audit of an operation: 2.x wrote the state name as the action (approval-queue.mjs:228). */
     COMPLETED("completed", AuditSubjectKind.OPERATION),
     FAILED("failed", AuditSubjectKind.OPERATION),
-    /** The audit lines of a new operation were written but its row was not stored: ends those lines. The journal is the record of an operation (defect D-0119). */
+    /** The audit lines of a new operation were written but its row was not stored: ends those lines. The journal is the record of an operation. */
     NOT_STORED("not-stored", AuditSubjectKind.OPERATION),
     CANCELLED("cancelled", AuditSubjectKind.OPERATION),
     UNKNOWN("unknown", AuditSubjectKind.OPERATION),
     EXPIRED("expired", AuditSubjectKind.OPERATION),
-    /** The owner compared the target with an unknown operation and settled it (defect D-0153); the note names the evidence and the state it gave. */
+    /** The owner compared the target with an unknown operation and settled it; the note names the evidence and the state it gave. */
     RECONCILED("reconciled", AuditSubjectKind.OPERATION),
     /** Stage 4 owner reconciliation event (stage 4 design B-10 / B-12). */
     OPERATION_RECONCILED("operation-reconciled", AuditSubjectKind.OPERATION),

@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
 
 /**
  * The limits of the artifact store: the application's staging budget, the largest single file, the chunk size, how long an unsubmitted upload may stay
- * and how much disk space must stay free after a file is reserved (2.x {@code ports.mjs:2}, {@code artifacts.mjs:61}; defect D-0012 separates the budget from
+ * and how much disk space must stay free after a file is reserved (2.x {@code ports.mjs:2}, {@code artifacts.mjs:61} separates the budget from
  * the disk). The product's assembly (opermand-server) builds one bean from its settings ({@code BRIDGE_TRANSFER_BUDGET_BYTES}); this module has no property of its
  * own. The constants below are the defaults of the 2.x product.
  *

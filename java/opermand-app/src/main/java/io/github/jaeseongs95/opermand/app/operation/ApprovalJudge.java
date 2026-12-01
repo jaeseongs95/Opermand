@@ -38,7 +38,7 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 
 /**
- * Judges a new operation at intake by the owner's rule (defect D-0119): reads the current policy and the grammar and classification of the target's platform, hands them
+ * Judges a new operation at intake by the owner's rule: reads the current policy and the grammar and classification of the target's platform, hands them
  * to the pure {@link RuleApprovalPolicy} and returns the {@link Admission}, whose kind is the first state the operation is stored in. The judgement is the same one every
  * entrance gets, because {@link OperationIntake#submit} calls it. An agent CLI operation is not judged: the owner starts it (decision Q10).
  *
@@ -71,7 +71,7 @@ public class ApprovalJudge {
     }
 
     /**
-     * Checks the current target policy before the owner approves a pending operation (defect D-0121, RC-A-433): if the target's current rule now denies the operation
+     * Checks the current target policy before the owner approves a pending operation: if the target's current rule now denies the operation
      * (and {@code testServer} is off), refuses with {@code POLICY_DENIED} at {@code POLICY_GUARD}.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -83,7 +83,7 @@ public class ApprovalJudge {
     }
 
     /**
-     * Checks the current target policy immediately before dispatch (defect D-0121):
+     * Checks the current target policy immediately before dispatch:
      * <ul>
      *   <li>Across every path ({@code OWNER}, {@code READ_ONLY}, {@code AUTOMATIC}), a command or source newly forbidden by {@code deniedCommands} (with
      *       {@code testServer} off) is refused with {@code POLICY_DENIED} at {@code POLICY_GUARD}.</li>

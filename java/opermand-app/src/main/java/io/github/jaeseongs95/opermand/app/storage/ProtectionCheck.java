@@ -10,7 +10,7 @@ public sealed interface ProtectionCheck permits ProtectionCheck.Protected, Prote
     }
 
     /**
-     * A folder cannot be used (it is not a folder, or a missing folder could not be created private to its owner), or the check itself failed. The portal does not read or write bytes there, and it deletes none (case RC-B-004: a guard that fails keeps the
+     * A folder cannot be used (it is not a folder, or a missing folder could not be created private to its owner), or the check itself failed. The portal does not read or write bytes there, and it deletes none (a guard that fails keeps the
      * expired bytes).
      *
      * @param area the folder

@@ -22,7 +22,7 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- * S4-ER-01, S4-AD-08, SSH_PORTAL-D-0102: verifies {@link AdminExceptionHandler} translates {@link RequestRefusedException},
+ * S4-ER-01, S4-AD-08: verifies {@link AdminExceptionHandler} translates {@link RequestRefusedException},
  * {@link ArtifactRefusedException}, and uncaught {@code DataAccessException} into RFC 9457 {@code application/problem+json}.
  */
 class AdminExceptionHandlerTest {
@@ -62,7 +62,7 @@ class AdminExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0102: uncaught DataAccessException translates cleanly to OPERATION_STORE_FAILED ProblemDetail")
+    @DisplayName("uncaught DataAccessException translates cleanly to OPERATION_STORE_FAILED ProblemDetail")
     void translatesDataAccessExceptionToOperationStoreFailed() throws Exception {
         String body = mockMvc.perform(get("/probe/db-fail"))
             .andExpect(status().isInternalServerError())

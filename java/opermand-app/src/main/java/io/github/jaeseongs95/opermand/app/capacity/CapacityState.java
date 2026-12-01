@@ -8,7 +8,7 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
 
 /**
- * The runtime capacity override: a monotonic optimistic-locking {@code version} (starting at 1), the installation values and the per-target overrides (SSH_PORTAL-D-0124).
+ * The runtime capacity override: a monotonic optimistic-locking {@code version} (starting at 1), the installation values and the per-target overrides.
  * An override of a target that is no longer configured is kept, so the list is not checked against the targets here.
  */
 public record CapacityState(long version, Capacity queueCapacity, Capacity maxConcurrency, List<TargetCapacity> targets) {

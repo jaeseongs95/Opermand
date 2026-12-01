@@ -90,10 +90,10 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  * <p>A copy and a move do not publish the staged file itself: they copy its bytes into a new artifact bound to the target and admit an upload of that copy through
  * {@link UploadAdmission}, so the approval, the policy and the queue of every other request apply, and the staged file can be copied again. A request with the same
  * operation key and the same content answers the first action; the same key with other content is {@code OPERATION_KEY_CONFLICT}. A move consumes the staged file in
- * {@link #operationSettled} only when the operation completed with the evidence {@code FilePublished} of this very content (D-0035); an operation that ended otherwise keeps it,
+ * {@link #operationSettled} only when the operation completed with the evidence {@code FilePublished} of this very content; an operation that ended otherwise keeps it,
  * and one that is {@code UNKNOWN} keeps the action open.
  *
- * <p>While a maintenance reservation holds the installation no staged file is begun, changed or sent (RC-A-776, RC-A-777).
+ * <p>While a maintenance reservation holds the installation no staged file is begun, changed or sent.
  */
 @Service
 public class StagedFileService {
@@ -158,12 +158,12 @@ public class StagedFileService {
 
     // ---- begin, append, complete, stat ----
 
-    /** Starts a staged upload, or answers the one that the same owner and key started before (RC-B-091: the retry of a begin gets the same UUID). */
+    /** Starts a staged upload, or answers the one that the same owner and key started before (the retry of a begin gets the same UUID). */
     public StagedBegin begin(OwnerId owner, String operationKey, FileName fileName, long sizeBytes) {
         return begin(owner, operationKey, fileName, sizeBytes, null);
     }
 
-    /** Same as {@link #begin(OwnerId, String, FileName, long)}, optionally binding {@code expectedSha256} for end-to-end verification on completion (D-0094). */
+    /** Same as {@link #begin(OwnerId, String, FileName, long)}, optionally binding {@code expectedSha256} for end-to-end verification on completion. */
     public StagedBegin begin(OwnerId owner, String operationKey, FileName fileName, long sizeBytes, Digest expectedSha256) {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(fileName, "fileName");
@@ -211,7 +211,7 @@ public class StagedFileService {
     }
 
     /**
-     * Takes the next chunk, or returns idempotently on an identical duplicate chunk (defect D-0094); extends the staging expiry while actively uploading.
+     * Takes the next chunk, or returns idempotently on an identical duplicate chunk; extends the staging expiry while actively uploading.
      * The bytes are written and forced to disk outside any transaction before the registry acknowledges them in a short write transaction.
      */
     public void append(OwnerId owner, ArtifactUuid uuid, int sequence, byte[] bytes, Digest claimed) {
@@ -457,7 +457,7 @@ public class StagedFileService {
 
     /**
      * A move is refused while an earlier action of the file has an outcome that nobody knows: an operation that is {@code UNKNOWN}, or one that was submitted and is not in the
-     * journal (RC-B-134, {@code OPAQUE_ACTION_RECONCILIATION_REQUIRED}); the owner settles it first (see {@code OwnerReconciliation}), because the move consumes the file and
+     * journal ({@code OPAQUE_ACTION_RECONCILIATION_REQUIRED}); the owner settles it first (see {@code OwnerReconciliation}), because the move consumes the file and
      * the earlier copy may or may not have reached the target. Then both kinds are refused while a move is open or being reserved ({@code ARTIFACT_BUSY}); a copy that is merely
      * pending or running does not stop another action (each action has a copy of its own).
      */

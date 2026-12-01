@@ -29,10 +29,10 @@ import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
 /**
  * Reserves the output of a command before the command starts, so a command whose output cannot be kept is refused while nothing has been sent (2.x {@code reserve}). The
  * reservation is the most the two renderings of the finished output (the JSON document and the text) can take when both streams are kept up to the cap of the
- * execution ({@link OutputRendering#maxBytes}, defect D-0154); it is not the size of the raw streams, which the renderings can exceed. A cap whose renderings are larger than
+ * execution ({@link OutputRendering#maxBytes}); it is not the size of the raw streams, which the renderings can exceed. A cap whose renderings are larger than
  * one output may hold is refused up front as {@code OUTPUT_CAPACITY}, with nothing sent. The reasons of a refusal stay apart: the size of one output
  * and the count of outputs are {@code OUTPUT_CAPACITY}, the byte budget is {@code ARTIFACT_QUOTA}, a disk without room is {@code ARTIFACT_STORAGE_FULL} (defect
- * D-0012; decision D3-03).
+ * decision D3-03).
  */
 @Component
 public class CommandOutputWriter {

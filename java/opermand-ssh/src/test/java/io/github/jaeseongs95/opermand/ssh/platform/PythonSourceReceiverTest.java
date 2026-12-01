@@ -56,7 +56,7 @@ class PythonSourceReceiverTest {
     // ================================================================= POSIX target
 
     @Test
-    @DisplayName("RC-B-352 POSIX 명령은 모든 낱말을 작은따옴표로 감싸고 내부 작은따옴표를 '\\'' 로 바꾸며 stdin은 원문 UTF-8이다")
+    @DisplayName("POSIX 명령은 모든 낱말을 작은따옴표로 감싸고 내부 작은따옴표를 '\\'' 로 바꾸며 stdin은 원문 UTF-8이다")
     void posixCommandQuotesEveryWordAndSendsTheSourceAsStdin() {
         String source = "pass\n";
         PreparedCommand command = receiver.prepareLinux(new SourceText(source), args("a'b", "$(id); &"), "/", false);
@@ -71,7 +71,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-352 elevate가 참이면 'sudo' '-n' '--' '/usr/bin/python3' 로 시작하고 거짓이면 인터프리터로 시작한다")
+    @DisplayName("elevate가 참이면 'sudo' '-n' '--' '/usr/bin/python3' 로 시작하고 거짓이면 인터프리터로 시작한다")
     void elevationPutsSudoFirst() {
         SourceText source = new SourceText("pass\n");
         assertThat(receiver.prepareLinux(source, SourceArguments.none(), "/", true).commandLine()).startsWith("'sudo' '-n' '--' '/usr/bin/python3' '-I'");
@@ -79,7 +79,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0172 a POSIX target whose Python is elsewhere runs a source with the interpreter it is given, as a Windows target does: the path is one quoted word, with and without sudo")
+    @DisplayName("a POSIX target whose Python is elsewhere runs a source with the interpreter it is given, as a Windows target does: the path is one quoted word, with and without sudo")
     void aConfiguredPosixInterpreterIsRun() {
         SourceText source = new SourceText("pass\n");
         PosixPythonExecutable interpreter = new PosixPythonExecutable("/opt/my tools/python3.12");
@@ -95,7 +95,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0172 a configured interpreter must be an absolute POSIX path that names a Python: relative, another program, a line break, a NUL or a long text is refused")
+    @DisplayName("a configured interpreter must be an absolute POSIX path that names a Python: relative, another program, a line break, a NUL or a long text is refused")
     void aPosixInterpreterMustBeAnAbsolutePythonPath() {
         for (String bad : List.of("python3", "bin/python3", "/usr/bin/bash", "/usr/bin/python3\nid", "/usr/bin/python3\0", "/usr/bin/python3 -c x", "/" + "a/".repeat(300) + "python3")) {
             assertThatThrownBy(() -> new PosixPythonExecutable(bad)).as("interpreter %s", bad.length() > 40 ? bad.substring(0, 40) : bad).isInstanceOf(IllegalArgumentException.class);
@@ -105,7 +105,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-352 한글·이모지 원문은 UTF-8 바이트 그대로 stdin이 되고 길이 인수는 문자 수가 아니라 바이트 수다. 16384바이트 원문도 받는다")
+    @DisplayName("한글·이모지 원문은 UTF-8 바이트 그대로 stdin이 되고 길이 인수는 문자 수가 아니라 바이트 수다. 16384바이트 원문도 받는다")
     void sourceBytesAreUtf8AndMaximumIsAccepted() {
         String text = "print('한글 😀')\r\n# 끝";
         PreparedCommand command = receiver.prepareLinux(new SourceText(text), SourceArguments.none(), "/", false);
@@ -121,7 +121,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-352 인자 거절: 17개·513바이트(한글 171자)·CR·LF·짝 없는 서로게이트. 512바이트(한글 170자+2)·16개 경계는 받는다")
+    @DisplayName("인자 거절: 17개·513바이트(한글 171자)·CR·LF·짝 없는 서로게이트. 512바이트(한글 170자+2)·16개 경계는 받는다")
     void posixArgumentLimits() {
         SourceText source = new SourceText("pass\n");
         assertRefused(() -> receiver.prepareLinux(source, new SourceArguments(Collections.nCopies(17, "x")), "/", false));
@@ -136,7 +136,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-352 작업 폴더 거절: 상대 경로·빈 값·줄바꿈·제어 문자·513바이트. 512바이트 절대 경로는 받는다")
+    @DisplayName("작업 폴더 거절: 상대 경로·빈 값·줄바꿈·제어 문자·513바이트. 512바이트 절대 경로는 받는다")
     void posixDirectoryLimits() {
         SourceText source = new SourceText("pass\n");
         for (String bad : List.of("relative", "", "x/y", "/x\ny", "/x\ry", "/x\u0001y", "/x\0y", "/" + "a".repeat(512), "/\uD800")) {
@@ -148,7 +148,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-352 명령 줄 2000자 경계: 한 글자 더 넘으면 INVALID_OPERATION_INPUT(인자 512바이트 3개도 거절)")
+    @DisplayName("명령 줄 2000자 경계: 한 글자 더 넘으면 INVALID_OPERATION_INPUT(인자 512바이트 3개도 거절)")
     void posixCommandLineLimitIsExact() {
         SourceText source = new SourceText("pass\n");
         int base = receiver.prepareLinux(source, SourceArguments.none(), "/", false).commandLine().length();
@@ -193,7 +193,7 @@ class PythonSourceReceiverTest {
     // ================================================================= Windows target
 
     @Test
-    @DisplayName("RC-B-595 Windows: stdin은 프레임(헤더 바이트 수, 줄바꿈, JSON 헤더, 원문)이고 헤더는 JSON.stringify와 같은 바이트다")
+    @DisplayName("Windows: stdin은 프레임(헤더 바이트 수, 줄바꿈, JSON 헤더, 원문)이고 헤더는 JSON.stringify와 같은 바이트다")
     void windowsFrameHasTheHeaderAndTheSourceBytes() {
         String source = "print('한글 source stays on stdin')\r\n";
         List<String> argv = List.of("a\"b", "한글", "C:\\tail\\", "a'b", "$(ignored); &");
@@ -210,7 +210,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-595 Windows 명령 줄은 powershell.exe ... -Command \"& (...)\" 이고 부트스트랩에 \" $ ` % CR LF가 없으며 8000자 이하다")
+    @DisplayName("Windows 명령 줄은 powershell.exe ... -Command \"& (...)\" 이고 부트스트랩에 \" $ ` % CR LF가 없으며 8000자 이하다")
     void windowsCommandLineShape() {
         PreparedCommand command = windows("print('x')\n", List.of("a\"b", "$(ignored); &"), "C:\\", PYTHON, false);
         String line = command.commandLine();
@@ -220,7 +220,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-596 launcher: 원문·인자·폴더 비노출, 바이트 단위 복사, finally에서 Close, 상승 요청 없음, 인터프리터는 base64 복원식")
+    @DisplayName("launcher: 원문·인자·폴더 비노출, 바이트 단위 복사, finally에서 Close, 상승 요청 없음, 인터프리터는 base64 복원식")
     void windowsLauncherCopiesBytesAndHidesUserData() throws IOException {
         String source = "print('한글 source stays on stdin')\r\n";
         PreparedCommand command = windows(source, List.of("a\"b", "한글", "C:\\tail\\", "$(ignored); &"), "C:\\work folder", PYTHON, false);
@@ -239,7 +239,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-596 launcher 인수 문자열은 고정 수신기와 프레임의 길이·SHA-256뿐이다(CreateProcess 인용, 작은따옴표 두 배)")
+    @DisplayName("launcher 인수 문자열은 고정 수신기와 프레임의 길이·SHA-256뿐이다(CreateProcess 인용, 작은따옴표 두 배)")
     void windowsLauncherArgumentsAreTheFixedReceiverAndTheFrameDigest() throws IOException {
         PreparedCommand command = windows("print('x')\n", List.of("secret-arg"), "C:\\secret-dir", PYTHON, false);
         String launcher = launcherOf(command);
@@ -255,7 +255,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-596 곡선 따옴표·calc.exe 인자와 곡선 따옴표 경로는 launcher 평문에 없고 인터프리터는 base64 복원식이다")
+    @DisplayName("곡선 따옴표·calc.exe 인자와 곡선 따옴표 경로는 launcher 평문에 없고 인터프리터는 base64 복원식이다")
     void curlyQuotesNeverReachTheLauncherText() throws IOException {
         String interpreter = "C:\\\u2018\u2019\u201c\u201d\\python.exe";
         PreparedCommand command = windows("pass\n", List.of("\u2018\u2019\u201c\u201d", "\u2019; calc.exe; }catch{};#"), "C:\\\u2018\u2019\u201c\u201d", interpreter, false);
@@ -268,7 +268,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-596 elevate: 헤더가 \"elevate\":true이고 수신기가 compile 앞에서 IsUserAnAdmin을 검사하며 launcher는 상승을 요청하지 않는다")
+    @DisplayName("elevate: 헤더가 \"elevate\":true이고 수신기가 compile 앞에서 IsUserAnAdmin을 검사하며 launcher는 상승을 요청하지 않는다")
     void windowsElevationIsAnAdministratorTokenCheckInTheReceiver() throws IOException {
         PreparedCommand command = windows("pass\n", List.of(), "C:\\", PYTHON, true);
         assertThat(headerOf(command)).endsWith("\"elevate\":true}");
@@ -279,7 +279,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-595 hostedtoolcache 인터프리터 경로 2종(역슬래시·슬래시)을 받는다")
+    @DisplayName("hostedtoolcache 인터프리터 경로 2종(역슬래시·슬래시)을 받는다")
     void hostedToolCachePathsAreAccepted() throws IOException {
         for (String path : List.of("C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe", "C:/hostedtoolcache/windows/Python/3.13.9/x64/python.exe")) {
             Matcher fileName = FILE_NAME.matcher(launcherOf(windows("pass\n", List.of(), "C:\\", path, false)));
@@ -289,7 +289,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-598 Windows 경계: 원문 16384바이트, 인자 JSON 정확히 4096바이트(elevate 포함), 512바이트 경로·폴더 동시 최대도 시작 명령 8000자 이하")
+    @DisplayName("Windows 경계: 원문 16384바이트, 인자 JSON 정확히 4096바이트(elevate 포함), 512바이트 경로·폴더 동시 최대도 시작 명령 8000자 이하")
     void windowsBoundaries() {
         PreparedCommand big = windows("x".repeat(SourceText.MAX_BYTES), List.of(), "C:\\", PYTHON, false);
         assertThat(headerOf(big)).contains("\"sourceBytes\":16384");
@@ -318,7 +318,7 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("RC-B-597 Windows 인자 거절: 17개·513바이트·CR·LF·짝 없는 서로게이트·512바이트 8개(JSON 4096 초과)")
+    @DisplayName("Windows 인자 거절: 17개·513바이트·CR·LF·짝 없는 서로게이트·512바이트 8개(JSON 4096 초과)")
     void windowsArgumentRefusals() {
         assertRefused(() -> windows("pass", Collections.nCopies(17, "x"), "C:\\", PYTHON, false));
         assertRefused(() -> windows("pass", List.of("x".repeat(513)), "C:\\", PYTHON, false));

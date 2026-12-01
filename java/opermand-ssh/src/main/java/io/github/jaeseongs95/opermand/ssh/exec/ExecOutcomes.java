@@ -83,7 +83,7 @@ public final class ExecOutcomes {
         ExecutionReason reason = switch (facts.stop()) {
             case CANCEL -> ExecutionReason.CANCEL;
             case DEADLINE -> ExecutionReason.DEADLINE;
-            // When several failures overlap, the kind of cause decides, not the order they were noticed in (defect D-0038, the codes stay apart): a session that is gone
+            // When several failures overlap, the kind of cause decides, not the order they were noticed in (the codes stay apart): a session that is gone
             // is a lost transport; a failed write of the input is INPUT_FAILED only while the session still lives (a write on a dead session fails because of the loss).
             case INPUT_FAILED -> facts.sessionLost() && !exited ? ExecutionReason.TRANSPORT_LOST : ExecutionReason.INPUT_FAILED;
             case NONE, REPLY_TIMEOUT -> exited ? ExecutionReason.EXIT : ExecutionReason.TRANSPORT_LOST;
@@ -91,7 +91,7 @@ public final class ExecOutcomes {
         boolean transportLost = reason == ExecutionReason.TRANSPORT_LOST;
         RemoteState remote = exited ? RemoteState.EXITED : RemoteState.UNKNOWN;
         // A channel that closed proves the cleanup of a lost transport (nothing is left to close), an execution whose end was seen,
-        // or a target whose remote process-tree termination succeeded (SSH_PORTAL-D-0091).
+        // or a target whose remote process-tree termination succeeded.
         CleanupState cleanup = facts.channelClosed() && (exited || transportLost || facts.processTreeCleanupConfirmed())
             ? CleanupState.COMPLETE : CleanupState.INCOMPLETE;
         Reconciliation reconciliation = remote == RemoteState.UNKNOWN || cleanup == CleanupState.INCOMPLETE ? Reconciliation.REQUIRED : Reconciliation.NOT_REQUIRED;

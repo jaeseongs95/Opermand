@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -11,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +33,7 @@ import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
+import io.github.jaeseongs95.opermand.store.H2LockWaits;
 
 /**
  * S2-DB-06: claims from two threads. The slice does not wrap these tests in a transaction (each call runs inside a caller-owned transaction via {@link TransactionTemplate},
@@ -70,7 +73,7 @@ class JdbcClaimStoreConcurrencyTest {
             Operation a = fx.queued(journal, fx.command("a" + round, "alpha", "echo a", new ConflictKey.None()));
             Operation b = fx.queued(journal, fx.command("b" + round, "beta", "echo b", new ConflictKey.None()));
 
-            List<ClaimResult> results = raceTwoClaims(a, b);
+            List<ClaimResult> results = raceTwoClaimsWithLockWait(a, b, ONE_AT_A_TIME, "operation_slot");
 
             assertThat(results.stream().filter(ClaimResult.Claimed.class::isInstance).count()).as("round " + round).isEqualTo(1);
             assertThat(results.stream().filter(result -> !(result instanceof ClaimResult.Claimed)).toList()).as("the loser of round " + round)
@@ -86,7 +89,7 @@ class JdbcClaimStoreConcurrencyTest {
         for (int round = 0; round < ROUNDS; round++) {
             Operation queued = fx.queued(journal, fx.command("same" + round, "alpha", "echo", new ConflictKey.None()));
 
-            List<ClaimResult> results = raceTwoClaims(queued, queued);
+            List<ClaimResult> results = raceTwoClaimsWithLockWait(queued, queued, ONE_AT_A_TIME, "operation_slot");
 
             assertThat(results.stream().filter(ClaimResult.Claimed.class::isInstance).count()).as("round " + round).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_slot WHERE scope = 'GLOBAL'", Long.class)).as("round " + round).isEqualTo(1);
@@ -102,7 +105,8 @@ class JdbcClaimStoreConcurrencyTest {
             Operation a = fx.queued(journal, fx.command("fa" + round, "alpha", "echo a", new ConflictKey.Of("installer")));
             Operation b = fx.queued(journal, fx.command("fb" + round, "alpha", "echo b", new ConflictKey.Of("installer")));
 
-            List<ClaimResult> results = raceTwoClaims(a, b, roomy);
+            // Under READ COMMITTED, the second tx also sees slot 1 unclaimed and blocks on operation_slot before reaching operation_fence.
+            List<ClaimResult> results = raceTwoClaimsWithLockWait(a, b, roomy, "operation_slot");
 
             assertThat(results.stream().filter(ClaimResult.Claimed.class::isInstance).count()).as("round " + round).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_fence", Long.class)).as("round " + round).isEqualTo(1);
@@ -110,37 +114,44 @@ class JdbcClaimStoreConcurrencyTest {
         }
     }
 
-    private List<ClaimResult> raceTwoClaims(Operation first, Operation second) throws Exception {
-        return raceTwoClaims(first, second, ONE_AT_A_TIME);
-    }
-
-    private List<ClaimResult> raceTwoClaims(Operation first, Operation second, ConcurrencyLimits limits) throws InterruptedException, ExecutionException, TimeoutException {
-        // The pool is the test's own: the threads are what the dispatcher and a second instance would be.
+    private List<ClaimResult> raceTwoClaimsWithLockWait(Operation first, Operation second, ConcurrencyLimits limits, String contendedTable)
+            throws InterruptedException, ExecutionException, TimeoutException {
         ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch holderReady = new CountDownLatch(1);
+        CountDownLatch releaseHolder = new CountDownLatch(1);
+        AtomicLong holderSession = new AtomicLong(-1L);
         try {
-            CyclicBarrier together = new CyclicBarrier(2);
-            List<Future<ClaimResult>> futures = new ArrayList<>();
-            for (Operation operation : List.of(first, second)) {
-                futures.add(pool.submit(() -> {
-                    together.await(10, TimeUnit.SECONDS);
-                    try {
-                        return tx.execute(status -> claims.claim(operation.id(), operation.version(), limits, JournalFixture.NOW.plusSeconds(10)));
-                    } catch (DuplicateKeyException e) {
-                        return new ClaimResult.Contended();
-                    } catch (RequestRefusedException e) {
-                        if (e.code() == OperationErrorCode.OPERATION_VERSION_CONFLICT) {
-                            return new ClaimResult.NotQueued();
-                        }
-                        throw e;
+            Future<ClaimResult> firstFuture = pool.submit(() -> tx.execute(status -> {
+                ClaimResult claimed = claims.claim(first.id(), first.version(), limits, JournalFixture.NOW.plusSeconds(10));
+                holderSession.set(H2LockWaits.currentSessionId(jdbc));
+                holderReady.countDown();
+                H2LockWaits.awaitRelease(releaseHolder);
+                return claimed;
+            }));
+            assertThat(holderReady.await(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)).isTrue();
+            Future<ClaimResult> secondFuture = pool.submit(() -> {
+                try {
+                    return tx.execute(status -> claims.claim(second.id(), second.version(), limits, JournalFixture.NOW.plusSeconds(10)));
+                } catch (DuplicateKeyException e) {
+                    return new ClaimResult.Contended();
+                } catch (RequestRefusedException e) {
+                    if (e.code() == OperationErrorCode.OPERATION_VERSION_CONFLICT) {
+                        return new ClaimResult.NotQueued();
                     }
-                }));
+                    throw e;
+                }
+            });
+            try {
+                H2LockWaits.awaitWaiting(jdbc, holderSession.get(), contendedTable, 1, secondFuture);
+            } finally {
+                releaseHolder.countDown();
             }
-            List<ClaimResult> results = new ArrayList<>();
-            for (Future<ClaimResult> future : futures) {
-                results.add(future.get(30, TimeUnit.SECONDS));
-            }
-            return results;
+            return List.of(
+                firstFuture.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS),
+                secondFuture.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)
+            );
         } finally {
+            releaseHolder.countDown();
             pool.shutdownNow();
         }
     }

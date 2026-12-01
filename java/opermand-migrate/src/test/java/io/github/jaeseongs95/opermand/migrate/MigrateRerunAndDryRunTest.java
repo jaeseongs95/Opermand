@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
 
-/** Requirement 4 (rerun, defect D-0016) and the dry run of requirement 9; and the 2.x files are never changed by any of them. */
+/** Requirement 4 (rerun) and the dry run of requirement 9; and the 2.x files are never changed by any of them. */
 class MigrateRerunAndDryRunTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":1}";

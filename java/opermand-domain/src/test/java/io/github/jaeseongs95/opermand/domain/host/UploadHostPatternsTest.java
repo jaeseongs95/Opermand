@@ -13,7 +13,7 @@ import tools.jackson.databind.JsonNode;
 class UploadHostPatternsTest {
 
     @Test
-    @DisplayName("RC-B-887 every shared upload host vector, and a null or 65537 character setting")
+    @DisplayName("every shared upload host vector, and a null or 65537 character setting")
     void sharedUploadHostVectors() throws IOException {
         int checked = 0;
         for (JsonNode vector : new SettingsVectors().uploadHostVectors()) {
@@ -35,7 +35,7 @@ class UploadHostPatternsTest {
     }
 
     @Test
-    @DisplayName("RC-B-887 every shared match vector: an exact host matches itself, a wildcard matches every host below its domain and nothing else")
+    @DisplayName("every shared match vector: an exact host matches itself, a wildcard matches every host below its domain and nothing else")
     void sharedMatchVectors() throws IOException {
         for (JsonNode vector : new SettingsVectors().uploadHostMatchVectors()) {
             UploadHostPattern pattern = UploadHostPattern.parse(vector.get("pattern").stringValue());
@@ -50,7 +50,7 @@ class UploadHostPatternsTest {
     }
 
     @Test
-    @DisplayName("RC-B-891 the fourteen wrong upload hosts are all refused")
+    @DisplayName("the fourteen wrong upload hosts are all refused")
     void wrongUploadHostsAreRefused() {
         List<String> wrong = List.of("https://files.test/a", "*", "files.*.test", "files.test.", "owner@files.test", "files.test:443", "127.0.0.1", "::1", "127.1", "2130706433",
             "0x7f000001", "0177.0.0.1", "files.test,,other.test", "files.test\nBRIDGE_UI_ENABLED=false");
@@ -61,7 +61,7 @@ class UploadHostPatternsTest {
     }
 
     @Test
-    @DisplayName("RC-B-891 a host label that is Punycode must be a canonical one")
+    @DisplayName("a host label that is Punycode must be a canonical one")
     void punycodeLabels() {
         assertThat(UploadHostPatterns.parse("xn--bcher-kva.example").values()).hasSize(1);
         assertThatThrownBy(() -> UploadHostPatterns.parse("files.xn--a.example")).isInstanceOf(IllegalArgumentException.class);
@@ -69,7 +69,7 @@ class UploadHostPatternsTest {
     }
 
     @Test
-    @DisplayName("RC-B-887 the host name rules that decide the vectors: a numeric last label is an address, the IPv6 and IPv4 canonical forms")
+    @DisplayName("the host name rules that decide the vectors: a numeric last label is an address, the IPv6 and IPv4 canonical forms")
     void hostNameRules() {
         assertThat(new HostName("127.0.0.1").isCanonicalIpv4()).isTrue();
         assertThat(new HostName("127.0.0.01").isCanonicalIpv4()).isFalse();

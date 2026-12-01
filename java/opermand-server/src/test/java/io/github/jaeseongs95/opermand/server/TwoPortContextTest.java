@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 
 /**
- * S4-WS-01..06, S4-HE-01..04, SSH_PORTAL-D-0081, SSH_PORTAL-D-0133: verifies the real two-port {@link PortalServerApplication}
+ * S4-WS-01..06, S4-HE-01..04: verifies the real two-port {@link PortalServerApplication}
  * parent + isolated MCP/admin child contexts, strict bean isolation, standard response headers, Actuator {@code /health}
  * on MCP port only (zero detail disclosure, parent indicator propagation), and clean parent-driven shutdown.
  */

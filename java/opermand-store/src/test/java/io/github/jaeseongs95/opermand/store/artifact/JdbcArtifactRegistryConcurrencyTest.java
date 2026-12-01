@@ -4,11 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -18,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +36,7 @@ import io.github.jaeseongs95.opermand.domain.error.ErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.store.H2LockWaits;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 
 /**
@@ -61,14 +64,16 @@ class JdbcArtifactRegistryConcurrencyTest {
     private final StagedActionRowRepository actions;
     private final ArtifactChunkRowRepository chunks;
     private final ArtifactRowRepository artifacts;
+    private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
 
     JdbcArtifactRegistryConcurrencyTest(ArtifactRegistry registry, StagedActionRowRepository actions, ArtifactChunkRowRepository chunks,
-                                        ArtifactRowRepository artifacts, PlatformTransactionManager transactionManager) {
+                                        ArtifactRowRepository artifacts, JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this.registry = registry;
         this.actions = actions;
         this.chunks = chunks;
         this.artifacts = artifacts;
+        this.jdbc = jdbc;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -81,12 +86,16 @@ class JdbcArtifactRegistryConcurrencyTest {
     }
 
     @Test
-    @DisplayName("RC-B-095: two callers that complete the same consumption at once both get the tombstone, and the row charges one byte once")
+    @DisplayName("two callers that complete the same consumption at once: second waits on DB lock, both get tombstone, and storage_budget charges one byte once")
     void aDuplicateRemovalChargesOnce() throws Exception {
         ArtifactId id = fixtures.readyArtifact(registry, fixtures.stagedFile(4), fixtures.bytes(4, 5));
         registry.beginConsume(id, ConsumeReason.REMOVED);
 
-        List<Optional<ErrorCode>> outcomes = race(() -> registry.completeConsume(id, ConsumeReason.REMOVED), () -> registry.completeConsume(id, ConsumeReason.REMOVED));
+        List<Optional<ErrorCode>> outcomes = raceWithLockWait(
+            () -> registry.completeConsume(id, ConsumeReason.REMOVED),
+            () -> registry.completeConsume(id, ConsumeReason.REMOVED),
+            "artifact"
+        );
 
         assertThat(successes(outcomes)).isEqualTo(2L);
         ArtifactRecord record = registry.find(id).orElseThrow();
@@ -96,12 +105,15 @@ class JdbcArtifactRegistryConcurrencyTest {
     }
 
     @Test
-    @DisplayName("RC-A-161 / RC-A-164: two callers that acknowledge the same chunk number at once: exactly one wins, the other gets ARTIFACT_CHUNK_CONFLICT, one chunk row exists")
+    @DisplayName("two callers that acknowledge the same chunk number at once: second waits on DB lock then gets ARTIFACT_CHUNK_CONFLICT")
     void theSameChunkNumberIsAcknowledgedOnce() throws Exception {
         ArtifactId id = fixtures.reservedId(tx.execute(status -> registry.reserve(fixtures.upload(8), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
 
-        List<Optional<ErrorCode>> outcomes = race(() -> registry.append(id, 0, fixtures.chunk(fixtures.bytes(4, 1))),
-            () -> registry.append(id, 0, fixtures.chunk(fixtures.bytes(4, 1))));
+        List<Optional<ErrorCode>> outcomes = raceWithLockWait(
+            () -> registry.append(id, 0, fixtures.chunk(fixtures.bytes(4, 1))),
+            () -> registry.append(id, 0, fixtures.chunk(fixtures.bytes(4, 1))),
+            "artifact_chunk"
+        );
 
         assertThat(successes(outcomes)).isEqualTo(1L);
         assertThat(refusals(outcomes)).containsExactly(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
@@ -112,13 +124,17 @@ class JdbcArtifactRegistryConcurrencyTest {
     }
 
     @Test
-    @DisplayName("RC-A-164: two operations submitted from one upload at once: exactly one is bound, the other gets ARTIFACT_ALREADY_SUBMITTED")
+    @DisplayName("two operations submitted from one upload at once: second waits on DB lock then gets ARTIFACT_ALREADY_SUBMITTED")
     void onlyOneOperationIsBoundToAnUpload() throws Exception {
         ArtifactId id = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 2));
         OperationId first = new OperationId("a".repeat(48));
         OperationId second = new OperationId("b".repeat(48));
 
-        List<Optional<ErrorCode>> outcomes = race(() -> registry.submit(id, first), () -> registry.submit(id, second));
+        List<Optional<ErrorCode>> outcomes = raceWithLockWait(
+            () -> registry.submit(id, first),
+            () -> registry.submit(id, second),
+            "artifact"
+        );
 
         assertThat(successes(outcomes)).isEqualTo(1L);
         assertThat(refusals(outcomes)).containsExactly(ArtifactErrorCode.ARTIFACT_ALREADY_SUBMITTED);
@@ -126,18 +142,26 @@ class JdbcArtifactRegistryConcurrencyTest {
         assertThat(submission).isIn(new ArtifactSubmission.SubmittedAs(first), new ArtifactSubmission.SubmittedAs(second));
     }
 
-    /** Runs both calls at the same moment (a barrier) on two threads and returns, per call, no code for a success or the code of its refusal. */
-    private List<Optional<ErrorCode>> race(Runnable first, Runnable second) throws Exception {
-        CyclicBarrier barrier = new CyclicBarrier(2);
+    /** Holds transaction 1 uncommitted until H2 reports transaction 2 blocked on the DB lock, then commits transaction 1. */
+    private List<Optional<ErrorCode>> raceWithLockWait(Runnable first, Runnable second, String contendedTable) throws Exception {
+        CountDownLatch holderReady = new CountDownLatch(1);
+        CountDownLatch releaseHolder = new CountDownLatch(1);
+        AtomicLong holderSession = new AtomicLong(-1L);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<Optional<ErrorCode>> one = pool.submit(() -> {
-                barrier.await();
-                return attempt(first);
-            });
-            Future<Optional<ErrorCode>> two = pool.submit(() -> {
-                barrier.await();
-                return attempt(second);
-            });
+            Future<Optional<ErrorCode>> one = pool.submit(() -> tx.execute(status -> {
+                first.run();
+                holderSession.set(H2LockWaits.currentSessionId(jdbc));
+                holderReady.countDown();
+                H2LockWaits.awaitRelease(releaseHolder);
+                return Optional.empty();
+            }));
+            assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            Future<Optional<ErrorCode>> two = pool.submit(() -> attempt(second));
+            try {
+                H2LockWaits.awaitWaiting(jdbc, holderSession.get(), contendedTable, 1, two);
+            } finally {
+                releaseHolder.countDown();
+            }
             return List.of(one.get(WAIT_SECONDS, TimeUnit.SECONDS), two.get(WAIT_SECONDS, TimeUnit.SECONDS));
         }
     }

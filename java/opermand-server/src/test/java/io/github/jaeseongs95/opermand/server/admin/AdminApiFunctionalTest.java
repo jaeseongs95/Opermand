@@ -350,7 +350,7 @@ class AdminApiFunctionalTest {
 
             Reply version = get(http, "/api/version", ownerAuth);
             assertThat(version.status()).isEqualTo(200);
-            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("3.0.1");
+            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("3.1.0");
             assertThat(MAPPER.readTree(version.text()).get("status").asString())
                 .isIn("unavailable", "up_to_date", "update_available");
 
@@ -384,7 +384,7 @@ class AdminApiFunctionalTest {
     }
 
     @Test
-    @DisplayName("SEC-04: isolates direct upload staging, operation observation, and download links by device token owner without blocking owner access")
+    @DisplayName("isolates direct upload staging, operation observation, and download links by device token owner without blocking owner access")
     void enforcesDeviceOwnershipIsolationAcrossTransfersOperationsAndDownloads(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);

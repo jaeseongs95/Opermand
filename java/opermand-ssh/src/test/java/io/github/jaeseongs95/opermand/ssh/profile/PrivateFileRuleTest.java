@@ -23,7 +23,7 @@ import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 
 /**
- * What the product creates for itself (the file of known hosts and its folder) is private to its owner, and what exists is left as it is (decision D-0117; 2.x PF-04 and PF-05
+ * What the product creates for itself (the file of known hosts and its folder) is private to its owner, and what exists is left as it is (decision; 2.x PF-04 and PF-05
  * refused a profile file that others could use, and 3.0 does not). The tests go through the file system of the machine they run on, whichever kind it is: the rule is chosen
  * by what the file store offers, so a volume with permission bits and an NTFS volume with an access control list are served by the same calls. The creation tests run on both
  * kinds; the tests that need one kind (the read-back of permission bits, the denial of an access control list) say so with {@code TestFiles#requireOrSkip}: without the property

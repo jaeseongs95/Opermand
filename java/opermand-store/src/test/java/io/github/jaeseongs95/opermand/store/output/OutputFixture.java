@@ -23,7 +23,7 @@ final class OutputFixture {
 
     static final DiskSpace UNLIMITED_DISK = new DiskSpace(Long.MAX_VALUE);
 
-    /** The column holds the UTC date and time of the moment (D-0161), whatever zone the JVM of the run is in. */
+    /** The column holds the UTC date and time of the moment, whatever zone the JVM of the run is in. */
     private static final LocalDateTime CREATED = LocalDateTime.ofInstant(Instant.parse("2026-11-12T00:00:00Z"), ZoneOffset.UTC);
 
     private final JdbcTemplate jdbc;

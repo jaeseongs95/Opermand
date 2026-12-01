@@ -448,6 +448,42 @@ class OperationViewPresenterTest {
     }
 
     @Test
+    @DisplayName("readAdminOutputPage honors OutputFormat.JSON when present and falls back to TEXT when absent")
+    void adminOutputPageSupportsFormatAndFallback() {
+        StubOutputManifestStore outputs = new StubOutputManifestStore();
+        StubOutputPayloadStore payloads = new StubOutputPayloadStore();
+        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+            new StubArtifactRegistry(), outputs, payloads, new StubJournal(), null, null);
+
+        byte[] textBytes = "plain-text".getBytes(StandardCharsets.UTF_8);
+        byte[] jsonBytes = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+        byte[] combined = new byte[textBytes.length + jsonBytes.length];
+        System.arraycopy(textBytes, 0, combined, 0, textBytes.length);
+        System.arraycopy(jsonBytes, 0, combined, textBytes.length, jsonBytes.length);
+        payloads.bytes = combined;
+
+        FormatSpan textSpan = new FormatSpan(0L, textBytes.length, SHA, List.of(SHA));
+        FormatSpan jsonSpan = new FormatSpan(textBytes.length, jsonBytes.length, SHA, List.of(SHA));
+        OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
+        outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
+            combined.length, combined.length, new OutputFormats(Map.of(OutputFormat.TEXT, textSpan, OutputFormat.JSON, jsonSpan)),
+            new StreamInfo.NoStream(), 1L));
+
+        assertThat(presenter.readAdminOutputPage(OP_ID, 0, 64, OutputFormat.TEXT).text()).isEqualTo("plain-text");
+        assertThat(payloads.lastFormat).isEqualTo(OutputFormat.TEXT);
+        assertThat(presenter.readAdminOutputPage(OP_ID, 0, 64, OutputFormat.JSON).text()).isEqualTo("{\"ok\":true}");
+        assertThat(payloads.lastFormat).isEqualTo(OutputFormat.JSON);
+
+        // Fallback to TEXT when JSON format span is absent
+        outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
+            textBytes.length, textBytes.length, new OutputFormats(Map.of(OutputFormat.TEXT, textSpan)),
+            new StreamInfo.NoStream(), 1L));
+        payloads.bytes = textBytes;
+        assertThat(presenter.readAdminOutputPage(OP_ID, 0, 64, OutputFormat.JSON).text()).isEqualTo("plain-text");
+        assertThat(payloads.lastFormat).isEqualTo(OutputFormat.TEXT);
+    }
+
+    @Test
     @DisplayName("presentStagedFile, presentTransferStatus, and presentDesktopSession/Close cover all states")
     void presentStagedTransferAndDesktopViews() {
         StubJournal journal = new StubJournal();
@@ -544,6 +580,226 @@ class OperationViewPresenterTest {
         assertThat(closed.sessionState()).isEqualTo(DesktopSessionStateWire.TERMINATED);
         DesktopLeaseRecord expiredLease = new DesktopLeaseRecord(sessionId, new RequestKey(VALID_KEY), SHA, new TargetId("default"), REV, DesktopLeaseBackend.RFB, 1L, DesktopLeaseState.EXPIRED, NOW, NOW.plusSeconds(60), NOW, 2L);
         assertThat(presenter.presentDesktopClose(expiredLease).sessionState()).isEqualTo(DesktopSessionStateWire.UNKNOWN);
+    }
+
+    @Test
+    @DisplayName("Covers remaining GUI/file-policy/reconciliation/output-channel/artifact presenter branches")
+    void coversRemainingPresenterEdgeBranches() {
+        // 1. Blank adminOrigin, AttachedRfb OFF, ManagedXvnc ON, null filePathPolicy
+        Target rfbOff = target("rfb-off", TargetOs.LINUX, new DesktopSettings.AttachedRfb(Toggle.OFF, 5901, new DesktopGeometry(800, 600)));
+        Target xvncOn = target("xvnc-on", TargetOs.LINUX, new DesktopSettings.ManagedXvnc(Toggle.ON, new DesktopGeometry(800, 600)));
+        WebSecuritySettings blankOriginSec = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false
+        );
+        TargetSource source = id -> switch (id.value()) {
+            case "rfb-off" -> new TargetLookup.Found(resolve(rfbOff));
+            case "xvnc-on" -> new TargetLookup.Found(resolve(xvncOn));
+            default -> new TargetLookup.NotRegistered(id);
+        };
+        OperationViewPresenter nullPolicyPresenter = presenter(List.of(rfbOff, xvncOn), source, null,
+            new StubArtifactRegistry(), new StubOutputManifestStore(), new StubOutputPayloadStore(), new StubJournal(),
+            blankOriginSec, DesktopLeaseBackend.XVNC);
+        TargetsData td = nullPolicyPresenter.presentTargets();
+        assertThat(td.targets().get(0).gui().status()).isEqualTo(GuiStatusWire.DISABLED);
+        assertThat(td.targets().get(1).gui().status()).isEqualTo(GuiStatusWire.CONFIGURED);
+        assertThat(td.targets().get(0).filePolicy().mode()).isEqualTo(FileAccessModeWire.SSH_ACCOUNT_PERMISSIONS);
+
+        // 2. Non-matching short requestKey, AuditState.FAILED, AGENT_CLI via presentOperation & Unsettled via presentAdminOperationView,
+        //    verified reconciliation evidence, NoResult failed flags for DENIED/EXPIRED/UNKNOWN/CANCELLED
+        StubArtifactRegistry artifacts = new StubArtifactRegistry();
+        StubOutputManifestStore outputs = new StubOutputManifestStore();
+        StubOutputPayloadStore payloads = new StubOutputPayloadStore();
+        OperationViewPresenter p = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+            artifacts, outputs, payloads, new StubJournal(), null, null);
+
+        Operation unsettledCli = restoreOp(OP_ID, VALID_KEY, OperationKind.AGENT_CLI, new AgentCliInput(SHA), OperationState.RUNNING,
+            ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
+            new Settlement.Unsettled(), AuditState.FAILED, null);
+        AdminOperationView cliUnsettledView = p.presentAdminOperationView(unsettledCli, false, null);
+        assertThat(cliUnsettledView.finishedAt()).isNull();
+        OperationData cliOpData = p.presentOperation(unsettledCli, false, null);
+        assertThat(cliOpData.operationKey()).isEqualTo(VALID_KEY);
+        assertThat(cliOpData.auditFailure()).isTrue();
+
+        Operation verifiedCli = restoreOp(OP_ID, VALID_KEY, OperationKind.AGENT_CLI, new AgentCliInput(SHA), OperationState.COMPLETED,
+            ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
+            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            AuditState.NONE,
+            new ReconciledAs(new ReconciliationEvidence.Completed(new CompletionEvidence.CommandExited(0)), NOW));
+        assertThat(p.presentAdminOperationView(verifiedCli, false, null).reconciliation().evidenceKind()).isEqualTo("verified");
+
+        for (OperationState st : List.of(OperationState.DENIED, OperationState.EXPIRED, OperationState.UNKNOWN, OperationState.CANCELLED)) {
+            ApprovalMode mode = (st == OperationState.DENIED || st == OperationState.EXPIRED) ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
+            OutcomeCertainty cert = st == OperationState.UNKNOWN ? OutcomeCertainty.UNKNOWN : OutcomeCertainty.EXITED;
+            Reconciliation rec = st == OperationState.UNKNOWN ? Reconciliation.REQUIRED : Reconciliation.NOT_REQUIRED;
+            Operation op = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+                st, mode, new DecisionRecord.NoDecision(), new Deadline.None(),
+                new Settlement.Settled(new RecordedResult.NoResult(), cert, rec, NOW),
+                AuditState.NONE, null);
+            assertThat(p.presentOperation(op, false, null).failed()).isEqualTo(st != OperationState.CANCELLED);
+        }
+
+        // 3. OutputManifest READY with no TEXT span -> sha256 null; Download with unready/pending artifact -> null summary
+        OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
+        outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
+            0L, 0L, new OutputFormats(Map.of()), new StreamInfo.NoStream(), 1L));
+        Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+            OperationState.COMPLETED, ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
+            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+        assertThat(p.presentOperation(cmdOp, false, null).output().sha256()).isNull();
+
+        FileBinding binding = FileBinding.of("default", REV.hex());
+        DownloadInput dlInput = new DownloadInput(new PosixRemotePath("/tmp/dl.bin"), Elevation.NONE, binding, EMPTY_TEXT, EMPTY_TEXT);
+        Operation dlOp = restoreOp(OP_ID, VALID_KEY, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
+            ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
+            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+        ArtifactSpec unsealedSpec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, new FileName("dl.bin"), 10L, new ArtifactOrigin.Transfer(),
+            new ArtifactDestination.Assigned(new PosixRemotePath("/tmp/dl.bin"), new TargetId("default"), REV, BindingKind.BOUND),
+            OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(5), null);
+        artifacts.byOperation.put(OP_ID, new ArtifactRecord(ART_ID, unsealedSpec, ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(),
+            new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(60)));
+        assertThat(p.presentOperation(dlOp, false, null).artifact()).isNull();
+        artifacts.byOperation.put(OP_ID, new ArtifactRecord(ART_ID, unsealedSpec, ArtifactState.READY, 0L, 0, new ContentDigest.Pending(),
+            new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(60)));
+        assertThat(p.presentOperation(dlOp, false, null).artifact()).isNull();
+        assertThat(p.presentTransferData(artifacts.byOperation.get(OP_ID)).sha256()).isEqualTo("0".repeat(64));
+
+        // 4. Staged artifact PINNED past expiresAt and null expectedSha256
+        ArtifactUuid uuid = new ArtifactUuid(java.util.UUID.fromString("11111111-2222-4333-8444-555555555556"));
+        ArtifactSpec pinnedSpec = new ArtifactSpec(ArtifactDirection.UPLOAD, new FileName("pin.txt"), 10L,
+            new ArtifactOrigin.Staged(uuid, OWNER, VALID_KEY), new ArtifactDestination.Unassigned(), OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE,
+            UploadProtocol.MCP_JSON_V1, ArtifactRetention.PINNED, Duration.ofMinutes(5), null);
+        ArtifactRecord pinnedRec = new ArtifactRecord(ART_ID, pinnedSpec, ArtifactState.READY, 10L, 1, new ContentDigest.Pending(),
+            new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW.minusSeconds(600), NOW.minusSeconds(1));
+        StagedFile pinnedView = p.presentStagedFile(new StagedFileView(pinnedRec, List.of()));
+        assertThat(pinnedView.state()).isEqualTo(StagedFileStateWire.READY);
+        assertThat(pinnedView.sha256()).isEqualTo("0".repeat(64));
+
+        // 5. Output page maxBytes > OUTPUT_PAGE_BYTES, multi-chunk read + skip (>16384), SeekableByteChannel position, early EOF
+        byte[] big = new byte[40_000];
+        java.util.Arrays.fill(big, (byte) 'A');
+        FormatSpan bigSpan = new FormatSpan(0L, big.length, SHA, List.of(SHA));
+        outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
+            big.length, big.length, new OutputFormats(Map.of(OutputFormat.TEXT, bigSpan)), new StreamInfo.NoStream(), 1L));
+        payloads.bytes = big;
+
+        assertThatThrownBy(() -> p.readAdminOutputPage(OP_ID, 0, OperationViewPresenter.OUTPUT_PAGE_BYTES + 1))
+            .isInstanceOf(RequestRefusedException.class);
+        // Non-seekable skip > 16384 and read full page
+        OutputPage bigRead = p.readAdminOutputPage(OP_ID, 17_000, OperationViewPresenter.OUTPUT_PAGE_BYTES);
+        assertThat(bigRead.bytes()).isEqualTo(OperationViewPresenter.OUTPUT_PAGE_BYTES);
+
+        // SeekableByteChannel cursor > 0 & early EOF in both skipChannel and readFormatRange
+        OutputPayloadStore seekableAndShortStore = new OutputPayloadStore() {
+            boolean useSeekable = true;
+            boolean shortStream = false;
+
+            @Override
+            public long append(OutputId id, StreamFrame frame) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public OutputFormats finish(OutputId id, byte[] json, byte[] text) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PayloadRead openFormat(OutputId id, OutputFormat format, FormatSpan span) {
+                if (useSeekable) {
+                    byte[] data = "0123456789".getBytes(StandardCharsets.UTF_8);
+                    return new PayloadRead(new java.nio.channels.SeekableByteChannel() {
+                        private int pos;
+                        private boolean open = true;
+
+                        @Override
+                        public int read(ByteBuffer dst) {
+                            if (pos >= data.length) {
+                                return -1;
+                            }
+                            int n = Math.min(dst.remaining(), data.length - pos);
+                            dst.put(data, pos, n);
+                            pos += n;
+                            return n;
+                        }
+
+                        @Override
+                        public int write(ByteBuffer src) {
+                            throw new UnsupportedOperationException();
+                        }
+
+                        @Override
+                        public long position() {
+                            return pos;
+                        }
+
+                        @Override
+                        public java.nio.channels.SeekableByteChannel position(long newPosition) {
+                            pos = (int) newPosition;
+                            return this;
+                        }
+
+                        @Override
+                        public long size() {
+                            return data.length;
+                        }
+
+                        @Override
+                        public java.nio.channels.SeekableByteChannel truncate(long size) {
+                            throw new UnsupportedOperationException();
+                        }
+
+                        @Override
+                        public boolean isOpen() {
+                            return open;
+                        }
+
+                        @Override
+                        public void close() {
+                            open = false;
+                        }
+                    }, data.length);
+                }
+                byte[] truncated = shortStream ? new byte[] {'x', 'y'} : new byte[0];
+                return new PayloadRead(Channels.newChannel(new ByteArrayInputStream(truncated)), truncated.length);
+            }
+
+            @Override
+            public PayloadRead openStream(OutputId id) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Digest streamDigest(OutputId id) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void delete(OutputId id) {
+            }
+
+            @Override
+            public long retainedBytes(OutputId id) {
+                return 0L;
+            }
+
+            @Override
+            public void quarantine(OutputId id) {
+            }
+
+            @Override
+            public Set<OutputId> stored() {
+                return Set.of();
+            }
+
+            @Override
+            public DiskSpace usable() {
+                return new DiskSpace(10_000_000L);
+            }
+        };
+        OperationViewPresenter seekPresenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+            artifacts, outputs, seekableAndShortStore, new StubJournal(), null, null);
+        assertThat(seekPresenter.readAdminOutputPage(OP_ID, 4, 4).text()).isEqualTo("4567");
     }
 
     private static Operation restoreOp(
@@ -824,6 +1080,7 @@ class OperationViewPresenterTest {
 
         private byte[] bytes = new byte[0];
         private boolean throwOnRead;
+        private OutputFormat lastFormat;
 
         @Override
         public long append(OutputId id, StreamFrame frame) {
@@ -837,6 +1094,7 @@ class OperationViewPresenterTest {
 
         @Override
         public PayloadRead openFormat(OutputId id, OutputFormat format, FormatSpan span) {
+            this.lastFormat = format;
             if (throwOnRead) {
                 ReadableByteChannel failing = new ReadableByteChannel() {
                     @Override
@@ -855,8 +1113,11 @@ class OperationViewPresenterTest {
                 };
                 return new PayloadRead(failing, bytes.length);
             }
-            ReadableByteChannel nonSeekable = Channels.newChannel(new ByteArrayInputStream(bytes));
-            return new PayloadRead(nonSeekable, bytes.length);
+            int start = span != null ? (int) Math.min(span.offsetBytes(), (long) bytes.length) : 0;
+            int end = span != null ? (int) Math.min((long) bytes.length, span.offsetBytes() + span.sizeBytes()) : bytes.length;
+            byte[] slice = java.util.Arrays.copyOfRange(bytes, start, end);
+            ReadableByteChannel nonSeekable = Channels.newChannel(new ByteArrayInputStream(slice));
+            return new PayloadRead(nonSeekable, slice.length);
         }
 
         @Override

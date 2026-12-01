@@ -71,12 +71,12 @@ java -jar portal-migrate.jar --source=<2.x 데이터 폴더> --target=<3.0 데�
 ## 3. 상태 대응과 저장 규칙
 
 - id·요청 키·명령·컨텍스트 텍스트는 2.x 값 그대로다. 요청 키가 3.0 규칙(16~128자, `A-Z a-z 0-9 _ . : -`)에 맞지 않거나, 명령에 숨은 문자가 있거나, 본문이 올바른 UTF-8이 아니면 고치지 않고 충돌로 보고한다(키 자동 변경 금지).
-- 본문은 SQLite 값을 한 번에 엄격히 UTF-8로 읽는다. 청크로 나누어 읽지 않으므로 다중 바이트 문자가 경계에 걸리지 않는다(결함 D-0015).
+- 본문은 SQLite 값을 한 번에 엄격히 UTF-8로 읽는다. 청크로 나누어 읽지 않으므로 다중 바이트 문자가 경계에 걸리지 않는다(결함).
 - 3.0 도메인은 확정 결과를 만드는 전이만 허용한다. 실행된 작업은 queued, starting, running, 종결의 이벤트를 만들고, 각 전이의 시각은 2.x의 생성·시작·종료 시각이다.
 
 | 2.x 상태 | 3.0 상태 | 비고 |
 |---|---|---|
-| completed | COMPLETED | 결과에 종료 코드 0의 증거가 있을 때만. 없으면 UNKNOWN으로 저장하고 보고서에 「stored differently from 2.x」로 적는다(D-0035) |
+| completed | COMPLETED | 결과에 종료 코드 0의 증거가 있을 때만. 없으면 UNKNOWN으로 저장하고 보고서에 「stored differently from 2.x」로 적는다 |
 | failed | FAILED | 실행 전 거절은 거절 사유로, 실행된 작업은 종료 결과로 |
 | cancelled | CANCELLED | |
 | denied | DENIED | |
@@ -100,7 +100,7 @@ java -jar portal-migrate.jar --source=<2.x 데이터 폴더> --target=<3.0 데�
 
 ## 5. unknown 작업
 
-3.0 저장소의 unknown 예산은 `OperationRowRepository.countLiveUnknown()`이 센다: `state = 'UNKNOWN'`인 모든 작업이며, 이전된 작업을 빼는 표시는 3.0 스키마에 없다(`operation_legacy` 표와 `legacy_import` 복구 사유는 D-0127에서 제거되었다). `JdbcClaimStore.claim`은 이 수가 예산(`ConcurrencyLimits.unknownBudgetLimit()`, 기본 `max(32, 전역 동시 실행 수)`) 이상이면 `Saturated(UNKNOWN_BUDGET)`으로 새 작업의 시작을 거절한다. 따라서 이전된 unknown 작업은 3.0의 새 작업 접수 예산을 소모한다. 2.4.2 장애(D-0152, D-0153)와 같은 막힘이 이전 직후에 생길 수 있으므로 명령이 미리 막는다.
+3.0 저장소의 unknown 예산은 `OperationRowRepository.countLiveUnknown`이 센다: `state = 'UNKNOWN'`인 모든 작업이며, 이전된 작업을 빼는 표시는 3.0 스키마에 없다(`operation_legacy` 표와 `legacy_import` 복구 사유는 에서 제거되었다). `JdbcClaimStore.claim`은 이 수가 예산(`ConcurrencyLimits.unknownBudgetLimit`, 기본 `max(32, 전역 동시 실행 수)`) 이상이면 `Saturated(UNKNOWN_BUDGET)`으로 새 작업의 시작을 거절한다. 따라서 이전된 unknown 작업은 3.0의 새 작업 접수 예산을 소모한다. 2.4.2 장애와 같은 막힘이 이전 직후에 생길 수 있으므로 명령이 미리 막는다.
 
 - 이전 뒤 저장소의 unknown 수(기존 + 옮길 것)가 `--unknown-budget` 이상이면 충돌(UNKNOWN_BUDGET)로 끝나고 아무것도 쓰지 않는다. dry-run도 같은 판정을 한다.
 - 해결은 둘 중 하나다. 2.x에서 unknown 작업을 정리한 뒤 옮기거나, 3.0 서버가 실제로 쓰는 더 큰 예산을 `--unknown-budget`으로 알린다. 값은 서버 설정과 같아야 한다.

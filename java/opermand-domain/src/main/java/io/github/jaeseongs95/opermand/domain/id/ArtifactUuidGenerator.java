@@ -5,7 +5,10 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.random.RandomGenerator;
 
+import org.springframework.stereotype.Component;
+
 /** Makes the public identifiers of staged files: version 4 UUIDs built from the injected generator (RFC 4122 section 4.4), so a test can seed them. */
+@Component
 public final class ArtifactUuidGenerator {
 
     private static final int UUID_BYTES = 16;

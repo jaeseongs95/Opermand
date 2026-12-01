@@ -1,6 +1,6 @@
-# D0018 migration 전체 충돌 사전 검사
+# 작업 이력 마이그레이션 전체 충돌 사전 검사
 
-engineering-test-plan: SSH_PORTAL-D-0018, 기준 `cee89137d47f2e5765aa73d583e2e8727af32e0b`.
+대상 기준 커밋: `cee89137d47f2e5765aa73d583e2e8727af32e0b`.
 
 요구: 두 legacy source와 기존 canonical store의 ID·요청 키·원본 증거 충돌은 기존 `OPERATION_KEY_CONFLICT`로 거부한다. 키를 변조하지 않는다. 충돌을 발견하기 전에 이번 migration의 앞행을 canonical에 부분 추가하지 않는다. 기존에 정확히 수입된 이력과 원본 bytes는 보존한다. 중간 I/O 장애의 전체 migration 원자성은 이번 요구가 아니다.
 

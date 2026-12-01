@@ -40,9 +40,8 @@ import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
  * <p><b>Why Flyway is not used.</b> The product runs on H2 by default and on the user's own JDBC driver (PostgreSQL, MariaDB, MySQL, Oracle, Db2, SQL Server); the differences of the
  * databases are absorbed by ANSI SQL and {@link SqlBuilder}. Flyway keeps a list of the databases it knows and, from version 10, ships the support of each database as a module of
  * its own ({@code flyway-database-postgresql}, {@code flyway-mysql} ...), so the product would carry a module for every database a user may choose, and a database without one
- * cannot be migrated: that ties the product to the vendors it lists. A runner of this size over the standard needs no such list. The same runner, with the same history table and
- * the same rules, is used by the other two products of the owner (common format, edition 4); this class follows the structure and the names of the AGS (Agent Governance Suite)
- * migration runner, so what differs from it is the common-format changes and the replaced AGS-only types, listed in {@code docs/migration/migration-runner.md}. Version 3.0.0 keeps
+ * cannot be migrated: that ties the product to the vendors it lists. A runner of this size over the standard needs no such list. This class follows the shared common
+ * schema-migration format (edition 4) and replaces product-specific runner types as documented in {@code docs/migration/migration-runner.md}. Version 3.0.0 keeps
  * no compatibility with the 2.x data or with a Flyway history: there is no code that reads {@code flyway_schema_history}.
  *
  * <p><b>The history table</b> {@code portal_meta.<phase>_history} has a row for every <em>attempt</em> at a number, with the key {@code (version, attempt)}: its file, the SHA-256
@@ -366,7 +365,8 @@ final class MigrationRunner {
                 if (trimmed.isEmpty()) {
                     continue;
                 }
-                CreatedObject declared = parseCreatedObject(trimmed);
+                String translated = SqlBuilder.translateMigrationDdl(database, trimmed);
+                CreatedObject declared = parseCreatedObject(translated);
                 if (!transactionalDdl && hadPriorFailure && declared != null && declared.kind() == ObjectKind.TABLE
                         && currentSchemaTableExists(connection, database, declared.name())) {
                     LOG.warn("Resuming migration {} attempt {}: table {} already exists from a prior failed attempt; skipping statement.",
@@ -374,7 +374,7 @@ final class MigrationRunner {
                     continue;
                 }
                 try (Statement sql = connection.createStatement()) {
-                    sql.execute(trimmed);
+                    sql.execute(translated);
                 }
                 if (!transactionalDdl && declared != null) {
                     createdObjects.add(declared);
@@ -395,7 +395,7 @@ final class MigrationRunner {
     }
 
     /** Splits a SQL script on semicolons while respecting single-quoted literals, double-quoted identifiers, {@code --} line comments, and block comments. */
-    private static List<String> splitStatements(String script) {
+    static List<String> splitStatements(String script) {
         List<String> statements = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         int length = script.length();
@@ -504,7 +504,7 @@ final class MigrationRunner {
         }
     }
 
-    /** Drops objects committed by non-transactional DDL earlier in the same failed attempt, in reverse creation order (defect D-0141). */
+    /** Drops objects committed by non-transactional DDL earlier in the same failed attempt, in reverse creation order. */
     private static void compensateNonTransactionalDdl(Connection connection, MigrationScript script, List<CreatedObject> createdObjects, Exception cause) {
         for (int index = createdObjects.size() - 1; index >= 0; index--) {
             CreatedObject created = createdObjects.get(index);

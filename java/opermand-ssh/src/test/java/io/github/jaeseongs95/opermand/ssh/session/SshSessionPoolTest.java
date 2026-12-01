@@ -49,7 +49,7 @@ import org.springframework.util.unit.DataSize;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 
 /**
- * Cases S3-SS-01 .. S3-SS-11 of docs/migration/stage3-design.md (8.5, 3.5 and 3.6, defect D-0038): the session pool, the connector, the jump chain and the host key pins
+ * Cases S3-SS-01 .. S3-SS-11 of docs/migration/stage3-design.md (8.5, 3.5 and 3.6): the session pool, the connector, the jump chain and the host key pins
  * of the adapter, with the real MINA client against the MINA test server. The tests that need to know whether the executor sent anything count the exec requests the
  * server received.
  */
@@ -120,7 +120,7 @@ class SshSessionPoolTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0068 a failure after the connection was made (here the clock fails while the pooled session is built) is a failed connection for the waiter, not a slot that is never completed: the next request makes a new connection")
+    @DisplayName("a failure after the connection was made (here the clock fails while the pooled session is built) is a failed connection for the waiter, not a slot that is never completed: the next request makes a new connection")
     void aFailureAfterTheConnectionDoesNotLeaveTheSlotWaiting() throws Exception {
         startAll(settings(Duration.ofSeconds(15), Duration.ofSeconds(10), 8));
         adapter.clock().failTheNextRead(new IllegalStateException("injected: the clock failed"));
@@ -190,7 +190,7 @@ class SshSessionPoolTest {
     }
 
     @Test
-    @DisplayName("S3-SS-03 / D-0038 the three failures are three values: no connection is SSH_CONNECT_FAILED, no channel permit is SSH_CHANNEL_OPEN_FAILED without touching the server, a lost transport is UNKNOWN")
+    @DisplayName("S3-SS-03 the three failures are three values: no connection is SSH_CONNECT_FAILED, no channel permit is SSH_CHANNEL_OPEN_FAILED without touching the server, a lost transport is UNKNOWN")
     void threeDifferentFailures() throws Exception {
         startAll(settings(SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_IDLE_PROBE_AFTER, 1));
         EmbeddedSshServer closed = serverBuilder().start();
@@ -348,7 +348,7 @@ class SshSessionPoolTest {
     }
 
     @Test
-    @DisplayName("S3-SS-09 / RC-B-462 the guard is asked after the connection and before anything is sent: a refusal throws DispatchRefusedException, the server saw no exec, and the channel permit is back")
+    @DisplayName("S3-SS-09 the guard is asked after the connection and before anything is sent: a refusal throws DispatchRefusedException, the server saw no exec, and the channel permit is back")
     void theDispatchGuard() throws Exception {
         startAll(settings(SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_IDLE_PROBE_AFTER, 1));
         ExecutionControl refusing = new ExecutionControl(new CancelSource(), () -> {

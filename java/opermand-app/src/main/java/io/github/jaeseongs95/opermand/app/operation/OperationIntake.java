@@ -54,7 +54,7 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  * <ul>
  *   <li>{@link #submit}: an operation is accepted once per request key (the journal makes the key unique, so two callers with the same key and contract get the same
  *       operation and one admission). The owner's rule judges it at once ({@link ApprovalJudge}) and the first stored state is the judgement: queued, denied, or pending
- *       (defect D-0119). A queued operation needs room in the execution queue before anything is written; a full queue is a capacity error and nothing is stored.
+ * . A queued operation needs room in the execution queue before anything is written; a full queue is a capacity error and nothing is stored.
  *   <li>{@link #approve}: the owner's button for a pending operation: the guards of the start, the room in the execution queue, then the audit that must be durable
  *       <em>before</em> the operation is queued (fail-closed, decision D3-14), then the queue.
  *   <li>{@link #deny}: the owner refuses a pending operation; the audit of the outcome follows the stored outcome.
@@ -165,7 +165,7 @@ public class OperationIntake {
 
     /**
      * {@link #submit(NewOperation)} for a caller that made the id of the operation before the call, because it records which operation it is about to start (the reserved
-     * action of a staged file, defect D-0155). The id is used when the operation is new; when the key was accepted before, the answer is that operation, whatever its id.
+     * action of a staged file). The id is used when the operation is new; when the key was accepted before, the answer is that operation, whatever its id.
      */
     public Operation submit(NewOperation spec, OperationId id) {
         Objects.requireNonNull(id, "id");

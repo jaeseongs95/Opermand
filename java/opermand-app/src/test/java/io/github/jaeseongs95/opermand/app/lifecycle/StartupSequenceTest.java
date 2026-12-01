@@ -14,7 +14,7 @@ import org.springframework.core.annotation.Order;
 import io.github.jaeseongs95.opermand.app.recovery.StartupRecovery;
 
 /**
- * The start-up steps run in the order they declare, not in the order their beans were registered (defect D-0159). The first test registers the steps in the wrong order on
+ * The start-up steps run in the order they declare, not in the order their beans were registered. The first test registers the steps in the wrong order on
  * purpose; the second reads the declared places of the real steps of this module.
  */
 class StartupSequenceTest {
@@ -22,7 +22,7 @@ class StartupSequenceTest {
     private static final List<String> RAN = new ArrayList<>();
 
     @Test
-    @DisplayName("S-D0159-01 D-0159 the steps run by their @Order whatever the order of their registration, and a step that fails stops the ones after it")
+    @DisplayName("S-D0159-01 the steps run by their @Order whatever the order of their registration, and a step that fails stops the ones after it")
     void stepsRunByTheirDeclaredOrder() {
         RAN.clear();
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
@@ -45,7 +45,7 @@ class StartupSequenceTest {
     }
 
     @Test
-    @DisplayName("S-D0159-02 D-0159 the protection of the stores comes before the stores are reconciled, and both before the journal is recovered and the dispatcher opened")
+    @DisplayName("S-D0159-02 the protection of the stores comes before the stores are reconciled, and both before the journal is recovered and the dispatcher opened")
     void theRealStepsDeclareTheirPlaces() {
         assertThat(StartupStep.PROTECTION).isLessThan(StartupStep.STORAGE);
         assertThat(StartupStep.STORAGE).isLessThan(StartupStep.JOURNAL);

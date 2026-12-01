@@ -3,6 +3,9 @@ package io.github.jaeseongs95.opermand.store.sql;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.sql.DataSource;
 
@@ -13,11 +16,10 @@ import org.springframework.stereotype.Component;
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
 
 /**
- * Builds SQL for the actual business database, resolving its product on first use. Ported from the SqlBuilder of AGS (Agent Governance Suite), as of commit 1ad1b8e7
- * (path {@code java/ags-api/src/main/java/io/github/jaeseongs95/ags/service/database/SqlBuilder.java};
- * same owner, AGPL-3.0-or-later), with the same structure, API, products and limit syntax: the only difference is the exception type, {@link DatabaseProductException}
- * in place of AGS {@code StoreException}; {@link #generateLongText} and {@link #generateEncodingProbe} are added in the shape of
- * {@code generateLimit} (a switch over every product without a default), with the text of the common SqlBuilder (the AGS original has neither method at that commit).
+ * Builds dialect-specific SQL fragments for the configured business database, resolving its product on first use.
+ * Supports H2, PostgreSQL, Oracle, Db2, SQL Server, MariaDB, and MySQL through exhaustive product switches in
+ * {@link #generateLimit}, {@link #generateLongText}, and {@link #generateEncodingProbe}, throwing
+ * {@link DatabaseProductException} when a database product is unrecognized or unsupported.
  * It opens no transaction: it joins the connection of the caller's transaction or borrows one for the single product read.
  */
 @Component
@@ -144,7 +146,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Catalog query returning 1+ when a schema/owner (lower-cased parameter {@code ?}) exists (SSH_PORTAL-D-0109).
+     * Catalog query returning 1+ when a schema/owner (lower-cased parameter {@code ?}) exists.
      * Oracle has no {@code information_schema} (uses {@code all_users}); Db2 uses {@code syscat.schemata}.
      */
     public static String generateSchemaExistsQuery(Database database) {
@@ -156,7 +158,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Catalog query returning 1+ when a table (lower-cased schema {@code ?}, lower-cased table name {@code ?}) exists (SSH_PORTAL-D-0109).
+     * Catalog query returning 1+ when a table (lower-cased schema {@code ?}, lower-cased table name {@code ?}) exists.
      * Oracle has no {@code information_schema} (uses {@code all_tables}); Db2 uses {@code syscat.tables}.
      */
     public static String generateTableExistsQuery(Database database) {
@@ -168,7 +170,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Catalog query returning 1+ when a table (lower-cased table name {@code ?}) exists in the current default schema (SSH_PORTAL-D-0141).
+     * Catalog query returning 1+ when a table (lower-cased table name {@code ?}) exists in the current default schema.
      */
     public static String generateCurrentSchemaTableExistsQuery(Database database) {
         return switch (database) {
@@ -182,7 +184,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Timestamp column declaration for migration history tables (SSH_PORTAL-D-0109).
+     * Timestamp column declaration for migration history tables.
      * MariaDB and MySQL default the first {@code TIMESTAMP NOT NULL} column to {@code ON UPDATE CURRENT_TIMESTAMP} when {@code explicit_defaults_for_timestamp=OFF},
      * silently corrupting {@code applied_at} when {@code outcome} is updated; {@code DATETIME(6)} stores exact UTC without auto-update or 2038 truncation.
      */
@@ -193,8 +195,12 @@ public class SqlBuilder {
         };
     }
 
+    private static final Pattern ALTER_ADD_COLUMN = Pattern.compile(
+            "^(ALTER\\s++TABLE\\s++[A-Za-z0-9_.\"`\\[\\]]++)\\s++ADD\\s++COLUMN\\s++(.+)$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
     /**
-     * Whether DDL statements participate in transaction rollback (SSH_PORTAL-D-0141).
+     * Whether DDL statements participate in transaction rollback.
      * H2, MariaDB, MySQL, and Oracle implicitly commit on DDL, so mid-script failures require compensating cleanup or resume of already-created objects.
      */
     public static boolean supportsTransactionalDdl(Database database) {
@@ -202,6 +208,205 @@ public class SqlBuilder {
             case POSTGRESQL, DB2, SQLSERVER -> true;
             case H2, ORACLE, MARIADB, MYSQL -> false;
         };
+    }
+
+    /** Translates a single portable migration DDL/DML statement for this builder's database product without altering script checksums. */
+    public String translateMigrationDdl(String statement) {
+        return translateMigrationDdl(database(), statement);
+    }
+
+    /**
+     * Translates a portable {@code db/expand} SQL statement for the target {@link Database} dialect at execution time:
+     * rewrites {@code ALTER TABLE ... ADD COLUMN} (Oracle {@code ADD (...)}, SQL Server {@code ADD ...}), converts
+     * {@code TIMESTAMP(6)} / {@code TIMESTAMP} for SQL Server ({@code DATETIME2(6)}) and MariaDB/MySQL ({@code DATETIME(6)}),
+     * and quotes reserved column names ({@code position}, {@code scope}) outside string literals and comments.
+     */
+    public static String translateMigrationDdl(Database database, String statement) {
+        Objects.requireNonNull(database, "database");
+        Objects.requireNonNull(statement, "statement");
+        String tokensTranslated = translateDdlTokens(database, statement);
+        return rewriteAlterAddColumn(database, tokensTranslated);
+    }
+
+    private static String translateDdlTokens(Database database, String sql) {
+        StringBuilder out = new StringBuilder(sql.length() + 16);
+        int i = 0;
+        int len = sql.length();
+        while (i < len) {
+            char ch = sql.charAt(i);
+            if (ch == '\'' || ch == '"') {
+                i = copyQuoted(sql, i, ch, out);
+            } else if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+                i = copyLineComment(sql, i, out);
+            } else if (ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+                i = copyBlockComment(sql, i, out);
+            } else if (isIdentifierStart(ch)) {
+                i = translateIdentifierToken(database, sql, i, out);
+            } else {
+                out.append(ch);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static int copyQuoted(String sql, int start, char quote, StringBuilder out) {
+        int i = start + 1;
+        int len = sql.length();
+        out.append(quote);
+        while (i < len) {
+            char c = sql.charAt(i);
+            out.append(c);
+            i++;
+            if (c == quote) {
+                if (i < len && sql.charAt(i) == quote) {
+                    out.append(quote);
+                    i++;
+                } else {
+                    break;
+                }
+            }
+        }
+        return i;
+    }
+
+    private static int copyLineComment(String sql, int start, StringBuilder out) {
+        int i = start;
+        int len = sql.length();
+        while (i < len && sql.charAt(i) != '\n') {
+            out.append(sql.charAt(i++));
+        }
+        return i;
+    }
+
+    private static int copyBlockComment(String sql, int start, StringBuilder out) {
+        int i = start + 2;
+        int len = sql.length();
+        out.append("/*");
+        while (i < len) {
+            char c = sql.charAt(i++);
+            out.append(c);
+            if (c == '*' && i < len && sql.charAt(i) == '/') {
+                out.append('/');
+                i++;
+                break;
+            }
+        }
+        return i;
+    }
+
+    private static int translateIdentifierToken(Database database, String sql, int start, StringBuilder out) {
+        int len = sql.length();
+        int end = start + 1;
+        while (end < len && isIdentifierPart(sql.charAt(end))) {
+            end++;
+        }
+        String word = sql.substring(start, end);
+        String lower = word.toLowerCase(Locale.ROOT);
+        if ("timestamp".equals(lower)) {
+            int precisionEnd = matchTimestampPrecisionSix(sql, end);
+            if (precisionEnd > 0) {
+                out.append(translateTimestampType(database, sql.substring(start, precisionEnd)));
+                return precisionEnd;
+            }
+            if (!nextNonSpaceIsParen(sql, end)) {
+                out.append(translateTimestampType(database, word));
+                return end;
+            }
+        } else if ("position".equals(lower) || "scope".equals(lower)) {
+            out.append(quoteReservedColumn(database, lower));
+            return end;
+        }
+        out.append(word);
+        return end;
+    }
+
+    private static int matchTimestampPrecisionSix(String sql, int pos) {
+        int len = sql.length();
+        int i = pos;
+        while (i < len && Character.isWhitespace(sql.charAt(i))) {
+            i++;
+        }
+        if (i + 2 < len && sql.charAt(i) == '(' && sql.charAt(i + 1) == '6' && sql.charAt(i + 2) == ')') {
+            return i + 3;
+        }
+        return -1;
+    }
+
+    private static boolean nextNonSpaceIsParen(String sql, int pos) {
+        int i = pos;
+        int len = sql.length();
+        while (i < len && Character.isWhitespace(sql.charAt(i))) {
+            i++;
+        }
+        return i < len && sql.charAt(i) == '(';
+    }
+
+    private static String translateTimestampType(Database database, String original) {
+        return switch (database) {
+            case SQLSERVER -> "DATETIME2(6)";
+            case MARIADB, MYSQL -> "DATETIME(6)";
+            case H2, POSTGRESQL, ORACLE, DB2 -> original;
+        };
+    }
+
+    private static String quoteReservedColumn(Database database, String lowerColumn) {
+        return switch (database) {
+            case POSTGRESQL -> "\"" + lowerColumn + "\"";
+            case H2, ORACLE, DB2 -> "\"" + lowerColumn.toUpperCase(Locale.ROOT) + "\"";
+            case MARIADB, MYSQL -> "`" + lowerColumn + "`";
+            case SQLSERVER -> "[" + lowerColumn + "]";
+        };
+    }
+
+    private static String rewriteAlterAddColumn(Database database, String statement) {
+        int sqlStart = skipLeadingWhitespaceAndComments(statement);
+        String tail = statement.substring(sqlStart);
+        Matcher matcher = ALTER_ADD_COLUMN.matcher(tail);
+        if (!matcher.matches()) {
+            return statement;
+        }
+        String leading = statement.substring(0, sqlStart);
+        String prefix = matcher.group(1);
+        String colDef = matcher.group(2).trim();
+        return switch (database) {
+            case ORACLE -> leading + prefix + " ADD (" + colDef + ")";
+            case SQLSERVER -> leading + prefix + " ADD " + colDef;
+            case H2, POSTGRESQL, DB2, MARIADB, MYSQL -> statement;
+        };
+    }
+
+    private static int skipLeadingWhitespaceAndComments(String sql) {
+        int i = 0;
+        int len = sql.length();
+        while (i < len) {
+            char ch = sql.charAt(i);
+            if (Character.isWhitespace(ch)) {
+                i++;
+            } else if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+                i += 2;
+                while (i < len && sql.charAt(i) != '\n') {
+                    i++;
+                }
+            } else if (ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+                i += 2;
+                while (i + 1 < len && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) {
+                    i++;
+                }
+                i = Math.min(len, i + 2);
+            } else {
+                break;
+            }
+        }
+        return i;
+    }
+
+    private static boolean isIdentifierStart(char ch) {
+        return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
+    }
+
+    private static boolean isIdentifierPart(char ch) {
+        return isIdentifierStart(ch) || (ch >= '0' && ch <= '9');
     }
 
     /** Appends the dialect's row limit to an otherwise complete query. */
@@ -231,7 +436,7 @@ public class SqlBuilder {
                 if (index > 0) {
                     sql.append(" OR ");
                 }
-                // Locale.ROOT: the suffix is a number in a statement, and the default format locale may write it with other digits (D-0165).
+                // Locale.ROOT: the suffix is a number in a statement, and the default format locale may write it with other digits.
                 sql.append(String.format(Locale.ROOT, pattern, index));
             }
             sql.append(')');

@@ -77,7 +77,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06, RC-A-178: a folder made by the rule is private: its list allows the owner and the system account and nobody else")
+    @DisplayName("S-D0117-06: a folder made by the rule is private: its list allows the owner and the system account and nobody else")
     void aNewFolderIsOwnerOnly() throws IOException {
         Path folder = directory.resolve("private");
 
@@ -119,7 +119,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06, RC-A-178: a file made by the rule is private even in a folder whose rights let others in; its bytes are written and read by the owner")
+    @DisplayName("S-D0117-06: a file made by the rule is private even in a folder whose rights let others in; its bytes are written and read by the owner")
     void aNewFileIsOwnerOnlyEvenWhereTheFolderIsOpen() throws IOException {
         Path open = Files.createDirectory(directory.resolve("open"));
         TestStorage.openUp(open);

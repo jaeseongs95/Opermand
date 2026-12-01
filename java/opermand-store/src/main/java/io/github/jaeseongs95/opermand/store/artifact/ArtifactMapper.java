@@ -107,7 +107,7 @@ public class ArtifactMapper {
             RemotePath.parse(row.remotePath()), row.overwriteMode(), row.elevation());
     }
 
-    /** The operation key of a staged file has the shape of a request key (16 to 128 characters, no line break); the store is the boundary that checks it (RC-B-092). */
+    /** The operation key of a staged file has the shape of a request key (16 to 128 characters, no line break); the store is the boundary that checks it. */
     private String checkedKey(String operationKey) {
         try {
             return new RequestKey(operationKey).value();

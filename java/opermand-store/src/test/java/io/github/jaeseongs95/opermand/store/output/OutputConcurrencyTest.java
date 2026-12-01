@@ -7,18 +7,19 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.sql.DataSource;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +33,7 @@ import io.github.jaeseongs95.opermand.app.output.OutputState;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.store.H2LockWaits;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 
 /**
@@ -50,49 +52,65 @@ class OutputConcurrencyTest {
     private final CommandOutputRowRepository rows;
     private final CommandOutputFormatRowRepository formats;
     private final OutputFixture fixture;
+    private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
 
     OutputConcurrencyTest(JdbcOutputManifestStore manifests, OutputPayloadStore payloads, CommandOutputRowRepository rows, CommandOutputFormatRowRepository formats,
-                          DataSource dataSource, PlatformTransactionManager transactionManager) {
+                          DataSource dataSource, JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this.manifests = manifests;
         this.payloads = payloads;
         this.rows = rows;
         this.formats = formats;
         this.fixture = new OutputFixture(dataSource);
+        this.jdbc = jdbc;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
     @Test
-    @DisplayName("S2-OUT-05: two writers that make the same pending output ready at once: exactly one wins, the other is refused, and the row is ready at version 2")
+    @DisplayName("S2-OUT-05: two writers that make the same pending output ready at once: the second blocks on the DB lock, then is refused, and the row is ready at version 2")
     void exactlyOneWriterWins() throws Exception {
         try {
             OutputReservation reservation = tx.execute(status -> manifests.reserve(fixture.unbound(), 1000, T0, payloads.usable()));
             OutputId id = ((OutputReservation.Reserved) reservation).id();
             OutputFormats finished = payloads.finish(id, "{}".getBytes(StandardCharsets.UTF_8), "text".getBytes(StandardCharsets.UTF_8));
-            CyclicBarrier start = new CyclicBarrier(2);
-            Callable<Boolean> attempt = () -> {
-                start.await(10, TimeUnit.SECONDS);
-                try {
-                    tx.execute(status -> manifests.markReady(id, finished, 6));
-                    return true;
-                } catch (RequestRefusedException refused) {
-                    // The loser either lost the compare-and-set (OUTPUT_VERSION_CONFLICT, S3-UC-07) or read the row after the winner committed (the row is READY).
-                    assertThat(refused.code()).isIn(OperationErrorCode.OUTPUT_VERSION_CONFLICT, ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
-                    return false;
-                }
-            };
+            CountDownLatch holderReady = new CountDownLatch(1);
+            CountDownLatch releaseHolder = new CountDownLatch(1);
+            AtomicLong holderSession = new AtomicLong(-1L);
 
             ExecutorService writers = Executors.newFixedThreadPool(2);
-            List<Boolean> outcomes;
             try {
-                Future<Boolean> first = writers.submit(attempt);
-                Future<Boolean> second = writers.submit(attempt);
-                outcomes = List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS));
+                Future<Boolean> first = writers.submit(() -> tx.execute(status -> {
+                    manifests.markReady(id, finished, 6);
+                    holderSession.set(H2LockWaits.currentSessionId(jdbc));
+                    holderReady.countDown();
+                    H2LockWaits.awaitRelease(releaseHolder);
+                    return true;
+                }));
+                assertThat(holderReady.await(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)).isTrue();
+
+                Future<Boolean> second = writers.submit(() -> {
+                    try {
+                        tx.execute(status -> manifests.markReady(id, finished, 6));
+                        return true;
+                    } catch (RequestRefusedException refused) {
+                        assertThat(refused.code()).isIn(OperationErrorCode.OUTPUT_VERSION_CONFLICT, ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
+                        return false;
+                    }
+                });
+
+                H2LockWaits.awaitWaiting(jdbc, holderSession.get(), "command_output", 1, second);
+                releaseHolder.countDown();
+
+                List<Boolean> outcomes = List.of(
+                    first.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS),
+                    second.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)
+                );
+                assertThat(outcomes).containsExactlyInAnyOrder(true, false);
             } finally {
+                releaseHolder.countDown();
                 writers.shutdownNow();
             }
 
-            assertThat(outcomes).containsExactlyInAnyOrder(true, false);
             CommandOutputRow row = rows.findById(id.value()).orElseThrow();
             assertThat(row.state()).isEqualTo(OutputState.READY);
             assertThat(row.version()).isEqualTo(2L);

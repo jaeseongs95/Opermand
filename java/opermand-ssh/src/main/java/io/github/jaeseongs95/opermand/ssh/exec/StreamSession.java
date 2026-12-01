@@ -43,7 +43,7 @@ import org.springframework.scheduling.TaskScheduler;
  * One command whose standard streams are kept open as binary streams (stage 3 design 2.2, cases A-816 to A-829), from the open of its channel to the {@link StreamEnd} of
  * its release. {@link MinaRemoteStreamExecutor} makes it. It shares the pieces of the exec adapter: the same channel ({@link SupervisedExecChannel}, which writes the
  * {@code exec} request only once the server confirmed the channel, and which can be abandoned before that), the same signals ({@link ChannelSignals}), the same rule about
- * what proves the end of a command (an exit status or an exit signal; the close of a channel proves nothing, D-0091) and the same wait for a channel open
+ * what proves the end of a command (an exit status or an exit signal; the close of a channel proves nothing) and the same wait for a channel open
  * ({@link ChannelOpening}).
  *
  * <p><b>Opening.</b> The request is sent at most once. A cancel or the time limit before the request was written gives certainty that the command never started; after

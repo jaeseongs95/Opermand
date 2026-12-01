@@ -6,7 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 
 /**
- * Notes the phases of one execution (stage 3 design 3.4, defect D-0038) from the one place that owns the injected {@link Clock}. A phase is noted once, and a mark is
+ * Notes the phases of one execution (stage 3 design 3.4) from the one place that owns the injected {@link Clock}. A phase is noted once, and a mark is
  * never earlier than the one before it, even if the clock steps back, so {@link ExecutionTimeline} accepts every mark. Called from MINA's threads and from the timers.
  */
 final class TimelineRecorder {

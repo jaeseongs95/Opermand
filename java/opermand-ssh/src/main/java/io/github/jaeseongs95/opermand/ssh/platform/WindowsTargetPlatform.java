@@ -96,7 +96,7 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         return target.capabilities();
     }
 
-    /** Only the two module-qualified read-only cmdlets are {@code read-only}; everything else is {@code safe}, and the POSIX classifier is not asked (RC-B-626). */
+    /** Only the two module-qualified read-only cmdlets are {@code read-only}; everything else is {@code safe}, and the POSIX classifier is not asked. */
     @Override
     public CommandClassification classify(CommandText command) {
         boolean readOnly = !command.isMultiline() && READ_ONLY.matcher(command.value().strip()).matches();
@@ -135,7 +135,7 @@ public final class WindowsTargetPlatform implements TargetPlatform {
     }
 
     /**
-     * The command that runs a Python source on a Windows target with its configured interpreter (stage 4 design B-3, defect SSH_PORTAL-D-0170).
+     * The command that runs a Python source on a Windows target with its configured interpreter (stage 4 design B-3).
      * A non-Windows runtime is refused with {@link RequestErrorCode#TARGET_CAPABILITY_UNSUPPORTED}; {@link Elevation#SUDO} asks for the administrator
      * token check inside the receiver.
      */

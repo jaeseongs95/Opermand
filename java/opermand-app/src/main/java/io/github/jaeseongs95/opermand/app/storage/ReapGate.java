@@ -11,7 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 
 /**
- * The one place that decides whether a reaper may delete (RC-A-173, RC-B-004). Both reapers (artifacts and outputs) ask it before every run, so the two rules are not
+ * The one place that decides whether a reaper may delete. Both reapers (artifacts and outputs) ask it before every run, so the two rules are not
  * written twice: a maintenance reservation holds the reap back (the files, the metadata and the accounting must stay as they were until it is released), and so does a
  * guard of the file stores that fails (the portal never deletes bytes in a folder it cannot use). The state is read each time; this class keeps none.
  */

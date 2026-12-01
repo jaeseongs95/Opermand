@@ -20,7 +20,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 class IntakeRateLimiterTest {
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0081: rejects submissions exceeding the sliding window bound and recovers once the window elapses")
+    @DisplayName("rejects submissions exceeding the sliding window bound and recovers once the window elapses")
     void enforcesSlidingWindowAndRecovers() {
         AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
         Clock clock = new Clock() {
@@ -55,7 +55,7 @@ class IntakeRateLimiterTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0081: unlimited limiter and default Spring bean constructor behave cleanly and reject invalid parameters")
+    @DisplayName("unlimited limiter and default Spring bean constructor behave cleanly and reject invalid parameters")
     void defaultsAndValidation() {
         IntakeRateLimiter unlimited = IntakeRateLimiter.unlimited(Clock.systemUTC());
         for (int i = 0; i < 50; i++) {

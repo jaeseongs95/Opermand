@@ -32,7 +32,7 @@ import java.util.Set;
  * secrets are never written with wide rights.
  *
  * <p>The content is written to a fresh {@code CREATE_NEW} staging file in the same folder, restricted before the first byte is written, {@code force(true)}d, and moved into
- * place without {@code ATOMIC_MOVE} (decision D-0150) and without overwriting an existing path ({@link FileAlreadyExistsException}, checked with
+ * place without {@code ATOMIC_MOVE} (decision) and without overwriting an existing path ({@link FileAlreadyExistsException}, checked with
  * {@link LinkOption#NOFOLLOW_LINKS}). Any newly created staging file or empty parent folders are cleaned up on failure.
  */
 public final class OwnerOnlyFile {
@@ -75,7 +75,7 @@ public final class OwnerOnlyFile {
             if (Files.exists(absolute, LinkOption.NOFOLLOW_LINKS)) {
                 throw new FileAlreadyExistsException(absolute.toString());
             }
-            // No ATOMIC_MOVE (D-0150) and no REPLACE_EXISTING so an existing target is never overwritten.
+            // No ATOMIC_MOVE and no REPLACE_EXISTING so an existing target is never overwritten.
             Files.move(staging, absolute);
             moved = true;
         } finally {

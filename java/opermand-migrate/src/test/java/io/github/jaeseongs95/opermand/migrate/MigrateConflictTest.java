@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
 
 /**
- * Requirement 3 (defects D-0039, D-0018): a collision is reported with the 2.x row and the 3.0 operation it collides with, never hidden in an exception, no key is changed to
+ * Requirement 3: a collision is reported with the 2.x row and the 3.0 operation it collides with, never hidden in an exception, no key is changed to
  * avoid it, and nothing of the run stays in the 3.0 store.
  */
 class MigrateConflictTest {

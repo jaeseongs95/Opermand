@@ -87,7 +87,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-B-440: eight files of the 64 MiB limit fill the 512 MiB budget with no content allocated; the ninth is refused; releasing all gives it back")
+    @DisplayName("eight files of the 64 MiB limit fill the 512 MiB budget with no content allocated; the ninth is refused; releasing all gives it back")
     void eightLimitFilesFillTheDefaultBudget() {
         List<ArtifactId> ids = new ArrayList<>();
         for (int i = 0; i < 8; i++) {
@@ -106,7 +106,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-158: a staging upload expires after 10 minutes and is listed from that instant on; a submitted upload is pinned and never listed")
+    @DisplayName("a staging upload expires after 10 minutes and is listed from that instant on; a submitted upload is pinned and never listed")
     void aStagingUploadExpiresAndASubmittedOneIsPinned() {
         ArtifactId partial = fixtures.reservedId(reserve(fixtures.upload(4)));
         ArtifactId submitted = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 1));
@@ -142,7 +142,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-772 / D3-17: a download reserves the largest size, receives fewer bytes and completes with the real size, so the charge falls to what was received; an upload cannot complete this way")
+    @DisplayName("D3-17: a download reserves the largest size, receives fewer bytes and completes with the real size, so the charge falls to what was received; an upload cannot complete this way")
     void aCompletedDownloadChargesWhatItReceived() {
         ArtifactId id = fixtures.reservedId(reserve(fixtures.download(64)));
         assertThat(registry.budget().chargedBytes()).isEqualTo(64);
@@ -183,7 +183,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-161: chunks are acknowledged in order, the registry keeps the received count and every chunk digest, and a repeated or skipped chunk number is a conflict")
+    @DisplayName("chunks are acknowledged in order, the registry keeps the received count and every chunk digest, and a repeated or skipped chunk number is a conflict")
     void chunksAreAcknowledgedInOrder() {
         byte[] first = {1, 2};
         byte[] second = {3, 4, 5};
@@ -208,7 +208,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-163: a completed download keeps its expiry (+1 hour) and its charge in the metadata; the row is released only after the bytes are marked for deletion")
+    @DisplayName("a completed download keeps its expiry (+1 hour) and its charge in the metadata; the row is released only after the bytes are marked for deletion")
     void aCompletedDownloadKeepsExpiryAndCharge() {
         byte[] bytes = {7, 8, 9};
         ArtifactId id = fixtures.readyArtifact(registry, fixtures.download(3), bytes);
@@ -228,7 +228,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-164: the operation made from an upload is bound to it; the same operation is answered again, another one is refused, a partial upload cannot be submitted")
+    @DisplayName("the operation made from an upload is bound to it; the same operation is answered again, another one is refused, a partial upload cannot be submitted")
     void theSubmissionIsBoundToTheArtifact() {
         ArtifactId partial = fixtures.reservedId(reserve(fixtures.upload(4)));
         ArtifactId ready = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 2));
@@ -242,7 +242,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-168: an expired partial upload accepts no more bytes once it is marked for deletion, and its release gives the budget back")
+    @DisplayName("an expired partial upload accepts no more bytes once it is marked for deletion, and its release gives the budget back")
     void anExpiredPartialUploadIsReleased() {
         ArtifactId id = fixtures.reservedId(reserve(fixtures.upload(8)));
         registry.append(id, 0, fixtures.chunk(fixtures.bytes(4, 3)));
@@ -258,7 +258,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-172: the budget is counted in bytes, not in items: 101 empty files are accepted and each charges one byte")
+    @DisplayName("the budget is counted in bytes, not in items: 101 empty files are accepted and each charges one byte")
     void theBudgetIsInBytesNotItems() {
         for (int i = 0; i < 101; i++) {
             ArtifactId id = fixtures.readyArtifact(registry, fixtures.upload(0), new byte[0]);
@@ -270,7 +270,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-176: pending (pinned) and partial artifacts keep every field; only the finished artifact is listed as expired and its release leaves the others' charge")
+    @DisplayName("pending (pinned) and partial artifacts keep every field; only the finished artifact is listed as expired and its release leaves the others' charge")
     void pendingAndPartialArtifactsAreKept() {
         ArtifactId finished = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 1));
         ArtifactId pending = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 2));
@@ -293,7 +293,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-177: releasing an unknown or already released artifact is a repeatable no-op; the artifact is gone from find")
+    @DisplayName("releasing an unknown or already released artifact is a repeatable no-op; the artifact is gone from find")
     void releasingAnUnknownArtifactRepeats() {
         ArtifactId id = fixtures.reservedId(reserve(fixtures.upload(4)));
 
@@ -306,7 +306,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-180: a chunk past the declared size is refused, nothing is written after READY, an empty file is accepted, and a second digest for a READY file is a hash mismatch")
+    @DisplayName("a chunk past the declared size is refused, nothing is written after READY, an empty file is accepted, and a second digest for a READY file is a hash mismatch")
     void binaryAndEmptyUploadsAreBoundToTheirDigest() {
         byte[] bytes = {0, (byte) 255, 13, 10};
         ArtifactId id = fixtures.reservedId(reserve(fixtures.upload(4)));
@@ -324,7 +324,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-181: a file that has not received all its bytes cannot be marked ready; a reserved file that received nothing is released with its budget")
+    @DisplayName("a file that has not received all its bytes cannot be marked ready; a reserved file that received nothing is released with its budget")
     void anIncompleteUploadCannotBeMarkedReady() {
         ArtifactId id = fixtures.reservedId(reserve(fixtures.upload(4)));
 
@@ -336,7 +336,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-B-091 / S3-AR-08: a staged file keeps its public UUID, owner and key, has no target and no path, the registry port finds it by owner and key (the retry of a begin gets the same UUID), and the same owner and key (or the same UUID) cannot be reserved twice")
+    @DisplayName("S3-AR-08: a staged file keeps its public UUID, owner and key, has no target and no path, the registry port finds it by owner and key (the retry of a begin gets the same UUID), and the same owner and key (or the same UUID) cannot be reserved twice")
     void aStagedFileIsBoundToItsOwnerAndKey() {
         ArtifactUuid uuid = fixtures.nextUuid();
         String key = "opaque-upload-key-0001";
@@ -366,7 +366,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-B-092: a staged operation key with a trailing CR or LF is refused at the store, a digest or UUID with one is no value, and nothing is stored")
+    @DisplayName("a staged operation key with a trailing CR or LF is refused at the store, a digest or UUID with one is no value, and nothing is stored")
     void lineBreakSuffixesAreRefused() {
         ArtifactUuid uuid = fixtures.nextUuid();
         for (String suffix : List.of("\r", "\n", "\r\n")) {
@@ -383,7 +383,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-B-094: an empty file charges one byte, and a file whose expiry equals the instant is listed as expired")
+    @DisplayName("an empty file charges one byte, and a file whose expiry equals the instant is listed as expired")
     void anEmptyFileChargesOneByteAndTheExpiryIsInclusive() {
         ArtifactId empty = fixtures.readyArtifact(registry, fixtures.upload(0), new byte[0]);
 
@@ -397,7 +397,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-B-095: a consumed staged file keeps its size and digest, charges one byte once, answers a repeated completion with the same row and refuses another reason")
+    @DisplayName("a consumed staged file keeps its size and digest, charges one byte once, answers a repeated completion with the same row and refuses another reason")
     void theConsumeTombstoneChargesOneByte() {
         byte[] bytes = fixtures.bytes(4, 5);
         ArtifactId moved = fixtures.readyArtifact(registry, fixtures.stagedFile(4), bytes);
@@ -432,7 +432,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-B-095: a staging file cannot be moved, an already marked-for-deletion file cannot be consumed, a state that is not CONSUMING cannot be completed, and a staging file may begin removal")
+    @DisplayName("a staging file cannot be moved, an already marked-for-deletion file cannot be consumed, a state that is not CONSUMING cannot be completed, and a staging file may begin removal")
     void consumeNeedsAReadyFile() {
         ArtifactId staging = fixtures.reservedId(reserve(fixtures.stagedFile(4)));
         ArtifactId ready = fixtures.readyArtifact(registry, fixtures.stagedFile(4), fixtures.bytes(4, 1));
@@ -445,7 +445,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-B-583: the Windows path and the POSIX path, the target id, the revision and the binding of a transfer are kept as given; an invalid Windows path is no value at all")
+    @DisplayName("the Windows path and the POSIX path, the target id, the revision and the binding of a transfer are kept as given; an invalid Windows path is no value at all")
     void bothPathSyntaxesAreKept() {
         byte[] bytes = {0, (byte) 255, 13, 10, (byte) 128};
         WindowsRemotePath windowsPath = new WindowsRemotePath("C:\\Users\\x\\file.bin");
@@ -468,7 +468,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("RC-A-165 (store half): a download keeps the target, revision and binding it was bound to and its one hour retention; an upload keeps overwrite mode, elevation and protocol")
+    @DisplayName("(store half): a download keeps the target, revision and binding it was bound to and its one hour retention; an upload keeps overwrite mode, elevation and protocol")
     void theBindingFieldsAreKept() {
         ArtifactId upload = fixtures.readyArtifact(registry, fixtures.upload(1), new byte[] {1});
         ArtifactId download = fixtures.readyArtifact(registry, fixtures.download(1), new byte[] {1});
@@ -541,7 +541,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-08 (D-0012): beginDeleteIfPresent answers an unknown id with false and changes nothing; a STAGING or READY row becomes DELETING; a DELETING row is answered as it is; a row in use or consumed is refused")
+    @DisplayName("S-D0012-08: beginDeleteIfPresent answers an unknown id with false and changes nothing; a STAGING or READY row becomes DELETING; a DELETING row is answered as it is; a row in use or consumed is refused")
     void beginDeleteIfPresentAnswersAnUnknownIdWithoutAnException() {
         ArtifactId staging = fixtures.reservedId(reserve(fixtures.upload(8)));
         ArtifactId ready = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 1));
@@ -577,7 +577,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("S-D0095-03 (D-0095): an artifact that the reap listed as expired and that a submit pinned afterwards is not marked for deletion; it stays READY and pinned, and it charges its bytes")
+    @DisplayName("S-D0095-03: an artifact that the reap listed as expired and that a submit pinned afterwards is not marked for deletion; it stays READY and pinned, and it charges its bytes")
     void aReapCannotDeleteWhatASubmitPinnedAfterTheList() {
         ArtifactId listed = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 1));
         Instant afterExpiry = ArtifactFixtures.T0.plus(Duration.ofHours(2));

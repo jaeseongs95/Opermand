@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 /**
  * Canonical refusal value produced once from {@link PortalException}, {@link ArtifactRefusal}, or a storage failure,
  * then rendered by {@link ResultPresenter} into either an MCP {@code ErrorData} envelope or an RFC 9457 {@code ProblemDetail}
- * (stage 4 design B-7, S4-ER-01..04, SSH_PORTAL-D-0102).
+ * (stage 4 design B-7, S4-ER-01..04).
  *
  * @param detail optional structured numeric detail from {@link ArtifactRefusal}; rendered only in admin {@code ProblemDetail}, never in MCP envelopes
  */
@@ -57,7 +57,7 @@ public record RefusalResult(ErrorCode code, boolean retryable, ExecutionAttempt 
         return new RefusalResult(code, code.retryableByDefault(), code.attemptByDefault(), refusal.detail());
     }
 
-    /** Translates an uncaught {@code DataAccessException} at the single web boundary (SSH_PORTAL-D-0102). */
+    /** Translates an uncaught {@code DataAccessException} at the single web boundary. */
     public static RefusalResult fromDataAccess() {
         return new RefusalResult(OperationErrorCode.OPERATION_STORE_FAILED, false, ExecutionAttempt.UNKNOWN, null);
     }

@@ -164,7 +164,7 @@ class FullAssemblyFlowTest {
     }
 
     @Test
-    @DisplayName("RC-B-130 RC-B-132: a move that completes with the publication of this content consumes the staged file and settles its action")
+    @DisplayName("a move that completes with the publication of this content consumes the staged file and settles its action")
     void aCompletedMoveConsumesTheStagedFile() throws Exception {
         byte[] bytes = new byte[2000];
         Arrays.fill(bytes, (byte) 3);
@@ -185,7 +185,7 @@ class FullAssemblyFlowTest {
     }
 
     @Test
-    @DisplayName("RC-B-130 RC-B-132: a move that fails settles its action and leaves the staged file where it was")
+    @DisplayName("a move that fails settles its action and leaves the staged file where it was")
     void aFailedMoveKeepsTheStagedFile() throws Exception {
         byte[] bytes = new byte[1500];
         Arrays.fill(bytes, (byte) 4);

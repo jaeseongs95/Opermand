@@ -19,7 +19,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 
-/** RC-A-487: the recovery is one caller-owned transaction (Principles 4.4). This class runs without the slice's own transaction, so that the rollback of the recovery's transaction is the one tested. */
+/** the recovery is one caller-owned transaction (Principles 4.4). This class runs without the slice's own transaction, so that the rollback of the recovery's transaction is the one tested. */
 @JournalTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class JdbcRestartRecoveryRollbackTest {
@@ -45,7 +45,7 @@ class JdbcRestartRecoveryRollbackTest {
     }
 
     @Test
-    @DisplayName("RC-A-487: when one stored operation cannot be recovered, none is: the journal is as it was before the recovery")
+    @DisplayName("when one stored operation cannot be recovered, none is: the journal is as it was before the recovery")
     void aFailureRollsBackEveryChange() {
         // Two operations that wait for the owner: the recovery expires both (a queued operation would be left alone and could not show a rollback).
         Operation first = tx.execute(status -> fx.pending(journal, fx.command("first", "alpha", "echo 1", new ConflictKey.None())));

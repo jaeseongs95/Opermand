@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    configure)
+        if ! getent group opermand >/dev/null 2>&1; then
+            addgroup --system opermand
+        fi
+        if ! getent passwd opermand >/dev/null 2>&1; then
+            adduser --system --ingroup opermand \
+                --home /var/lib/opermand --no-create-home \
+                --shell /usr/sbin/nologin opermand
+        fi
+
+        install -d -m 0700 -o opermand -g opermand /var/lib/opermand /etc/opermand
+
+        if [ ! -f /etc/opermand/opermand.env ]; then
+            cat <<'EOF' > /etc/opermand/opermand.env
+# Opermand environment configuration
+# Set distinct high-entropy tokens (minimum 16 characters each) before starting the service.
+# BRIDGE_MCP_TOKEN=
+# BRIDGE_ADMIN_TOKEN=
+BRIDGE_MCP_PORT=39124
+BRIDGE_ADMIN_PORT=39125
+BRIDGE_DATA_DIR=/var/lib/opermand
+EOF
+        fi
+        chown opermand:opermand /etc/opermand/opermand.env
+        chmod 0600 /etc/opermand/opermand.env
+
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload
+            systemctl enable opermand.service >/dev/null 2>&1 || true
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

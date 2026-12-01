@@ -41,7 +41,7 @@ import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRow;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
 
 /**
- * {@link ArtifactRegistry} over {@code artifact}, {@code artifact_chunk}, {@code staged_action}, and {@code storage_budget} (SSH_PORTAL-D-0058).
+ * {@link ArtifactRegistry} over {@code artifact}, {@code artifact_chunk}, {@code staged_action}, and {@code storage_budget}.
  * Transaction boundaries belong to the calling service (Principles 4.4); this repository opens no transactions and performs no reservation disk I/O.
  * Every quota-changing mutation locks {@code storage_budget} first (Lock Order #1) before mutating {@code artifact}, preventing oversubscription and AB-BA deadlocks.
  */
@@ -269,7 +269,7 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         return artifacts.findByPublicUuid(publicUuid.text()).map(mapper::toRecord);
     }
 
-    /** Reads the quarantine folder outside any write transaction, then reads the domain quota row (defect D-0012, D-0058). */
+    /** Reads the quarantine folder outside any write transaction, then reads the domain quota row. */
     @Override
     public ArtifactBudget budget() {
         RetainedPayloads.Held quarantined = retained.held();

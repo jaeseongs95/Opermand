@@ -1,0 +1,234 @@
+package io.github.jaeseongs95.opermand.store.storage;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.CopyOption;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.SecureRandom;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.LongConsumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+
+/**
+ * Shared owner-only private file operations backing artifact payloads, command output files, and encrypted operation attachments.
+ * Centralizes private directory preparation, regular-file validation, transient {@link AccessDeniedException} move retries,
+ * non-overwriting quarantine moves, best-effort POSIX directory sync, and private temp-file publishing without {@code ATOMIC_MOVE}
+ * where cross-volume or Windows replace semantics disallow it.
+ */
+public final class PrivateFileVault {
+
+    @FunctionalInterface
+    public interface IoAction {
+        void run() throws IOException;
+    }
+
+    @FunctionalInterface
+    public interface MoveOperation {
+        void move(Path source, Path target, CopyOption... options) throws IOException;
+    }
+
+    @FunctionalInterface
+    public interface DirectorySyncOperation {
+        void sync(Path directory) throws IOException;
+    }
+
+    private static final Logger LOG = LoggerFactory.getLogger(PrivateFileVault.class);
+    private static final int MAX_TRANSIENT_MOVE_ATTEMPTS = 5;
+    private static final long INITIAL_MOVE_RETRY_DELAY_MS = 10L;
+    private static final long MAX_MOVE_RETRY_DELAY_MS = 80L;
+
+    private final PrivateStorages storages;
+    private final MoveOperation mover;
+    private final DirectorySyncOperation syncer;
+    private final LongConsumer retryWait;
+
+    public PrivateFileVault(PrivateStorages storages) {
+        this(storages, Files::move, PrivateFileVault::defaultDirectorySync, ms -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(ms)));
+    }
+
+    public PrivateFileVault(PrivateStorages storages, MoveOperation mover, DirectorySyncOperation syncer, LongConsumer retryWait) {
+        this.storages = Objects.requireNonNull(storages, "storages");
+        this.mover = Objects.requireNonNull(mover, "mover");
+        this.syncer = Objects.requireNonNull(syncer, "syncer");
+        this.retryWait = Objects.requireNonNull(retryWait, "retryWait");
+    }
+
+    /** Ensures {@code directory} exists (created owner-only if missing) and is a valid folder. */
+    public Path ensureDirectory(Path directory) throws IOException {
+        Objects.requireNonNull(directory, "directory");
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            storages.createFolder(directory);
+        }
+        storages.requireFolder(directory);
+        return directory;
+    }
+
+    /** Verifies that {@code file} is a regular file (never a folder, device, or dangling link). */
+    public void requireRegularFile(Path file) {
+        storages.requireRegularFile(Objects.requireNonNull(file, "file"));
+    }
+
+    /** True when the path entry exists without following symbolic links. */
+    public boolean exists(Path path) {
+        return Files.exists(Objects.requireNonNull(path, "path"), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /** Usable space on the file store backing {@code directory}, preparing it privately if missing. */
+    public long usableBytes(Path directory) throws IOException {
+        return Files.getFileStore(ensureDirectory(directory)).getUsableSpace();
+    }
+
+    /** Deletes {@code file} if present (links are unlinked without touching targets). */
+    public boolean deleteIfExists(Path file) throws IOException {
+        return Files.deleteIfExists(Objects.requireNonNull(file, "file"));
+    }
+
+    /**
+     * Opens {@code file} inside {@code directory}: attempts atomic owner-only creation via {@code CREATE_NEW}, and if the file
+     * already exists verifies it is a regular file and opens it with {@code existingOptions}.
+     */
+    public FileChannel openPrivate(Path directory, Path file, Set<? extends OpenOption> newOptions, Set<? extends OpenOption> existingOptions)
+            throws IOException {
+        ensureDirectory(directory);
+        Set<OpenOption> creating = new HashSet<>(newOptions);
+        creating.add(StandardOpenOption.CREATE_NEW);
+        try {
+            return storages.open(file, creating);
+        } catch (IOException notCreated) {
+            if (!exists(file)) {
+                throw notCreated;
+            }
+            requireRegularFile(file);
+            return storages.open(file, existingOptions);
+        }
+    }
+
+    /** Opens a private channel directly with the exact caller-supplied {@link OpenOption} set. */
+    public FileChannel openChannel(Path file, Set<? extends OpenOption> options) throws IOException {
+        return storages.open(Objects.requireNonNull(file, "file"), options);
+    }
+
+    /**
+     * Writes {@code bytes} into a freshly created owner-only temp file in {@code directory}, forces data to disk,
+     * and moves it into {@code target} with {@code REPLACE_EXISTING} (avoiding {@code ATOMIC_MOVE} per cross-OS durability rules),
+     * cleaning up the temp file if anything fails before move succeeds.
+     */
+    public void writePrivateTempAndReplace(Path directory, String tempPrefix, Path target, byte[] bytes, SecureRandom random) throws IOException {
+        Objects.requireNonNull(bytes, "bytes");
+        Objects.requireNonNull(random, "random");
+        ensureDirectory(directory);
+        byte[] suffix = new byte[8];
+        random.nextBytes(suffix);
+        Path tmp = directory.resolve(".tmp-" + tempPrefix + "-" + HexFormat.of().formatHex(suffix));
+        boolean moved = false;
+        try {
+            try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                while (buffer.hasRemaining()) {
+                    channel.write(buffer);
+                }
+                channel.force(true);
+            }
+            moveWithTransientRetry(() -> mover.move(tmp, target, StandardCopyOption.REPLACE_EXISTING));
+            moved = true;
+        } finally {
+            if (!moved) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                    // Best-effort temp cleanup.
+                }
+            }
+        }
+    }
+
+    /**
+     * Renames {@code source} to {@code target} preferring {@code ATOMIC_MOVE, REPLACE_EXISTING}, falling back to
+     * {@code REPLACE_EXISTING} when the store rejects atomic move, retrying boundedly on transient {@link AccessDeniedException},
+     * and best-effort forcing the parent directory entries to disk.
+     */
+    public void moveReplacingWithSync(Path source, Path target) throws IOException {
+        moveWithTransientRetry(() -> {
+            try {
+                mover.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                LOG.warn("Atomic move not supported for {} -> {}; falling back to standard replace move", source.getFileName(), target.getFileName(), e);
+                mover.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        });
+        Path parent = target.getParent();
+        if (parent != null) {
+            syncDirectoryBestEffort(parent);
+        }
+    }
+
+    /**
+     * Moves {@code source} into {@code quarantineDir} under {@code baseName} (or {@code baseName-1}, {@code baseName-2}, ...)
+     * without overwriting existing quarantined artifacts and without using {@code ATOMIC_MOVE}, retrying boundedly on
+     * transient {@link AccessDeniedException}.
+     */
+    public Path quarantineUnique(Path source, Path quarantineDir, String baseName) throws IOException {
+        ensureDirectory(quarantineDir);
+        for (int attempt = 0; ; attempt++) {
+            Path candidate = attempt == 0 ? quarantineDir.resolve(baseName) : quarantineDir.resolve(baseName + "-" + attempt);
+            try {
+                moveWithTransientRetry(() -> mover.move(source, candidate));
+                return candidate;
+            } catch (FileAlreadyExistsException ignored) {
+                // Keep previously quarantined payload intact; advance to the next unique numeric suffix.
+            }
+        }
+    }
+
+    /** Executes a move action with bounded exponential backoff on transient Windows/antivirus {@link AccessDeniedException}. */
+    public void moveWithTransientRetry(IoAction action) throws IOException {
+        long delayMs = INITIAL_MOVE_RETRY_DELAY_MS;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                action.run();
+                return;
+            } catch (AccessDeniedException e) {
+                if (attempt >= MAX_TRANSIENT_MOVE_ATTEMPTS) {
+                    throw e;
+                }
+                retryWait.accept(delayMs);
+                delayMs = Math.min(delayMs * 2L, MAX_MOVE_RETRY_DELAY_MS);
+            }
+        }
+    }
+
+    /** Best-effort forces folder entries to disk on POSIX stores; warns and continues when unsupported (e.g. overlayfs/FUSE). */
+    public void syncDirectoryBestEffort(Path directory) {
+        try {
+            syncer.sync(directory);
+        } catch (IOException | UnsupportedOperationException e) {
+            LOG.warn("Directory fsync is unsupported or failed for {}; continuing after rename", directory, e);
+        }
+    }
+
+    private static void defaultDirectorySync(Path directory) throws IOException {
+        if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
+            try (FileChannel folder = FileChannel.open(directory, StandardOpenOption.READ)) {
+                folder.force(true);
+            }
+        }
+    }
+}

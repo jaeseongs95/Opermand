@@ -116,7 +116,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-A-162 / RC-B-093: a payload longer than the acknowledged bytes is cut back to them at start-up; a second run changes nothing")
+    @DisplayName("a payload longer than the acknowledged bytes is cut back to them at start-up; a second run changes nothing")
     void anUnacknowledgedTailIsCutBack() {
         ArtifactId id = reserve(fixtures.upload(16));
         byte[] acknowledged = {1, 2, 3, 4};
@@ -134,7 +134,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-A-162: acknowledged bytes that were changed are refused (the start is refused) and the changed file is left as it is")
+    @DisplayName("acknowledged bytes that were changed are refused (the start is refused) and the changed file is left as it is")
     void aTamperedChunkRefusesTheStart() throws IOException {
         ArtifactId id = reserve(fixtures.upload(16));
         appendBoth(id, 0, 0, new byte[] {1, 2, 3, 4});
@@ -147,7 +147,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-A-162: a payload shorter than the acknowledged bytes, or one that is missing, refuses the start")
+    @DisplayName("a payload shorter than the acknowledged bytes, or one that is missing, refuses the start")
     void aShorterOrMissingPayloadRefusesTheStart() throws IOException {
         ArtifactId shorter = reserve(fixtures.upload(16));
         appendBoth(shorter, 0, 0, new byte[] {1, 2, 3, 4});
@@ -224,7 +224,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-A-167: a row marked for deletion has its bytes deleted and its row released, whether the file is still there or not")
+    @DisplayName("a row marked for deletion has its bytes deleted and its row released, whether the file is still there or not")
     void aCommittedDeletionIsFinished() {
         ArtifactId withFile = reserve(fixtures.upload(8));
         appendBoth(withFile, 0, 0, new byte[] {1, 2, 3, 4});
@@ -242,7 +242,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-A-167 / RC-A-169: a payload without metadata is quarantined with its bytes and does not stop the start; the next run finds nothing; its bytes are shown apart from the staging budget (D-0012)")
+    @DisplayName("a payload without metadata is quarantined with its bytes and does not stop the start; the next run finds nothing; its bytes are shown apart from the staging budget")
     void aPayloadWithoutMetadataIsQuarantined() throws IOException {
         ArtifactId legacy = new ArtifactId("f".repeat(48));
         byte[] bytes = fixtures.bytes(48, 'f');
@@ -256,11 +256,11 @@ class ArtifactStartupCheckTest {
         assertThat(Files.readAllBytes(roots.artifacts().resolve("orphans").resolve(legacy.value()))).isEqualTo(rawEncrypted);
         assertThat(startup.reconcile().quarantined()).isEmpty();
         assertThat(registry.budget().retainedBytes()).as("the quarantined bytes are shown to the owner").isEqualTo(48);
-        assertThat(registry.budget().chargedBytes()).as("and are not charged to the staging budget (D-0012)").isZero();
+        assertThat(registry.budget().chargedBytes()).as("and are not charged to the staging budget").isZero();
     }
 
     @Test
-    @DisplayName("S-D0012-06 (D-0012): the start-up check tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold, whether or not this run moved one")
+    @DisplayName("S-D0012-06: the start-up check tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold, whether or not this run moved one")
     void theStartupCheckLogsTheQuarantineFigures() {
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
@@ -286,7 +286,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-A-176: pending, partial and finished artifacts keep their metadata and their bytes through the start-up check; nothing is cut, moved or deleted")
+    @DisplayName("pending, partial and finished artifacts keep their metadata and their bytes through the start-up check; nothing is cut, moved or deleted")
     void aHealthyStoreIsLeftAlone() throws IOException {
         ArtifactId finished = readyWithFile(fixtures.upload(4), new byte[] {1, 1, 1, 1});
         ArtifactId pending = readyWithFile(fixtures.upload(4), new byte[] {2, 2, 2, 2});
@@ -316,7 +316,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-A-181 / RC-B-094: an empty file has no payload file and is not an error; a reserved file that never received a byte is not an error either")
+    @DisplayName("an empty file has no payload file and is not an error; a reserved file that never received a byte is not an error either")
     void filesWithoutBytesAreNotErrors() {
         ArtifactId empty = fixtures.readyArtifact(registry, fixtures.upload(0), new byte[0]);
         ArtifactId reserved = reserve(fixtures.upload(4));
@@ -330,7 +330,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("S-D0012-12 (RC-B-095 / S3-AR-09 replaced): a consumption that was begun and not completed is finished with the reason it began for: bytes deleted, tombstone, one byte charged; a bad chunk hash of the dying file does not refuse the start")
+    @DisplayName("S-D0012-12 (S3-AR-09 replaced): a consumption that was begun and not completed is finished with the reason it began for: bytes deleted, tombstone, one byte charged; a bad chunk hash of the dying file does not refuse the start")
     void anOpenConsumptionIsFinished() throws IOException {
         ArtifactId withFile = readyWithFile(fixtures.stagedFile(4), new byte[] {4, 4, 4, 4});
         registry.beginConsume(withFile, ConsumeReason.MOVED);
@@ -351,7 +351,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("RC-B-095: bytes left behind by a consumed row are quarantined, not deleted and not re-adopted")
+    @DisplayName("bytes left behind by a consumed row are quarantined, not deleted and not re-adopted")
     void bytesOfAConsumedRowAreQuarantined() {
         ArtifactId id = readyWithFile(fixtures.stagedFile(4), new byte[] {4, 4, 4, 4});
         registry.beginConsume(id, ConsumeReason.MOVED);
@@ -366,7 +366,7 @@ class ArtifactStartupCheckTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03, RC-A-166: a symbolic link in place of a payload without metadata does not refuse the start: the link is moved to quarantine and the link's target is not touched (runs where the file store allows symbolic links)")
+    @DisplayName("S-D0117-03: a symbolic link in place of a payload without metadata does not refuse the start: the link is moved to quarantine and the link's target is not touched (runs where the file store allows symbolic links)")
     void aSymbolicLinkPayloadDoesNotRefuseTheStart() throws IOException {
         payloads.stored();
         Path target = Files.write(roots.artifacts().getParent().resolve("symlink-target.bin"), new byte[] {9, 9});

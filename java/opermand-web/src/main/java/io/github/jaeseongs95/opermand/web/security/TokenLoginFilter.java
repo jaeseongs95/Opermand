@@ -65,7 +65,7 @@ public class TokenLoginFilter extends OncePerRequestFilter {
             securityRefusal.write(response, WebLayerErrorCode.ORIGIN_REJECTED);
             return;
         }
-        SourceAddressKey source = SourceAddressKey.fromRequest(request);
+        SourceAddressKey source = SourceAddressKey.fromRequest(request, settings.trustProxy());
         SourceAddressKey throttleKey = source.scoped("login");
         long throttledSeconds = loginThrottle.checkRetryAfterSeconds(throttleKey);
         if (throttledSeconds > 0) {

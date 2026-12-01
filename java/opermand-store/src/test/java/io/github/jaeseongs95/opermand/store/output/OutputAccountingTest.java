@@ -95,7 +95,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-488: more than eight failed reservations release the charge of their empty payload without losing their rows or the ready output; "
+    @DisplayName("more than eight failed reservations release the charge of their empty payload without losing their rows or the ready output "
         + "a restart keeps it so")
     void failedReservationsReleaseTheirCharge(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
@@ -135,7 +135,7 @@ class OutputAccountingTest {
         assertThat(restarted.manifests.budget().chargedBytes()).isEqualTo(17L + 16L);
     }
 
-    @ParameterizedTest(name = "RC-A-489: partial bytes stay charged and unavailable after a restart (the give-up was recorded: {0}); the failure details of the result belong to the capture use case")
+    @ParameterizedTest(name = "partial bytes stay charged and unavailable after a restart (the give-up was recorded: {0}); the failure details of the result belong to the capture use case")
     @ValueSource(booleans = {true, false})
     void partialBytesStayChargedAcrossRestart(boolean giveUpRecorded, @TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
@@ -161,7 +161,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-490: when publishing as ready fails, giving the output up keeps the complete payload and charges its actual size, also after a restart")
+    @DisplayName("when publishing as ready fails, giving the output up keeps the complete payload and charges its actual size, also after a restart")
     void publicationFailureKeepsThePayloadAndItsCharge(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
         OutputId id = w.reserve(fixture.unbound(), 1024, T0);
@@ -181,7 +181,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-491: a restart measures old unavailable and interrupted reservations again from both files, keeps the expiry and the manifest, "
+    @DisplayName("a restart measures old unavailable and interrupted reservations again from both files, keeps the expiry and the manifest "
         + "follows a cut file, and the reaper removes both files and the row")
     void restartMeasuresTheChargeAgain(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
@@ -220,7 +220,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-492 (the accounting half): an old overcharge refuses a normal reservation until the charge is measured again, then the old output costs nothing "
+    @DisplayName("(the accounting half): an old overcharge refuses a normal reservation until the charge is measured again, then the old output costs nothing "
         + "and the new one its reservation; the maintenance guard that keeps rows and bytes while a window is open belongs to the maintenance use case")
     void measuringAgainFreesTheBudget(@TempDir Path folder) {
         OutputWorld w = factory.create(folder, ONE);
@@ -238,7 +238,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-493: an output that never wrote a byte holds nothing (3.0 creates no file at reservation, so there is no 'missing' file to doubt)")
+    @DisplayName("an output that never wrote a byte holds nothing (3.0 creates no file at reservation, so there is no 'missing' file to doubt)")
     void aReservationWithoutFilesHoldsNothing(@TempDir Path folder) {
         OutputWorld w = factory.create(folder, LIMITS);
         OutputId id = w.reserve(fixture.unbound(), 1024, T0);
@@ -249,7 +249,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-493 (S-D0117-03: 3.0 does not look at link counts): a payload with a second hard link is measured like any other payload, so the charge is its bytes")
+    @DisplayName("(S-D0117-03: 3.0 does not look at link counts): a payload with a second hard link is measured like any other payload, so the charge is its bytes")
     void aSecondHardLinkKeepsTheReservation(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
         OutputId id = w.reserve(fixture.unbound(), 1024, T0);
@@ -262,7 +262,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-493: oversize evidence is charged in full, more than the reservation")
+    @DisplayName("oversize evidence is charged in full, more than the reservation")
     void oversizeBytesAreChargedInFull(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
         OutputId id = w.reserve(fixture.unbound(), 1024, T0);
@@ -276,7 +276,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-494: a capture larger than the reservation writes nothing and is refused with OUTPUT_CAPACITY; giving the output up releases its charge, "
+    @DisplayName("a capture larger than the reservation writes nothing and is refused with OUTPUT_CAPACITY; giving the output up releases its charge "
         + "and while one reservation is active a second is refused; the result and failure details belong to the capture use case")
     void anOversizeCaptureReleasesItsReservation(@TempDir Path folder) {
         OutputWorld w = factory.create(folder, ONE);
@@ -295,7 +295,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-497: a finished output stores both renderings after the spool, charges their size, removes the spool and accepts no more frames, also after a restart; "
+    @DisplayName("a finished output stores both renderings after the spool, charges their size, removes the spool and accepts no more frames, also after a restart "
         + "the execution metadata and the stream read after finish are not 3.0 behaviour (the spool is removed)")
     void finishingClosesTheOutput(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
@@ -326,7 +326,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-503: bytes that are on disk but not yet in the manifest stay on disk and are charged after a restart; the manifest keeps the last recorded size; "
+    @DisplayName("bytes that are on disk but not yet in the manifest stay on disk and are charged after a restart; the manifest keeps the last recorded size "
         + "the cursor reads of the stream belong to the stream-read use case")
     void uncommittedBytesStayAndAreCharged(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
@@ -348,7 +348,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-504: giving an output up keeps the bytes it received and charges them; the eof and state reads of the stream and the sanitising of the execution metadata "
+    @DisplayName("giving an output up keeps the bytes it received and charges them; the eof and state reads of the stream and the sanitising of the execution metadata "
         + "belong to use cases")
     void givingUpKeepsTheBytes(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
@@ -364,7 +364,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-506 (the retention half): an expired output keeps its row and its bytes until the reaper runs, is expired for readers meanwhile, and the reaper then removes "
+    @DisplayName("(the retention half): an expired output keeps its row and its bytes until the reaper runs, is expired for readers meanwhile, and the reaper then removes "
         + "the bytes and the row; the maintenance guard that withholds the reaper belongs to the maintenance use case")
     void expiredBytesWaitForTheReaper(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
@@ -387,7 +387,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-508: capacity, expiry and an interrupted capture do not depend on the execution that made the output")
+    @DisplayName("capacity, expiry and an interrupted capture do not depend on the execution that made the output")
     void capacityAndExpiryAreIndependentOfTheExecution(@TempDir Path folder) {
         OutputWorld w = factory.create(folder, ONE);
         OutputId interrupted = w.reserve(fixture.unbound(), 1024, T0);
@@ -409,7 +409,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-509 (the retention half): an expired output keeps its row and bytes at recovery and still charges the budget, so a new reservation is refused; "
+    @DisplayName("(the retention half): an expired output keeps its row and bytes at recovery and still charges the budget, so a new reservation is refused "
         + "after the reaper it is removed and a reservation succeeds; the maintenance guard belongs to the maintenance use case")
     void expiredOutputsStillChargeUntilTheyAreReaped(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, ONE);
@@ -438,7 +438,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("RC-A-510: payload bytes that were written before any manifest row existed are quarantined at start-up and nothing is blocked or replayed; "
+    @DisplayName("payload bytes that were written before any manifest row existed are quarantined at start-up and nothing is blocked or replayed "
         + "the bytes of a known output stay where they are")
     void orphanBytesAreQuarantined(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);

@@ -21,7 +21,7 @@ import java.util.Optional;
  *
  * <p>The rules this type keeps, from the stage 2 design 2.6:
  * <ul>
- *   <li>A completed result needs {@link CompletionEvidence} that confirms it; without it the outcome is unknown, never completed (defect D-0035).
+ * <li>A completed result needs {@link CompletionEvidence} that confirms it; without it the outcome is unknown, never completed.
  *   <li>An unknown operation is never replayed: it moves only to a reconciled result, through {@link #reconcile}.
  *   <li>The contract (owner, target, revision, kind, input, conflict key, deadline) never changes after {@link #admit}.
  *   <li>Time is an argument. A use case reads the clock once and passes the same instant to every transition it makes.
@@ -39,7 +39,7 @@ public final class Operation {
 
     /**
      * Admits a request: version 1, and the first state is what the approval decided at intake ({@link Admission}): {@code QUEUED} under the server's policy,
-     * {@code DENIED} when a rule forbids it, {@code PENDING} when the owner has to decide. There is no state before the judgement (defect D-0119). The deadline is the
+     * {@code DENIED} when a rule forbids it, {@code PENDING} when the owner has to decide. There is no state before the judgement. The deadline is the
      * one the caller asked for, which has to lie after {@code at} and within one hour of it, or one hour after {@code at} when the caller asked for none.
      */
     public static Operation admit(NewOperation spec, OperationId id, Instant at, Admission admission) {

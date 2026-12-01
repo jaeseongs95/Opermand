@@ -113,7 +113,7 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Unit and boundary tests for {@link SourcePlanRegistry} and {@link SourceOperationRunner} (stage 4 design B-3, defect SSH_PORTAL-D-0170).
+ * Unit and boundary tests for {@link SourcePlanRegistry} and {@link SourceOperationRunner} (stage 4 design B-3).
  */
 class SourceOperationRunnerTest {
 
@@ -132,7 +132,7 @@ class SourceOperationRunnerTest {
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
-    @DisplayName("D-0170 SourcePlanRegistry bounds entries by requestCapacity, consumes once on take, and clears on terminal event")
+    @DisplayName("SourcePlanRegistry bounds entries by requestCapacity, consumes once on take, and clears on terminal event")
     void registryBoundsConsumesAndClearsOnTerminal() {
         SourcePlanRegistry registry = new SourcePlanRegistry(new ApprovalPolicy(new Capacity(2)));
         SourceText s1 = new SourceText("print(1)\n");
@@ -169,7 +169,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 missing private plan (after restart) is refused before dispatch with PRIVATE_PLAN at SOURCE_PLAN")
+    @DisplayName("missing private plan (after restart) is refused before dispatch with PRIVATE_PLAN at SOURCE_PLAN")
     void missingPrivatePlanRefusesBeforeDispatch() {
         SourceText source = new SourceText("print('lost')\n");
         ResolvedTarget linux = resolvedLinux(Setting.unset());
@@ -190,7 +190,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 tampered or mismatched source digest is refused with PRIVATE_PLAN at SOURCE_PLAN")
+    @DisplayName("tampered or mismatched source digest is refused with PRIVATE_PLAN at SOURCE_PLAN")
     void digestMismatchRefusesBeforeDispatch() {
         SourceText approved = new SourceText("print('approved')\n");
         SourceText different = new SourceText("print('tampered')\n");
@@ -211,7 +211,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 malformed argvJson is refused with INVALID_COMMAND at COMMAND_VALIDATION")
+    @DisplayName("malformed argvJson is refused with INVALID_COMMAND at COMMAND_VALIDATION")
     void malformedArgvJsonRefuses() {
         SourceText source = new SourceText("print(1)\n");
         ResolvedTarget linux = resolvedLinux(Setting.unset());
@@ -230,7 +230,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 Linux SOURCE runs with custom PosixPythonExecutable, parsed argv, cwd, and Elevation.SUDO")
+    @DisplayName("Linux SOURCE runs with custom PosixPythonExecutable, parsed argv, cwd, and Elevation.SUDO")
     void linuxSourceRunsWithConfiguredInterpreterAndElevation() {
         SourceText source = new SourceText("print('hello')\n");
         PosixPythonExecutable custom = new PosixPythonExecutable("/usr/local/bin/python3.12");
@@ -274,7 +274,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 Windows SOURCE runs with WindowsPythonExecutable and DriveRoot cwd, and refuses when target lacks Python")
+    @DisplayName("Windows SOURCE runs with WindowsPythonExecutable and DriveRoot cwd, and refuses when target lacks Python")
     void windowsSourceRunsWithInterpreterAndRefusesWithoutIt() {
         SourceText source = new SourceText("print('win')\n");
         WindowsPythonExecutable py = new WindowsPythonExecutable("C:\\Python312\\python.exe");
@@ -320,7 +320,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 output reservation refusal stops before executor, and executor RuntimeException abandons output")
+    @DisplayName("output reservation refusal stops before executor, and executor RuntimeException abandons output")
     void outputRefusalAndExecutorFailureAbandonOutput() {
         SourceText source = new SourceText("print(1)\n");
         ResolvedTarget linux = resolvedLinux(Setting.unset());
@@ -350,7 +350,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 non-SOURCE operation input throws IllegalArgumentException")
+    @DisplayName("non-SOURCE operation input throws IllegalArgumentException")
     void nonSourceInputThrows() {
         ResolvedTarget linux = resolvedLinux(Setting.unset());
         CommandInput cmd = new CommandInput(new CommandText("ls"), new Utf8Text(""), new Utf8Text(""));
@@ -364,7 +364,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 byte-length mismatch, missing target, and platform prepareSource refusal map to expected DispatchReason")
+    @DisplayName("byte-length mismatch, missing target, and platform prepareSource refusal map to expected DispatchReason")
     void byteLengthMismatchMissingTargetAndPrepareFailure() {
         SourceText approved = new SourceText("print('ok')\n");
         SourceText shorter = new SourceText("x\n");
@@ -423,7 +423,7 @@ class SourceOperationRunnerTest {
     }
 
     @Test
-    @DisplayName("D-0170 RemoteCommandRun workdir resolution and OutputRendering.Rendered value semantics")
+    @DisplayName("RemoteCommandRun workdir resolution and OutputRendering.Rendered value semantics")
     void workdirResolutionAndRenderedValueSemantics() {
         Target winWithRoot = new Target(WIN_ID, new TargetDisplayName("WinRoot"), READ_PROFILE, WRITE_PROFILE, new ProfileAlias("c1"), Toggle.ON, TargetOs.WINDOWS,
             new WindowsRuntime(Setting.given(new WindowsDirectory("C:\\")), Setting.unset()), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),

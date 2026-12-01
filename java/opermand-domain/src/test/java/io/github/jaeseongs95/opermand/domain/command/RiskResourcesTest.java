@@ -15,7 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * S2-RE-01: the command risk catalogue resource is preserved and loads into {@link CommandRiskCatalog}.
- * The dead 2.x model-evaluation question files were removed in defect D-0122.
+ * The dead 2.x model-evaluation question files were removed in.
  */
 class RiskResourcesTest {
 

@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.ssh.sftp;
 /**
  * What an SFTP server's answer to one request means, before it is turned into the code of a file transfer (stage 3 design 4.5). The kinds do not mix: a server
  * that refuses (permission denied, no such file, already exists, no space) is a confirmed answer about the target, a lost connection is not an answer at all, and a
- * plain {@code FAILURE} says only that the server did not do it. Keeping them apart is what defect D-0013 asks for: a refusal must never read as a transport error
+ * plain {@code FAILURE} says only that the server did not do it. Keeping them apart is what asks for: a refusal must never read as a transport error
  * and a transport error must never read as a refusal.
  *
  * @param kind what the answer means

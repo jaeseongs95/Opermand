@@ -53,7 +53,7 @@ final class SourceRules {
                     violations.add(new Violation("A-LOMBOK", file, "refers to lombok (Principles 8.2)"));
                 }
                 if (SWALLOWED_CATCH.matcher(text).find()) {
-                    violations.add(new Violation("A-SWALLOWED-CATCH", file, "has an empty catch block (Principles 6, D-0114)"));
+                    violations.add(new Violation("A-SWALLOWED-CATCH", file, "has an empty catch block (Principles 6)"));
                 }
             }
         } catch (IOException e) {

@@ -28,7 +28,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 
 /**
- * One open local forward (stage 3 design 2.2, defect D-0021): a loopback listener, the {@code direct-tcpip} channel that was opened before the forward was answered, and the
+ * One open local forward (stage 3 design 2.2): a loopback listener, the {@code direct-tcpip} channel that was opened before the forward was answered, and the
  * two pumps that carry the bytes of the first client between them. It owns everything it started, and {@link #release()} closes all of it and says whether that is confirmed.
  *
  * <p><b>One connection.</b> The listener accepts the first client and closes itself, so no other process of this machine can connect to the forward afterwards. An EOF from

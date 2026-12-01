@@ -36,8 +36,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.util.unit.DataSize;
 
 /**
- * The local forward and the streamed command of the product (stage 3 design 2.2; cases RC-A-715, RC-A-716, RC-A-719, RC-A-816, RC-A-817, RC-A-829; defects D-0021, D-0022,
- * D-0091) against a real OpenSSH server, on the Linux and the Windows runner alike. The server connects to a target on its own loopback: a {@code direct-tcpip} channel of
+ * The local forward and the streamed command of the product (stage 3 design 2.2;
+ * ) against a real OpenSSH server, on the Linux and the Windows runner alike. The server connects to a target on its own loopback: a {@code direct-tcpip} channel of
  * the real {@code sshd} to an echo service of the test JVM, and a real command (not a scripted one) whose standard streams the test reads and writes.
  *
  * <p>The races of the open (a cancel or a time limit while the server holds the answer) are cases of the embedded server (ForwardTest, StreamTest): a real server cannot be made
@@ -112,7 +112,7 @@ class OpenSshForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-715 RC-A-719 D-0021 a real sshd carries a forward to a target on its own loopback, and the release confirms the channel, the listener and the target connection closed")
+    @DisplayName("a real sshd carries a forward to a target on its own loopback, and the release confirms the channel, the listener and the target connection closed")
     void aForwardCarriesBytesAndIsReleased() throws Exception {
         try (EchoTarget echo = EchoTarget.start(); RealAdapter real = RealAdapter.start(target, root)) {
             ForwardHandle handle = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits(10_000)), control()));
@@ -132,7 +132,7 @@ class OpenSshForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-716 D-0022 a real sshd closes the target connection of a forward that nobody used, and a target that refuses is Refused(CHANNEL_OPEN_FAILED) with the session kept")
+    @DisplayName("a real sshd closes the target connection of a forward that nobody used, and a target that refuses is Refused(CHANNEL_OPEN_FAILED) with the session kept")
     void aForwardNobodyUsedAndATargetThatRefuses() throws Exception {
         try (EchoTarget echo = EchoTarget.start(); RealAdapter real = RealAdapter.start(target, root)) {
             ForwardHandle idle = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits(10_000)), control()));
@@ -158,7 +158,7 @@ class OpenSshForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-816 a real command without a terminal gets its input byte for byte and sends its output back, and a command that ended with its input is released as EXIT, EXITED, COMPLETE")
+    @DisplayName("a real command without a terminal gets its input byte for byte and sends its output back, and a command that ended with its input is released as EXIT, EXITED, COMPLETE")
     void aStreamedCommandRoundTrip() throws Exception {
         try (RealAdapter real = RealAdapter.start(target, root)) {
             PreparedCommand command = new PreparedCommand(echoCommand(), StdinBytes.none(), CommandKind.COMMAND);
@@ -176,7 +176,7 @@ class OpenSshForwardTest {
     }
 
     @Test
-    @DisplayName("RC-A-817 D-0091 the release of a running command claims the end of it only with an exit status or signal: a real sshd of Linux ends it, and on either system the cleanup is complete only with that evidence")
+    @DisplayName("the release of a running command claims the end of it only with an exit status or signal: a real sshd of Linux ends it, and on either system the cleanup is complete only with that evidence")
     void aReleaseClaimsOnlyWhatItSaw() throws Exception {
         try (RealAdapter real = RealAdapter.start(target, root)) {
             PreparedCommand command = new PreparedCommand(longCommand(), StdinBytes.none(), CommandKind.COMMAND);
@@ -189,7 +189,7 @@ class OpenSshForwardTest {
                 assertThat(end.remoteState()).as("a real sshd of Linux delivers INT and reports the end: %s", end).isEqualTo(RemoteState.EXITED);
                 assertThat(end.cleanup()).isEqualTo(CleanupState.COMPLETE);
             } else {
-                // Win32-OpenSSH may leave the command running after the channel closed (D-0091): then nothing proves its end, and the result must not say it ended.
+                // Win32-OpenSSH may leave the command running after the channel closed: then nothing proves its end, and the result must not say it ended.
                 assertThat(end.cleanup() == CleanupState.COMPLETE).as("complete only with an exit: %s", end).isEqualTo(end.remoteState() == RemoteState.EXITED);
             }
             assertThat(handle.release()).as("a second release gives the result of the first").isSameAs(end);

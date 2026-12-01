@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 
 /**
  * Classifies operation lifecycle states for client watchers and completion hooks so that {@code UNKNOWN}
- * and all five settled states are treated identically across Java and JavaScript clients (defect D-0046, S-D0046-02).
+ * and all five settled states are treated identically across Java and JavaScript clients (S-D0046-02).
  */
 public final class TerminalOperationStates {
 

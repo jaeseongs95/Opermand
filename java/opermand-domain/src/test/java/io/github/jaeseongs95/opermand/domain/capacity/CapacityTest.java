@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 class CapacityTest {
 
     @Test
-    @DisplayName("S2-VA-05 RC-A-745 a capacity is a whole number of at least 1: zero, negatives, signs, leading zeros, blanks and larger than an int are refused")
+    @DisplayName("S2-VA-05 a capacity is a whole number of at least 1: zero, negatives, signs, leading zeros, blanks and larger than an int are refused")
     void capacityRules() {
         assertThat(new Capacity(1).value()).isEqualTo(1);
         assertThat(Capacity.parse("1").value()).isEqualTo(1);

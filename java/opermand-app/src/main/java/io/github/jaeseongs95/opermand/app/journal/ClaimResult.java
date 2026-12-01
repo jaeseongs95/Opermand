@@ -6,7 +6,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
 
 /**
- * The answer of {@link ClaimStore#claim}; 2.x answered {@code null} for every non-success (defect D-0038: the reasons were not told apart).
+ * The answer of {@link ClaimStore#claim}; 2.x answered {@code null} for every non-success (the reasons were not told apart).
  */
 public sealed interface ClaimResult permits ClaimResult.Claimed, ClaimResult.NotQueued, ClaimResult.Contended, ClaimResult.Saturated {
 

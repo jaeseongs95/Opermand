@@ -80,7 +80,7 @@ class JdbcCommandPolicyStoreTest {
         CommandPolicyDocument first = new CommandPolicyDocument(List.of(linuxRule("alpha", 'a', List.of("ls"), List.of())));
         store.replace(first, 0);
 
-        // D-0164: the caller that is told the revision moved reads the policy again and decides again; it must be able to tell that from any other refusal.
+        // the caller that is told the revision moved reads the policy again and decides again; it must be able to tell that from any other refusal.
         assertThatThrownBy(() -> store.replace(CommandPolicyDocument.empty(), 0)).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT));
         assertThatThrownBy(() -> store.replace(CommandPolicyDocument.empty(), 5)).isInstanceOfSatisfying(RequestRefusedException.class,

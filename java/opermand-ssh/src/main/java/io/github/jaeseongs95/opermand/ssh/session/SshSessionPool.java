@@ -25,7 +25,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
 /**
- * The live SSH sessions, one per connection profile (stage 3 design 3.5, defect D-0038), and the one place a session is made.
+ * The live SSH sessions, one per connection profile (stage 3 design 3.5), and the one place a session is made.
  *
  * <ul>
  * <li><b>One connection per profile at a time.</b> The slot of a profile holds one future; callers that arrive while the connection is being made share it. A failed
@@ -176,7 +176,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean {
     /**
      * What fills the slot, whatever happens while the connection is made: a step after the connector (building the pooled session, listening to it) that throws used to end
      * the task on the executor with the slot never completed and never emptied, so the waiters stayed until their own cancel and every later request for the profile
-     * waited on the same slot (defect SSH_PORTAL-D-0068). The failure is logged with its cause, the slot is emptied and the waiters get the failure.
+     * waited on the same slot. The failure is logged with its cause, the slot is emptied and the waiters get the failure.
      */
     private SlotValue connectIntoOrDown(ProfileAlias alias, CompletableFuture<SlotValue> slot) {
         try {

@@ -97,7 +97,7 @@ class TargetRevisionTest {
     }
 
     @Test
-    @DisplayName("S-D0083-01 (D-0083): the jump profile is part of the revision: another jump host behind the same alias, or another authentication of it, gives another revision")
+    @DisplayName("S-D0083-01: the jump profile is part of the revision: another jump host behind the same alias, or another authentication of it, gives another revision")
     void theJumpHostCountsBehindTheSameAlias() {
         Target base = TargetFixtures.linux("alpha");
         ConnectionProfile reader = TargetFixtures.reader();
@@ -112,7 +112,7 @@ class TargetRevisionTest {
     }
 
     @Test
-    @DisplayName("S-D0083-02 (D-0083): the same holds for the connection identity a rule is bound to, and a chain that does not fit the via links is refused")
+    @DisplayName("S-D0083-02: the same holds for the connection identity a rule is bound to, and a chain that does not fit the via links is refused")
     void theJumpHostCountsForTheConnectionIdentity() {
         ConnectionProfile writer = behindJump("jump");
         TargetConnection original = TargetConnection.of(writer, List.of(jumpHost("jump.example.test")), digester);

@@ -52,6 +52,8 @@ import io.github.jaeseongs95.opermand.domain.contract.ChunkData;
 import io.github.jaeseongs95.opermand.domain.contract.Envelope;
 import io.github.jaeseongs95.opermand.domain.contract.FilesActionWire;
 import io.github.jaeseongs95.opermand.domain.contract.OutputPage;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
@@ -92,12 +94,13 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /**
  * Registers the 15 public Contract 3.0 MCP tools ({@code targets}, {@code submit}, {@code observe}, {@code cancel},
- * {@code files}, {@code artifact-*}, {@code desktop-*}) and enforces all {@code portalRules}, {@code D-0049}, and {@code D-0112}.
+ * {@code files}, {@code artifact-*}, {@code desktop-*}) and enforces all {@code portalRules},, and.
  */
 @Component
 public class PublicToolDefinitions {
@@ -131,10 +134,10 @@ public class PublicToolDefinitions {
     private final DirectTransferService directTransfers;
     private final DesktopLeaseService desktopLeases;
     private final DesktopLeaseBackend configuredDesktopBackend;
+    private final DesktopMcpPort desktopMcpPort;
     private final OperationIdGenerator operationIds;
     private final Digester digester;
 
-    @Autowired
     public PublicToolDefinitions(
         McpToolCatalog catalog,
         McpEnvelopeFormatter formatter,
@@ -156,6 +159,99 @@ public class PublicToolDefinitions {
         Digester digester,
         ObjectProvider<DesktopLeaseBackend> desktopBackendProvider
     ) {
+        this(
+            catalog,
+            formatter,
+            presenter,
+            chunkCodec,
+            jsonMapper,
+            configuredTargets,
+            currentTargets,
+            platforms,
+            intake,
+            operations,
+            journal,
+            reconciliation,
+            sourcePlans,
+            stagedFiles,
+            directTransfers,
+            desktopLeases,
+            operationIds,
+            digester,
+            desktopBackendProvider,
+            (DesktopMcpPort) null
+        );
+    }
+
+    @Autowired
+    public PublicToolDefinitions(
+        McpToolCatalog catalog,
+        McpEnvelopeFormatter formatter,
+        OperationViewPresenter presenter,
+        ArtifactChunkCodec chunkCodec,
+        JsonMapper jsonMapper,
+        ConfiguredTargets configuredTargets,
+        CurrentTargets currentTargets,
+        TargetPlatformRegistry platforms,
+        OperationIntake intake,
+        OperationsService operations,
+        OperationJournal journal,
+        OwnerReconciliation reconciliation,
+        SourcePlanRegistry sourcePlans,
+        StagedFileService stagedFiles,
+        DirectTransferService directTransfers,
+        DesktopLeaseService desktopLeases,
+        OperationIdGenerator operationIds,
+        Digester digester,
+        ObjectProvider<DesktopLeaseBackend> desktopBackendProvider,
+        ObjectProvider<DesktopMcpPort> desktopMcpPortProvider
+    ) {
+        this(
+            catalog,
+            formatter,
+            presenter,
+            chunkCodec,
+            jsonMapper,
+            configuredTargets,
+            currentTargets,
+            platforms,
+            intake,
+            operations,
+            journal,
+            reconciliation,
+            sourcePlans,
+            stagedFiles,
+            directTransfers,
+            desktopLeases,
+            operationIds,
+            digester,
+            desktopBackendProvider,
+            desktopMcpPortProvider != null ? desktopMcpPortProvider.getIfAvailable() : null
+        );
+    }
+
+    private PublicToolDefinitions(
+        McpToolCatalog catalog,
+        McpEnvelopeFormatter formatter,
+        OperationViewPresenter presenter,
+        ArtifactChunkCodec chunkCodec,
+        JsonMapper jsonMapper,
+        ConfiguredTargets configuredTargets,
+        CurrentTargets currentTargets,
+        TargetPlatformRegistry platforms,
+        OperationIntake intake,
+        OperationsService operations,
+        OperationJournal journal,
+        OwnerReconciliation reconciliation,
+        SourcePlanRegistry sourcePlans,
+        StagedFileService stagedFiles,
+        DirectTransferService directTransfers,
+        DesktopLeaseService desktopLeases,
+        OperationIdGenerator operationIds,
+        Digester digester,
+        ObjectProvider<DesktopLeaseBackend> desktopBackendProvider,
+        DesktopMcpPort desktopMcpPort
+    ) {
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.formatter = Objects.requireNonNull(formatter, "formatter");
         this.presenter = Objects.requireNonNull(presenter, "presenter");
@@ -175,6 +271,7 @@ public class PublicToolDefinitions {
         this.operationIds = Objects.requireNonNull(operationIds, "operationIds");
         this.digester = Objects.requireNonNull(digester, "digester");
         this.configuredDesktopBackend = desktopBackendProvider.getIfAvailable();
+        this.desktopMcpPort = desktopMcpPort;
     }
 
     /** Returns all 15 public {@link SyncToolSpecification} instances. */
@@ -519,6 +616,9 @@ public class PublicToolDefinitions {
             TargetRevision expectedRev = parseRevision(requireString(args, "expectedTargetRevision", RequestErrorCode.INVALID_OPERATION_INPUT));
             RequestKey opKey = parseKey(requireString(args, "operationKey", ArtifactErrorCode.INVALID_OPERATION_KEY), OperationErrorCode.INVALID_OPERATION_REQUEST_KEY);
 
+            if (desktopMcpPort != null) {
+                return desktopMcpPort.open(MCP_OWNER, targetId, expectedRev, opKey);
+            }
             ResolvedTarget resolved = currentTargets.requireAt(targetId, expectedRev);
             DesktopLeaseBackend backend = resolveDesktopBackend(resolved.target());
             DesktopLeaseRecord lease = desktopLeases.open(opKey, MCP_OWNER, targetId, expectedRev, backend);
@@ -531,17 +631,10 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
-            DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
-                .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
-            if (epoch != lease.epoch()) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
+            if (desktopMcpPort != null) {
+                return desktopMcpPort.status(MCP_OWNER, sessionId, epoch);
             }
-            if (lease.state() == DesktopLeaseState.CLOSED) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
-            }
-            if (lease.state() == DesktopLeaseState.EXPIRED) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_EXPIRED);
-            }
+            DesktopLeaseRecord lease = requireActiveFallbackLease(sessionId, epoch);
             return presenter.presentDesktopSession(lease);
         });
     }
@@ -551,16 +644,13 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
-            DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
-                .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
-            if (epoch != lease.epoch() || lease.state() == DesktopLeaseState.CLOSED) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
+            if (desktopMcpPort != null) {
+                DesktopMcpPort.ObservedFrame observed = desktopMcpPort.observe(MCP_OWNER, sessionId, epoch);
+                return formatter.formatWithPngImage(Envelope.success(observed.frame()), observed.pngBytes());
             }
-            if (lease.state() == DesktopLeaseState.EXPIRED) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_EXPIRED);
-            }
+            requireActiveFallbackLease(sessionId, epoch);
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_CAPTURE_UNAVAILABLE);
-        } catch (Throwable ex) {
+        } catch (RuntimeException ex) {
             return formatter.formatFailure(ex);
         }
     }
@@ -570,15 +660,15 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
-            requireString(args, "requestKey", RequestErrorCode.INVALID_OPERATION_INPUT);
-            DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
-                .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
-            if (epoch != lease.epoch() || lease.state() == DesktopLeaseState.CLOSED) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
+            String requestKey = requireString(args, "requestKey", RequestErrorCode.INVALID_OPERATION_INPUT);
+            if (desktopMcpPort != null) {
+                String frameId = requireString(args, "frameId", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                long geometryRevision = requirePositiveLong(args, "geometryRevision", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                long sequence = requirePositiveLong(args, "sequence", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                DesktopActions actions = parseDesktopActions(args.get("actions"));
+                return desktopMcpPort.input(MCP_OWNER, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions);
             }
-            if (lease.state() == DesktopLeaseState.EXPIRED) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_EXPIRED);
-            }
+            requireActiveFallbackLease(sessionId, epoch);
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INPUT_UNSUPPORTED);
         });
     }
@@ -588,9 +678,114 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
+            if (desktopMcpPort != null) {
+                return desktopMcpPort.close(MCP_OWNER, sessionId, epoch);
+            }
             DesktopLeaseRecord closed = desktopLeases.close(sessionId, epoch, MCP_OWNER);
             return presenter.presentDesktopClose(closed);
         });
+    }
+
+    private DesktopLeaseRecord requireActiveFallbackLease(String sessionId, long epoch) {
+        DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
+            .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
+        if (epoch != lease.epoch() || lease.state() == DesktopLeaseState.CLOSED) {
+            throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);
+        }
+        if (lease.state() == DesktopLeaseState.EXPIRED) {
+            throw new RequestRefusedException(DesktopErrorCode.DESKTOP_EXPIRED);
+        }
+        return lease;
+    }
+
+    private static DesktopActions parseDesktopActions(Object rawActions) {
+        if (!(rawActions instanceof List<?> items) || items.isEmpty()) {
+            throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+        }
+        List<DesktopAction> parsed = new ArrayList<>(items.size());
+        for (Object item : items) {
+            if (!(item instanceof Map<?, ?> actionMap)) {
+                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+            }
+            parsed.add(parseDesktopAction(actionMap));
+        }
+        try {
+            return new DesktopActions(parsed);
+        } catch (IllegalArgumentException ex) {
+            throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT, ex);
+        }
+    }
+
+    private static DesktopAction parseDesktopAction(Map<?, ?> actionMap) {
+        Object rawType = actionMap.get("type");
+        if (!(rawType instanceof String type)) {
+            throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+        }
+        try {
+            return switch (type) {
+                case "key" -> {
+                    if (actionMap.size() != 3) {
+                        throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    }
+                    int keysym = requireIntField(actionMap, "keysym", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    boolean down = requireBooleanField(actionMap, "down", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    yield new DesktopAction.KeyAction(keysym, down);
+                }
+                case "pointer" -> {
+                    if (actionMap.size() != 4) {
+                        throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    }
+                    int x = requireIntField(actionMap, "x", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    int y = requireIntField(actionMap, "y", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    int buttons = requireIntField(actionMap, "buttons", DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    yield new DesktopAction.PointerAction(x, y, buttons);
+                }
+                case "text" -> {
+                    if (actionMap.size() != 2) {
+                        throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    }
+                    Object rawText = actionMap.get("text");
+                    if (!(rawText instanceof String text) || text.isEmpty()) {
+                        throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+                    }
+                    yield new DesktopAction.TextAction(text);
+                }
+                default -> throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
+            };
+        } catch (IllegalArgumentException ex) {
+            throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT, ex);
+        }
+    }
+
+    private static long requirePositiveLong(Map<String, Object> args, String key, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
+        if (args.get(key) == null) {
+            throw new RequestRefusedException(onError);
+        }
+        long val = optLong(args, key, -1L, onError);
+        if (val < 1L) {
+            throw new RequestRefusedException(onError);
+        }
+        return val;
+    }
+
+    private static int requireIntField(Map<?, ?> map, String key, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
+        Object val = map.get(key);
+        if (val == null) {
+            throw new RequestRefusedException(onError);
+        }
+        long number = parseExactLong(val, onError);
+        if (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE) {
+            throw new RequestRefusedException(onError);
+        }
+        return (int) number;
+    }
+
+    private static boolean requireBooleanField(Map<?, ?> map, String key, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
+        Object val = map.get(key);
+        if (!(val instanceof Boolean b)) {
+            throw new RequestRefusedException(onError);
+        }
+        return b;
     }
 
     private DesktopLeaseBackend resolveDesktopBackend(Target target) {
@@ -654,6 +849,10 @@ public class PublicToolDefinitions {
         if (val == null) {
             return fallback;
         }
+        return parseExactLong(val, onError);
+    }
+
+    private static long parseExactLong(Object val, io.github.jaeseongs95.opermand.domain.error.ErrorCode onError) {
         return switch (val) {
             case Byte b -> b.longValue();
             case Short s -> s.longValue();

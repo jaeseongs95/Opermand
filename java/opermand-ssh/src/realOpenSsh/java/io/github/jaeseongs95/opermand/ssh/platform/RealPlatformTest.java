@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * The commands of the target platforms on a real server (S3-RW-01, S3-RO-05 side, RC-B-473 and RC-B-604 to RC-B-605): what the shell of the server does with the prepared
+ * The commands of the target platforms on a real server (S3-RW-01, S3-RO-05 side): what the shell of the server does with the prepared
  * line and the bytes sent as standard input. They run only through the Gradle task {@code realOpenSshTest}; nothing here was run on the machine that wrote it. The server's
  * system is data, so a test sends the commands of that system and states the same expectations: text round trip, exit code, standard error without progress records, the
  * owner's text as it was written.
@@ -51,7 +51,7 @@ class RealPlatformTest {
     }
 
     @Test
-    @DisplayName("S3-RW-01 RC-B-604 text with Korean letters and both kinds of quotes comes back as it was written, and the exit code and the standard error are the command's own")
+    @DisplayName("S3-RW-01 text with Korean letters and both kinds of quotes comes back as it was written, and the exit code and the standard error are the command's own")
     void textExitCodeAndStandardError() throws IOException {
         try (RealServer server = RealServer.open()) {
             String text = "한글 공백 'single' \"double\"";
@@ -67,7 +67,7 @@ class RealPlatformTest {
     }
 
     @Test
-    @DisplayName("S3-RW-01 RC-B-605 a command of several lines with tabs reaches the shell whole")
+    @DisplayName("S3-RW-01 a command of several lines with tabs reaches the shell whole")
     void multilineCommand() throws IOException {
         try (RealServer server = RealServer.open()) {
             RealServer.Result result = run(server, command(server, "$a = 'one'\n\t$b = 'two'\n[Console]::Write($a + '|' + $b)", "a=one\n\tb=two\nprintf '%s' \"$a|$b\""));
@@ -78,7 +78,7 @@ class RealPlatformTest {
     }
 
     @Test
-    @DisplayName("RC-B-473 RC-B-349 a Python source runs with its arguments as literal text and ends with its own exit code (needs python3, or the configured Python of a Windows server, on the account's path)")
+    @DisplayName("a Python source runs with its arguments as literal text and ends with its own exit code (needs python3, or the configured Python of a Windows server, on the account's path)")
     void pythonSource() throws IOException {
         try (RealServer server = RealServer.open()) {
             SourceText source = new SourceText("import sys\nprint(sys.argv[1] + '|' + sys.argv[2])\nsys.exit(3)\n");

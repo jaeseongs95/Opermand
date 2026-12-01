@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.desktop.model;
 import java.util.Objects;
 
 /**
- * Deterministic close teardown confirmation receipt for a GUI desktop session (SSH_PORTAL-D-0021).
+ * Deterministic close teardown confirmation receipt for a GUI desktop session.
  */
 public record TeardownReceipt(
     TeardownStatus status,

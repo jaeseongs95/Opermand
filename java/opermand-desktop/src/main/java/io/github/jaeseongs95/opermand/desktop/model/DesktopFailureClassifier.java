@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 
 /**
  * Classifies desktop runtime, X11 preflight, tunnel, expiration, and start-timeout failures into
- * distinct {@link DesktopFailure} values with safe, actionable messages (SSH_PORTAL-D-0048, SSH_PORTAL-D-0022).
+ * distinct {@link DesktopFailure} values with safe, actionable messages.
  */
 public final class DesktopFailureClassifier {
 

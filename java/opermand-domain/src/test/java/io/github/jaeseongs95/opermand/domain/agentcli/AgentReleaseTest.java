@@ -25,7 +25,7 @@ class AgentReleaseTest {
 
     @ParameterizedTest(name = "[{index}] {0}")
     @ValueSource(strings = {"codex", "claude"})
-    @DisplayName("RC-A-089 the official public release of each provider is kept as the six public fields")
+    @DisplayName("the official public release of each provider is kept as the six public fields")
     void keepsOnlyThePublicFields(String wire) {
         AgentCliProviderId id = AgentCliProviderId.parse(wire);
         AgentCliProvider provider = fx.provider(id);
@@ -61,7 +61,7 @@ class AgentReleaseTest {
         assertThat(fx.release(fx.codex, "1.2.4").releaseDigest()).isNotEqualTo(release.releaseDigest());
         assertThat(fx.release(fx.claude, "1.2.3").releaseDigest()).isNotEqualTo(release.releaseDigest());
 
-        // Custom third-party provider with an open id, non-npm host, sha256 integrity, and own credential file proves opermand-domain is vendor-neutral (SSH_PORTAL-D-0061).
+        // Custom third-party provider with an open id, non-npm host, sha256 integrity, and own credential file proves opermand-domain is vendor-neutral.
         String sha256Integrity = "sha256:" + "a".repeat(64);
         AgentCliProviderId customId = AgentCliProviderId.parse("acme-cli");
         AgentCliProvider custom = new AgentCliProvider() {
@@ -86,7 +86,7 @@ class AgentReleaseTest {
 
     @ParameterizedTest(name = "[{index}] {0}")
     @ValueSource(strings = {"latest", "^1.2.3", "1.2", "01.2.3", "1.2.3-rc.1", "1.2.3+build", "1.2.3;id", "1.2.3\n", "9999999.2.3", "../../etc"})
-    @DisplayName("RC-A-090 an unstable or unbounded version is refused")
+    @DisplayName("an unstable or unbounded version is refused")
     void refusesVersionsThatAreNotStable(String version) {
         assertThatThrownBy(() -> fx.release(fx.codex, version)).isInstanceOf(IllegalArgumentException.class);
     }
@@ -108,14 +108,14 @@ class AgentReleaseTest {
         "https://releases.example.test/acme/tool-alpha/alpha-cli-1.2.3.tgz?token=private",
         "https://releases.example.test/acme/tool-alpha/alpha-cli-1.2.3.tgz#part",
         "https://releases.example.test/acme/tool-alpha/other.tgz"})
-    @DisplayName("RC-A-091 an alternative distribution address is refused")
+    @DisplayName("an alternative distribution address is refused")
     void refusesAlternativeDistribution(String tarball) {
         assertThatThrownBy(() -> AgentRelease.verify(fx.codex, fx.codex.packageName(), "1.2.3", tarball, fx.integrity, fx.digester))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    @DisplayName("RC-A-092 metadata of another package, or with a missing part, is refused")
+    @DisplayName("metadata of another package, or with a missing part, is refused")
     void refusesMalformedMetadata() {
         String tarball = fx.tarball(fx.codex, "1.2.3");
 
@@ -129,7 +129,7 @@ class AgentReleaseTest {
 
     @ParameterizedTest(name = "[{index}] {0}")
     @MethodSource("badIntegrities")
-    @DisplayName("RC-A-092 a malformed generic integrity token is refused by AgentRelease")
+    @DisplayName("a malformed generic integrity token is refused by AgentRelease")
     void refusesBadChecksums(String integrity) {
         assertThatThrownBy(() -> fx.release(fx.codex, "1.2.3", integrity)).isInstanceOf(IllegalArgumentException.class);
     }

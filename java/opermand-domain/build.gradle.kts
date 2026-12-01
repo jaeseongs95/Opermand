@@ -4,6 +4,8 @@
 dependencies {
     // com.fasterxml.jackson.annotation: the annotation package Jackson 3 still uses; the version is the Boot BOM's (jackson-2-bom).
     api("com.fasterxml.jackson.core:jackson-annotations")
+    // Stereotype @Component only (enforced by A-DOMAIN) so stateless domain services are component-scanned cleanly.
+    compileOnly("org.springframework:spring-context")
 
     // Jackson 3 databind, for the tests only: they read the contract baseline (JSON files) and serialise the contract records to compare their keys with it
     // (stage 2 design 5.4, decision D-21). The module's classes never use it, and A-DOMAIN reads only the main classes. The version is the Boot BOM's.

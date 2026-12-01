@@ -29,7 +29,7 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  * The read-only command path (2.x {@code commands.run}, cases A-467 to A-469, B-356, B-358): a command the target's platform classifies as read-only is submitted and the
  * intake's judgement queues it under the server's read authority like any operation, so it shares the scheduler and its limits with every other operation; then the
  * caller waits for the result up to the wait limit. Nothing here runs a command: the dispatcher does. The owner's deny list applies here as it does to every command
- * (defect D-0119, decision Q2; 2.x did not look at it), so a read-only command the list forbids is stored as denied and is not started.
+ * (decision Q2; 2.x did not look at it), so a read-only command the list forbids is stored as denied and is not started.
  *
  * <p>The refusals are the contract's own and never show text of the transport: a command that is not read-only is {@code READ_COMMAND_REQUIRES_APPROVAL}, one that could
  * not be started (denied by the owner's list) is {@code READ_COMMAND_NOT_STARTED}, one whose outcome is unknown is

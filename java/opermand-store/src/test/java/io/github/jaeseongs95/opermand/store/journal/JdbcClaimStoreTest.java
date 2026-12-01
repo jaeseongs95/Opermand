@@ -78,7 +78,7 @@ class JdbcClaimStoreTest {
     }
 
     @Test
-    @DisplayName("RC-B-202: a claim at an old version is not a claim; the right version moves the operation to STARTING and stores it; the same version cannot claim twice")
+    @DisplayName("a claim at an old version is not a claim; the right version moves the operation to STARTING and stores it; the same version cannot claim twice")
     void aClaimNeedsTheVersionItWasDecidedAt() {
         Operation queued = queued("one", "alpha", new ConflictKey.None());
 
@@ -125,7 +125,7 @@ class JdbcClaimStoreTest {
     }
 
     @Test
-    @DisplayName("RC-B-198: a limit that was lowered is applied to the next claim: slots above the new limit stay until they are freed but never count as free")
+    @DisplayName("a limit that was lowered is applied to the next claim: slots above the new limit stay until they are freed but never count as free")
     void aLoweredLimitApplies() {
         Operation a = queued("a", "alpha", new ConflictKey.None());
         Operation b = queued("b", "beta", new ConflictKey.None());
@@ -137,7 +137,7 @@ class JdbcClaimStoreTest {
     }
 
     @Test
-    @DisplayName("S2-DB-05: the unknown budget is a bound on new claims: an operation whose outcome is unknown keeps its place in the budget (RC-B-207)")
+    @DisplayName("S2-DB-05: the unknown budget is a bound on new claims: an operation whose outcome is unknown keeps its place in the budget")
     void theUnknownBudgetBoundsNewClaims() {
         ConcurrencyLimits limits = limits(5, 5).withUnknownBudget(new Capacity(1));
         Operation first = queued("first", "alpha", new ConflictKey.None());
@@ -150,7 +150,7 @@ class JdbcClaimStoreTest {
     }
 
     @Test
-    @DisplayName("RC-B-206: a conflict key is held by one live operation per target revision; an unknown operation keeps holding it until it is reconciled")
+    @DisplayName("a conflict key is held by one live operation per target revision; an unknown operation keeps holding it until it is reconciled")
     void aConflictKeySerializesOperations() {
         ConcurrencyLimits limits = limits(10, 10);
         Operation first = queued("first", "alpha", new ConflictKey.Of("installer"));
@@ -173,7 +173,7 @@ class JdbcClaimStoreTest {
     }
 
     @Test
-    @DisplayName("RC-B-206: a conflict key of another target revision is another fence")
+    @DisplayName("a conflict key of another target revision is another fence")
     void theFenceIsPerTargetRevision() {
         ConcurrencyLimits limits = limits(10, 10);
         Operation first = queued("first", "alpha", new ConflictKey.Of("installer"));

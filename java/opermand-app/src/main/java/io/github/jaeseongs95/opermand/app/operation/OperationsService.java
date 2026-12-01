@@ -80,7 +80,7 @@ public class OperationsService {
     }
 
     /**
-     * Caller-scoped variant of {@link #observe(OperationId, Duration, CancelToken)} (SSH_PORTAL-D-0074):
+     * Caller-scoped variant of {@link #observe(OperationId, Duration, CancelToken)}:
      * refuses operations owned by another caller with {@link RequestErrorCode#OPERATION_NOT_FOUND}.
      */
     public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel, OwnerId caller) {
@@ -115,7 +115,7 @@ public class OperationsService {
     }
 
     /**
-     * Caller-scoped variant of {@link #cancel(OperationId)} (SSH_PORTAL-D-0074):
+     * Caller-scoped variant of {@link #cancel(OperationId)}:
      * refuses operations owned by another caller with {@link RequestErrorCode#OPERATION_NOT_FOUND}.
      */
     public Operation cancel(OperationId id, OwnerId caller) {

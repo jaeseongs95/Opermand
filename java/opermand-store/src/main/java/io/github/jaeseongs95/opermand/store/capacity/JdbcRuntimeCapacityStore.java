@@ -15,7 +15,7 @@ import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- * {@link RuntimeCapacityStore} over {@code runtime_capacity} (one row, Spring Data JDBC {@code @Version}) and {@code runtime_capacity_target} (SSH_PORTAL-D-0124).
+ * {@link RuntimeCapacityStore} over {@code runtime_capacity} (one row, Spring Data JDBC {@code @Version}) and {@code runtime_capacity_target}.
  * Transaction boundaries belong to the calling service (Principles 4.4); this repository opens no transactions and uses no savepoints.
  * {@link #initialize} lets {@link org.springframework.dao.DuplicateKeyException} propagate so the caller rolls back the transaction and reads the winner in a fresh read-only transaction.
  */

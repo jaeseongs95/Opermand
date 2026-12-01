@@ -21,7 +21,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
 
-/** The queue refusals are five different answers, and none of them is a connection failure (defect D-0038; S3-SS-03, S3-UC-01). */
+/** The queue refusals are five different answers, and none of them is a connection failure (S3-SS-03, S3-UC-01). */
 class AdmissionGateTest {
 
     private final AdmissionGate gate = new AdmissionGate();
@@ -52,7 +52,7 @@ class AdmissionGateTest {
     }
 
     @Test
-    @DisplayName("S3-SS-03 RC-B-381 a full request store, a full execution queue and an exhausted reconciliation budget have three different codes; a full queue may be retried")
+    @DisplayName("S3-SS-03 a full request store, a full execution queue and an exhausted reconciliation budget have three different codes; a full queue may be retried")
     void threeLimitsThreeCodes() {
         ErrorCode store = refusal(new AdmissionDecision.RejectedCapacity(CapacityKind.REQUEST_STORE)).code();
         ErrorCode queue = refusal(new AdmissionDecision.RejectedCapacity(CapacityKind.EXECUTION_QUEUE)).code();

@@ -11,7 +11,7 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 
 /**
  * What an artifact is to be, before it has an id: the request of {@link ArtifactRegistry#reserve}. The size is the declared final size; the limits (64 MiB per
- * file, 512 MiB budget) are the registry's. {@code expectedSha256} may be supplied at staging begin and verified on completion (defect SSH_PORTAL-D-0094).
+ * file, 512 MiB budget) are the registry's. {@code expectedSha256} may be supplied at staging begin and verified on completion.
  */
 public record ArtifactSpec(ArtifactDirection direction, FileName fileName, long sizeBytes, ArtifactOrigin origin, ArtifactDestination destination,
                            OverwriteMode overwrite, Elevation elevation, UploadProtocol protocol, ArtifactRetention retention, Duration timeToLive,

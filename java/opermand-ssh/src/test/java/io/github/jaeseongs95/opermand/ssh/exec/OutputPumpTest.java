@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * The pump of one output stream and what the outcome says of a stream that was not read to its end (defect SSH_PORTAL-D-0053): an {@code IOException} of the read used to
+ * The pump of one output stream and what the outcome says of a stream that was not read to its end: an {@code IOException} of the read used to
  * be swallowed and the capture and the outcome were the same as for a stream that ended normally.
  */
 @Timeout(60)
@@ -64,7 +64,7 @@ class OutputPumpTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0053 a stream that fails while it is read is done, says that it was not read to its end, and keeps what arrived before the failure")
+    @DisplayName("a stream that fails while it is read is done, says that it was not read to its end, and keeps what arrived before the failure")
     void aFailingReadIsKnown() {
         AtomicLong accepted = new AtomicLong();
 
@@ -78,7 +78,7 @@ class OutputPumpTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0053 a stream that ends at its end is not a failed read: the capture of a normal end is unchanged")
+    @DisplayName("a stream that ends at its end is not a failed read: the capture of a normal end is unchanged")
     void aNormalEndIsNotAFailure() {
         AtomicLong accepted = new AtomicLong();
 
@@ -90,7 +90,7 @@ class OutputPumpTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0053 an executor that refuses to read a stream leaves a pump that is done and says that the stream was not read, not one that saw an empty stream")
+    @DisplayName("an executor that refuses to read a stream leaves a pump that is done and says that the stream was not read, not one that saw an empty stream")
     void aRefusedReaderIsNotAnEmptyStream() {
         OutputPump pump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(new byte[10]), frame -> new SinkResult.Accepted(), 1000);
 
@@ -103,7 +103,7 @@ class OutputPumpTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0053 an execution whose command exited and whose output was not read to its end is PARTIAL with a text that says so, never COMPLETE")
+    @DisplayName("an execution whose command exited and whose output was not read to its end is PARTIAL with a text that says so, never COMPLETE")
     void anOutcomeWithAnUnreadEndIsPartial() {
         StreamCapture captured = new StreamCapture.Captured(7, 7, 7, Truncation.COMPLETE);
         ExecOutcomes outcomes = new ExecOutcomes();

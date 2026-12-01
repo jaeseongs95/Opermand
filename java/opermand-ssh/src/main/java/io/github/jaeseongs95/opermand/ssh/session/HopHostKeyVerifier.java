@@ -37,7 +37,7 @@ final class HopHostKeyVerifier implements ServerKeyVerifier {
     public boolean verifyServerKey(ClientSession clientSession, SocketAddress remoteAddress, PublicKey serverKey) {
         Optional<Hop> found = routing.find(clientSession, remoteAddress);
         if (found.isEmpty()) {
-            LOG.warn("Refusing server host key for an unidentified SSH session (fail-closed, SSH_PORTAL-D-0055)");
+            LOG.warn("Refusing server host key for an unidentified SSH session (fail-closed)");
             return false;
         }
         Hop hop = found.orElseThrow();

@@ -1,10 +1,10 @@
 # 시험 사례 이름 원자료 (test-inventory.raw)
 
-- 목적: ssh-approval-portal v2.4.2의 기존 시험을 Java(JUnit) 회귀 사례로 옮기기 위해, 시험 사례 이름을 파일별로 모은 원자료 목록이다. 판단·평가·수정 제안은 담지 않는다.
+- 목적: opermand v2.4.2의 기존 시험을 Java(JUnit) 회귀 사례로 옮기기 위해, 시험 사례 이름을 파일별로 모은 원자료 목록이다. 판단·평가·수정 제안은 담지 않는다.
 - 기준: 브랜치 `feature/v300-prep` 작업 사본, HEAD `a44c4d1`, `git ls-files test` 결과 중 시험 파일.
 - 세는 기준: 시험 사례 호출 1개 = 1행. `describe`는 묶음 열로만 기록하고 1건으로 세지 않는다. 이 저장소의 mjs 파일에는 `describe(` 호출이 없다.
 - 동적 판정: 이름 인자가 따옴표·백틱 리터럴 하나(`${` 없음)이면 정적이다. 리터럴 뒤에 변수가 `+`로 결합되거나(`'…'+변수`), 템플릿에 `${…}`가 있거나, 이름 자리가 변수이면 동적이다. 원래 지시의 COUNT_RULE(변수로 만들어지는 이름은 동적)을 따랐으므로, 조합 호출은 첫 인자가 리터럴이어도 동적으로 표시했다. 동적 행의 이름은 호출 원문 식을 그대로 적었다. 반복문(`for … test(…)`)으로 같은 리터럴 이름이 여러 번 도는 경우는 정적 1행으로 두었다.
-- 결함 번호: 이름에 `SSH_PORTAL-D-xxxx`, `D-00xx`, `D00xx` 패턴이 있으면 해당 열에 적는다. 본 수집에서는 해당 패턴이 발견되지 않았다.
+- 결함 번호: 이름에 결함 식별자 패턴이 있으면 해당 열에 적는다. 본 수집에서는 해당 패턴이 발견되지 않았다.
 - 범위 제외: `test/legacy-17/**`는 파일 목록에만 두고 사례는 세지 않았다(보존용).
 
 ## 사용한 명령 (수집 경로)
@@ -15,7 +15,7 @@
 - 주석 1줄(`test/multi-target.test.mjs:17`, `// queued/serialization/drain test …`)은 호출이 아니므로 제외했다.
 - 파이썬: `^\s*(class \w+|def test\w*)` Grep(content). 클래스 이름을 describe 묶음 열에 적었다.
 - ps1·sh: `Assert-True` 라벨과 PASS·거부 문자열을 Grep 도구로 찾았다. 그 밖의 다중 줄 `Assert-True` 호출은 이 표에 없다(미확인).
-- Bash 도구는 AGS 편집 게이트가 경로를 알 수 없다며 막아서, 이후 읽기는 Grep·Read만 썼다. 쓰기는 Write·Edit로 이 파일 하나만 했다.
+- Bash 도구는 기준 형식 편집 게이트가 경로를 알 수 없다며 막아서, 이후 읽기는 Grep·Read만 썼다. 쓰기는 Write·Edit로 이 파일 하나만 했다.
 
 ## 파일별 사례 수 요약
 
@@ -52,7 +52,7 @@ mjs 파일별 사례 수(표 순서는 파일 열거 순서, 사례 표는 경�
 | test/agent-file-mcp-process.test.mjs | mjs | 12 |
 | test/agent-upload.test.mjs | mjs | 6 |
 | test/aik-180.test.mjs | mjs | 6 |
-| test/aik-ags.test.mjs | mjs | 7 |
+| test/aik-peer.test.mjs | mjs | 7 |
 | test/approval-callback.test.mjs | mjs | 15 |
 | test/approval-expiry.test.mjs | mjs | 3 |
 | test/artifact-cleanup-contract.test.mjs | mjs | 2 |
@@ -392,13 +392,13 @@ py 파일별 사례 수: test/test_agent_cli.py 45, test/test_agent_cli_login.py
 | test/aik-180.test.mjs | 113 | - | AIK preserves supervisor reconciliation evidence after a deadline | - | 정적 |
 | test/aik-180.test.mjs | 125 | - | AIK preserves uncertain dispatch without replay and refuses legacy or mismatched envelopes | - | 정적 |
 | test/aik-180.test.mjs | 143 | - | AIK preserves a confirmed admission refusal without replay | - | 정적 |
-| test/aik-ags.test.mjs | 9 | - | AIK authorization and AGS ACK do not become owner approval or completion | - | 정적 |
-| test/aik-ags.test.mjs | 22 | - | unknown delivery keeps the prepared ID and does not retry or classify | - | 정적 |
-| test/aik-ags.test.mjs | 32 | - | AIK denial stops before sending or calling Jev | - | 정적 |
-| test/aik-ags.test.mjs | 39 | - | serialized ToolSession imitation is rejected | - | 정적 |
-| test/aik-ags.test.mjs | 44 | - | AIK target scheme/path validation refuses bare host and traversal before messaging | - | 정적 |
-| test/aik-ags.test.mjs | 52 | - | AGS send requires prepared ID and prior intent | - | 정적 |
-| test/aik-ags.test.mjs | 58 | - | AGS UTF-8 body limit and unsupported operations are enforced | - | 정적 |
+| test/aik-peer.test.mjs | 9 | - | AIK authorization and 기준 형식 ACK do not become owner approval or completion | - | 정적 |
+| test/aik-peer.test.mjs | 22 | - | unknown delivery keeps the prepared ID and does not retry or classify | - | 정적 |
+| test/aik-peer.test.mjs | 32 | - | AIK denial stops before sending or calling Jev | - | 정적 |
+| test/aik-peer.test.mjs | 39 | - | serialized ToolSession imitation is rejected | - | 정적 |
+| test/aik-peer.test.mjs | 44 | - | AIK target scheme/path validation refuses bare host and traversal before messaging | - | 정적 |
+| test/aik-peer.test.mjs | 52 | - | 기준 형식 send requires prepared ID and prior intent | - | 정적 |
+| test/aik-peer.test.mjs | 58 | - | 기준 형식 UTF-8 body limit and unsupported operations are enforced | - | 정적 |
 | test/approval-callback.test.mjs | 29 | - | approval callback arrives before execution completion; late waits observe the existing result | - | 정적 |
 | test/approval-callback.test.mjs | 44 | - | evaluation does not signal approval; automatic policy approval and repeated waiters do not execute twice | - | 정적 |
 | test/approval-callback.test.mjs | 57 | - | denial, failed execution, unknown source and missing IDs are not approval success | - | 정적 |

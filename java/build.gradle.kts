@@ -6,7 +6,7 @@ plugins {
     id("org.sonarqube") version "7.5.0.8588"
 }
 
-// A Gradle service a build script takes by injection, for the work a task does when it runs (FileSystemOperations: the isolated test folders are emptied before a test run, D-0111).
+// A Gradle service a build script takes by injection, for the work a task does when it runs (FileSystemOperations: the isolated test folders are emptied before a test run).
 interface InjectedFileSystem {
     @get:javax.inject.Inject
     val fileSystem: FileSystemOperations
@@ -57,7 +57,7 @@ val testForks: String? = statedTestSize("forks", Regex("[1-9][0-9]*"), "a positi
 val testRequire: String? = providers.gradleProperty("portal.test.require").orNull?.also { value ->
     val allowed = setOf("posix", "links", "acl")
     // The names are compared as they are given, not trimmed: the test code compares the same text, so a name with a blank around it (or an empty name) is refused here, as a size
-    // property with a blank is (D-0111 rules).
+    // property with a blank is.
     val names = value.split(',')
     if (names.any { it !in allowed }) {
         throw GradleException("-Pportal.test.require must be a comma separated list of ${allowed.sorted()} without blanks, but is '$value'")
@@ -65,7 +65,7 @@ val testRequire: String? = providers.gradleProperty("portal.test.require").orNul
 }
 val requiredAbilities: Set<String> = testRequire?.split(',')?.toSet() ?: emptySet()
 
-// Detect file-system abilities once per build configuration so tests tagged for unsupported abilities are excluded via JUnit Platform tags instead of skipped via Assumptions.assumeTrue (SSH_PORTAL-D-0064).
+// Detect file-system abilities once per build configuration so tests tagged for unsupported abilities are excluded via JUnit Platform tags instead of skipped via Assumptions.assumeTrue.
 // Any ability explicitly requested through -Pportal.test.require is never excluded, so a runner lacking a required ability fails the test.
 val excludedFsTags: Set<String> = run {
     val tags = mutableSetOf<String>()
@@ -226,7 +226,7 @@ subprojects {
         // A test run is run again and not replayed from the build cache (org.gradle.caching): the tests start real processes and read the machine, and their point is that they ran
         // here and now. Task.outputs.doNotCacheIf: https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskOutputs.html
         outputs.doNotCacheIf("a test run is run, not replayed: it starts processes and reads the machine") { true }
-        // Suppress JDK CDS bootstrap-classpath warnings caused by test/coverage agents (SSH_PORTAL-D-0087)
+        // Suppress JDK CDS bootstrap-classpath warnings caused by test/coverage agents
         // and JDK 25 restricted-native-access warnings from sqlite-jdbc in opermand-migrate tests.
         jvmArgs("-Xshare:off", "--enable-native-access=ALL-UNNAMED")
         // The sizes are the run's to state (see the top of this file); without a statement the JVM and Gradle defaults apply.

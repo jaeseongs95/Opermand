@@ -10,7 +10,7 @@ import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
 
 /**
  * How an upload ended. The variants tell a confirmed refusal (the target is unchanged) from an outcome that is not known, so an upload is a completed operation only
- * through {@link Published}, which exists only after the replacement was confirmed (defect D-0035).
+ * through {@link Published}, which exists only after the replacement was confirmed.
  */
 public sealed interface UploadResult permits UploadResult.Published, UploadResult.Refused, UploadResult.RolledBack, UploadResult.Unconfirmed,
     UploadResult.NotDispatched {

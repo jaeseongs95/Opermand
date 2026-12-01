@@ -35,7 +35,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
- * The SFTP channel whose open the client gave up (defect SSH_PORTAL-D-0108): MINA's client constructor waits for the answer of the server to the open of the channel for
+ * The SFTP channel whose open the client gave up: MINA's client constructor waits for the answer of the server to the open of the channel for
  * {@code SFTP_CHANNEL_OPEN_TIMEOUT} and throws when it runs out, without closing the channel, which the server then confirms late and keeps. The test server holds the
  * open until the test releases it, so the late confirmation is made by the test and not by a race.
  */
@@ -67,7 +67,7 @@ class SftpChannelLeakTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0108 an SFTP channel whose open timed out is closed when the server confirms it late: the server gets a close and no channel is left on the live session")
+    @DisplayName("an SFTP channel whose open timed out is closed when the server confirms it late: the server gets a close and no channel is left on the live session")
     void aTimedOutOpenLeavesNoChannel() throws Exception {
         CompletableFuture<Void> release = server.holdChannelOpens();
 
@@ -83,7 +83,7 @@ class SftpChannelLeakTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0107 a cancel that comes while the SFTP channel is being opened ends the wait at once: it does not run the 20 seconds of SFTP_CHANNEL_OPEN_TIMEOUT, the watch says CANCELLED, and the late channel is still closed")
+    @DisplayName("a cancel that comes while the SFTP channel is being opened ends the wait at once: it does not run the 20 seconds of SFTP_CHANNEL_OPEN_TIMEOUT, the watch says CANCELLED, and the late channel is still closed")
     void aCancelEndsTheWaitForTheOpen() throws Exception {
         SftpModuleProperties.SFTP_CHANNEL_OPEN_TIMEOUT.set(client.sshClient(), Duration.ofSeconds(20));
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
@@ -111,7 +111,7 @@ class SftpChannelLeakTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0107 a cancel that arrives after channel open while DefaultSftpClient.init() awaits SSH_FXP_VERSION closes the channel immediately instead of waiting 20s")
+    @DisplayName("a cancel that arrives after channel open while DefaultSftpClient.init awaits SSH_FXP_VERSION closes the channel immediately instead of waiting 20s")
     void aCancelDuringInitEndsWaitImmediatelyAndClosesChannel() throws Exception {
         SftpModuleProperties.SFTP_CHANNEL_OPEN_TIMEOUT.set(client.sshClient(), Duration.ofSeconds(20));
         CompletableFuture<Void> initStarted = new CompletableFuture<>();
@@ -176,7 +176,7 @@ class SftpChannelLeakTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0107 an abandoned SFTP channel whose server never replies to open or close is force-closed locally after stop grace")
+    @DisplayName("an abandoned SFTP channel whose server never replies to open or close is force-closed locally after stop grace")
     void anUnresponsiveServerCloseIsForcedAfterGrace() throws Exception {
         SftpModuleProperties.SFTP_CHANNEL_OPEN_TIMEOUT.set(client.sshClient(), Duration.ofSeconds(20));
         CompletableFuture<Void> closed = new CompletableFuture<>();

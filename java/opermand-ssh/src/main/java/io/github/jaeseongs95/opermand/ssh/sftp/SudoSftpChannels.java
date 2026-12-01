@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
  * to give the rights, and Java cannot replace it (docs/external-programs). A target where no server program is found, or where {@code sudo -n} does not start it (it
  * needs a password, the account is not allowed) has no elevated file work: the caller refuses the request, and nothing was written.
  *
- * <p>What the opening came to keeps apart what is different (defect D-0013): a place that holds nothing (status "no such file") is the next place and then "no server";
+ * <p>What the opening came to keeps apart what is different: a place that holds nothing (status "no such file") is the next place and then "no server";
  * a server that answers the look with another refusal is that refusal; a program whose channel closes before it speaks SFTP is {@link Opening.NotStarted};
  * a server that refuses to open a channel while the session lives (it reached its {@code MaxSessions}, or does not offer the subsystem), a program that does not
  * answer in time and a wait that is interrupted are all {@link Opening.ChannelFailed}: the session is fine and the request is not refused, the elevated channel is
@@ -130,7 +130,7 @@ public class SudoSftpChannels {
 
     /**
      * Opens the elevated channel of a transfer: as {@link #open(ClientSession, RemoteTarget)}, and a stop of the transfer that comes while a channel is being opened
-     * (the one that looks for the program, or the one that runs it) cancels that open at once (defect SSH_PORTAL-D-0107).
+     * (the one that looks for the program, or the one that runs it) cancels that open at once.
      *
      * @param session an authenticated session
      * @param target the target of the session

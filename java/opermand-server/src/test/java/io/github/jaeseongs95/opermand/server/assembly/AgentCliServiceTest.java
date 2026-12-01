@@ -60,9 +60,9 @@ import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 
 /**
- * The installation of an agent CLI on the real stores with the registry and the installer faked (S3-AG, G10 and defect D-0035). The order is the contract: the plan, the
+ * The installation of an agent CLI on the real stores with the registry and the installer faked (S3-AG, G10 and). The order is the contract: the plan, the
  * expiry, the target binding and the intent digest are checked first and a failure there fetches and sends nothing; then the catalog; then the installer; then the journal.
- * {@code cleanupFailures} of 0 is "nothing failed to clean up" (S3-AG-08; no test of this version still refused a 0: RC-A-047 of the store already stores it as none).
+ * {@code cleanupFailures} of 0 is "nothing failed to clean up" (S3-AG-08; no test of this version still refused a 0: of the store already stores it as none).
  */
 @AssemblyTest
 class AgentCliServiceTest {
@@ -132,7 +132,7 @@ class AgentCliServiceTest {
     }
 
     @Test
-    @DisplayName("S3-AG-03 / S3-AG-05 / D-0035: a failure after the switch with the old version back is FAILED, a result that is not known is UNKNOWN, a refusal and a connection that never started are FAILED; none carries evidence, and the same version is a completion")
+    @DisplayName("S3-AG-03 / S3-AG-05: a failure after the switch with the old version back is FAILED, a result that is not known is UNKNOWN, a refusal and a connection that never started are FAILED; none carries evidence, and the same version is a completion")
     void onlyAConfirmedSwitchCompletes() {
         List<InstallCase> cases = List.of(
             new InstallCase(new AgentCliInstallResult.RolledBack(AgentCliRefusal.INSTALL_COMMAND_FAILED, new RestoreEvidence(clock.instant()), 0), OperationState.FAILED),

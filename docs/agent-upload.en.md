@@ -37,7 +37,7 @@ A login-protected source link such as `chatgpt.com/api/library/.../download` is 
 
 ## Docker configuration
 
-Containers read the same `BRIDGE_UPLOAD_SOURCE_HOSTS` setting, empty by default. An administrator backs up `/etc/ssh-approval-portal/docker-secrets.env`, sets verified exact hostnames or leading wildcard patterns in that same comma-separated list, and recreates the container through the existing maintenance and Compose update procedure. Do not add a Docker socket or extra runtime privileges.
+Containers read the same `BRIDGE_UPLOAD_SOURCE_HOSTS` setting, empty by default. An administrator backs up `/etc/opermand/docker-secrets.env`, sets verified exact hostnames or leading wildcard patterns in that same comma-separated list, and recreates the container through the existing maintenance and Compose update procedure. Do not add a Docker socket or extra runtime privileges.
 
 Before reverting to an exact-only version, replace wildcard entries with verified exact hostnames or restore its matching protected configuration backup. An older version can recognize `BRIDGE_UPLOAD_SOURCE_HOSTS` yet reject wildcard values. Restore a compatible protected backup when returning to an image that does not recognize the key at all. The native-only setup script does not manage Docker services.
 

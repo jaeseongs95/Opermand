@@ -15,7 +15,7 @@ public interface UploadAdmission {
 
     /**
      * Accepts the upload operation under the id the caller made for it, and answers the id of the operation that exists. The caller makes the id first because it has to
-     * record, before the admission, which operation it is about to start (the reserved action of a staged file, defect D-0155); a stop between the record and the admission is
+     * record, before the admission, which operation it is about to start (the reserved action of a staged file); a stop between the record and the admission is
      * then settled by asking the journal for that id. When the same request key with the same contract was accepted before, the answer is the id of that operation, which is the
      * reserved id when the caller is the same.
      *

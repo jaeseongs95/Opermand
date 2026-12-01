@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.domain.error.ErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 
 /**
- * A refused reservation as the owner sees it: the error code and the {@link ArtifactReservation.Failure} numbers behind it (defect D-0012).
+ * A refused reservation as the owner sees it: the error code and the {@link ArtifactReservation.Failure} numbers behind it.
  *
  * @param code {@code ARTIFACT_QUOTA}, {@code ARTIFACT_STORAGE_FULL} or {@code FILE_TOO_LARGE}
  * @param detail the reservation failure numbers

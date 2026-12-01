@@ -49,7 +49,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
 
 /**
- * S4-AS-01 / D-0138: verifies {@link SettingsAssembly} binds all {@code BRIDGE_*} properties into the real product beans
+ * S4-AS-01: verifies {@link SettingsAssembly} binds all {@code BRIDGE_*} properties into the real product beans
  * without any test-only defaults class.
  */
 class SettingsAssemblyTest {

@@ -27,7 +27,7 @@ import org.springframework.stereotype.Component;
 /**
  * {@link PrivateStorage} for a file store with the {@code posix} view: a folder that this rule creates is {@code rwx------} (its missing parents too, each one is created with
  * the attribute), a file {@code rw-------}. The process umask can only narrow these modes. Right after creating a folder or file, the rule reads back its permissions and
- * removes what this call created if group/others have any access. Existing paths are neither read nor changed (decision D-0117).
+ * removes what this call created if group/others have any access. Existing paths are neither read nor changed (decision).
  */
 @Component
 @Order(1)
@@ -117,7 +117,7 @@ public final class PosixPrivateStorage implements PrivateStorage {
         return channel;
     }
 
-    /** Enforces strict owner-only permissions (0600/0400: no group, other, or execute bits) on existing private key files (SSH_PORTAL-D-0084). */
+    /** Enforces strict owner-only permissions (0600/0400: no group, other, or execute bits) on existing private key files. */
     @Override
     public void verifyOwnerOnly(Path file) throws IOException {
         if (!Files.isRegularFile(file)) {

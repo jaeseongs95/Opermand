@@ -208,7 +208,7 @@ final class SftpDoubles {
 
     /**
      * A client that runs {@code beforeOpen} immediately before opening a path ending with {@code pathSuffix} for reading (simulating a TOCTOU file or symlink swap
-     * between {@code lstat} and {@code open}, defect SSH_PORTAL-D-0082). Every other call goes to the real client.
+     * between {@code lstat} and {@code open}). Every other call goes to the real client.
      */
     SftpClient runningBeforeReadOpen(SftpClient real, String pathSuffix, Runnable beforeOpen) {
         AtomicBoolean ran = new AtomicBoolean();
@@ -224,14 +224,14 @@ final class SftpDoubles {
 
     /**
      * A client that throws {@link AssertionError} if any path-based {@code setStat(String, ...)}, {@code write(String, ...)}, or {@code read(String)} is invoked on a
-     * path ending with {@code pathSuffix}, verifying that all temporary-file staging runs exclusively over the pinned handle (defect SSH_PORTAL-D-0082).
+     * path ending with {@code pathSuffix}, verifying that all temporary-file staging runs exclusively over the pinned handle.
      */
     SftpClient forbiddingPathOperationsOn(SftpClient real, String pathSuffix) {
         return proxy(real, (method, arguments) -> {
             if (arguments != null && arguments.length >= 1 && arguments[0] instanceof String path && path.endsWith(pathSuffix)) {
                 String name = method.getName();
                 if ("setStat".equals(name) || "write".equals(name) || "read".equals(name)) {
-                    throw new AssertionError("Unexpected path-based SFTP " + name + " on " + path + " (SSH_PORTAL-D-0082)");
+                    throw new AssertionError("Unexpected path-based SFTP " + name + " on " + path);
                 }
             }
             return passThrough(real, method, arguments);

@@ -27,7 +27,7 @@ import org.springframework.stereotype.Component;
  * directory on the way and the file itself are looked at with {@code lstat} (which does not follow links), and a link, a directory where a file should be, a FIFO or any
  * other kind is {@code UNSAFE_PATH}. The server's {@code realpath} is not used: what it answers is formatted by the server (a Windows server answers {@code /C:/x}, a
  * chrooted one a path of its own) and cannot be compared with the request; asking each component is exact. To narrow the TOCTOU window (especially under elevated
- * {@code sudo -n sftp-server}, defect SSH_PORTAL-D-0082), uploads keep a single exclusively created handle across {@code fsetstat(0600)}/write/read-back/{@code fsetstat(mode,owner)},
+ * {@code sudo -n sftp-server}), uploads keep a single exclusively created handle across {@code fsetstat(0600)}/write/read-back/{@code fsetstat(mode,owner)},
  * downloads verify {@code fstat} on the open handle before reading a byte, and elevated {@code applyPermissions} verifies {@code fstat} before {@code fsetstat}. The
  * remaining protocol-level window is between ancestor {@code lstat} and the single {@code open}/{@code rename} call on a directory writable by an untrusted local account.
  */

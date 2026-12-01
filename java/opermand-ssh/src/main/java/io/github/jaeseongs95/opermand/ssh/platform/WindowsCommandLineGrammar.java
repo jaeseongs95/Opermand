@@ -36,7 +36,7 @@ import org.springframework.stereotype.Component;
 @Component
 public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
-    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018..U+201E) and dashes (U+2013..U+2015) specially (D-0070, I-0177 SEC-03). */
+    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018..U+201E) and dashes (U+2013..U+2015) specially. */
     private static final Pattern CURVED_OR_DASH = Pattern.compile("[\\u2013-\\u2015\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]");
     /** The control characters of the C0 and C1 ranges; a TAB or a line break in the line is one of them (2.x windows-command-line.mjs). */
     private static final Pattern CONTROL = Pattern.compile("[\\u0000-\\u001f\\u007f-\\u009f]");
@@ -46,7 +46,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final String UNQUOTED_FORBIDDEN = "'\"`$@(){}[],&<>#~";
     private static final String STOP_PARSING = "--%";
 
-    /** PowerShell parameters that redirect output to files or run arbitrary code (SSH_PORTAL-D-0072). */
+    /** PowerShell parameters that redirect output to files or run arbitrary code. */
     private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
         "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec"
     );
@@ -84,7 +84,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         "-?", "/?", "-h", "-help", "--help", "-v", "-version", "--version"
     );
     private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
-        "-c", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
+        "-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
     );
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of(
         "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
@@ -96,7 +96,10 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         "--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command"
     );
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
-    private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of("-urlcache", "-decode", "-encode", "-decodehex", "-f", "/urlcache", "/decode", "/encode");
+    private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of(
+        "-urlcache", "-decode", "-encode", "-decodehex", "-f",
+        "/urlcache", "/decode", "/encode", "/decodehex", "/f"
+    );
     private static final Set<String> GIT_SAFE_LONG_FLAGS = Set.of(
         "--version", "--help", "--no-pager", "--paginate", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
         "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
@@ -288,7 +291,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
         /**
          * Flags known file-writing, code-execution, and interpreter flags on Windows PowerShell cmdlets and common executables
-         * as {@link Unknown} ({@code INCOMPLETE}) so {@code COMMAND_SET} cannot auto-approve arbitrary mutation or execution (SSH_PORTAL-D-0072).
+         * as {@link Unknown} ({@code INCOMPLETE}) so {@code COMMAND_SET} cannot auto-approve arbitrary mutation or execution.
          */
         private void checkDangerousFlags(String headKey, List<Word> args) {
             String exe = executableBasename(headKey);
@@ -297,6 +300,9 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             }
             if (args.isEmpty()) {
                 return;
+            }
+            if ("git.exe".equals(exe) && args.stream().anyMatch(w -> "config".equalsIgnoreCase(w.text()))) {
+                throw new Unknown();
             }
             for (Word arg : args) {
                 String raw = arg.text();
@@ -389,7 +395,21 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (eq > 0 && flags.contains(arg.substring(0, eq))) {
                 return true;
             }
-            return arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-' && flags.contains(arg.substring(0, 2));
+            if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
+                if (flags.contains(arg.substring(0, 2))) {
+                    return true;
+                }
+                for (int k = 1; k < arg.length(); k++) {
+                    char flag = arg.charAt(k);
+                    if (!Character.isLetterOrDigit(flag)) {
+                        break;
+                    }
+                    if (flags.contains("-" + flag)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
     }
 }

@@ -191,7 +191,7 @@ class VaultSecretStoreTest {
             .hasMessageContaining("Vault request failed")
             .hasMessageNotContaining(token);
 
-        // W6-SEC-03: public constructors reject plaintext http:// URLs (remote or loopback) and traversal mount paths before reading token
+        // public constructors reject plaintext http:// URLs (remote or loopback) and traversal mount paths before reading token
         VaultSecretStore httpRemote = new VaultSecretStore("http://vault.internal:8200", "secret", "secret://file/vault-token", tokenStore);
         assertThatThrownBy(() -> httpRemote.resolve(SecretReference.parse("secret://vault/a")))
             .isInstanceOf(SecretResolutionException.class)
