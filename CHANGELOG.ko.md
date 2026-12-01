@@ -8,6 +8,21 @@
 
 ## [미발행]
 
+## [3.0.1] - 2026-12-01
+
+> `v3.0.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.0.1.ko.md](docs/releases/v3.0.1.ko.md)([English](docs/releases/v3.0.1.md))에서 확인할 수 있습니다.
+
+### 주요 변경 사항
+- **브라우저 언어 자동 적용 및 전환기**: 첫 방문 시 브라우저 언어에 따라 한국어(`ko`) 또는 영어(`en`)를 자동 적용하며, 상단바와 화면 설정에서 `자동` / `한국어` / `English`를 영구 선택할 수 있습니다.
+- **관리 웹 UI 전체 다국어화**: 탐색 메뉴, 배너, 상태·버전 배지, 9개 관리 화면 전체, 시간·작업 상태·종류 표기 및 API `Accept-Language` 헤더를 모두 한국어·영어로 통일했습니다.
+
+### 추가됨
+- **브라우저 다국어 모듈 (`assets/i18n.js`)**: 브라우저 언어 감지, `opermand.lang` 저장, 영문·한글 동등 사전, 현지화 포맷터를 추가했습니다.
+- **상단바 언어 선택기 (`#topbar-lang`)**: 로그인 전·후 모든 화면에서 즉시 전환할 수 있고 화면 설정 및 `languagechange` 이벤트와 실시간 동기화됩니다.
+
+### 수정됨
+- **모바일 넘침 및 입력 안정성 보완**: 좁은 화면에서 긴 48자리 작업 ID 카드 넘침 방지, 표 가로 스크롤 래퍼, 한글 IME 조합 중 Enter 오동작 차단 및 요청 중 버튼 중복 클릭 방지를 적용했습니다.
+
 ## [3.0.0] - 2026-12-01
 
 > `v3.0.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.0.0.ko.md](docs/releases/v3.0.0.ko.md)([English](docs/releases/v3.0.0.md))에서 확인할 수 있습니다.
@@ -124,7 +139,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...develop
+[3.0.1]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...v3.0.0
 [2.4.2]: https://github.com/jaeseongs95/Opermand/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/jaeseongs95/Opermand/compare/v2.4.0...v2.4.1
