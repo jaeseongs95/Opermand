@@ -701,4 +701,34 @@ class MinaRemoteExecutorTest {
 
         return certType + " " + Base64.getEncoder().encodeToString(certBuf.getCompactData()) + " test@opermand";
     }
+
+    @Test
+    @DisplayName("ExecSupervisor handles ExecReply.AWAITED timeout, session close before open, and non-matching exec failure")
+    void execSupervisorAwaitedTimeoutAndRefusalEdges() throws Exception {
+        // Channel refuses exec request with ExecReply.AWAITED -> immediate channel failure
+        startAll(serverBuilder().script("refuse-exec", ScriptedCommand.exits(1, "", "refused"))
+            .customize(sshd -> sshd.setCommandFactory((session, command) -> {
+                if ("missing-cmd".equals(command)) {
+                    throw new RuntimeException("command factory failure");
+                }
+                return new org.apache.sshd.server.command.AbstractCommandSupport(command, null) {
+                    @Override
+                    public void run() {
+                        if ("hang-silent".equals(command)) {
+                            try {
+                                Thread.sleep(10_000L);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return;
+                        }
+                        getExitCallback().onExit(0);
+                    }
+                };
+            })));
+
+        ExecutionOutcome hangTimeout = run("hang-silent", limits(250, 150), ExecReply.AWAITED, CollectingSink.accepting()).outcome();
+        assertThat(hangTimeout.verdict()).isEqualTo(OperationState.UNKNOWN);
+        assertThat(hangTimeout.reason()).isEqualTo(ExecutionReason.DEADLINE);
+    }
 }

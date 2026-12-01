@@ -420,6 +420,56 @@ class EnvironmentFileEditorTest {
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
     }
 
+    @Test
+    @DisplayName("Rejects control characters, max > budget combinations, oversized env files, and handles pre-existing backup collision suffixes")
+    void exercisesValidationEdgesBackupCollisionAndOversizedEnv(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("opermand.env");
+        Path backupDir = root.resolve("backups");
+        Path dataDir = root.resolve("data");
+        String initialEnv = "BRIDGE_DISPLAY_NAME=Alpha\nBRIDGE_TRANSFER_MAX_BYTES=1024\nBRIDGE_TRANSFER_BUDGET_BYTES=4096\n";
+        writePrivateEnvFile(envFile, initialEnv);
+
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        String rev = editor.get().revision();
+
+        // Control char (\u0007) & tab allowed -> \u0007 rejected, \t accepted
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0007bell\"}}", "INVALID_OPERATION_INPUT");
+        // Max bytes > budget bytes rejected
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"8192\"}}", "INVALID_OPERATION_INPUT");
+        // Duplicate backup filename collision increments suffix cleanly
+        Files.createDirectories(backupDir);
+        String shortRev = rev.substring(0, 12);
+        Files.writeString(backupDir.resolve("backup-" + CLOCK.instant().toEpochMilli() + "-" + shortRev + ".env"), "preexisting", StandardCharsets.UTF_8);
+        EnvironmentEditorPort.EnvironmentMutationView saved = editor.save(
+            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Tab\\tName\"}}"
+        );
+        assertThat(saved.saved()).isTrue();
+        try (var stream = Files.list(backupDir)) {
+            assertThat(stream.map(p -> p.getFileName().toString()).toList()).anyMatch(name -> name.endsWith("-1.env"));
+        }
+
+        // Oversized > 1 MiB env file rejected on read
+        Path hugeEnv = root.resolve("huge.env");
+        writePrivateEnvFile(hugeEnv, "# " + "A".repeat(1024 * 1024 + 16));
+        EnvironmentFileEditor hugeEditor = new EnvironmentFileEditor(
+            hugeEnv, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-huge")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK, MESSAGES
+        );
+        assertThatThrownBy(hugeEditor::get).isInstanceOf(UncheckedIOException.class);
+    }
+
     private static void writePrivateEnvFile(Path file, String text) throws IOException {
         Path parent = file.getParent();
         if (parent != null) {

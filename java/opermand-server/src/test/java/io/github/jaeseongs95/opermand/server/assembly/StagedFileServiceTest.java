@@ -310,6 +310,72 @@ class StagedFileServiceTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(1L);
     }
 
+    @Test
+    @DisplayName("Exercises expectedSha256 idempotency/conflicts, duplicate chunk replay/conflict, oversize/incomplete/not-writable, and keyed remove/place edge cases")
+    void exercisesStagedExpectedDigestChunkAndRemoveEdges() {
+        byte[] part1 = bytes(10, 2);
+        byte[] part2 = bytes(10, 3);
+        byte[] whole = new byte[20];
+        System.arraycopy(part1, 0, whole, 0, 10);
+        System.arraycopy(part2, 0, whole, 10, 10);
+        Digest wholeSha = DIGEST.digest(whole);
+        Digest otherSha = DIGEST.digest(bytes(20, 9));
+
+        // begin with expectedSha256: replay with same digest succeeds, mismatched digest or null digest conflicts
+        ArtifactUuid uuid = ((StagedBegin.Begun) staged.begin(OWNER, "sha-key-00000000001", new FileName("d.bin"), 20, wholeSha)).uuid();
+        assertThat(staged.begin(OWNER, "sha-key-00000000001", new FileName("d.bin"), 20, wholeSha)).isEqualTo(new StagedBegin.Begun(uuid));
+        assertThatThrownBy(() -> staged.begin(OWNER, "sha-key-00000000001", new FileName("d.bin"), 20, otherSha))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> staged.begin(OWNER, "sha-key-00000000001", new FileName("d.bin"), 20, null))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
+        // append empty, valid chunk 0, idempotent replay chunk 0, conflicting replay chunk 0, oversize chunk 1, incomplete complete
+        assertThatThrownBy(() -> staged.append(OWNER, uuid, 0, new byte[0], DIGEST.digest(new byte[0])))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK));
+        staged.append(OWNER, uuid, 0, part1, DIGEST.digest(part1));
+        staged.append(OWNER, uuid, 0, part1, DIGEST.digest(part1));
+        assertThatThrownBy(() -> staged.append(OWNER, uuid, 0, part2, DIGEST.digest(part2)))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT));
+        byte[] tooBig = bytes(11, 4);
+        assertThatThrownBy(() -> staged.append(OWNER, uuid, 1, tooBig, DIGEST.digest(tooBig)))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE));
+        assertThatThrownBy(() -> staged.complete(OWNER, uuid))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INCOMPLETE));
+
+        // Place while STAGING is refused
+        assertThatThrownBy(() -> staged.place(request(uuid, StagedActionKind.COPY, "place-staging-key-1", "/srv/s.bin")))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
+
+        // Complete -> append after READY fails with ARTIFACT_NOT_WRITABLE, begin replay with sealed digest matches / wrong digest conflicts
+        staged.append(OWNER, uuid, 1, part2, DIGEST.digest(part2));
+        ArtifactRecord ready = staged.complete(OWNER, uuid);
+        assertThat(ready.state()).isEqualTo(ArtifactState.READY);
+        assertThatThrownBy(() -> staged.append(OWNER, uuid, 2, part1, DIGEST.digest(part1)))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE));
+        assertThat(staged.begin(OWNER, "sha-key-00000000001", new FileName("d.bin"), 20, wholeSha)).isEqualTo(new StagedBegin.Begun(uuid));
+        assertThatThrownBy(() -> staged.begin(OWNER, "sha-key-00000000001", new FileName("d.bin"), 20, otherSha))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
+        // Keyed stat & remove conflicting with copy key, then valid keyed remove + idempotent replay + place after consumed refused
+        assertThat(staged.stat(OWNER, uuid, "stat-audit-key-0001").artifact().id()).isEqualTo(ready.id());
+        staged.place(request(uuid, StagedActionKind.COPY, "copy-op-key-000001", "/srv/c.bin"));
+        assertThatThrownBy(() -> staged.remove(OWNER, uuid, "copy-op-key-000001"))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_INPUT_CONFLICT));
+        staged.operationSettled(OWNER, uuid, "copy-op-key-000001", OperationState.COMPLETED, new CompletionEvidence.FilePublished(clock.instant(), wholeSha));
+        ArtifactRecord removed1 = staged.remove(OWNER, uuid, "remove-op-key-0001");
+        ArtifactRecord removed2 = staged.remove(OWNER, uuid, "remove-op-key-0001");
+        assertThat(removed2).isEqualTo(removed1);
+        assertThatThrownBy(() -> staged.place(request(uuid, StagedActionKind.COPY, "place-after-rm-001", "/srv/after.bin")))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.STAGED_FILE_CONSUMED));
+
+        // Removing an already-MOVED artifact fails with STAGED_FILE_CONSUMED
+        ArtifactUuid movedUuid = stage("moved-rm-key-000001", part1);
+        staged.place(request(movedUuid, StagedActionKind.MOVE, "moved-op-key-00001", "/srv/mv.bin"));
+        staged.operationSettled(OWNER, movedUuid, "moved-op-key-00001", OperationState.COMPLETED, new CompletionEvidence.FilePublished(clock.instant(), DIGEST.digest(part1)));
+        assertThatThrownBy(() -> staged.remove(OWNER, movedUuid))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.STAGED_FILE_CONSUMED));
+    }
+
     // ---- helpers ----
 
     private byte[] bytes(int length, int fill) {

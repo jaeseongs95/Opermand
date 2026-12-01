@@ -250,4 +250,29 @@ class MigrationRunnerTest {
             }
         }
     }
+
+    @Test
+    @DisplayName("Splits scripts containing -- comments, /* block comments */, escaped single/double quotes, and compensates created table/index on mid-script failure")
+    void splitsCommentsQuotesAndCompensatesDdlOnFailure() {
+        String richSql = """
+            -- leading line comment
+            /* multi-line
+               block comment; with semicolon */
+            CREATE TABLE "quoted""tbl" (id INTEGER NOT NULL, note VARCHAR(64) DEFAULT 'it''s;ok');
+            CREATE INDEX idx_quoted_tbl ON "quoted""tbl" (id);
+            INSERT INTO "quoted""tbl" (id, note) VALUES (1, 'a''b;c');
+            """;
+        assertThat(runner.run(Phase.EXPAND, List.of(script(1, richSql)))).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT note FROM \"quoted\"\"tbl\" WHERE id = 1", String.class)).isEqualTo("a'b;c");
+
+        // Second script creates a table and index, then fails -> compensating DROP INDEX & DROP TABLE removes both
+        String failingDdl = """
+            CREATE TABLE comp_tbl (id INTEGER NOT NULL);
+            CREATE INDEX idx_comp_tbl ON comp_tbl (id);
+            INSERT INTO nonexistent_table_xyz (id) VALUES (1);
+            """;
+        assertThatThrownBy(() -> runner.run(Phase.EXPAND, List.of(script(1, richSql), script(2, failingDdl))))
+            .isInstanceOfSatisfying(MigrationException.class, failure -> assertThat(failure.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+        assertThat(tableExists(jdbc, "PUBLIC", "comp_tbl")).isFalse();
+    }
 }

@@ -467,6 +467,61 @@ class FileArtifactPayloadStoreTest {
         }
     }
 
+    @Test
+    @DisplayName("Refuses invalid offset/length, corrupted PAE1 payloads, transient AccessDeniedException retries, and ignores non-artifact files in orphans")
+    void exercisesPayloadStoreErrorAndRetryBranches(@TempDir Path dir) throws IOException {
+        FileArtifactPayloadStore store = storeIn(dir);
+        ArtifactId id = ids.next();
+
+        assertRefused(() -> store.append(id, -1, new byte[] {1}), ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
+        assertRefused(() -> store.append(id, 0, new byte[0]), ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
+        assertRefused(() -> store.truncate(id, -1), ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
+        assertRefused(() -> store.quarantine(id), ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+
+        store.append(id, 0, new byte[] {1, 2, 3, 4});
+        assertThat(store.rawFileSize(id)).isGreaterThan(4L);
+        assertThat(store.usable().usableBytes()).isGreaterThan(0L);
+
+        // Corrupt on-disk header -> length, open, append, truncate all report ARTIFACT_STORAGE_IO_ERROR
+        Path file = dir.resolve("artifacts").resolve(id.value());
+        Files.write(file, new byte[] {0, 1, 2});
+        assertRefused(() -> store.length(id), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertRefused(() -> store.open(id), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertRefused(() -> store.append(id, 0, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertRefused(() -> store.truncate(id, 0), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+
+        // Non-matching file in orphans/ is ignored by held()
+        Path orphans = dir.resolve("artifacts").resolve("orphans");
+        Files.createDirectories(orphans);
+        Files.writeString(orphans.resolve("README.txt"), "ignore-me", StandardCharsets.UTF_8);
+        assertThat(store.held().files()).isZero();
+
+        // Transient AccessDeniedException on quarantine retries and succeeds, then persistent AccessDeniedException fails with ARTIFACT_STORAGE_IO_ERROR
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts-retry"), dir.resolve("outputs-retry"));
+        var keyring = new io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring(
+            roots.keyring().resolve(io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring.DEFAULT_FILE_NAME),
+            TestStorage.rules(), new SecureRandom(), java.time.Clock.systemUTC());
+        var codec = new io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec(keyring, new SecureRandom());
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        FileArtifactPayloadStore retryingStore = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec, (src, dst) -> {
+            if (attempts.incrementAndGet() <= 2) {
+                throw new java.nio.file.AccessDeniedException(src.toString());
+            }
+            Files.move(src, dst);
+        }, ms -> { });
+        ArtifactId retryId = ids.next();
+        retryingStore.append(retryId, 0, new byte[] {5, 6});
+        retryingStore.quarantine(retryId);
+        assertThat(attempts.get()).isEqualTo(3);
+
+        FileArtifactPayloadStore alwaysDenied = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec, (src, dst) -> {
+            throw new java.nio.file.AccessDeniedException(src.toString());
+        }, ms -> { });
+        ArtifactId failId = ids.next();
+        alwaysDenied.append(failId, 0, new byte[] {7, 8});
+        assertRefused(() -> alwaysDenied.quarantine(failId), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+    }
+
     private FileArtifactPayloadStore storeIn(Path dir) {
         return new FileArtifactPayloadStore(new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs")), TestStorage.rules());
     }

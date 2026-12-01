@@ -292,6 +292,32 @@ class VernacularRfbClientTest {
                     .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_FRAME_LIMIT));
             }
         }
+
+        // Held mouse button released on close + key un-pressed after press + big-endian pointer release + multiple observers waiting on frame
+        try (EmbeddedRfbServer pointerServer = new EmbeddedRfbServer(4, 3, false, false, false, false)) {
+            pointerServer.start();
+            try (RfbClientPort client = factory.open("127.0.0.1", pointerServer.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                client.sendInput(new DesktopActions(List.of(
+                    new DesktopAction.KeyAction(0xffe1, true),
+                    new DesktopAction.KeyAction(0xffe1, false),
+                    new DesktopAction.PointerAction(1, 1, 1)
+                )));
+                pointerServer.awaitEvents(3, Duration.ofSeconds(2));
+            }
+            assertThat(pointerServer.pointers).contains(new RecordedPointer(0, 1, 1));
+        }
+
+        // Server that sends ServerCutText with negative length (InvalidMessageException) or closes early
+        try (EmbeddedRfbServer brokenMsg = new EmbeddedRfbServer(4, 3, false, false, false, false)) {
+            brokenMsg.sendInvalidMessage = true;
+            brokenMsg.start();
+            try (RfbClientPort client = factory.open("127.0.0.1", brokenMsg.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                assertThatThrownBy(() -> client.observe(Duration.ofSeconds(2)))
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                        .isIn(DesktopErrorCode.DESKTOP_INVALID_FRAME, DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, DesktopErrorCode.DESKTOP_TIMEOUT));
+            }
+        }
     }
 
     private static final class EmbeddedRfbServer implements AutoCloseable {
@@ -308,6 +334,7 @@ class VernacularRfbClientTest {
         boolean sendUnsupportedEncoding;
         boolean closeOnFrameRequest;
         boolean sendOversizedDesktopSize;
+        boolean sendInvalidMessage;
         private final List<RecordedKey> keys = new CopyOnWriteArrayList<>();
         private final List<RecordedPointer> pointers = new CopyOnWriteArrayList<>();
         private final CountDownLatch closedLatch = new CountDownLatch(1);
@@ -470,6 +497,13 @@ class VernacularRfbClientTest {
                         }
                         if (sendUnknownMessage) {
                             out.writeByte(99);
+                            out.flush();
+                            return;
+                        }
+                        if (sendInvalidMessage) {
+                            out.writeByte(3); // ServerCutText
+                            out.write(new byte[3]); // padding
+                            out.writeInt(-1); // invalid negative length
                             out.flush();
                             return;
                         }

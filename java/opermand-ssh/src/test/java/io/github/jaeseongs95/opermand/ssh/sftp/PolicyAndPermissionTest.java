@@ -1,10 +1,12 @@
 package io.github.jaeseongs95.opermand.ssh.sftp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.DownloadRequest;
 import io.github.jaeseongs95.opermand.app.remote.DownloadResult;
+import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.FileAccess;
 import io.github.jaeseongs95.opermand.app.remote.FileDiagnostic;
 import io.github.jaeseongs95.opermand.app.remote.FileMode;
@@ -328,5 +330,25 @@ class PolicyAndPermissionTest {
 
         assertThat(missing).isEqualTo(new PermissionResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None()));
         assertThat(directory).isEqualTo(new PermissionResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
+    }
+
+    @Test
+    @DisplayName("Rejects WindowsAdministratorCheck for applyPermissions and NotSupported at FileAccess.Elevated construction")
+    void rejectsUnsupportedElevationPlansForPermissions() throws IOException {
+        TransferBed testBed = startWith((target, path) -> new PathPolicyDecision.NotApplicable());
+        Files.write(root.resolve("p.bin"), CONTENT);
+
+        PermissionRequest winAdmin = new PermissionRequest(
+            TransferBed.TARGET, new PosixRemotePath("/p.bin"), new FileMode(0600),
+            new PermissionSupport.Supported(),
+            new FileAccess.Elevated(new ElevationPlan.WindowsAdministratorCheck(
+                new io.github.jaeseongs95.opermand.app.remote.FixedRemoteCommand("adm", "echo ok"))),
+            new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults()
+        );
+
+        assertThat(testBed.transfer().applyPermissions(winAdmin, testBed.control()))
+            .isEqualTo(new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None()));
+        assertThatThrownBy(() -> new FileAccess.Elevated(new ElevationPlan.NotSupported()))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

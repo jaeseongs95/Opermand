@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.server.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,6 +15,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
+import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -104,6 +112,8 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.web.mcp.PublicToolDefinitions;
+import io.github.jaeseongs95.opermand.web.mcp.UiToolDefinitions;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /**
@@ -484,7 +494,530 @@ class B8dCoverageIntegrationTest {
 
             Operation refusedOp = baseCmd.refuseBeforeDispatch(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD), now);
             assertThat(presenter.presentOperation(refusedOp, false, null).diagnostic().policyReason()).isEqualTo("POLICY_DENIED");
+
+            // ---- 10. Extended PublicToolDefinitions, UiToolDefinitions, AdminSystemController, FileTransferAdminController, HistoryAdminController edge coverage ----
+            McpJsonMapper mcpJson = new JacksonMcpJsonMapper(JSON);
+            Map<String, SyncToolSpecification> pubSpecs = indexSpecs(portal.mcp().getBean(PublicToolDefinitions.class).specifications(mcpJson));
+            Map<String, SyncToolSpecification> uiSpecs = indexSpecs(portal.mcp().getBean(UiToolDefinitions.class).specifications(mcpJson));
+            verifyPublicToolValidationAndEdgePaths(pubSpecs, revHex, sessId, epoch, digester, uiTransferId);
+            verifyUiToolEdgePaths(uiSpecs, mcpHttp, mcpSessionId, cmdWithOut, completedDl, digester);
+            verifyAdminSystemAndHistoryEdgePaths(adminHttp, ownerAuth, revHex, cmdWithOut, completedDl);
+            verifyFileTransferAdminEdgePaths(adminHttp, ownerAuth, revHex, digester, completedDl);
+            verifyDirectTransferEdgePaths(directTransfer, resolved, digester, cmdWithOut, completedDl);
         }
+    }
+
+    private static void verifyDirectTransferEdgePaths(
+        DirectTransferService directTransfer,
+        ResolvedTarget resolved,
+        Digester digester,
+        Operation cmdWithOut,
+        Operation completedDl
+    ) throws Exception {
+        OwnerId ownerA = new OwnerId("owner");
+        OwnerId ownerB = new OwnerId("other-owner");
+        byte[] payload = "direct-edge-payload-1234".getBytes(StandardCharsets.UTF_8);
+        Digest sha = digester.digest(payload);
+        RemotePath rpath = directTransfer.parseRemotePath(resolved, "/tmp/direct-edge.bin");
+        RemotePath rpath2 = directTransfer.parseRemotePath(resolved, "/tmp/direct-edge-2.bin");
+
+        // Oversized beginUpload returns DirectBegin.Refused (FILE_TOO_LARGE)
+        DirectTransferService.DirectBegin tooBig = directTransfer.beginUpload(
+            ownerA, new RequestKey("dt-too-big-key-0001"), resolved.target().id(), resolved.revision(), rpath,
+            new FileName("huge.bin"), 1024L * 1024L * 1024L, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1);
+        assertThat(tooBig).isInstanceOf(DirectTransferService.DirectBegin.Refused.class);
+
+        RequestKey key = new RequestKey("dt-edge-key-000001");
+        var art = ((DirectTransferService.DirectBegin.Begun) directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1)).artifact();
+
+        // Idempotent replay conflicts on owner, size, sha, overwrite, elevation, protocol, path
+        assertThatThrownBy(() -> directTransfer.beginUpload(
+            ownerB, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length + 1, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length, digester.digest("x".getBytes(StandardCharsets.UTF_8)), OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.SUDO, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.UNSPECIFIED))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath2,
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
+        // appendChunk edge refusals: empty, wrong claimed sha, wrong owner, wrong protocol, sequence gap, oversize
+        assertThatThrownBy(() -> directTransfer.appendChunk(art.id(), 0, new byte[0], null, UploadProtocol.MCP_JSON_V1, ownerA))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK));
+        assertThatThrownBy(() -> directTransfer.appendChunk(art.id(), 0, payload, digester.digest("wrong".getBytes(StandardCharsets.UTF_8)), UploadProtocol.MCP_JSON_V1, ownerA))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.CHUNK_HASH_MISMATCH));
+        assertThatThrownBy(() -> directTransfer.appendChunk(art.id(), 0, payload, sha, UploadProtocol.MCP_JSON_V1, ownerB))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
+        assertThatThrownBy(() -> directTransfer.appendChunk(art.id(), 0, payload, sha, UploadProtocol.UNSPECIFIED, ownerA))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_WRONG_PROTOCOL));
+        assertThatThrownBy(() -> directTransfer.appendChunk(art.id(), 2, payload, sha, UploadProtocol.MCP_JSON_V1, ownerA))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT));
+        byte[] tooLong = "x".repeat(payload.length + 5).getBytes(StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> directTransfer.appendChunk(art.id(), 0, tooLong, null, UploadProtocol.MCP_JSON_V1, ownerA))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE));
+
+        // status / finishUpload ownership enforcement + append after READY
+        assertThatThrownBy(() -> directTransfer.status(art.id(), ownerB))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
+        assertThat(directTransfer.status(art.id()).artifact().id()).isEqualTo(art.id());
+        assertThatThrownBy(() -> directTransfer.finishUpload(art.id(), ownerB, true))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
+
+        directTransfer.appendChunk(art.id(), 0, payload, sha, UploadProtocol.MCP_JSON_V1, ownerA);
+        Operation submitted = directTransfer.finishUpload(art.id(), ownerA, true);
+        assertThat(submitted.id()).isNotNull();
+        assertThatThrownBy(() -> directTransfer.finishUpload(art.id(), ownerB, true))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
+        assertThatThrownBy(() -> directTransfer.appendChunk(art.id(), 1, new byte[] {1}, null, UploadProtocol.MCP_JSON_V1, ownerA))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE));
+        assertThat(directTransfer.beginUpload(
+            ownerA, key, resolved.target().id(), resolved.revision(), rpath,
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
+
+        // readDownloadPage & requireVerifiedDownload edge paths
+        assertThatThrownBy(() -> directTransfer.readDownloadPage(completedDl.id(), -1, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_RANGE));
+        assertThatThrownBy(() -> directTransfer.readDownloadPage(completedDl.id(), 0, 0))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_RANGE));
+        assertThatThrownBy(() -> directTransfer.readDownloadPage(completedDl.id(), 999_999, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_RANGE));
+        assertThatThrownBy(() -> directTransfer.readDownloadPage(new OperationId("c".repeat(48)), 0, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_NOT_FOUND));
+        assertThatThrownBy(() -> directTransfer.readDownloadPage(completedDl.id(), 0, 10, ownerB))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_NOT_FOUND));
+        assertThatThrownBy(() -> directTransfer.readDownloadPage(cmdWithOut.id(), 0, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
+
+        var partialPage = directTransfer.readDownloadPage(completedDl.id(), 0, 4);
+        assertThat(partialPage.eof()).isFalse();
+        assertThat(partialPage.bytes()).isEqualTo(4);
+        var tailPage = directTransfer.readDownloadPage(completedDl.id(), partialPage.nextOffset(), 1024);
+        assertThat(tailPage.eof()).isTrue();
+
+        assertThatThrownBy(() -> directTransfer.requireVerifiedDownload(completedDl.id(), ownerB))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_NOT_FOUND));
+        assertThatThrownBy(() -> directTransfer.requireVerifiedDownload(cmdWithOut.id(), ownerA))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
+        try (DirectTransferService.VerifiedDownload verified = directTransfer.requireVerifiedDownload(completedDl.id(), ownerA)) {
+            assertThat(verified.artifact().spec().fileName().value()).isEqualTo("mcp-dl.txt");
+        }
+    }
+
+    private static Map<String, SyncToolSpecification> indexSpecs(List<SyncToolSpecification> specs) {
+        Map<String, SyncToolSpecification> map = new LinkedHashMap<>();
+        for (SyncToolSpecification spec : specs) {
+            map.put(spec.tool().name(), spec);
+        }
+        return map;
+    }
+
+    private static JsonNode invokeTool(Map<String, SyncToolSpecification> specs, String name, Map<String, Object> args) {
+        CallToolResult res = specs.get(name).callHandler().apply(null, CallToolRequest.builder(name).arguments(args).build());
+        String text = ((TextContent) res.content().getFirst()).text();
+        return JSON.readTree(text);
+    }
+
+    private static void verifyPublicToolValidationAndEdgePaths(
+        Map<String, SyncToolSpecification> pubSpecs,
+        String revHex,
+        String closedSessionId,
+        long closedEpoch,
+        Digester digester,
+        String existingTransferId
+    ) {
+        // submit validation & idempotent replay / conflict / default-target resolution
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "bogus", "operationKey", "pub-err-kind-00001", "expectedTargetRevision", revHex
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "pub-err-nocmd-0001", "expectedTargetRevision", revHex
+        )).path("error").path("code").asString()).isEqualTo("OPERATION_INPUT_REQUIRED");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "source", "operationKey", "pub-err-nosrc-0001", "expectedTargetRevision", revHex
+        )).path("error").path("code").asString()).isEqualTo("OPERATION_INPUT_REQUIRED");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "download", "operationKey", "pub-err-nodl-00001", "expectedTargetRevision", revHex
+        )).path("error").path("code").asString()).isEqualTo("OPERATION_INPUT_REQUIRED");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "bad key!", "expectedTargetRevision", revHex, "command", "id"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_REQUEST_KEY");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "pub-bad-rev-000001", "expectedTargetRevision", "not-a-rev", "command", "id"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "pub-bad-tgt-000001", "target", "bad target!", "expectedTargetRevision", revHex, "command", "id"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "pub-bad-ctx-000001", "expectedTargetRevision", revHex, "command", "id", "context", 123
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "source", "operationKey", "pub-bad-argv-00001", "expectedTargetRevision", revHex, "source", "print(1)", "cwd", "/tmp", "argv", "not-a-list"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "source", "operationKey", "pub-bad-argv2-0001", "expectedTargetRevision", revHex, "source", "print(1)", "cwd", "/tmp", "argv", List.of(42)
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "source", "operationKey", "pub-bad-elev-00001", "expectedTargetRevision", revHex, "source", "print(1)", "cwd", "/tmp", "elevate", "yes"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "source", "operationKey", "pub-bad-cwd-000001", "expectedTargetRevision", revHex, "source", "print(1)", "cwd", "relative/dir"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "download", "operationKey", "pub-bad-rpath-0001", "expectedTargetRevision", revHex, "remotePath", "relative/file"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_REMOTE_PATH");
+
+        // Omitted target resolves single configured target + idempotent replay + conflict
+        JsonNode defaultCmd1 = invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "pub-idem-cmd-00001", "expectedTargetRevision", revHex, "command", "uname -a"
+        ));
+        JsonNode defaultCmd2 = invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "pub-idem-cmd-00001", "expectedTargetRevision", revHex, "command", "uname -a"
+        ));
+        assertThat(defaultCmd1.path("ok").asBoolean()).isTrue();
+        assertThat(defaultCmd2.path("data").path("id").asString()).isEqualTo(defaultCmd1.path("data").path("id").asString());
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "command", "operationKey", "pub-idem-cmd-00001", "expectedTargetRevision", revHex, "command", "id"
+        )).path("error").path("code").asString()).isEqualTo("OPERATION_KEY_CONFLICT");
+
+        // source + elevate=true and download + elevate=true
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "source", "operationKey", "pub-src-elev-00001", "expectedTargetRevision", revHex, "source", "print(1)", "cwd", "/tmp", "elevate", true
+        )).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "submit", Map.of(
+            "kind", "download", "operationKey", "pub-dl-elev-000001", "expectedTargetRevision", revHex, "remotePath", "/tmp/elev.bin", "elevate", true
+        )).path("ok").asBoolean()).isTrue();
+
+        // observe edge errors & numeric coercion (Byte, Short, Long, BigInteger, BigDecimal, Float, Double, NaN, overflow)
+        String cmdId = defaultCmd1.path("data").path("id").asString();
+        assertThat(invokeTool(pubSpecs, "observe", Map.of()).path("error").path("code").asString()).isEqualTo("OPERATION_LOOKUP_REQUIRED");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", "a".repeat(48))).path("error").path("code").asString()).isEqualTo("OPERATION_NOT_FOUND");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("operationKey", "missing-obs-key-0001")).path("error").path("code").asString()).isEqualTo("OPERATION_NOT_FOUND");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", "bad-id")).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "includeOutput", true, "maxBytes", 0)).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "includeOutput", true, "cursor", 1.5)).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", Double.NaN)).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", BigInteger.ONE.shiftLeft(80))).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", new BigDecimal("1.5"))).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", "bad")).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", (byte) 0)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", (short) 0)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", 0L)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", BigInteger.ZERO)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", BigDecimal.ZERO)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", 0.0f)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "observe", Map.of("id", cmdId, "waitMs", 0.0d)).path("ok").asBoolean()).isTrue();
+
+        // files edge errors (invalid uuid, invalid action, move missing required fields, move conflicting field)
+        String fakeUuid = "00000000-0000-4000-8000-000000000001";
+        assertThat(invokeTool(pubSpecs, "files", Map.of(
+            "action", "stat", "uuid", "not-a-uuid", "operationKey", "files-bad-uuid-0001"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_KEY");
+        assertThat(invokeTool(pubSpecs, "files", Map.of(
+            "action", "rename", "uuid", fakeUuid, "operationKey", "files-bad-act-00001"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "files", Map.of(
+            "action", "move", "uuid", fakeUuid, "operationKey", "files-move-req-0001"
+        )).path("error").path("code").asString()).isEqualTo("FILE_ACTION_INPUT_REQUIRED");
+        assertThat(invokeTool(pubSpecs, "files", Map.of(
+            "action", "move", "uuid", fakeUuid, "operationKey", "files-move-conf-001", "extraField", true
+        )).path("error").path("code").asString()).isEqualTo("FILE_ACTION_INPUT_CONFLICT");
+
+        // artifact-begin / chunk / status / finish / read edge errors
+        byte[] artBytes = "mcp-art-edge".getBytes(StandardCharsets.UTF_8);
+        String artSha = digester.digest(artBytes).hex();
+        assertThat(invokeTool(pubSpecs, "artifact-begin", Map.of(
+            "operationKey", "art-neg-size-00001", "target", "default", "expectedTargetRevision", revHex,
+            "fileName", "a.txt", "size", -1, "sha256", artSha, "remotePath", "/tmp/a.txt"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_FILE_SIZE");
+        assertThat(invokeTool(pubSpecs, "artifact-begin", Map.of(
+            "operationKey", "art-bad-name-00001", "target", "default", "expectedTargetRevision", revHex,
+            "fileName", "../bad", "size", artBytes.length, "sha256", artSha, "remotePath", "/tmp/a.txt"
+        )).path("error").path("code").asString()).isEqualTo("ARTIFACT_INVALID_FILENAME");
+        assertThat(invokeTool(pubSpecs, "artifact-begin", Map.of(
+            "operationKey", "art-bad-hash-00001", "target", "default", "expectedTargetRevision", revHex,
+            "fileName", "a.txt", "size", artBytes.length, "sha256", "not-a-hash", "remotePath", "/tmp/a.txt"
+        )).path("error").path("code").asString()).isEqualTo("ARTIFACT_INVALID_HASH");
+        JsonNode artBegun = invokeTool(pubSpecs, "artifact-begin", Map.of(
+            "operationKey", "art-ok-edge-000001", "target", "default", "expectedTargetRevision", revHex,
+            "fileName", "edge.txt", "size", artBytes.length, "sha256", artSha, "remotePath", "/tmp/edge.txt",
+            "overwrite", true, "elevate", true
+        ));
+        assertThat(artBegun.path("ok").asBoolean()).isTrue();
+        String artId = artBegun.path("data").path("id").asString();
+        assertThat(invokeTool(pubSpecs, "artifact-status", Map.of("id", artId)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "artifact-status", Map.of("id", "bad-art-id")).path("error").path("code").asString()).isEqualTo("ARTIFACT_NOT_FOUND");
+        assertThat(invokeTool(pubSpecs, "artifact-chunk", Map.of(
+            "id", artId, "sequence", -1, "data", Base64.getEncoder().encodeToString(artBytes)
+        )).path("error").path("code").asString()).isEqualTo("ARTIFACT_SEQUENCE_OR_SIZE");
+        assertThat(invokeTool(pubSpecs, "artifact-chunk", Map.of(
+            "id", artId, "sequence", 0, "data", Base64.getEncoder().encodeToString(artBytes)
+        )).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "artifact-finish", Map.of("id", artId)).path("ok").asBoolean()).isTrue();
+        assertThat(invokeTool(pubSpecs, "artifact-read", Map.of(
+            "id", existingTransferId, "offsetBytes", 0, "maxBytes", 0
+        )).path("error").path("code").asString()).isEqualTo("ARTIFACT_INVALID_RANGE");
+
+        // desktop-open legacy requestKey + desktop-status / observe / input stale epoch, closed session, unknown session
+        assertThat(invokeTool(pubSpecs, "desktop-open", Map.of(
+            "target", "default", "expectedTargetRevision", revHex, "requestKey", "old", "operationKey", "desk-reqkey-000001"
+        )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
+        assertThat(invokeTool(pubSpecs, "desktop-status", Map.of("sessionId", "missing-session", "epoch", 1))
+            .path("error").path("code").asString()).isEqualTo("DESKTOP_NOT_FOUND");
+        assertThat(invokeTool(pubSpecs, "desktop-status", Map.of("sessionId", closedSessionId, "epoch", closedEpoch + 9))
+            .path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
+        assertThat(invokeTool(pubSpecs, "desktop-status", Map.of("sessionId", closedSessionId, "epoch", closedEpoch))
+            .path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
+        assertThat(invokeTool(pubSpecs, "desktop-observe", Map.of("sessionId", closedSessionId, "epoch", closedEpoch))
+            .path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
+        assertThat(invokeTool(pubSpecs, "desktop-input", Map.of(
+            "sessionId", closedSessionId, "epoch", closedEpoch, "requestKey", "desk-stale-req-1",
+            "frameId", "f1", "geometryRevision", 1, "sequence", 1, "actions", List.of(Map.of("type", "text", "text", "a"))
+        )).path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
+    }
+
+    private static void verifyUiToolEdgePaths(
+        Map<String, SyncToolSpecification> uiSpecs,
+        RestClient mcpHttp,
+        String mcpSessionId,
+        Operation cmdWithOut,
+        Operation completedDl,
+        Digester digester
+    ) {
+        // show-approval unknown operation -> error
+        assertThat(invokeTool(uiSpecs, "show-approval", Map.of("id", "b".repeat(48))).path("ok").asBoolean()).isFalse();
+
+        // show-file-transfer without target (default target resolution) + elevate=true + overwrite=true
+        JsonNode showFtDefault = mcpCallRpc(mcpHttp, mcpSessionId, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "/tmp/ui-default.txt", "elevate", true, "overwrite", true
+        ));
+        assertThat(showFtDefault.path("structuredContent").path("uiEnabled").asBoolean()).isTrue();
+        String defaultFtTicket = showFtDefault.path("_meta").path("sshApproval").path("bootstrapTicket").asString();
+
+        // ui-upload-begin with invalid transfer object & bad ticket & valid default target + elevate/overwrite
+        assertThat(invokeTool(uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", "not-a-map", "ticket", defaultFtTicket, "fileName", "x.txt", "size", 3, "sha256", digester.digest("abc".getBytes(StandardCharsets.UTF_8)).hex()
+        )).path("ok").asBoolean()).isFalse();
+        assertThat(invokeTool(uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", Map.of("direction", "upload", "remotePath", "/tmp/ui-default.txt", "elevate", true, "overwrite", true),
+            "ticket", "wrong-ticket", "fileName", "x.txt", "size", 3, "sha256", digester.digest("abc".getBytes(StandardCharsets.UTF_8)).hex()
+        )).path("ok").asBoolean()).isFalse();
+
+        byte[] defBytes = "def".getBytes(StandardCharsets.UTF_8);
+        JsonNode defBegin = mcpCallRpc(mcpHttp, mcpSessionId, "ui-upload-begin", Map.of(
+            "transfer", Map.of("direction", "upload", "remotePath", "/tmp/ui-default.txt", "elevate", true, "overwrite", true),
+            "ticket", defaultFtTicket, "fileName", "x.txt", "size", defBytes.length, "sha256", digester.digest(defBytes).hex()
+        ));
+        String defTransferId = defBegin.path("structuredContent").path("transferId").asString();
+        String defUploadTicket = defBegin.path("_meta").path("sshApproval").path("uploadTicket").asString();
+
+        // ui-upload-chunk & finish with wrong ticket -> error, then valid finish & show-approval on upload op + ui-decide-request invalid action & approve
+        assertThat(invokeTool(uiSpecs, "ui-upload-chunk", Map.of(
+            "id", defTransferId, "ticket", "wrong", "sequence", 0, "data", Base64.getEncoder().encodeToString(defBytes)
+        )).path("ok").asBoolean()).isFalse();
+        assertThat(invokeTool(uiSpecs, "ui-upload-finish", Map.of(
+            "id", defTransferId, "ticket", "wrong"
+        )).path("ok").asBoolean()).isFalse();
+        mcpCallRpc(mcpHttp, mcpSessionId, "ui-upload-chunk", Map.of(
+            "id", defTransferId, "ticket", defUploadTicket, "sequence", 0, "data", Base64.getEncoder().encodeToString(defBytes)
+        ));
+        JsonNode defFinish = mcpCallRpc(mcpHttp, mcpSessionId, "ui-upload-finish", Map.of("id", defTransferId, "ticket", defUploadTicket));
+        String uploadOpId = defFinish.path("structuredContent").path("id").asString();
+        String uploadDecideTicket = defFinish.path("_meta").path("sshApproval").path("decisionTicket").asString();
+        assertThat(invokeTool(uiSpecs, "ui-decide-request", Map.of(
+            "id", uploadOpId, "action", "unknown", "ticket", uploadDecideTicket
+        )).path("ok").asBoolean()).isFalse();
+        JsonNode approvedUp = mcpCallRpc(mcpHttp, mcpSessionId, "ui-decide-request", Map.of(
+            "id", uploadOpId, "action", "approve", "ticket", uploadDecideTicket
+        ));
+        assertThat(approvedUp.path("structuredContent").path("state").asString()).isIn("queued", "running", "completed", "failed");
+        assertThat(invokeTool(uiSpecs, "ui-decide-request", Map.of(
+            "id", uploadOpId, "action", "deny", "ticket", uploadDecideTicket
+        )).path("ok").asBoolean()).isFalse();
+
+        // show-approval on upload op & ui-read-command-output with omitted optional offsetBytes/maxBytes
+        JsonNode showUp = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", uploadOpId));
+        assertThat(showUp.path("structuredContent").path("kind").asString()).isEqualTo("upload");
+        JsonNode showCmd = mcpCallRpc(mcpHttp, mcpSessionId, "show-approval", Map.of("id", cmdWithOut.id().value()));
+        String outTicket = showCmd.path("_meta").path("sshApproval").path("outputTicket").asString();
+        CallToolResult readDefault = uiSpecs.get("ui-read-command-output").callHandler().apply(null, CallToolRequest.builder("ui-read-command-output")
+            .arguments(Map.of("id", cmdWithOut.id().value(), "outputId", "out-default", "ticket", outTicket))
+            .build());
+        assertThat(readDefault.isError()).isFalse();
+        assertThat(String.valueOf(readDefault.meta().get("sshOutput"))).contains("hello output");
+        assertThat(completedDl.id().value()).hasSize(48);
+    }
+
+    private static void verifyAdminSystemAndHistoryEdgePaths(
+        RestClient adminHttp,
+        String ownerAuth,
+        String revHex,
+        Operation cmdWithOut,
+        Operation completedDl
+    ) {
+        // Capacity edge validation (expectedVersion, out-of-range, non-array targets, bad item, bad targetId, inherited null override)
+        Reply capGet = adminGet(adminHttp, "/api/capacity", ownerAuth);
+        long capVer = JSON.readTree(capGet.body()).get("version").asLong();
+        assertThat(adminPost(adminHttp, "/api/capacity", ownerAuth,
+            "{\"expectedVersion\":" + capVer + ",\"queueCapacity\":25,\"maxConcurrency\":2,\"targets\":[{\"targetId\":\"default\",\"queueCapacity\":null,\"maxConcurrency\":null}]}")
+            .status()).isEqualTo(200);
+        assertThat(adminPost(adminHttp, "/api/capacity", ownerAuth,
+            "{\"expectedVersion\":1,\"queueCapacity\":0,\"maxConcurrency\":2}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/capacity", ownerAuth,
+            "{\"expectedVersion\":1,\"queueCapacity\":\"bad\",\"maxConcurrency\":2}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/capacity", ownerAuth,
+            "{\"expectedVersion\":1,\"queueCapacity\":10,\"maxConcurrency\":2,\"targets\":\"not-array\"}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/capacity", ownerAuth,
+            "{\"expectedVersion\":1,\"queueCapacity\":10,\"maxConcurrency\":2,\"targets\":[{}]}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/capacity", ownerAuth,
+            "{\"expectedVersion\":1,\"queueCapacity\":10,\"maxConcurrency\":2,\"targets\":[{\"targetId\":\"bad id!\"}]}").status()).isEqualTo(400);
+
+        // Command-policy validation & explicit targetConnection/profile/os/commands/toggles/sourceExecutionContract branches
+        assertThat(adminPost(adminHttp, "/api/command-policy", ownerAuth,
+            "{\"expectedRevision\":-1,\"reviewToken\":\"t\",\"acknowledged\":true,\"policy\":{\"targets\":[]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy", ownerAuth,
+            "{\"expectedRevision\":0,\"reviewToken\":123,\"acknowledged\":true,\"policy\":{\"targets\":[]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy", ownerAuth,
+            "{\"expectedRevision\":0,\"reviewToken\":\"t\",\"acknowledged\":\"yes\",\"policy\":{\"targets\":[]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":\"not-obj\"}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":null}}").status()).isEqualTo(200);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":\"bad\"}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{}]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"bad id!\"}]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"ssh://ops@alpha.internal:22\",\"profile\":\"alpha_rw\",\"os\":\"solaris\"}]}}")
+            .status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":\"bad\"}]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[123]}]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[\"bad cmd!\"]}]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"automaticUploads\":\"bad\"}]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":123}]}}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"unknown\"}]}}").status()).isEqualTo(400);
+        String connHex = "a".repeat(64);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"not-hex\",\"profile\":\"alpha_rw\",\"os\":\"linux\"}]}}")
+            .status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"linux\",\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,\"automaticSudo\":false,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}]}}")
+            .status()).isEqualTo(200);
+        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"windows\",\"commands\":[\"dir\"],\"sourceExecutionContract\":\"none\"}]}}")
+            .status()).isIn(200, 400);
+
+        // Maintenance release invalid X-Maintenance-Compare-Required header -> 400
+        Reply badCompare = adminHttp.post().uri("/api/maintenance/release")
+            .header(HttpHeaders.AUTHORIZATION, ownerAuth)
+            .header("X-Maintenance-Compare-Required", "2")
+            .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+        assertThat(badCompare.status()).isEqualTo(400);
+
+        // History edge filters: invalid target, overlong q, negative/non-numeric from, future from, past to, valid cursor, state, q match variants
+        assertThat(adminGet(adminHttp, "/api/history?target=bad!target", ownerAuth).status()).isEqualTo(400);
+        assertThat(adminGet(adminHttp, "/api/history?q=" + "x".repeat(257), ownerAuth).status()).isEqualTo(413);
+        assertThat(adminGet(adminHttp, "/api/history?from=-1", ownerAuth).status()).isEqualTo(400);
+        assertThat(adminGet(adminHttp, "/api/history?from=notanumber", ownerAuth).status()).isEqualTo(400);
+        assertThat(adminGet(adminHttp, "/api/history?from=9999999999999", ownerAuth).status()).isEqualTo(200);
+        assertThat(adminGet(adminHttp, "/api/history?to=1", ownerAuth).status()).isEqualTo(200);
+        assertThat(adminGet(adminHttp, "/api/history?cursor=1700000000000:" + "a".repeat(48), ownerAuth).status()).isEqualTo(200);
+        assertThat(adminGet(adminHttp, "/api/history?state=completed&q=" + cmdWithOut.id().value(), ownerAuth).status()).isEqualTo(200);
+        assertThat(adminGet(adminHttp, "/api/history?state=COMPLETED&q=mcp-dl.txt", ownerAuth).status()).isEqualTo(200);
+        assertThat(adminGet(adminHttp, "/api/history?q=ui-default.txt", ownerAuth).status()).isEqualTo(200);
+        assertThat(adminGet(adminHttp, "/api/history?q=nonexistent-needle-xyz", ownerAuth).status()).isEqualTo(200);
+        assertThat(revHex).isNotBlank();
+        assertThat(completedDl.id().value()).isNotBlank();
+    }
+
+    private static void verifyFileTransferAdminEdgePaths(
+        RestClient adminHttp,
+        String ownerAuth,
+        String revHex,
+        Digester digester,
+        Operation completedDl
+    ) {
+        byte[] upBytes = "admin-transfer-edge".getBytes(StandardCharsets.UTF_8);
+        String upSha = digester.digest(upBytes).hex();
+        String upB64 = Base64.getEncoder().encodeToString(upBytes);
+
+        // Validation errors on POST /api/files/uploads
+        assertThat(adminPost(adminHttp, "/api/files/uploads", ownerAuth,
+            "{\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + upSha + "\",\"remotePath\":\"/tmp/x\",\"target\":\"default\",\"expectedTargetRevision\":\"" + revHex + "\"}")
+            .status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads", ownerAuth,
+            "{\"fileName\":\"ok.txt\",\"size\":1,\"sha256\":\"bad\",\"remotePath\":\"/tmp/x\",\"target\":\"default\",\"expectedTargetRevision\":\"" + revHex + "\"}")
+            .status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads", ownerAuth,
+            "{\"fileName\":\"ok.txt\",\"size\":-1,\"sha256\":\"" + upSha + "\",\"remotePath\":\"/tmp/x\",\"target\":\"default\",\"expectedTargetRevision\":\"" + revHex + "\"}")
+            .status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads", ownerAuth,
+            "{\"fileName\":\"ok.txt\",\"size\":1,\"sha256\":\"" + upSha + "\",\"remotePath\":\"/tmp/x\",\"overwrite\":\"yes\"}")
+            .status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads", ownerAuth,
+            "{\"fileName\":\"ok.txt\",\"size\":1,\"sha256\":\"" + upSha + "\",\"remotePath\":\"/tmp/x\",\"target\":123}")
+            .status()).isEqualTo(400);
+
+        // Valid upload begin with overwrite=true, elevate=true, target=null -> GET open upload status -> bad chunks -> valid chunk -> finish
+        Reply begun = adminPost(adminHttp, "/api/files/uploads", ownerAuth,
+            "{\"fileName\":\"ok.txt\",\"size\":" + upBytes.length + ",\"sha256\":\"" + upSha + "\",\"remotePath\":\"/tmp/admin-ok.txt\",\"overwrite\":true,\"elevate\":true,\"target\":null}");
+        assertThat(begun.status()).isEqualTo(200);
+        String transferId = JSON.readTree(begun.body()).path("transferId").asString();
+
+        Reply openStatus = adminGet(adminHttp, "/api/files/uploads/" + transferId, ownerAuth);
+        assertThat(openStatus.status()).isEqualTo(200);
+        assertThat(JSON.readTree(openStatus.body()).path("transfer").path("overwrite").asBoolean()).isTrue();
+        assertThat(JSON.readTree(openStatus.body()).path("transfer").path("elevate").asBoolean()).isTrue();
+
+        assertThat(adminPost(adminHttp, "/api/files/uploads/" + transferId + "/chunks", ownerAuth,
+            "{\"sequence\":\"bad\",\"data\":\"" + upB64 + "\"}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads/" + transferId + "/chunks", ownerAuth,
+            "{\"sequence\":-1,\"data\":\"" + upB64 + "\"}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads/" + transferId + "/chunks", ownerAuth,
+            "{\"sequence\":0,\"data\":\"\"}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads/" + transferId + "/chunks", ownerAuth,
+            "{\"sequence\":0,\"data\":\"!!!=\"}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads/" + transferId + "/chunks", ownerAuth,
+            "{\"sequence\":0,\"data\":\"AB==\"}").status()).isEqualTo(400);
+        assertThat(adminPost(adminHttp, "/api/files/uploads/" + transferId + "/chunks", ownerAuth,
+            "{\"sequence\":0,\"data\":\"" + upB64 + "\"}").status()).isEqualTo(200);
+        assertThat(adminPost(adminHttp, "/api/files/uploads/" + transferId + "/finish", ownerAuth, "{}").status()).isEqualTo(200);
+
+        // Download request with elevate=true + download link creation for completed download
+        assertThat(adminPost(adminHttp, "/api/files/downloads", ownerAuth,
+            "{\"remotePath\":\"/tmp/admin-elev-dl.txt\",\"elevate\":true,\"target\":\"default\",\"expectedTargetRevision\":\"" + revHex + "\"}").status()).isEqualTo(200);
+        Reply dlLink = adminPost(adminHttp, "/api/" + completedDl.id().value() + "/download", ownerAuth, "{}");
+        assertThat(dlLink.status()).isEqualTo(200);
+        assertThat(JSON.readTree(dlLink.body()).path("downloadUrl").asString()).contains("/downloads/" + completedDl.id().value() + "/");
     }
 
     private static Operation seedCompletedCommandWithOutput(

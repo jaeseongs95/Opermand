@@ -325,4 +325,26 @@ class VendorClassifierRulesTest {
         assertThat(classOf("cat /etc/hosts\fid")).isEqualTo(CommandClass.SAFE);
         assertThat(classOf("cat /tmp/file")).isEqualTo(CommandClass.READ_ONLY);
     }
+
+    @Test
+    @DisplayName("AW-01..AW-09: awk lexer and walker handle escapes, regexes, numbers, comments, newlines, pipes, and dynamic constructs")
+    void awkLexerAndWalkerEdgeCases() {
+        assertThat(classOf("awk 'BEGIN { x = .5e-2 + 1E+3; # comment\n print \"a\\nb\\tc\\rd\\\\e\\\"f\\/g\\ah\\bi\\fj\\vk\\zm\"; }'")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("awk 'BEGIN { \\\n print 1; }'")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("awk '/[a\\/b]c/{ print }' f")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("awk 'BEGIN { x = (a > b); print (a > b) }'")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("awk 'BEGIN { \"date\" |& getline d; close(\"date\") }'")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("awk '{ printf(\"%s\", $1) }' f")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("awk '{ if (\"a\" ~ /x/) system(\"echo ok\") }' f")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("awk '{ print; systemVar = 1; print }' f")).isEqualTo(CommandClass.SAFE);
+
+        assertThat(classOf("awk 'BEGIN { print \"bad\\'")).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classOf("awk 'BEGIN { print \"line1\nline2\" }'")).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classOf("awk '/unterminated'")).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classOf("awk '/line1\nline2/'")).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classOf("awk 'BEGIN { print $1 | cmd }'")).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classOf("awk 'BEGIN { cmd | getline }'")).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classOf("awk 'BEGIN { system(cmd) }'")).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classOf("awk -f")).isEqualTo(CommandClass.DESTRUCTIVE);
+    }
 }

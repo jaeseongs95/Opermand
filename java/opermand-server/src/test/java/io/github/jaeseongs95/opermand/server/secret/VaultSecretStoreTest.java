@@ -230,5 +230,46 @@ class VaultSecretStoreTest {
         assertThatThrownBy(() -> invalidTokenRef.resolve(SecretReference.parse("secret://vault/a")))
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("valid secret reference");
+
+        VaultSecretStore badUri = new VaultSecretStore("https://exa mple.com", "secret", "secret://file/vault-token", tokenStore);
+        assertThatThrownBy(() -> badUri.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("https://");
+
+        VaultSecretStore queryUrl = new VaultSecretStore("https://vault.example?q=1", "secret", "secret://file/vault-token", tokenStore);
+        assertThatThrownBy(() -> queryUrl.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("https://");
+
+        VaultSecretStore ipv6Loopback = VaultSecretStore.forLoopbackHttpTest("http://[::1]:1", "secret", "secret://file/vault-token", tokenStore);
+        assertThatThrownBy(() -> ipv6Loopback.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Vault request failed");
+
+        VaultSecretStore localhostLoopback = VaultSecretStore.forLoopbackHttpTest("http://localhost:1", "secret", "secret://file/vault-token", tokenStore);
+        assertThatThrownBy(() -> localhostLoopback.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Vault request failed");
+
+        VaultSecretStore missingInnerData = VaultSecretStore.forLoopbackHttpTest("https://[::1]:1", "secret", "secret://file/vault-token", tokenStore);
+        assertThat(missingInnerData.provider()).isEqualTo("vault");
+
+        HttpServer nestedServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        nestedServer.createContext("/v1/secret/data/no-inner", exchange -> {
+            byte[] body = "{\"data\":{\"metadata\":{\"version\":1},\"other\":{}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        nestedServer.start();
+        try {
+            VaultSecretStore nestedVault = VaultSecretStore.forLoopbackHttpTest(
+                "http://127.0.0.1:" + nestedServer.getAddress().getPort(), null, "secret://file/vault-token", tokenStore);
+            assertThatThrownBy(() -> nestedVault.resolve(SecretReference.parse("secret://vault/no-inner")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("no secret data");
+        } finally {
+            nestedServer.stop(0);
+        }
     }
 }

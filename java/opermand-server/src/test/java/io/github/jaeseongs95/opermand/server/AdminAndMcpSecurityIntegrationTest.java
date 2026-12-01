@@ -202,6 +202,36 @@ class AdminAndMcpSecurityIntegrationTest {
             Reply sessionMaint = postWithCookie(adminHttp, "/api/maintenance/status", cookiePair, ADMIN_ORIGIN, csrfToken);
             assertThat(sessionMaint.status()).isEqualTo(401);
 
+            // Browser GET with mismatched Origin rejected by BrowserOriginFilter -> 403 ORIGIN_REJECTED
+            Reply badBrowserGetOrigin = adminHttp.get().uri("/api/targets")
+                .header(HttpHeaders.COOKIE, cookiePair)
+                .header(HttpHeaders.ORIGIN, "https://evil.example")
+                .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            assertThat(badBrowserGetOrigin.status()).isEqualTo(403);
+            assertThat(MAPPER.readTree(badBrowserGetOrigin.body()).get("code").asString()).isEqualTo("ORIGIN_REJECTED");
+
+            // Browser POST /logout invalidates session and redirects 302 -> /signed-out
+            Reply logout = postWithCookie(adminHttp, "/logout", cookiePair, ADMIN_ORIGIN, csrfToken);
+            assertThat(logout.status()).isEqualTo(302);
+            assertThat(logout.headers().getFirst(HttpHeaders.LOCATION)).isEqualTo("/signed-out");
+
+            // Reset bearer throttle with valid owner token, then verify blank Bearer returns 401 without throttling
+            assertThat(get(adminHttp, "/api/targets", "Bearer " + ADMIN_TOKEN, null).status()).isEqualTo(200);
+            Reply blankBearer = get(adminHttp, "/api/targets", "Bearer    ", null);
+            assertThat(blankBearer.status()).isEqualTo(401);
+            assertThat(MAPPER.readTree(blankBearer.body()).get("code").asString()).isEqualTo("UNAUTHENTICATED");
+
+            // Repeated invalid Bearer attempts trigger 429 LOGIN_THROTTLED and subsequent pre-auth throttle rejection
+            for (int i = 1; i <= 4; i++) {
+                assertThat(get(adminHttp, "/api/targets", "Bearer invalid-bearer-" + i, null).status()).isEqualTo(401);
+            }
+            Reply bearerThrottled1 = get(adminHttp, "/api/targets", "Bearer invalid-bearer-5", null);
+            assertThat(bearerThrottled1.status()).isEqualTo(429);
+            assertThat(MAPPER.readTree(bearerThrottled1.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
+            Reply bearerThrottled2 = get(adminHttp, "/api/targets", "Bearer " + ADMIN_TOKEN, null);
+            assertThat(bearerThrottled2.status()).isEqualTo(429);
+            assertThat(MAPPER.readTree(bearerThrottled2.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
+
             // S4-SE-15: wrong tokens -> 401 then 429 LOGIN_THROTTLED on 5th attempt + single streak row
             for (int i = 1; i <= 4; i++) {
                 Reply fail = postForm(adminHttp, "/login/token", ADMIN_ORIGIN, null, null, "token=wrong-" + i);

@@ -96,4 +96,66 @@ class BridgePropertiesValidationTest {
         assertThat(new SecretValueConverter().convert("")).isNull();
         assertThat(new SecretValueConverter().convert(null)).isNull();
     }
+
+    @Test
+    @DisplayName("Null nested components populate safe defaults, host key modes resolve, and Vault URL/mount validation handles edge formats")
+    void defaultsAndEdgeValidationsWork() {
+        BridgeProperties defaulted = new BridgeProperties(
+            null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null
+        );
+        assertThat(defaulted.mcp().port()).isEqualTo(39124);
+        assertThat(defaulted.admin().port()).isEqualTo(39125);
+        assertThat(defaulted.admin().auth().mode()).isEqualTo("token");
+        assertThat(defaulted.host().resolvedMode()).isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.TOFU);
+        assertThat(defaulted.ui().tool().prefix()).isEqualTo("opermand_");
+        assertThat(defaulted.vault().mount()).isEqualTo("secret");
+
+        // Null nested sub-records construct safe defaults cleanly.
+        assertThat(new BridgeProperties.Admin(39125, null, null, null).origin()).isEmpty();
+        assertThat(new BridgeProperties.Admin.Auth(null).mode()).isEqualTo("token");
+        assertThat(new BridgeProperties.Ui(false, null, null).tool().prefix()).isEqualTo("opermand_");
+        assertThat(new BridgeProperties.Ui.Tool(null).prefix()).isEqualTo("opermand_");
+        assertThat(new BridgeProperties.Host(null).resolvedMode()).isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.TOFU);
+        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("STRICT")).resolvedMode())
+            .isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.STRICT);
+        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("insecure")).resolvedMode())
+            .isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.INSECURE);
+        assertThat(new BridgeProperties.Host.Key(null).mode()).isEqualTo("tofu");
+        assertThat(new BridgeProperties.Transfer(null, null).max().bytes()).isEqualTo(67_108_864L);
+        assertThat(new BridgeProperties.Upload(null).source().hosts()).isEmpty();
+        assertThat(new BridgeProperties.Upload.Source(null).hosts()).isEmpty();
+        assertThat(new BridgeProperties.Oidc(null, null, null).issuer()).isEmpty();
+        assertThat(new BridgeProperties.Oidc.Client(null, null).id()).isEmpty();
+        assertThat(new BridgeProperties.Oidc.Owner(null).subject()).isEmpty();
+        assertThat(new BridgeProperties.Display(null).name()).isEmpty();
+        assertThat(new BridgeProperties.TargetSection(null).display().name()).isEmpty();
+        assertThat(new BridgeProperties.TargetSection.Display(null).name()).isEmpty();
+        assertThat(new BridgeProperties.DefaultTarget(null).target()).isEmpty();
+        assertThat(new BridgeProperties.Secret(null).store().dir()).isNull();
+        assertThat(new BridgeProperties.TestSection(null).server().secret().ref()).isEmpty();
+        assertThat(new BridgeProperties.TestSection.Server(null).secret().ref()).isEmpty();
+        assertThat(new BridgeProperties.TestSection.Server.Secret(null).ref()).isEmpty();
+        assertThat(new BridgeProperties.Source(null).url()).isEmpty();
+
+        // Vault edge cases: trimmed slashes, blank mount defaults, malformed URI/userinfo/query/fragment rejections.
+        BridgeProperties.Vault trimmed = new BridgeProperties.Vault("  ", " /kv-prod/ ", null);
+        assertThat(trimmed.url()).isEmpty();
+        assertThat(trimmed.mount()).isEqualTo("kv-prod");
+        assertThat(trimmed.token().ref()).isEmpty();
+        assertThat(new BridgeProperties.Vault(null, "///", new BridgeProperties.Vault.Token(null)).mount()).isEqualTo("secret");
+
+        assertThatThrownBy(() -> new BridgeProperties.Vault("https://user@vault.internal", "secret", null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Vault("https://vault.internal?a=1", "secret", null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Vault("https://vault.internal#frag", "secret", null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Vault("https://", "secret", null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Vault("https:// bad uri", "secret", null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "https://" + "a".repeat(4096), null))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
 }

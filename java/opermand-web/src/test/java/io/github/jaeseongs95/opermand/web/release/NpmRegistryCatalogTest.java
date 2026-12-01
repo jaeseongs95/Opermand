@@ -246,6 +246,46 @@ class NpmRegistryCatalogTest {
 
             tarballStatus.set(503);
             assertThat(catalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+
+            // Non-HTTPS or malformed metadata/tarball URLs via custom rewriter/constructor and invalid SRI formats
+            assertThat(new NpmRegistryCatalog(RestClient.create(), "http://127.0.0.1:1", url -> url).fetch(release))
+                .isInstanceOf(TarballResult.Unavailable.class);
+            assertThat(new NpmRegistryCatalog(RestClient.create(), "https://[::1", url -> url).fetch(release))
+                .isInstanceOf(TarballResult.Unavailable.class);
+
+            AgentRelease shortShaRelease = new AgentRelease(
+                CODEX.id(),
+                "@openai/codex",
+                "1.0.0",
+                release.tarball(),
+                "sha512-" + Base64.getEncoder().encodeToString(new byte[32]),
+                release.releaseDigest()
+            );
+            assertThat(new NpmRegistryCatalog(RestClient.builder()).fetch(shortShaRelease)).isInstanceOf(TarballResult.Unavailable.class);
+
+            AgentRelease malformedB64Release = new AgentRelease(
+                CODEX.id(),
+                "@openai/codex",
+                "1.0.0",
+                release.tarball(),
+                "sha512-" + "_".repeat(86) + "==",
+                release.releaseDigest()
+            );
+            assertThat(new NpmRegistryCatalog(RestClient.builder()).fetch(malformedB64Release)).isInstanceOf(TarballResult.Unavailable.class);
+
+            RestClient.Builder extraBuilder = RestClient.builder();
+            MockRestServiceServer extraServer = MockRestServiceServer.bindTo(extraBuilder).build();
+            extraServer.expect(requestTo("https://registry.npmjs.org/@openai/codex/1.0.0"))
+                .andRespond(withSuccess("{\"dist\":123}", MediaType.APPLICATION_JSON));
+            extraServer.expect(requestTo("https://registry.npmjs.org/@openai/codex/1.0.0"))
+                .andRespond(withSuccess("{\"dist\":{\"integrity\":123,\"tarball\":456}}", MediaType.APPLICATION_JSON));
+            extraServer.expect(requestTo("https://registry.npmjs.org/@openai/codex/1.0.0"))
+                .andRespond(withSuccess(("{\"pad\":\"" + "a".repeat(260_000) + "\"}").getBytes(StandardCharsets.UTF_8), MediaType.APPLICATION_JSON));
+            NpmRegistryCatalog extraCatalog = new NpmRegistryCatalog(extraBuilder);
+            assertThat(extraCatalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+            assertThat(extraCatalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+            assertThat(extraCatalog.fetch(release)).isInstanceOf(TarballResult.Unavailable.class);
+            extraServer.verify();
         } finally {
             server.stop(0);
         }

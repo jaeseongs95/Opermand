@@ -292,7 +292,20 @@ class WindowsCommandLineGrammarTest {
         assertReadsCompletely(List.of(
             reads("git.exe status", "git.exe"),
             reads("git.exe diff --stat", "git.exe"),
+            reads("git.exe log --format=%H --", "git.exe"),
+            reads("curl.exe --max-time=5 https://example.com", "curl.exe"),
+            reads("tar.exe --directory=dest -tf a.tar", "tar.exe"),
             reads("whoami.exe /user", "whoami.exe"),
-            reads("sort.exe C:\\temp\\in.txt", "sort.exe")));
+            reads("sort.exe --reverse C:\\temp\\in.txt", "sort.exe"),
+            reads("sort.exe -- C:\\temp\\in.txt", "sort.exe")));
+
+        assertIncomplete(List.of(
+            "powershell.exe -FilePath C:\\temp\\run.ps1",
+            "powershell.exe -ScriptBlock whoami.exe",
+            "sort.exe /o C:\\temp\\out.txt C:\\temp\\in.txt",
+            "certutil.exe -encode in.bin out.b64",
+            "curl.exe -oC:\\temp\\out.bin https://example.com",
+            "tar.exe --to-command=sh -xf a.tar",
+            "git.exe --unknown-flag"));
     }
 }

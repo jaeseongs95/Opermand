@@ -806,4 +806,143 @@ class DesktopSessionCoordinatorTest {
             return listOpen().size();
         }
     }
+
+    @Test
+    @DisplayName("Covers RDP/NoDesktop/disabled target guards, input send failure cleanup, stale lease recovery errors, and client close error tolerance")
+    void exercisesCoordinatorEdgeFailurePaths(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        TargetSource rdpSource = id -> new TargetLookup.Found(resolvedRdpTarget("win-rdp", Toggle.ON));
+        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 45903;
+            }
+
+            @Override
+            public CleanupState release() {
+                return CleanupState.COMPLETE;
+            }
+        });
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+        DesktopSessionCoordinator rdpCoord = new DesktopSessionCoordinator(
+            leaseService, rdpSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, settings
+        );
+        ResolvedTarget rdpTarget = resolvedRdpTarget("win-rdp", Toggle.ON);
+        assertThatThrownBy(() -> rdpCoord.open(OWNER_1, rdpTarget.target().id(), rdpTarget.revision(), new RequestKey("op-rdp-0000000000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_RDP_CLIENT_UNAVAILABLE));
+
+        ResolvedTarget rdpDisabled = resolvedRdpTarget("win-rdp-off", Toggle.OFF);
+        DesktopSessionCoordinator disabledCoord = new DesktopSessionCoordinator(
+            leaseService, id -> new TargetLookup.Found(rdpDisabled), forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, settings
+        );
+        assertThatThrownBy(() -> disabledCoord.open(OWNER_1, rdpDisabled.target().id(), rdpDisabled.revision(), new RequestKey("op-rdp-off-000000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_UNAVAILABLE));
+
+        ResolvedTarget xvncDisabled = resolvedXvncTarget("xvnc-off", Toggle.OFF);
+        DesktopSessionCoordinator xvncDisabledCoord = new DesktopSessionCoordinator(
+            leaseService, id -> new TargetLookup.Found(xvncDisabled), forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, settings
+        );
+        assertThatThrownBy(() -> xvncDisabledCoord.open(OWNER_1, xvncDisabled.target().id(), xvncDisabled.revision(), new RequestKey("op-xvnc-off-00000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_UNAVAILABLE));
+
+        // Failing sendInput disposes session; close with throwing releaseHeldInputs/close still tears down cleanly; shutdown blocks new opens
+        ResolvedTarget rfb = resolvedRfbTarget("rfb-edge", 5901, Toggle.ON);
+        AtomicReference<RuntimeException> nextSendError = new AtomicReference<>();
+        AtomicReference<RuntimeException> nextReleaseError = new AtomicReference<>();
+        AtomicReference<RuntimeException> nextCloseError = new AtomicReference<>();
+        DesktopSessionCoordinator rfbCoord = new DesktopSessionCoordinator(
+            leaseService, id -> new TargetLookup.Found(rfb), forwarder, (h, p, o, c) -> new RfbClientPort() {
+                private boolean closed;
+                @Override
+                public DesktopFrame observe(Duration timeout) {
+                    return new DesktopFrame(800, 600, 1L, new byte[] {1, 2});
+                }
+
+                @Override
+                public void sendInput(DesktopActions actions) {
+                    if (nextSendError.get() != null) {
+                        throw nextSendError.getAndSet(null);
+                    }
+                }
+
+                @Override
+                public boolean releaseHeldInputs() {
+                    if (nextReleaseError.get() != null) {
+                        throw nextReleaseError.getAndSet(null);
+                    }
+                    return true;
+                }
+
+                @Override
+                public DesktopReadiness readState(Instant observedAt) {
+                    return DesktopReadiness.transportReady(observedAt);
+                }
+
+                @Override
+                public boolean isClosed() {
+                    return closed;
+                }
+
+                @Override
+                public void close() {
+                    closed = true;
+                    if (nextCloseError.get() != null) {
+                        throw nextCloseError.getAndSet(null);
+                    }
+                }
+            },
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, settings
+        );
+        DesktopSessionSnapshot snap = rfbCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-flakey-open-00001"));
+        ObserveResult obs = rfbCoord.observe(OWNER_1, snap.sessionId(), 1L);
+
+        // Private credential input repeat on same sequence -> DESKTOP_INPUT_SEQUENCE; duplicate requestKey on next seq -> DESKTOP_INPUT_CONFLICT
+        rfbCoord.authenticate(OWNER_1, snap.sessionId(), 1L, obs.frameId(), 1L, 1L, "priv-k1", "credential", true, "pw".toCharArray());
+        assertThatThrownBy(() -> rfbCoord.authenticate(OWNER_1, snap.sessionId(), 1L, obs.frameId(), 1L, 1L, "priv-k1", "credential", true, "pw".toCharArray()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INPUT_SEQUENCE));
+        assertThatThrownBy(() -> rfbCoord.input(OWNER_1, snap.sessionId(), 1L, obs.frameId(), 1L, 2L, "priv-k1",
+            new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, false)))))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INPUT_CONFLICT));
+
+        // Throwing releaseHeldInputs & close on explicit close is tolerated
+        nextReleaseError.set(new RuntimeException("release failed"));
+        nextCloseError.set(new RuntimeException("close failed"));
+        assertThat(rfbCoord.close(OWNER_1, snap.sessionId(), 1L).teardown().status()).isEqualTo(TeardownStatus.CLEAN);
+
+        // New session whose sendInput throws cleans up and removes active session
+        DesktopSessionSnapshot snap2 = rfbCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-flakey-open-00002"));
+        ObserveResult obs2 = rfbCoord.observe(OWNER_1, snap2.sessionId(), 1L);
+        nextSendError.set(new RuntimeException("send boom"));
+        assertThatThrownBy(() -> rfbCoord.input(OWNER_1, snap2.sessionId(), 1L, obs2.frameId(), 1L, 1L, "send-k1",
+            new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))))
+            .isInstanceOf(RuntimeException.class);
+        assertThat(rfbCoord.activeSessionCount()).isZero();
+
+        // Missing/wrong-epoch close & shutdown blocks new opens
+        assertThatThrownBy(() -> rfbCoord.close(OWNER_1, snap2.sessionId(), 99L))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_LEASE));
+        assertThatThrownBy(() -> rfbCoord.status(OWNER_1, "no-such-session", 1L))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_FOUND));
+
+        rfbCoord.closeAll();
+        assertThatThrownBy(() -> rfbCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-after-shutdown-01")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+    }
 }

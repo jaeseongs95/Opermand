@@ -217,5 +217,18 @@ class LocalFileSecretStoreTest {
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("owner-only")
             .hasMessageNotContaining("policy-secret-value");
+
+        // Regular file passed as storeDir, missing entry & directory entry rejected
+        Path notADir = Files.writeString(dir.resolve("regular-as-dir"), "x", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> new LocalFileSecretStore(notADir).resolve(SecretReference.parse("secret://file/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("does not exist");
+        Files.createDirectories(strictDir.resolve("subdir-entry"));
+        assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/missing-entry")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("not found");
+        assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/subdir-entry")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("regular file");
     }
 }

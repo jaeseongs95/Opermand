@@ -898,4 +898,48 @@ class UploadTest {
             return doubles.refusingToFlush(super.open(session), offered, counter);
         }
     }
+
+    @Test
+    @DisplayName("Covers local PayloadSource read failure, size mismatch, backup-swap failure rollback, and flush failure durability unconfirmed")
+    void exercisesUploaderAndReplacerFailureEdges() throws IOException {
+        TransferBed testBed = start(false);
+        byte[] content = pattern(2048);
+
+        // Local PayloadRead IOException mid-copy -> LOCAL_IO_FAILED
+        PayloadSource ioFailSource = () -> new PayloadRead(new ReadableByteChannel() {
+            @Override
+            public int read(ByteBuffer dst) throws IOException {
+                throw new IOException("disk read error");
+            }
+
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() {
+            }
+        }, content.length);
+        UploadResult localIo = testBed.transfer().upload(testBed.upload("/local-err.bin", content, OverwriteMode.FAIL_IF_EXISTS), ioFailSource, testBed.control());
+        assertThat(localIo).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.LOCAL_IO_FAILED));
+        assertThat(leftovers()).isEmpty();
+
+        // PayloadSource reports mismatched size -> FILE_CHANGED refusal
+        PayloadSource sizeMismatchSource = () -> new PayloadRead(Channels.newChannel(new ByteArrayInputStream(new byte[10])), 10);
+        UploadResult sizeMismatch = testBed.transfer().upload(testBed.upload("/size-mismatch.bin", content, OverwriteMode.FAIL_IF_EXISTS), sizeMismatchSource, testBed.control());
+        assertThat(sizeMismatch).isInstanceOf(UploadResult.Refused.class);
+        assertThat(((UploadResult.Refused) sizeMismatch).code()).isEqualTo(TransferErrorCode.FILE_CHANGED);
+
+        // Flush failure when fsync@openssh.com is offered -> Unconfirmed(DurabilityUnconfirmed)
+        FlushRefusingChannels flushChannels = new FlushRefusingChannels(true);
+        try (TransferBed flushBed = TransferBed.start(root, true, flushChannels, ScriptedExecutor.everythingSucceeds(),
+            (target, path) -> new PathPolicyDecision.NotApplicable())) {
+            UploadResult unconfirmedFlush = flushBed.transfer().upload(
+                flushBed.upload("/flush-fail.bin", content, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(content), flushBed.control());
+            assertThat(unconfirmedFlush).isInstanceOf(UploadResult.Unconfirmed.class);
+            assertThat(((UploadResult.Unconfirmed) unconfirmedFlush).cause()).isInstanceOf(UnconfirmedCause.DurabilityUnconfirmed.class);
+            assertThat(flushChannels.flushesTried()).isEqualTo(1);
+        }
+    }
 }
