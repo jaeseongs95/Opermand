@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    remove|upgrade|deconfigure)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl stop opermand.service >/dev/null 2>&1 || true
+            if [ "${1:-}" = "remove" ]; then
+                systemctl disable opermand.service >/dev/null 2>&1 || true
+            fi
+        fi
+        ;;
+    failed-upgrade)
+        ;;
+    *)
+        echo "prerm called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

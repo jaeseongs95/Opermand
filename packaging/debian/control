@@ -1,0 +1,16 @@
+Package: opermand
+Version: 3.0.1
+Section: net
+Priority: optional
+Architecture: all
+Maintainer: Opermand Project <https://github.com/jaeseongs95/Opermand>
+Homepage: https://github.com/jaeseongs95/Opermand
+Depends: openjdk-25-jre-headless | java25-runtime-headless | java21-runtime-headless, adduser, systemd
+Description: Audited SSH command, file transfer, and OS desktop control MCP server
+ Opermand is a vendor-neutral MCP server that provides audited SSH command
+ execution, out-of-context file transfers, and managed OS desktop control
+ with human-in-the-loop administrator approval.
+ .
+ This package installs Opermand to run as an unprivileged systemd service
+ under the dedicated opermand system account, exposing local MCP (39124)
+ and administrator portal (39125) endpoints.

@@ -1,0 +1,37 @@
+[Unit]
+Description=Opermand MCP SSH and Desktop Automation Server
+Documentation=https://github.com/jaeseongs95/Opermand
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opermand
+Group=opermand
+WorkingDirectory=/var/lib/opermand
+Environment=HOME=/var/lib/opermand
+Environment=BRIDGE_DATA_DIR=/var/lib/opermand
+Environment=BRIDGE_MCP_PORT=39124
+Environment=BRIDGE_ADMIN_PORT=39125
+EnvironmentFile=/etc/opermand/opermand.env
+ExecStart=/usr/bin/java --enable-native-access=ALL-UNNAMED -jar /usr/lib/opermand/opermand.jar
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/opermand
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=opermand
+
+[Install]
+WantedBy=multi-user.target

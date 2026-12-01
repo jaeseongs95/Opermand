@@ -1,0 +1,89 @@
+%global _opermand_version %{!?_opermand_version:3.0.1}%{?_opermand_version}
+
+Name:           opermand
+Version:        %{_opermand_version}
+Release:        1%{?dist}
+Summary:        Audited SSH command, file transfer, and OS desktop control MCP server
+
+License:        AGPL-3.0-or-later
+URL:            https://github.com/jaeseongs95/Opermand
+BuildArch:      noarch
+
+Source0:        opermand.jar
+Source1:        opermand.service
+
+BuildRequires:  systemd-rpm-macros
+Requires:       (java-25-openjdk-headless or java-21-openjdk-headless)
+Requires(pre):  shadow-utils
+Requires(post): systemd
+Requires(preun): systemd
+Requires(postun): systemd
+
+%description
+Opermand is a vendor-neutral MCP server that provides audited SSH command
+execution, out-of-context file transfers, and managed OS desktop control
+with human-in-the-loop administrator approval.
+
+This package installs Opermand to run as an unprivileged systemd service
+under the dedicated opermand system account, exposing local MCP (39124)
+and administrator portal (39125) endpoints.
+
+%prep
+# Pre-built executable JAR and unit file are provided as sources.
+
+%build
+# Nothing to compile during RPM assembly.
+
+%install
+install -d -m 0755 %{buildroot}/usr/lib/opermand
+install -m 0644 %{SOURCE0} %{buildroot}/usr/lib/opermand/opermand.jar
+
+install -d -m 0755 %{buildroot}%{_unitdir}
+install -m 0644 %{SOURCE1} %{buildroot}%{_unitdir}/opermand.service
+
+install -d -m 0700 %{buildroot}/var/lib/opermand
+install -d -m 0700 %{buildroot}/etc/opermand
+
+cat <<'EOF' > %{buildroot}/etc/opermand/opermand.env
+# Opermand environment configuration
+# Set distinct high-entropy tokens (minimum 16 characters each) before starting the service.
+# BRIDGE_MCP_TOKEN=
+# BRIDGE_ADMIN_TOKEN=
+BRIDGE_MCP_PORT=39124
+BRIDGE_ADMIN_PORT=39125
+BRIDGE_DATA_DIR=/var/lib/opermand
+EOF
+chmod 0600 %{buildroot}/etc/opermand/opermand.env
+
+%pre
+getent group opermand >/dev/null || groupadd -r opermand
+getent passwd opermand >/dev/null || \
+    useradd -r -g opermand -d /var/lib/opermand -s /sbin/nologin \
+    -c "Opermand service account" opermand
+exit 0
+
+%post
+install -d -m 0700 -o opermand -g opermand /var/lib/opermand /etc/opermand
+if [ -f /etc/opermand/opermand.env ]; then
+    chown opermand:opermand /etc/opermand/opermand.env
+    chmod 0600 /etc/opermand/opermand.env
+fi
+%systemd_post opermand.service
+
+%preun
+%systemd_preun opermand.service
+
+%postun
+%systemd_postun_with_restart opermand.service
+
+%files
+%attr(0755,root,root) %dir /usr/lib/opermand
+%attr(0644,root,root) /usr/lib/opermand/opermand.jar
+%attr(0644,root,root) %{_unitdir}/opermand.service
+%dir %attr(0700,opermand,opermand) /var/lib/opermand
+%dir %attr(0700,opermand,opermand) /etc/opermand
+%config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env
+
+%changelog
+* Tue Dec 01 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.0.1-1
+- Initial systemd RPM packaging with non-root opermand service account and strict permissions
