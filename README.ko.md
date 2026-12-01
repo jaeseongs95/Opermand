@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.1.0 .
+docker build -f docker/Dockerfile.java -t opermand:3.2.0 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.1.0
+  opermand:3.2.0
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,7 +105,7 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 3.1.0이 지원하는 핵심 환경변수입니다:
+Opermand 3.2.0이 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
@@ -123,7 +123,7 @@ Opermand 3.1.0이 지원하는 핵심 환경변수입니다:
 | `BRIDGE_VAULT_URL` | 아니오 | `""` | 비밀 참조용 `https://` HashiCorp Vault 주소(`BRIDGE_VAULT_MOUNT` 기본값 `secret`) |
 | `BRIDGE_SOURCE_URL` | 아니오 | `""` | 관리자 UI 푸터와 MCP 안내에 표시할 대응 소스 `https://` URL |
 
-> **2.x에서 업그레이드 시**: Opermand 3.x(최신 릴리즈 `3.1.0`)는 MCP 3.0 계약을 도입하며 기존 Cloudflare Access 헤더 모드(`BRIDGE_ACCESS_*`)와 모델 보조 명령 평가(`BRIDGE_JEV_*`)를 제거했습니다. 업그레이드 전 [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md), [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md), [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md), [CHANGELOG.ko.md](CHANGELOG.ko.md)를 확인하세요.
+> **2.x에서 업그레이드 시**: Opermand 3.x(최신 릴리즈 `3.2.0`)는 MCP 3.0 계약을 도입하며 기존 Cloudflare Access 헤더 모드(`BRIDGE_ACCESS_*`)와 모델 보조 명령 평가(`BRIDGE_JEV_*`)를 제거했습니다. 업그레이드 전 [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md), [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md), [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md), [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md), [CHANGELOG.ko.md](CHANGELOG.ko.md)를 확인하세요.
 
 ## 보안 모델
 - **엄격한 인증 경계 분리**: MCP 연결 인증, 관리자 인증(`token` 또는 `oidc`), 대상 SSH 계정의 실제 OS 권한, 선택형 원격 데스크톱 자격증명을 독립된 경계로 강제합니다.
@@ -136,7 +136,8 @@ Opermand 3.1.0이 지원하는 핵심 환경변수입니다:
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md) | 최신 3.1.0 OS 키체인, 관리자 콘솔 기능, 데스크톱 MCP 연결, 패키징 및 보안 강화 ([English](docs/releases/v3.1.0.md)) |
+| [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md) | 최신 3.2.0 관리자 콘솔 UI/UX 개편, 접근성 및 모바일 내비게이션 ([English](docs/releases/v3.2.0.md)) |
+| [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md) | 3.1.0 OS 키체인, 관리자 콘솔 기능, 데스크톱 MCP 연결, 패키징 및 보안 강화 ([English](docs/releases/v3.1.0.md)) |
 | [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md) | 3.0.1 관리자 UI 다국어화 및 사용성 개선 ([English](docs/releases/v3.0.1.md)) |
 | [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md) | 3.0.0 주요 변경 사항 및 2.x 업그레이드 안내 ([English](docs/releases/v3.0.0.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
