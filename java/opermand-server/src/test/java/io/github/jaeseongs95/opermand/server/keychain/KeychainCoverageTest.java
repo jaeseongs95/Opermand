@@ -7,7 +7,6 @@ import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.foreign.Arena;
-import java.lang.foreign.Linker;
 import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.StructLayout;
@@ -193,11 +192,11 @@ class KeychainCoverageTest {
         assertThat(new WindowsCredReadKeychain(readThrows, freeStub).lookup("svc", "acct"))
             .isInstanceOf(KeychainLookupResult.Unavailable.class);
 
-        // 5. Non-Windows capture state layout (errno only) -> GetLastError handle is absent (null) cleanly
+        // 5. Capture state layout resolution handles both non-Windows (errno-only) and Windows (GetLastError) layouts
         StructLayout errnoOnly = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("errno"));
         assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(errnoOnly)).isNull();
-        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(Linker.Option.captureStateLayout()))
-            .isNotNull();
+        StructLayout withGetLastError = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("GetLastError"));
+        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(withGetLastError)).isNotNull();
     }
 
     private static int stubReadSegment(MemorySegment toWrite, MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outPtr) {
