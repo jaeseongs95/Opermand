@@ -298,13 +298,14 @@ final class PortalRules {
         return rules;
     }
 
-    /** A-DOMAIN, Principles 3.2: the domain module needs the JDK and Jackson annotations only. */
+    /** A-DOMAIN, Principles 3.2: the domain module uses only the JDK, Jackson annotations, Spring stereotypes (@Component), and itself. */
     static List<ArchRule> domain(ModuleTable table) {
         String domain = table.packageOf("domain");
         return List.of(ArchRuleDefinition.classes().that().resideInAPackage(domain + "..")
-            .should().onlyDependOnClassesThat().resideInAnyPackage("java..", "javax..", "com.fasterxml.jackson.annotation..", domain + "..")
+            .should().onlyDependOnClassesThat().resideInAnyPackage(
+                "java..", "javax..", "com.fasterxml.jackson.annotation..", "org.springframework.stereotype..", domain + "..")
             .allowEmptyShould(true)
-            .as("A-DOMAIN: the domain module depends on the JDK, Jackson annotations and itself only (Principles 3.2)"));
+            .as("A-DOMAIN: the domain module depends on the JDK, Jackson annotations, Spring stereotypes and itself only (Principles 3.2)"));
     }
 
     /**

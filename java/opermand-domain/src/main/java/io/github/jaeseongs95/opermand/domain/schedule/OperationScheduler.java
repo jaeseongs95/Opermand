@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.stereotype.Component;
+
 /**
  * Decides what the execution queue does next. It only judges: the store owns the queue and makes the claim in a transaction, a dispatcher asks and acts. It has no
  * state, so it is deterministic: the same {@link SchedulingView} gives the same {@link SchedulingDecision} on any instance, after a restart, and when two
@@ -22,6 +24,7 @@ import java.util.Optional;
  * 3.2 turns it into data): a target that never started an operation goes first, then the target that started its last operation longest ago; the places in line
  * break a tie. Inside a target the order is first come, first served. The result is the same round robin 2.x showed (case B-186).
  */
+@Component
 public final class OperationScheduler {
 
     /**

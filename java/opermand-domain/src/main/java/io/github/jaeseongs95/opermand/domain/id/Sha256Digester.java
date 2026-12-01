@@ -4,11 +4,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
 
+import org.springframework.stereotype.Component;
+
 /**
  * The SHA-256 implementation of {@link Digester}. A {@link MessageDigest} is not thread safe, so every call takes its own instance (Principles 3.7); the object
- * itself has no state and one instance serves every thread. It is a plain class because opermand-domain cannot carry Spring annotations (rule A-DOMAIN); the
- * opermand-app configuration registers it as a bean.
+ * itself has no state and one instance serves every thread.
  */
+@Component
 public final class Sha256Digester implements Digester {
 
     private static final String ALGORITHM = "SHA-256";

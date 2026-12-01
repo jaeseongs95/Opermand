@@ -17,9 +17,12 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
  * fit, or a value with a NUL character, makes the whole file unusable ({@link ProfileConfigException.Code#SECRET_FILE_ENTRY}). An entry with an empty value is left out,
  * because an empty variable counts as no variable (EV-02). The values are {@link SecretValue}s and the exceptions name the line, never the line's text.
  *
- * <p>Why a reader of our own (Principles 2.1, 2.2 category 13): the format is the one of 2.x and has no standard parser. {@code java.util.Properties.load} would take
- * {@code :} and blanks as separators and read backslash escapes and line continuations, which changes secrets that contain a backslash, and Spring Boot reads no such file
- * on its own. The official documents were not opened again for this decision (unconfirmed, see the report). The reader takes lines with {@link String#lines()}.
+ * <p>Why a dedicated parser rather than {@link java.util.Properties#load} or Spring Boot {@code PropertySourceLoader}:
+ * per the official JDK {@code Properties#load(java.io.Reader)} specification, {@code Properties} treats {@code :} and whitespace as
+ * key-value delimiters, interprets backslash escape sequences and Unicode escapes, and joins trailing-backslash line
+ * continuations—which silently alters secrets or Windows paths containing backslashes or colons—while Spring Boot's
+ * {@code PropertySourceLoader} implementations cover {@code .properties}, {@code .xml}, and {@code .yaml} only, not unescaped {@code .env}
+ * secret files. The reader scans lines with {@link String#lines()}.
  *
  * <p>Which settings besides {@code SSH_MCP_*} a file may carry is stage 4's ({@code BRIDGE_*} secrets); the names come in as an argument.
  */

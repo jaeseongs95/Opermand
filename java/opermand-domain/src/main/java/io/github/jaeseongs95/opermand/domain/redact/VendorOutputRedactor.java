@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import org.springframework.stereotype.Component;
+
 /**
  * The redactor of ssh-mcp 2.18.0 ({@code redactText}, guard/redactor.js:32-49, rules RD-01 to RD-12). The seven secret patterns run in a fixed order, each on the
  * result of the one before, then the entropy scan. 2.x always calls the vendor with the entropy scan on and the default threshold 4.5; that is what
@@ -14,6 +16,7 @@ import java.util.regex.Pattern;
  * code points in Java and code units in JavaScript, so a body with characters outside the Basic Multilingual Plane may be longer than 65536 code units and still
  * match. The redactor then replaces more than the vendor does, never less.
  */
+@Component
 public final class VendorOutputRedactor implements OutputRedactor {
 
     /** The threshold the 2.x call leaves to the vendor default (RD-10). */
