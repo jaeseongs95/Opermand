@@ -142,15 +142,18 @@ class VendorClassifierRulesTest {
     }
 
     @Test
-    @DisplayName("CL-R001~R068: 68 allow-listed programs, 48 that accept any argument, 17 getopt grammars, 3 exact grammars, 14 two-word names")
+    @DisplayName("Reader table holds 67 allow-listed programs (printenv excluded), 47 that accept any argument, 17 getopt grammars, 3 exact grammars, 14 two-word names")
     void theReaderTableHasTheVendorEntries() {
         ReaderTable readers = new ReaderTable();
 
-        assertThat(readers.names()).hasSize(68);
-        assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.ANY)).hasSize(48);
+        assertThat(readers.names()).hasSize(67);
+        assertThat(readers.isReader("printenv")).isFalse();
+        assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.ANY)).hasSize(47);
         assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.GETOPT)).hasSize(17);
         assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.EXACT)).hasSize(3);
         assertThat(readers.names().stream().filter(name -> name.contains(" "))).hasSize(14);
+        assertThat(classOf("printenv")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("printenv HOME")).isEqualTo(CommandClass.SAFE);
     }
 
     @Test

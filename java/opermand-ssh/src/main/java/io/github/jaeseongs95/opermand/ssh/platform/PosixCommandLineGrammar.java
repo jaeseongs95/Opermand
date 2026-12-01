@@ -42,7 +42,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> RESERVED = Set.of("if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "function", "select",
         "time", "!", "{", "}");
     /** Programs that escalate or switch user privileges. */
-    private static final Set<String> PRIVILEGE_WRAPPERS = Set.of("sudo", "su", "doas", "runuser", "pkexec");
+    private static final Set<String> PRIVILEGE_WRAPPERS = Set.of("sudo", "su", "doas", "runuser", "pkexec", "run0", "sudo-rs", "gosu", "su-exec", "pfexec", "setpriv");
     /** Prefix wrappers whose inner command must be unwrapped recursively so privilege wrappers and denied commands cannot hide behind them. */
     private static final Set<String> PREFIX_WRAPPERS = Set.of("env", "timeout", "nice", "ionice", "stdbuf", "nohup", "setsid", "command", "builtin", "exec");
     /** Command-launching wrappers whose inner invocation cannot be statically bounded: always INCOMPLETE, while scanning literal arguments for privilege wrappers. */
@@ -56,6 +56,17 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> DOAS_PLAIN_FLAGS = Set.of("-n", "-s", "-L");
     private static final Set<String> DOAS_VALUE_FLAGS = Set.of("-u", "-C");
     private static final Set<String> PKEXEC_PLAIN_FLAGS = Set.of("--keep-cwd", "--disable-internal-agent");
+    private static final Set<String> PKEXEC_VALUE_FLAGS = Set.of("--user");
+    private static final Set<String> PKEXEC_ASSIGNED_PREFIXES = Set.of("--user=");
+    private static final Set<String> PFEXEC_VALUE_FLAGS = Set.of("-P");
+    private static final Set<String> RUN0_PLAIN_FLAGS = Set.of("--no-ask-password", "--pipe", "--pty");
+    private static final Set<String> RUN0_VALUE_FLAGS = Set.of("-u", "--user", "-g", "--group", "-D", "--chdir", "--description", "--unit", "--slice");
+    private static final Set<String> RUN0_ASSIGNED_PREFIXES = Set.of("--user=", "--group=", "--chdir=", "--description=", "--unit=", "--slice=");
+    private static final Set<String> SETPRIV_PLAIN_FLAGS = Set.of("--clear-groups", "--init-groups", "--keep-groups", "--no-new-privs", "--reset-env");
+    private static final Set<String> SETPRIV_VALUE_FLAGS = Set.of("--reuid", "--regid", "--groups", "--inh-caps", "--ambient-caps", "--bounding-set", "--securebits", "--pdeathsig",
+        "--selinux-label", "--apparmor-profile");
+    private static final Set<String> SETPRIV_ASSIGNED_PREFIXES = Set.of("--reuid=", "--regid=", "--groups=", "--inh-caps=", "--ambient-caps=", "--bounding-set=", "--securebits=",
+        "--pdeathsig=", "--selinux-label=", "--apparmor-profile=");
     private static final Set<String> ENV_PLAIN_FLAGS = Set.of("-i", "-0", "--ignore-environment", "--null", "-v", "--debug");
     private static final Set<String> ENV_VALUE_FLAGS = Set.of("-u", "--unset", "-C", "--chdir");
     private static final Set<String> TIMEOUT_PLAIN_FLAGS = Set.of("--preserve-status", "--foreground", "-v", "--verbose");
@@ -233,16 +244,10 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 throw new Unknown();
             }
             names.add(headText);
-            if (SUDO.equals(headText)) {
-                sudo(words, depth);
-            } else if ("doas".equals(headText)) {
-                doas(words, depth);
-            } else if ("pkexec".equals(headText)) {
-                pkexec(words, depth);
-            } else if ("su".equals(headText) || "runuser".equals(headText)) {
-                usesSudo = true;
-                scanForPrivilegeWrappers(words, 1);
-                throw new Unknown();
+            if (PRIVILEGE_WRAPPERS.contains(headText)) {
+                privilegeWrapper(headText, words, depth);
+            } else if ("busybox".equals(headText)) {
+                busybox(words, depth);
             } else if (SHELLS.contains(headText)) {
                 shell(words, depth);
             } else if (PREFIX_WRAPPERS.contains(headText)) {
@@ -291,8 +296,32 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return Character.isWhitespace(c) || c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '<' || c == '>' || c == '\'' || c == '"' || c == '`';
         }
 
-        private void doas(List<Word> words, int depth) {
+        private void privilegeWrapper(String wrapper, List<Word> words, int depth) {
             usesSudo = true;
+            switch (wrapper) {
+                case SUDO, "sudo-rs" -> sudo(words, depth);
+                case "doas" -> unwrapPrivilegeWithFlags(words, depth, DOAS_PLAIN_FLAGS, DOAS_VALUE_FLAGS, Set.of());
+                case "pkexec" -> unwrapPrivilegeWithFlags(words, depth, PKEXEC_PLAIN_FLAGS, PKEXEC_VALUE_FLAGS, PKEXEC_ASSIGNED_PREFIXES);
+                case "pfexec" -> unwrapPrivilegeWithFlags(words, depth, Set.of(), PFEXEC_VALUE_FLAGS, Set.of());
+                case "run0" -> unwrapPrivilegeWithFlags(words, depth, RUN0_PLAIN_FLAGS, RUN0_VALUE_FLAGS, RUN0_ASSIGNED_PREFIXES);
+                case "setpriv" -> unwrapPrivilegeWithFlags(words, depth, SETPRIV_PLAIN_FLAGS, SETPRIV_VALUE_FLAGS, SETPRIV_ASSIGNED_PREFIXES);
+                case "gosu", "su-exec" -> unwrapUserSpecPrivilege(words, depth);
+                default -> {
+                    scanForPrivilegeWrappers(words, 1);
+                    throw new Unknown();
+                }
+            }
+        }
+
+        private void unwrapUserSpecPrivilege(List<Word> words, int depth) {
+            if (words.size() < 3 || words.get(1).dynamic() || words.get(1).text().startsWith("-")) {
+                scanForPrivilegeWrappers(words, 1);
+                throw new Unknown();
+            }
+            invocation(words.subList(2, words.size()), depth + 1);
+        }
+
+        private void unwrapPrivilegeWithFlags(List<Word> words, int depth, Set<String> plainFlags, Set<String> valueFlags, Set<String> assignedPrefixes) {
             int n = 1;
             while (n < words.size() && words.get(n).text().startsWith("-")) {
                 if (words.get(n).dynamic()) {
@@ -304,15 +333,11 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 if ("--".equals(flag)) {
                     break;
                 }
-                if (DOAS_PLAIN_FLAGS.contains(flag)) {
+                if (plainFlags.contains(flag) || startsWithAnyPrefix(flag, assignedPrefixes)) {
                     continue;
                 }
-                if (DOAS_VALUE_FLAGS.contains(flag)) {
-                    if (n >= words.size() || words.get(n).dynamic()) {
-                        scanForPrivilegeWrappers(words, n);
-                        throw new Unknown();
-                    }
-                    n++;
+                if (valueFlags.contains(flag)) {
+                    n = consumeFlagValue(words, n);
                     continue;
                 }
                 scanForPrivilegeWrappers(words, n);
@@ -324,37 +349,30 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             invocation(words.subList(n, words.size()), depth + 1);
         }
 
-        private void pkexec(List<Word> words, int depth) {
-            usesSudo = true;
-            int n = 1;
-            while (n < words.size() && words.get(n).text().startsWith("-")) {
-                if (words.get(n).dynamic()) {
-                    scanForPrivilegeWrappers(words, n);
-                    throw new Unknown();
-                }
-                String flag = words.get(n).text();
-                n++;
-                if ("--".equals(flag)) {
-                    break;
-                }
-                if (PKEXEC_PLAIN_FLAGS.contains(flag) || flag.startsWith("--user=")) {
-                    continue;
-                }
-                if ("--user".equals(flag)) {
-                    if (n >= words.size() || words.get(n).dynamic()) {
-                        scanForPrivilegeWrappers(words, n);
-                        throw new Unknown();
-                    }
-                    n++;
-                    continue;
-                }
-                scanForPrivilegeWrappers(words, n);
+        private int consumeFlagValue(List<Word> words, int index) {
+            if (index >= words.size() || words.get(index).dynamic()) {
+                scanForPrivilegeWrappers(words, index);
                 throw new Unknown();
             }
-            if (n == words.size()) {
+            return index + 1;
+        }
+
+        private static boolean startsWithAnyPrefix(String flag, Set<String> prefixes) {
+            for (String prefix : prefixes) {
+                if (flag.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void busybox(List<Word> words, int depth) {
+            unsafeEffect = true;
+            scanForPrivilegeWrappers(words, 1);
+            if (words.size() < 2 || words.get(1).dynamic() || words.get(1).text().startsWith("-")) {
                 throw new Unknown();
             }
-            invocation(words.subList(n, words.size()), depth + 1);
+            invocation(words.subList(1, words.size()), depth + 1);
         }
 
         private void prefixWrapper(String wrapper, List<Word> words, int depth) {

@@ -716,4 +716,103 @@ class PosixCommandLineGrammarTest {
         assertThat(pipeToSudo.isComplete()).isFalse();
         assertThat(pipeToSudo.usesSudo()).isTrue();
     }
+
+    @Test
+    @DisplayName("All extended privilege wrappers mark usesSudo and unwrap inner commands cleanly")
+    void extendedPrivilegeWrappersMarkSudoAndUnwrap() {
+        List<Reads> completePrivilege = List.of(
+            reads("run0 id", "run0", "id"),
+            reads("run0 -u root --no-ask-password id", "run0", "id"),
+            reads("run0 --user=root --pipe -- id", "run0", "id"),
+            reads("sudo-rs id", "sudo-rs", "id"),
+            reads("sudo-rs -u root -n ls /tmp", "sudo-rs", "ls"),
+            reads("sudo-rs --user=root id", "sudo-rs", "id"),
+            reads("sudo-rs -l", "sudo-rs"),
+            reads("gosu root id", "gosu", "id"),
+            reads("gosu 0:0 ls /tmp", "gosu", "ls"),
+            reads("su-exec root id", "su-exec", "id"),
+            reads("su-exec app sh -c \"id\"", "su-exec", "sh", "id"),
+            reads("pfexec id", "pfexec", "id"),
+            reads("pfexec -P all id", "pfexec", "id"),
+            reads("pfexec -- id", "pfexec", "id"),
+            reads("setpriv --reuid=0 id", "setpriv", "id"),
+            reads("setpriv --reuid 0 --regid 0 --clear-groups -- id", "setpriv", "id"),
+            reads("env run0 id", "env", "run0", "id"),
+            reads("timeout 5 gosu root id", "timeout", "gosu", "id"));
+        for (Reads expected : completePrivilege) {
+            CommandLineAnalysis analysis = analyze(expected.line());
+            assertThat(analysis.isComplete()).as(expected.line()).isTrue();
+            assertThat(analysis.usesSudo()).as(expected.line()).isTrue();
+            assertThat(analysis.names()).as(expected.line()).containsExactlyElementsOf(expected.names());
+        }
+
+        List<String> incompletePrivilege = List.of(
+            "run0",
+            "run0 --setenv=LD_PRELOAD=/tmp/x id",
+            "run0 -u",
+            "run0 -u $USER id",
+            "run0 $OPT id",
+            "sudo-rs",
+            "sudo-rs -x id",
+            "gosu",
+            "gosu root",
+            "gosu $USER id",
+            "gosu --version id",
+            "su-exec",
+            "su-exec root",
+            "su-exec -x id",
+            "pfexec",
+            "pfexec -P",
+            "pfexec -x id",
+            "setpriv",
+            "setpriv --reuid",
+            "setpriv --unknown id",
+            "/usr/bin/run0 id",
+            "/usr/bin/gosu root id",
+            "/usr/bin/setpriv --reuid=0 id",
+            "xargs run0 id",
+            "xargs setpriv --reuid=0 id",
+            "find /tmp -exec gosu root id \\;");
+        for (String line : incompletePrivilege) {
+            CommandLineAnalysis analysis = analyze(line);
+            assertThat(analysis.isComplete()).as(line).isFalse();
+            assertThat(analysis.usesSudo()).as(line).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("Busybox always fails closed as INCOMPLETE and flags usesSudo for privilege applets or nested privilege wrappers")
+    void busyboxFailsClosedAndDetectsPrivilegeApplets() {
+        List<Reads> privilegedBusybox = List.of(
+            reads("busybox su", "busybox", "su"),
+            reads("busybox su -c id", "busybox", "su"),
+            reads("busybox sudo id", "busybox", "sudo", "id"),
+            reads("busybox sh -c \"sudo id\"", "busybox", "sh", "sudo", "id"),
+            reads("busybox ash -c \"run0 id\"", "busybox", "ash"),
+            reads("env busybox su -c id", "env", "busybox", "su"));
+        for (Reads expected : privilegedBusybox) {
+            CommandLineAnalysis analysis = analyze(expected.line());
+            assertThat(analysis.isComplete()).as(expected.line()).isFalse();
+            assertThat(analysis.usesSudo()).as(expected.line()).isTrue();
+            assertThat(analysis.names()).as(expected.line()).containsExactlyElementsOf(expected.names());
+        }
+
+        CommandLineAnalysis pathBusybox = analyze("/bin/busybox su");
+        assertThat(pathBusybox.isComplete()).isFalse();
+        assertThat(pathBusybox.usesSudo()).isTrue();
+
+        List<Reads> nonPrivilegedBusybox = List.of(
+            reads("busybox sh -c id", "busybox", "sh", "id"),
+            reads("busybox rm -rf /tmp/x", "busybox", "rm"),
+            reads("busybox ls /tmp", "busybox", "ls"),
+            reads("busybox", "busybox"),
+            reads("busybox --list", "busybox"),
+            reads("busybox $APPLET", "busybox"));
+        for (Reads expected : nonPrivilegedBusybox) {
+            CommandLineAnalysis analysis = analyze(expected.line());
+            assertThat(analysis.isComplete()).as(expected.line()).isFalse();
+            assertThat(analysis.usesSudo()).as(expected.line()).isFalse();
+            assertThat(analysis.names()).as(expected.line()).containsExactlyElementsOf(expected.names());
+        }
+    }
 }

@@ -45,6 +45,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     public static final String REGISTRATION_ID = "oidc";
     public static final String AUTHORIZATION_START_PATH = "/oauth2/authorization/" + REGISTRATION_ID;
     public static final String CALLBACK_PATH = "/login/oauth2/code/" + REGISTRATION_ID;
+    private static final String THROTTLE_SCOPE = "oidc";
 
     private static final String FORBIDDEN_HTML = """
         <!doctype html>
@@ -60,6 +61,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         </html>
         """;
 
+    private final WebSecuritySettings settings;
     private final OwnerSubjectPolicy ownerSubjectPolicy;
     private final AdminRequestPolicy requestPolicy;
     private final LoginThrottle loginThrottle;
@@ -71,6 +73,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     private final ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService;
 
     public OidcAdminAuthMethod(
+        WebSecuritySettings settings,
         OwnerSubjectPolicy ownerSubjectPolicy,
         AdminRequestPolicy requestPolicy,
         LoginThrottle loginThrottle,
@@ -81,6 +84,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         ObjectProvider<ClientRegistrationRepository> clientRegistrations,
         ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService
     ) {
+        this.settings = Objects.requireNonNull(settings, "settings");
         this.ownerSubjectPolicy = Objects.requireNonNull(ownerSubjectPolicy, "ownerSubjectPolicy");
         this.requestPolicy = Objects.requireNonNull(requestPolicy, "requestPolicy");
         this.loginThrottle = Objects.requireNonNull(loginThrottle, "loginThrottle");
@@ -140,8 +144,8 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         preAuthSessionGuard.promoteToAuthenticated(session, prevId);
         sessionAdapter.markAuthenticated(session);
 
-        SourceAddressKey source = SourceAddressKey.fromRemoteAddr(request.getRemoteAddr());
-        loginThrottle.recordSuccess(source);
+        SourceAddressKey source = SourceAddressKey.fromRequest(request, settings.trustProxy());
+        loginThrottle.recordSuccess(source.scoped(THROTTLE_SCOPE));
         refusalRecorder.recordLoginSuccess(source);
 
         response.setStatus(HttpServletResponse.SC_FOUND);
@@ -157,11 +161,11 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         }
         SecurityContextHolder.clearContext();
 
-        SourceAddressKey source = SourceAddressKey.fromRemoteAddr(request.getRemoteAddr());
+        SourceAddressKey source = SourceAddressKey.fromRequest(request, settings.trustProxy());
         OwnerSubjectRejectedException ownerRejected = findOwnerRejected(exception);
         if (ownerRejected != null) {
             refusalRecorder.recordOwnerMismatch(source, ownerRejected.issuer(), ownerRejected.subject());
-            loginThrottle.recordFailure(source);
+            loginThrottle.recordFailure(source.scoped(THROTTLE_SCOPE));
             byte[] body = FORBIDDEN_HTML.getBytes(StandardCharsets.UTF_8);
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType(MediaType.TEXT_HTML_VALUE);
@@ -196,8 +200,8 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
                 return;
             }
             requestPolicy.applyStandardHeaders(response);
-            SourceAddressKey source = SourceAddressKey.fromRemoteAddr(request.getRemoteAddr());
-            long retryAfter = loginThrottle.checkRetryAfterSeconds(source);
+            SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request, settings.trustProxy()).scoped(THROTTLE_SCOPE);
+            long retryAfter = loginThrottle.checkRetryAfterSeconds(throttleKey);
             if (retryAfter > 0) {
                 securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, retryAfter);
                 return;

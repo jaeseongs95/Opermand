@@ -63,6 +63,7 @@ import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
@@ -194,7 +195,7 @@ class OidcAdminAuthMethodTest {
                 assertThat(sessionAdapter.isAuthenticatedSession(authedSession)).isTrue();
                 assertThat(preAuthGuard.activePreAuthCount()).isZero();
                 assertThat(streakLog.closed).containsExactly(RefusalStreakKind.ADMIN_LOGIN_REFUSED);
-                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("127.0.0.1"))).isZero();
+                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("127.0.0.1").scoped("oidc"))).isZero();
 
                 // 4. Authenticated session re-hitting authorization start passes through filter cleanly
                 mvc.perform(get("/oauth2/authorization/oidc")
@@ -220,7 +221,7 @@ class OidcAdminAuthMethodTest {
                 }
 
                 // 6. Throttled source hitting authorization start gets 429 LOGIN_THROTTLED
-                SourceAddressKey throttledSrc = SourceAddressKey.fromRemoteAddr("198.51.100.77");
+                SourceAddressKey throttledSrc = SourceAddressKey.fromRemoteAddr("198.51.100.77").scoped("oidc");
                 for (int i = 0; i < 5; i++) {
                     throttle.recordFailure(throttledSrc);
                 }
@@ -256,6 +257,7 @@ class OidcAdminAuthMethodTest {
         );
         Clock clock = Clock.fixed(Instant.parse("2026-11-30T10:00:00Z"), ZoneOffset.UTC);
         OidcAdminAuthMethod missingRepo = new OidcAdminAuthMethod(
+            settings,
             new OwnerSubjectPolicy(settings),
             new AdminRequestPolicy(settings),
             new LoginThrottle(clock),
@@ -328,6 +330,186 @@ class OidcAdminAuthMethodTest {
         }
     }
 
+    @Test
+    @DisplayName("isolates OIDC throttle buckets by forwarded client IP when trustProxy is enabled behind loopback")
+    void isolatesOidcThrottleBucketsByForwardedClientIpWhenTrustProxyEnabled() throws Exception {
+        RSAKey rsaKey = generateRsaKey("test-kid-proxy-on");
+        String jwksJson = new JWKSet(rsaKey.toPublicJWK()).toString();
+        AtomicReference<String> issuerHolder = new AtomicReference<>();
+        AtomicReference<String> subjectHolder = new AtomicReference<>("intruder-sub-99");
+        AtomicReference<String> nonceHolder = new AtomicReference<>();
+
+        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder);
+        try {
+            String baseUrl = "http://127.0.0.1:" + idpServer.getAddress().getPort();
+            issuerHolder.set(baseUrl);
+            RecordingStreakLog streakLog = new RecordingStreakLog();
+
+            try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+                ctx.setServletContext(new MockServletContext());
+                ctx.addBeanFactoryPostProcessor(bf -> {
+                    bf.registerSingleton("idpBaseUrl", baseUrl);
+                    bf.registerSingleton("recordingStreakLog", streakLog);
+                    bf.registerSingleton("proxyTrust", new ProxyTrust(true));
+                });
+                ctx.register(OidcIntegrationConfig.class);
+                ctx.refresh();
+
+                MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                    .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                    .build();
+                LoginThrottle throttle = ctx.getBean(LoginThrottle.class);
+                BrowserSessionAdapter sessionAdapter = ctx.getBean(BrowserSessionAdapter.class);
+
+                String attackerIp = "203.0.113.10";
+                String ownerIp = "198.51.100.5";
+
+                // Exhaust the OIDC throttle bucket for attacker IP arriving through loopback reverse proxy.
+                for (int i = 0; i < LoginThrottle.FAILURE_THRESHOLD; i++) {
+                    StartSession start = startOidcFlow(mvc, nonceHolder, "127.0.0.1", attackerIp);
+                    mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                            .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                            .session(start.session())
+                            .with(withPeer("127.0.0.1", attackerIp))
+                            .param("code", "attacker-code-" + i)
+                            .param("state", start.state()))
+                        .andExpect(status().isForbidden());
+                }
+
+                // Attacker IP is now throttled on the OIDC authorization start endpoint.
+                mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .with(withPeer("127.0.0.1", attackerIp)))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+
+                assertThat(streakLog.recorded)
+                    .hasSize(LoginThrottle.FAILURE_THRESHOLD)
+                    .extracting(StreakEvent::sourceKey)
+                    .containsOnly(attackerIp);
+                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr(attackerIp).scoped("oidc"))).isPositive();
+                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr(attackerIp).scoped("login"))).isZero();
+                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("127.0.0.1").scoped("oidc"))).isZero();
+
+                // Pre-seed owner IP with failures below threshold so we also prove onOidcSuccess clears the owner's scoped bucket.
+                SourceAddressKey ownerOidcKey = SourceAddressKey.fromRemoteAddr(ownerIp).scoped("oidc");
+                for (int i = 0; i < LoginThrottle.FAILURE_THRESHOLD - 1; i++) {
+                    throttle.recordFailure(ownerOidcKey);
+                }
+
+                // Owner IP behind the same loopback proxy is NOT throttled and logs in cleanly.
+                subjectHolder.set(OWNER_SUB);
+                StartSession ownerStart = startOidcFlow(mvc, nonceHolder, "127.0.0.1", ownerIp);
+                MvcResult ownerCallback = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(ownerStart.session())
+                        .with(withPeer("127.0.0.1", ownerIp))
+                        .param("code", "owner-code-1")
+                        .param("state", ownerStart.state()))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string(HttpHeaders.LOCATION, "/"))
+                    .andReturn();
+
+                MockHttpSession authedSession = (MockHttpSession) ownerCallback.getRequest().getSession(false);
+                assertThat(authedSession).isNotNull();
+                assertThat(sessionAdapter.isAuthenticatedSession(authedSession)).isTrue();
+                assertThat(streakLog.closedSources).containsExactly(ownerIp);
+                assertThat(throttle.recordFailure(ownerOidcKey)).isZero();
+
+                // Owner login did not clear the attacker's independent OIDC throttle bucket.
+                mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .with(withPeer("127.0.0.1", attackerIp)))
+                    .andExpect(status().isTooManyRequests());
+            }
+        } finally {
+            idpServer.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("ignores spoofed X-Forwarded-For headers and shares direct peer OIDC throttle bucket when trustProxy is disabled")
+    void ignoresSpoofedForwardedHeadersWhenTrustProxyDisabled() throws Exception {
+        RSAKey rsaKey = generateRsaKey("test-kid-proxy-off");
+        String jwksJson = new JWKSet(rsaKey.toPublicJWK()).toString();
+        AtomicReference<String> issuerHolder = new AtomicReference<>();
+        AtomicReference<String> subjectHolder = new AtomicReference<>("intruder-sub-99");
+        AtomicReference<String> nonceHolder = new AtomicReference<>();
+
+        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder);
+        try {
+            String baseUrl = "http://127.0.0.1:" + idpServer.getAddress().getPort();
+            issuerHolder.set(baseUrl);
+            RecordingStreakLog streakLog = new RecordingStreakLog();
+
+            try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+                ctx.setServletContext(new MockServletContext());
+                ctx.addBeanFactoryPostProcessor(bf -> {
+                    bf.registerSingleton("idpBaseUrl", baseUrl);
+                    bf.registerSingleton("recordingStreakLog", streakLog);
+                });
+                ctx.register(OidcIntegrationConfig.class);
+                ctx.refresh();
+
+                MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                    .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                    .build();
+                LoginThrottle throttle = ctx.getBean(LoginThrottle.class);
+
+                // Rotate spoofed X-Forwarded-For headers on 127.0.0.1; with trustProxy=false all failures share the direct peer bucket.
+                for (int i = 0; i < LoginThrottle.FAILURE_THRESHOLD; i++) {
+                    String spoofedIp = "203.0.113." + (i + 1);
+                    StartSession start = startOidcFlow(mvc, nonceHolder, "127.0.0.1", spoofedIp);
+                    mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                            .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                            .session(start.session())
+                            .with(withPeer("127.0.0.1", spoofedIp))
+                            .param("code", "spoof-code-" + i)
+                            .param("state", start.state()))
+                        .andExpect(status().isForbidden());
+                }
+
+                // A fresh spoofed header from the same direct peer is still throttled with 429.
+                mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .with(withPeer("127.0.0.1", "198.51.100.99")))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+
+                assertThat(streakLog.recorded)
+                    .hasSize(LoginThrottle.FAILURE_THRESHOLD)
+                    .extracting(StreakEvent::sourceKey)
+                    .containsOnly("127.0.0.1");
+                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("127.0.0.1").scoped("oidc"))).isPositive();
+                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("203.0.113.1").scoped("oidc"))).isZero();
+            }
+        } finally {
+            idpServer.stop(0);
+        }
+    }
+
+    private static RSAKey generateRsaKey(String kid) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(2048);
+        KeyPair kp = gen.generateKeyPair();
+        return new RSAKey.Builder((RSAPublicKey) kp.getPublic())
+            .privateKey((RSAPrivateKey) kp.getPrivate())
+            .keyID(kid)
+            .build();
+    }
+
+    private static RequestPostProcessor withPeer(String remoteAddr, String forwardedFor) {
+        return req -> {
+            if (remoteAddr != null) {
+                req.setRemoteAddr(remoteAddr);
+            }
+            if (forwardedFor != null) {
+                req.addHeader("X-Forwarded-For", forwardedFor);
+            }
+            return req;
+        };
+    }
+
     private static HttpServer startStubIdp(
         String jwksJson,
         RSAKey rsaKey,
@@ -376,7 +558,18 @@ class OidcAdminAuthMethodTest {
     }
 
     private static StartSession startOidcFlow(MockMvc mvc, AtomicReference<String> nonceHolder) throws Exception {
-        MvcResult start = mvc.perform(get("/oauth2/authorization/oidc").servletPath("/oauth2/authorization/oidc"))
+        return startOidcFlow(mvc, nonceHolder, null, null);
+    }
+
+    private static StartSession startOidcFlow(
+        MockMvc mvc,
+        AtomicReference<String> nonceHolder,
+        String remoteAddr,
+        String forwardedFor
+    ) throws Exception {
+        MvcResult start = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                .with(withPeer(remoteAddr, forwardedFor)))
             .andExpect(status().isFound())
             .andReturn();
         String location = start.getResponse().getHeader(HttpHeaders.LOCATION);
@@ -426,9 +619,13 @@ class OidcAdminAuthMethodTest {
     private record StreakEvent(RefusalStreakKind kind, String sourceKey, String subjectKey) {
     }
 
+    private record ProxyTrust(boolean enabled) {
+    }
+
     static final class RecordingStreakLog implements RefusalStreakLog {
         final List<StreakEvent> recorded = new ArrayList<>();
         final List<RefusalStreakKind> closed = new ArrayList<>();
+        final List<String> closedSources = new ArrayList<>();
 
         @Override
         public void record(RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
@@ -438,6 +635,7 @@ class OidcAdminAuthMethodTest {
         @Override
         public void closeOpen(RefusalStreakKind kind, String sourceKey, Instant at) {
             closed.add(kind);
+            closedSources.add(sourceKey);
         }
     }
 
@@ -479,7 +677,8 @@ class OidcAdminAuthMethodTest {
         }
 
         @Bean
-        WebSecuritySettings webSecuritySettings(String idpBaseUrl) {
+        WebSecuritySettings webSecuritySettings(String idpBaseUrl, ObjectProvider<ProxyTrust> proxyTrust) {
+            boolean trustProxy = proxyTrust.getIfAvailable(() -> new ProxyTrust(false)).enabled();
             return new WebSecuritySettings(
                 AdminAuthMode.OIDC,
                 SecretValue.of("mcp-oidc-test-token-01"),
@@ -492,7 +691,9 @@ class OidcAdminAuthMethodTest {
                 null,
                 "Opermand",
                 "Target",
-                false
+                false,
+                false,
+                trustProxy
             );
         }
 

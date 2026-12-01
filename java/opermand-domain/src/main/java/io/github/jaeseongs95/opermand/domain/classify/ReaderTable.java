@@ -10,20 +10,20 @@ import java.util.regex.Pattern;
 
 /**
  * The programs the classifier vouches for as read-only and what it vouches for about each (vendor {@code READERS}, policy/classifier.js:131-537, rules CL-R001 to
- * CL-R068): 68 names, 48 that accept any argument, 17 with a getopt grammar, 3 with an exact grammar; 14 of the names have two words
- * ({@code docker ps}, {@code git status}, {@code ip addr}, ...) and are looked up with the first two words of the command. Every entry is read-only and its
- * operands are data (the vendor {@code readOnly} and {@code operandsAreData} are {@code true} for every entry, so this table does not carry them).
- * The vendor comments say why a flag is missing from a list (for example {@code arp -d} deletes an entry); only the lists are kept here.
+ * CL-R068, minus {@code printenv} which dumps environment secrets): 67 names, 47 that accept any argument, 17 with a getopt grammar, 3 with an exact grammar;
+ * 14 of the names have two words ({@code docker ps}, {@code git status}, {@code ip addr}, ...) and are looked up with the first two words of the command.
+ * Every entry is read-only and its operands are data (the vendor {@code readOnly} and {@code operandsAreData} are {@code true} for every entry, so this table
+ * does not carry them). The vendor comments say why a flag is missing from a list (for example {@code arp -d} deletes an entry); only the lists are kept here.
  */
 final class ReaderTable {
 
     /**
-     * Entries whose arguments are never inspected: the vendor measured that no option of these programs writes a file or runs a program.
+     * Entries whose arguments are never inspected: no option of these programs writes a file, runs a program, or dumps process environment secrets.
      * Their glob words are allowed too (CL-G03).
      */
     private static final List<String> ANY_ARGUMENT_READERS = List.of("basename", "cat", "comm", "cut", "df", "dig", "dirname", "docker images", "docker inspect",
         "docker logs", "docker ps", "docker stats", "du", "echo", "false", "free", "git status", "grep", "head", "host", "htop", "id", "iostat", "ls", "nslookup",
-        "ping", "printenv", "printf", "ps", "pwd", "readlink", "realpath", "seq", "stat", "tail", "test", "top", "tr", "traceroute", "true", "uname", "uptime",
+        "ping", "printf", "ps", "pwd", "readlink", "realpath", "seq", "stat", "tail", "test", "top", "tr", "traceroute", "true", "uname", "uptime",
         "vmstat", "wc", "whereis", "which", "who", "whoami");
 
     /** {@code /^(?!\/[^/]*\/?$)/}: refuses an operand that is one level below the root ({@code /a}, {@code /etc/}) because Windows options start with a slash. */

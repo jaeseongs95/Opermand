@@ -357,7 +357,7 @@ VR-245	netstat -tlnp	read-only
 VR-245	netstat -z	safe		netstat	-z
 VR-246	nslookup example.com	read-only
 VR-247	ping -c1 example.com	read-only
-VR-248	printenv HOME	read-only
+VR-248	printenv HOME	safe				CHANGED vendor read-only: printenv exposes environment variables
 VR-249	printf hello	read-only
 VR-250	ps aux	read-only
 VR-251	pwd	read-only

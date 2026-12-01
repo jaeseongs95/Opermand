@@ -25,22 +25,30 @@ import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
+import io.github.jaeseongs95.opermand.domain.path.RemotePath;
+import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.ssh.testkit.SftpFault;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import org.apache.sshd.sftp.client.SftpClient;
@@ -49,8 +57,11 @@ import org.apache.sshd.sftp.client.SftpVersionSelector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -486,24 +497,114 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S3-SF-13 a link as the file or as a directory of the path is UNSAFE_PATH and neither the link nor what it points at is changed")
+    @Tag("fs-links")
+    @DisplayName("A symbolic link as the file or as a directory of the path is UNSAFE_PATH and neither the link nor what it points at is changed")
     void links() throws IOException {
         TransferBed testBed = start(true);
         Files.write(root.resolve("real.bin"), OLD);
         Files.createDirectory(root.resolve("realdir"));
         boolean linked = createLink(root.resolve("link.bin"), root.resolve("real.bin")) && createLink(root.resolve("linkdir"), root.resolve("realdir"));
+        TestFiles.requireOrSkip("links", linked, "symbolic link creation requires elevated privileges or Developer Mode on Windows");
         byte[] content = pattern(256);
 
-        // Without the right to make links (Windows without developer mode) there is no link to test here; the Linux build runs this part.
-        if (linked) {
-            UploadResult asFile = testBed.transfer().upload(testBed.upload("/link.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
-            UploadResult asDirectory = testBed.transfer().upload(testBed.upload("/linkdir/x.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+        UploadResult asFile = testBed.transfer().upload(testBed.upload("/link.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+        UploadResult asDirectory = testBed.transfer().upload(testBed.upload("/linkdir/x.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
 
-            assertThat(asFile).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
-            assertThat(asDirectory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
-            assertThat(Files.readAllBytes(root.resolve("real.bin"))).isEqualTo(OLD);
-            assertThat(root.resolve("realdir").resolve("x.bin")).doesNotExist();
+        assertThat(asFile).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(asDirectory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(Files.readAllBytes(root.resolve("real.bin"))).isEqualTo(OLD);
+        assertThat(root.resolve("realdir").resolve("x.bin")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("SFTP lstat reporting a symbolic link on the file or an ancestor directory is refused as UNSAFE_PATH on every OS")
+    void symbolicLinksReportedBySftpAreRefusedAsUnsafePath() throws IOException {
+        Files.write(root.resolve("real.bin"), OLD);
+        Files.createDirectory(root.resolve("realdir"));
+        TransferBed testBed = startWith(client -> reportingSymbolicLinks(client, Set.of("/link.bin", "/linkdir")));
+        byte[] content = pattern(256);
+
+        UploadResult asFile = testBed.transfer().upload(testBed.upload("/link.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+        UploadResult asDirectory = testBed.transfer().upload(testBed.upload("/linkdir/x.bin", content, OverwriteMode.REPLACE), TransferBed.source(content), testBed.control());
+
+        assertThat(asFile).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(asDirectory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        assertThat(Files.readAllBytes(root.resolve("real.bin"))).isEqualTo(OLD);
+        assertThat(root.resolve("realdir").resolve("x.bin")).doesNotExist();
+        assertThat(leftovers()).isEmpty();
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("An NTFS directory junction created without admin privileges is detected as a reparse point and refused as UNSAFE_PATH")
+    void rejectsDirectoryJunctionOnWindows() throws IOException, InterruptedException {
+        Path realDir = Files.createDirectory(root.resolve("realdir"));
+        Path junction = root.resolve("junctiondir");
+        createDirectoryJunction(junction, realDir);
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(junction, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            assertThat(attrs.isOther() || attrs.isSymbolicLink()).as("junction is a reparse point").isTrue();
+
+            HiddenLinkProbe localReparseProbe = new HiddenLinkProbe() {
+                @Override
+                public boolean applies(RemotePath path) {
+                    return path instanceof WindowsRemotePath;
+                }
+
+                @Override
+                public Verdict check(io.github.jaeseongs95.opermand.app.remote.RemoteTarget target, RemotePath path, TransferLimits limits,
+                                     io.github.jaeseongs95.opermand.app.remote.ExecutionControl control) {
+                    return hasReparsePointComponent(Path.of(path.value())) ? new Linked() : new Clear();
+                }
+            };
+            bed = TransferBed.start(root, List.of(localReparseProbe));
+            byte[] content = pattern(256);
+            WindowsRemotePath targetPath = new WindowsRemotePath(junction.resolve("x.bin").toAbsolutePath().toString());
+            UploadRequest request = bed.upload(targetPath, content, OverwriteMode.REPLACE, new FileAccess.Direct(), TransferLimits.defaults());
+
+            UploadResult throughJunction = bed.transfer().upload(request, TransferBed.source(content), bed.control());
+
+            assertThat(throughJunction).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(realDir.resolve("x.bin")).doesNotExist();
+            assertThat(bed.sessions().leases()).isZero();
+        } finally {
+            Files.deleteIfExists(junction);
         }
+    }
+
+    private static boolean hasReparsePointComponent(Path fullPath) {
+        Path current = fullPath.getRoot();
+        for (Path part : fullPath) {
+            current = current.resolve(part);
+            if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            try {
+                BasicFileAttributes attrs = Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isOther() || attrs.isSymbolicLink()) {
+                    return true;
+                }
+            } catch (IOException e) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static SftpClient reportingSymbolicLinks(SftpClient real, Set<String> symlinkPaths) {
+        return (SftpClient) Proxy.newProxyInstance(SftpClient.class.getClassLoader(), new Class<?>[] {SftpClient.class}, (proxy, method, args) -> {
+            if ("lstat".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof String path && symlinkPaths.contains(path)) {
+                SftpClient.Attributes attrs = new SftpClient.Attributes();
+                attrs.setType(SftpConstants.SSH_FILEXFER_TYPE_SYMLINK);
+                attrs.setPermissions(SftpConstants.S_IFLNK | 0_777);
+                return attrs;
+            }
+            try {
+                return method.invoke(real, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        });
     }
 
     private static boolean createLink(Path link, Path target) {
@@ -513,6 +614,16 @@ class UploadTest {
         } catch (IOException | UnsupportedOperationException e) {
             return false;
         }
+    }
+
+    private static void createDirectoryJunction(Path junction, Path target) throws IOException, InterruptedException {
+        Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        boolean finished = process.waitFor(10, TimeUnit.SECONDS);
+        assertThat(finished).as("mklink /J completed within timeout: %s", output).isTrue();
+        assertThat(process.exitValue()).as("mklink /J succeeded: %s", output).isZero();
     }
 
     // ---- what the stream is, and what the server holds ----
