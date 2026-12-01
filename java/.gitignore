@@ -1,0 +1,6 @@
+# Build outputs and the Gradle project cache: never committed.
+build/
+.gradle/
+.kotlin/
+.sonar/
+*.log

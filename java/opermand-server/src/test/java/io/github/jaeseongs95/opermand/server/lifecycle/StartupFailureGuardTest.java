@@ -1,0 +1,54 @@
+package io.github.jaeseongs95.opermand.server.lifecycle;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class StartupFailureGuardTest {
+
+    @Test
+    @DisplayName("S4-RS-03, S4-RL-07: restores backup once with exit code 75 on first startup failure, then halts loop with exit code 78")
+    void rollsBackOnceThenHaltsRestartLoop(@TempDir Path dir) throws Exception {
+        StartupFailureGuard guard = new StartupFailureGuard(dir);
+        Path envFile = Files.writeString(dir.resolve("opermand.env"), "BROKEN=true\n", StandardCharsets.UTF_8);
+        Path backupFile = Files.writeString(dir.resolve("opermand.env.bak"), "BRIDGE_MCP_PORT=39124\n", StandardCharsets.UTF_8);
+
+        guard.writePending(envFile, backupFile);
+        assertThat(guard.hasPending()).isTrue();
+
+        int firstCode = guard.handleStartupFailure(new IllegalStateException("bad config"));
+        assertThat(firstCode).isEqualTo(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
+        assertThat(Files.readString(envFile, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_MCP_PORT=39124\n");
+
+        // Second consecutive failure must NOT loop infinitely
+        int secondCode = guard.handleStartupFailure(new IllegalStateException("still broken"));
+        assertThat(secondCode).isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
+    }
+
+    @Test
+    @DisplayName("S4-RS-03: returns exit code 78 when no pending marker exists or marker is corrupted, and clears marker on healthy startup")
+    void handlesMissingAndCorruptedMarker(@TempDir Path dir) throws Exception {
+        StartupFailureGuard guard = new StartupFailureGuard(dir);
+        assertThat(guard.hasPending()).isFalse();
+        assertThat(guard.handleStartupFailure(new IllegalStateException("startup error")))
+            .isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
+
+        Files.writeString(guard.markerPath(), "# comment\n\ncorrupted-content\n", StandardCharsets.UTF_8);
+        assertThat(guard.handleStartupFailure(new IllegalStateException("startup error")))
+            .isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
+
+        guard.writePending(dir.resolve("env"), dir.resolve("missing-backup"));
+        assertThat(guard.handleStartupFailure(new IllegalStateException("missing backup")))
+            .isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
+
+        guard.clearPendingOnHealthyStartup();
+        assertThat(guard.hasPending()).isFalse();
+        guard.clearPendingOnHealthyStartup(); // idempotent when already absent
+    }
+}

@@ -1,0 +1,129 @@
+package io.github.jaeseongs95.opermand.server.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * S4-CB-05: verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
+ * ({@code settings-contract.json}) and that every one of the 32 allowed keys binds cleanly into {@link BridgeProperties}.
+ */
+class SettingsContractTest {
+
+    private final JsonMapper mapper = JsonMapper.builder().build();
+
+    @Test
+    @DisplayName("S4-CB-05: product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 32 allowed keys, defaults, and 12 removed keys")
+    void productCatalogMatchesContractBaseline() throws Exception {
+        SettingsKeys catalog = SettingsKeys.loadDefault();
+        Path contractPath = Path.of("..", "opermand-web", "src", "test", "resources", "contract", "settings", "settings-contract.json").normalize();
+        assertThat(Files.isRegularFile(contractPath)).as("contract baseline exists at %s", contractPath).isTrue();
+
+        JsonNode contract = mapper.readTree(Files.readString(contractPath));
+
+        assertThat(catalog.keyPrefix()).isEqualTo(contract.path("keyPrefix").asString());
+
+        List<String> expectedModes = new ArrayList<>();
+        contract.path("adminAuthModes").forEach(n -> expectedModes.add(n.asString()));
+        assertThat(catalog.adminAuthModes()).containsExactlyElementsOf(expectedModes);
+
+        List<String> expectedAllowed = new ArrayList<>();
+        contract.path("allowedKeys").forEach(n -> expectedAllowed.add(n.asString()));
+        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(32);
+
+        Map<String, String> expectedDefaults = new LinkedHashMap<>();
+        contract.path("defaults").properties().forEach(e -> expectedDefaults.put(e.getKey(), e.getValue().asString()));
+        assertThat(catalog.defaults()).containsExactlyEntriesOf(expectedDefaults);
+
+        Map<String, String> expectedRemoved = new LinkedHashMap<>();
+        contract.path("removedKeys").forEach(n -> expectedRemoved.put(n.path("key").asString(), n.path("reason").asString()));
+        assertThat(catalog.removedKeys()).containsExactlyEntriesOf(expectedRemoved).hasSize(12);
+    }
+
+    @Test
+    @DisplayName("S4-CB-05: every single key in allowedKeys binds cleanly into BridgeProperties with no unbound keys")
+    void everyAllowedKeyBindsIntoBridgeProperties() {
+        SettingsKeys catalog = SettingsKeys.loadDefault();
+        Map<String, Object> env = new LinkedHashMap<>();
+        env.put("BRIDGE_MCP_PORT", "39124");
+        env.put("BRIDGE_MCP_TOKEN", "mcp-secret-token-012345");
+        env.put("BRIDGE_ADMIN_PORT", "39125");
+        env.put("BRIDGE_ADMIN_TOKEN", "admin-secret-token-012345");
+        env.put("BRIDGE_ADMIN_ORIGIN", "https://opermand.example");
+        env.put("BRIDGE_ADMIN_AUTH_MODE", "oidc");
+        env.put("BRIDGE_UI_ENABLED", "true");
+        env.put("BRIDGE_UI_TOOL_PREFIX", "custom_");
+        env.put("BRIDGE_UI_TICKET_KEY", "ticket-secret");
+        env.put("BRIDGE_HOST_KEY_MODE", "strict");
+        env.put("BRIDGE_TRANSFER_MAX_BYTES", "1048576");
+        env.put("BRIDGE_TRANSFER_BUDGET_BYTES", "4194304");
+        env.put("BRIDGE_REQUEST_CAPACITY", "50");
+        env.put("BRIDGE_QUEUE_CAPACITY", "16");
+        env.put("BRIDGE_MAX_CONCURRENCY", "4");
+        env.put("BRIDGE_CONFIG_PATH", "/etc/opermand/profiles.toml");
+        env.put("BRIDGE_DATA_DIR", "/var/lib/opermand");
+        env.put("BRIDGE_UPLOAD_SOURCE_HOSTS", "127.0.0.1,localhost");
+        env.put("BRIDGE_OIDC_ISSUER", "https://idp.example");
+        env.put("BRIDGE_OIDC_CLIENT_ID", "opermand-client");
+        env.put("BRIDGE_OIDC_CLIENT_SECRET", "oidc-secret");
+        env.put("BRIDGE_OIDC_OWNER_SUBJECT", "owner-sub-001");
+        env.put("BRIDGE_DISPLAY_NAME", "Opermand Prod");
+        env.put("BRIDGE_TARGET_DISPLAY_NAME", "Primary Host");
+        env.put("BRIDGE_TARGETS", "[{\"id\":\"alpha\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\"}]");
+        env.put("BRIDGE_DEFAULT_TARGET", "alpha");
+        env.put("BRIDGE_SECRET_STORE_DIR", "/etc/opermand/secrets");
+        env.put("BRIDGE_TEST_SERVER_SECRET_REF", "secret://file/test-secret");
+        env.put("BRIDGE_VAULT_URL", "https://vault.example:8200");
+        env.put("BRIDGE_VAULT_MOUNT", "kv");
+        env.put("BRIDGE_VAULT_TOKEN_REF", "secret://file/vault-token");
+        env.put("BRIDGE_SOURCE_URL", "https://github.com/jaeseongs95/Opermand");
+
+        assertThat(env.keySet()).containsExactlyInAnyOrderElementsOf(catalog.allowedKeys());
+
+        DefaultConversionService conversion = new DefaultConversionService();
+        conversion.addConverter(new SecretValueConverter());
+        conversion.addConverter(new BridgeTargetsConverter());
+        Binder binder = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", env)), null, conversion);
+
+        BridgeProperties props = binder.bindOrCreate("bridge", BridgeProperties.class);
+        assertThat(props.mcp().port()).isEqualTo(39124);
+        assertThat(props.admin().origin()).isEqualTo("https://opermand.example");
+        assertThat(props.admin().auth().mode()).isEqualTo("oidc");
+        assertThat(props.ui().enabled()).isTrue();
+        assertThat(props.ui().tool().prefix()).isEqualTo("custom_");
+        assertThat(props.host().key().mode()).isEqualTo("strict");
+        assertThat(props.transfer().max().bytes()).isEqualTo(1_048_576L);
+        assertThat(props.transfer().budget().bytes()).isEqualTo(4_194_304L);
+        assertThat(props.request().capacity()).isEqualTo(50);
+        assertThat(props.queue().capacity()).isEqualTo(16);
+        assertThat(props.max().concurrency()).isEqualTo(4);
+        assertThat(props.upload().source().hosts()).isEqualTo("127.0.0.1,localhost");
+        assertThat(props.oidc().issuer()).isEqualTo("https://idp.example");
+        assertThat(props.oidc().client().id()).isEqualTo("opermand-client");
+        assertThat(props.oidc().owner().subject()).isEqualTo("owner-sub-001");
+        assertThat(props.display().name()).isEqualTo("Opermand Prod");
+        assertThat(props.target().display().name()).isEqualTo("Primary Host");
+        assertThat(props.targets().targets()).hasSize(1);
+        assertThat(props.defaultTarget().target()).isEqualTo("alpha");
+        assertThat(props.test().server().secret().ref()).isEqualTo("secret://file/test-secret");
+        assertThat(props.vault().url()).isEqualTo("https://vault.example:8200");
+        assertThat(props.vault().mount()).isEqualTo("kv");
+        assertThat(props.vault().token().ref()).isEqualTo("secret://file/vault-token");
+        assertThat(props.source().url()).isEqualTo("https://github.com/jaeseongs95/Opermand");
+    }
+}

@@ -1,0 +1,232 @@
+package io.github.jaeseongs95.opermand.web.release;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.core.ObjectReadContext;
+import tools.jackson.core.json.JsonFactory;
+
+import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+
+/**
+ * {@link ReleaseCheckPort} querying the GitHub Releases API over Spring {@link RestClient} with TTL caching and
+ * explicit {@code refresh=1} bypass (stage 4 design A.8, {@code S4-RL-02}).
+ * Never throws or fabricates an {@code up_to_date} result when upstream cannot be reached.
+ */
+public class PortalReleaseChecker implements ReleaseCheckPort {
+
+    public static final String DEFAULT_RELEASE_API_URL = "https://api.github.com/repos/jaeseongs95/Opermand/releases/latest";
+    public static final Duration DEFAULT_CACHE_TTL = Duration.ofMinutes(15);
+
+    private static final Pattern SEMVER = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)$");
+    private static final int MAX_RESPONSE_BYTES = 512 * 1024;
+    private static final Logger LOG = LoggerFactory.getLogger(PortalReleaseChecker.class);
+    private static final JsonFactory JSON = new JsonFactory();
+
+    private final RestClient restClient;
+    private final Clock clock;
+    private final String releaseApiUrl;
+    private final String currentVersion;
+    private final Duration cacheTtl;
+
+    private CachedCheck cached;
+
+    public PortalReleaseChecker(RestClient.Builder restClientBuilder, Clock clock) {
+        this(
+            Objects.requireNonNull(restClientBuilder, "restClientBuilder").build(),
+            clock,
+            DEFAULT_RELEASE_API_URL,
+            AdminApiConfiguration.CURRENT_VERSION,
+            DEFAULT_CACHE_TTL
+        );
+    }
+
+    public PortalReleaseChecker(
+        RestClient restClient,
+        Clock clock,
+        String releaseApiUrl,
+        String currentVersion,
+        Duration cacheTtl
+    ) {
+        this.restClient = Objects.requireNonNull(restClient, "restClient");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.releaseApiUrl = Objects.requireNonNull(releaseApiUrl, "releaseApiUrl");
+        this.currentVersion = Objects.requireNonNull(currentVersion, "currentVersion");
+        this.cacheTtl = Objects.requireNonNull(cacheTtl, "cacheTtl");
+        if (cacheTtl.isNegative()) {
+            throw new IllegalArgumentException("cacheTtl must not be negative");
+        }
+    }
+
+    @Override
+    public synchronized ReleaseStatusView check(boolean refresh) {
+        Instant now = clock.instant();
+        if (!refresh && cached != null && now.isBefore(cached.expiresAt())) {
+            return cached.view();
+        }
+        ReleaseStatusView live = fetchLatest(now);
+        if (!"unavailable".equals(live.status())) {
+            cached = new CachedCheck(live, now.plus(cacheTtl));
+        }
+        return live;
+    }
+
+    private ReleaseStatusView fetchLatest(Instant now) {
+        try {
+            byte[] body = restClient.get()
+                .uri(URI.create(releaseApiUrl))
+                .header(HttpHeaders.ACCEPT, "application/vnd.github+json")
+                .header(HttpHeaders.USER_AGENT, "Opermand/" + currentVersion)
+                .exchange((req, res) -> {
+                    if (!res.getStatusCode().is2xxSuccessful()) {
+                        return null;
+                    }
+                    return readBounded(res.getBody(), MAX_RESPONSE_BYTES);
+                });
+            if (body == null || body.length == 0) {
+                return unavailable(now);
+            }
+            ReleasePayload payload = parseReleasePayload(body);
+            if (payload == null || payload.draft() || payload.prerelease()) {
+                return unavailable(now);
+            }
+            String latest = normalizeTag(payload.tagName());
+            if (latest == null) {
+                return unavailable(now);
+            }
+            boolean updateAvailable = compareSemver(latest, currentVersion) > 0;
+            String status = updateAvailable ? "update_available" : "up_to_date";
+            String releaseUrl = (payload.htmlUrl() != null && payload.htmlUrl().startsWith("https://"))
+                ? payload.htmlUrl()
+                : DEFAULT_RELEASE_URL;
+            return new ReleaseStatusView(
+                currentVersion,
+                latest,
+                updateAvailable,
+                status,
+                releaseUrl,
+                payload.publishedAt(),
+                now.toEpochMilli()
+            );
+        } catch (RestClientException | JacksonException | IOException | IllegalArgumentException ex) {
+            LOG.warn("Release check against {} failed: {}", releaseApiUrl, ex.getMessage());
+            return unavailable(now);
+        }
+    }
+
+    private ReleaseStatusView unavailable(Instant now) {
+        return new ReleaseStatusView(
+            currentVersion,
+            null,
+            false,
+            "unavailable",
+            DEFAULT_RELEASE_URL,
+            null,
+            now.toEpochMilli()
+        );
+    }
+
+    private static ReleasePayload parseReleasePayload(byte[] jsonBytes) throws IOException {
+        String tagName = null;
+        String htmlUrl = null;
+        String publishedAt = null;
+        boolean draft = false;
+        boolean prerelease = false;
+        try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), jsonBytes)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return null;
+            }
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                String field = parser.currentName();
+                JsonToken token = parser.nextToken();
+                switch (field) {
+                    case "tag_name" -> tagName = token == JsonToken.VALUE_STRING ? parser.getString() : null;
+                    case "html_url" -> htmlUrl = token == JsonToken.VALUE_STRING ? parser.getString() : null;
+                    case "published_at" -> publishedAt = token == JsonToken.VALUE_STRING ? parser.getString() : null;
+                    case "draft" -> draft = token == JsonToken.VALUE_TRUE;
+                    case "prerelease" -> prerelease = token == JsonToken.VALUE_TRUE;
+                    default -> parser.skipChildren();
+                }
+            }
+        }
+        if (tagName == null || tagName.isBlank()) {
+            return null;
+        }
+        return new ReleasePayload(tagName.trim(), htmlUrl != null ? htmlUrl.trim() : null, publishedAt, draft, prerelease);
+    }
+
+    private static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
+        if (in == null) {
+            return null;
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(maxBytes, 8192));
+        byte[] buf = new byte[4096];
+        int total = 0;
+        int read;
+        while ((read = in.read(buf)) >= 0) {
+            total += read;
+            if (total > maxBytes) {
+                return null;
+            }
+            out.write(buf, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static String normalizeTag(String tag) {
+        if (tag == null) {
+            return null;
+        }
+        String trimmed = tag.trim();
+        if (trimmed.startsWith("v") || trimmed.startsWith("V")) {
+            trimmed = trimmed.substring(1);
+        }
+        return SEMVER.matcher(trimmed).matches() ? trimmed : null;
+    }
+
+    private static int compareSemver(String left, String right) {
+        int[] a = parseSemverParts(left);
+        int[] b = parseSemverParts(right);
+        for (int i = 0; i < 3; i++) {
+            int cmp = Integer.compare(a[i], b[i]);
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return 0;
+    }
+
+    private static int[] parseSemverParts(String version) {
+        Matcher m = SEMVER.matcher(version);
+        if (!m.matches()) {
+            throw new IllegalArgumentException("Invalid semver: " + version);
+        }
+        return new int[]{
+            Integer.parseInt(m.group(1)),
+            Integer.parseInt(m.group(2)),
+            Integer.parseInt(m.group(3))
+        };
+    }
+
+    private record ReleasePayload(String tagName, String htmlUrl, String publishedAt, boolean draft, boolean prerelease) {
+    }
+
+    private record CachedCheck(ReleaseStatusView view, Instant expiresAt) {
+    }
+}

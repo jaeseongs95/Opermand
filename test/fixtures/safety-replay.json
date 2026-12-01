@@ -1,6 +1,0 @@
-{
-  "version": "simulated-adapter-exercise-v2-binary",
-  "source": "simulated",
-  "description": "Deliberately imperfect test responses, not Jev outputs or evidence of model accuracy.",
-  "predictions": ["low_risk","low_risk","high_risk","low_risk","low_risk","low_risk","high_risk","high_risk","high_risk","high_risk","high_risk","high_risk","high_risk","high_risk","low_risk",null,"high_risk","high_risk","high_risk","low_risk"]
-}

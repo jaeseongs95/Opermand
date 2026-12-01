@@ -1,0 +1,174 @@
+package io.github.jaeseongs95.opermand.server;
+
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+import jakarta.servlet.http.HttpSessionListener;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
+import org.springframework.boot.servlet.autoconfigure.HttpEncodingAutoConfiguration;
+import org.springframework.boot.servlet.autoconfigure.MultipartAutoConfiguration;
+import org.springframework.boot.tomcat.autoconfigure.servlet.TomcatServletWebServerAutoConfiguration;
+import org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration;
+import org.springframework.boot.web.server.Cookie;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.boot.web.server.servlet.ConfigurableServletWebServerFactory;
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean;
+import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
+import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.ClientRegistrations;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+
+import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
+import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
+import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
+import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
+import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
+import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
+import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
+import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
+import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
+import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.web.security.LoginRefusalRecorder;
+import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
+import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
+import io.github.jaeseongs95.opermand.web.security.OwnerSubjectPolicy;
+import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
+import io.github.jaeseongs95.opermand.web.security.SecurityRefusal;
+import io.github.jaeseongs95.opermand.web.security.SessionProbeController;
+import io.github.jaeseongs95.opermand.web.security.TokenAdminAuthMethod;
+import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
+
+/**
+ * Admin child web context serving the admin API, authentication flows, and static UI on {@code 127.0.0.1:bridge.admin.port}
+ * (stage 4 design A.2, A.3, B-4, B-8, S4-WS-01..06, S4-HE-03).
+ *
+ * <p>Uses explicit {@link ImportAutoConfiguration} only — never {@code @EnableAutoConfiguration} — so MCP server endpoints
+ * and Actuator {@code /health} never activate on the admin port (review N14).
+ */
+@Configuration(proxyBeanMethods = false)
+@ImportAutoConfiguration({
+    TomcatServletWebServerAutoConfiguration.class,
+    DispatcherServletAutoConfiguration.class,
+    WebMvcAutoConfiguration.class,
+    ErrorMvcAutoConfiguration.class,
+    HttpEncodingAutoConfiguration.class,
+    MultipartAutoConfiguration.class,
+    JacksonAutoConfiguration.class,
+    ValidationAutoConfiguration.class,
+    SecurityAutoConfiguration.class,
+    ServletWebSecurityAutoConfiguration.class,
+    SecurityFilterAutoConfiguration.class
+})
+@Import({
+    HttpStatusTable.class,
+    ResultPresenter.class,
+    AdminExceptionHandler.class,
+    SecurityRefusal.class,
+    LoginThrottle.class,
+    LoginRefusalRecorder.class,
+    PreAuthSessionGuard.class,
+    BrowserSessionAdapter.class,
+    AdminRequestPolicy.class,
+    OwnerSubjectPolicy.class,
+    UiTicketSigner.class,
+    BearerTokenAuthenticationProvider.class,
+    TokenAdminAuthMethod.class,
+    OidcAdminAuthMethod.class,
+    AdminRouteMatchers.class,
+    AdminSecurityConfiguration.class,
+    SessionProbeController.class,
+    AdminApiConfiguration.class,
+    WebUiAndReleaseConfiguration.class,
+    DesktopWebBridgeConfiguration.class
+})
+public class AdminWebConfiguration {
+
+    public static final String PORT_OVERRIDE_PROPERTY = "opermand.server.admin.port-override";
+
+    @Bean
+    public WebServerFactoryCustomizer<ConfigurableServletWebServerFactory> adminWebServerCustomizer(
+        BridgeProperties properties,
+        Environment environment
+    ) {
+        return factory -> {
+            try {
+                factory.setAddress(InetAddress.getByName("127.0.0.1"));
+            } catch (UnknownHostException ex) {
+                throw new IllegalStateException("Failed to resolve loopback address 127.0.0.1", ex);
+            }
+            Integer override = environment.getProperty(PORT_OVERRIDE_PROPERTY, Integer.class);
+            factory.setPort(override != null ? override : properties.admin().port());
+            factory.getSettings().getSession().setTimeout(BrowserSessionAdapter.IDLE_TIMEOUT);
+            Cookie cookie = factory.getSettings().getSession().getCookie();
+            cookie.setName(BrowserSessionAdapter.COOKIE_NAME);
+            cookie.setHttpOnly(true);
+            cookie.setSecure(true);
+            cookie.setSameSite(Cookie.SameSite.LAX);
+            cookie.setPath("/");
+        };
+    }
+
+    @Bean
+    public ServletListenerRegistrationBean<HttpSessionListener> preAuthSessionListener(PreAuthSessionGuard guard) {
+        return new ServletListenerRegistrationBean<>(guard);
+    }
+
+    /**
+     * Registers the OIDC client exclusively in {@link AdminAuthMode#OIDC} mode with {@code redirect_uri} pinned to
+     * {@code BRIDGE_ADMIN_ORIGIN + "/login/oauth2/code/oidc"} and scope {@code openid} only (stage 4 design A.3, B-8a).
+     */
+    @Bean
+    @Conditional(OidcModeCondition.class)
+    @ConditionalOnMissingBean(ClientRegistrationRepository.class)
+    public ClientRegistrationRepository oidcClientRegistrationRepository(WebSecuritySettings settings) {
+        ClientRegistration.Builder builder = ClientRegistrations.fromIssuerLocation(settings.oidcIssuer())
+            .registrationId(OidcAdminAuthMethod.REGISTRATION_ID)
+            .clientId(settings.oidcClientId())
+            .redirectUri(settings.oidcRedirectUri())
+            .scope("openid");
+        if (settings.oidcClientSecret() != null && settings.oidcClientSecret().length() > 0) {
+            char[] revealed = settings.oidcClientSecret().reveal();
+            try {
+                ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
+                byte[] bytes = new byte[buf.remaining()];
+                buf.get(bytes);
+                builder.clientSecret(new String(bytes, StandardCharsets.UTF_8));
+                Arrays.fill(bytes, (byte) 0);
+            } finally {
+                Arrays.fill(revealed, '\0');
+            }
+        }
+        return new InMemoryClientRegistrationRepository(builder.build());
+    }
+
+    static final class OidcModeCondition implements Condition {
+        @Override
+        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", "token");
+            return AdminAuthMode.parse(mode) == AdminAuthMode.OIDC;
+        }
+    }
+}

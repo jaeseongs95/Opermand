@@ -1,0 +1,126 @@
+package io.github.jaeseongs95.opermand.server.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.file.FileStore;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileAttributeView;
+import java.nio.file.attribute.FileStoreAttributeView;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+
+class StorageLocationTest {
+
+    @Test
+    @DisplayName("S4-AS-06: accepts local filesystem supporting POSIX or ACL views (including non-existent child directory)")
+    void acceptsLocalFilesystem(@TempDir Path dir) {
+        StorageLocationValidator validator = new StorageLocationValidator();
+        StorageLocationValidator.CheckResult result = validator.validate(dir.resolve("future-data-dir"));
+        assertThat(result.posixSupported() || result.aclSupported()).isTrue();
+        assertThat(result.networkFilesystem()).isFalse();
+    }
+
+    @Test
+    @DisplayName("S4-AS-06: refuses filesystem supporting neither posix nor acl with store name, type, missing views, and remediation")
+    void refusesUnsupportedFilesystem(@TempDir Path dir) {
+        StorageLocationValidator validator = new StorageLocationValidator(p -> new SyntheticFileStore("usb-stick", "vfat", false, false));
+
+        assertThatThrownBy(() -> validator.validate(dir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("usb-stick")
+            .hasMessageContaining("vfat")
+            .hasMessageContaining("posix")
+            .hasMessageContaining("acl")
+            .hasMessageContaining("remediation");
+    }
+
+    @Test
+    @DisplayName("S4-AS-06: flags network filesystems (NFS/CIFS) as networkFilesystem=true and wraps IOException in UnsafeStorageException")
+    void detectsNetworkFilesystemsAndWrapsIoFailure(@TempDir Path dir) {
+        StorageLocationValidator nfsValidator = new StorageLocationValidator(p -> new SyntheticFileStore("nas:/data", "nfs4", true, false));
+        StorageLocationValidator.CheckResult nfsResult = nfsValidator.validate(dir);
+        assertThat(nfsResult.networkFilesystem()).isTrue();
+        assertThat(nfsResult.posixSupported()).isTrue();
+
+        StorageLocationValidator cifsValidator = new StorageLocationValidator(p -> new SyntheticFileStore("//server/share", "cifs", false, true));
+        assertThat(cifsValidator.validate(dir).networkFilesystem()).isTrue();
+
+        StorageLocationValidator failing = new StorageLocationValidator(p -> {
+            throw new IOException("mount unavailable");
+        });
+        assertThatThrownBy(() -> failing.validate(dir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("IOException");
+    }
+
+    private static final class SyntheticFileStore extends FileStore {
+
+        private final String name;
+        private final String type;
+        private final boolean posix;
+        private final boolean acl;
+
+        private SyntheticFileStore(String name, String type, boolean posix, boolean acl) {
+            this.name = name;
+            this.type = type;
+            this.posix = posix;
+            this.acl = acl;
+        }
+
+        @Override
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public String type() {
+            return type;
+        }
+
+        @Override
+        public boolean isReadOnly() {
+            return false;
+        }
+
+        @Override
+        public long getTotalSpace() {
+            return 1024L;
+        }
+
+        @Override
+        public long getUsableSpace() {
+            return 1024L;
+        }
+
+        @Override
+        public long getUnallocatedSpace() {
+            return 1024L;
+        }
+
+        @Override
+        public boolean supportsFileAttributeView(Class<? extends FileAttributeView> type) {
+            return false;
+        }
+
+        @Override
+        public boolean supportsFileAttributeView(String name) {
+            return ("posix".equals(name) && posix) || ("acl".equals(name) && acl);
+        }
+
+        @Override
+        public <V extends FileStoreAttributeView> V getFileStoreAttributeView(Class<V> type) {
+            return null;
+        }
+
+        @Override
+        public Object getAttribute(String attribute) {
+            return null;
+        }
+    }
+}

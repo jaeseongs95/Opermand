@@ -1,0 +1,510 @@
+package io.github.jaeseongs95.opermand.web.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import jakarta.servlet.Filter;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.OidcUserInfo;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
+import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.domain.device.DeviceToken;
+import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
+import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.web.ui.StaticPageConfiguration;
+
+/**
+ * {@code SSH_PORTAL-D-0080}, {@code S4-SE-04..06}, {@code S4-UI-08}: exercises every branch of
+ * {@link OidcAdminAuthMethod} lines 101-187 ({@code ownerEnforcingUserService}, {@code onOidcSuccess},
+ * {@code onOidcFailure} 403 + session invalidation + throttle streak, and {@code /login?error} redirect).
+ */
+class OidcAdminAuthMethodTest {
+
+    private static final String OWNER_SUB = "owner-sub-42";
+    private static final String CLIENT_ID = "opermand-oidc-client";
+
+    @Test
+    @DisplayName("D-0080: exercises owner acceptance, non-owner 403 + streak + session invalidation, and provider error /login?error")
+    void exercisesFullOidcCallbackSuccessAndFailureBranches() throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(2048);
+        KeyPair kp = gen.generateKeyPair();
+        RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) kp.getPublic())
+            .privateKey((RSAPrivateKey) kp.getPrivate())
+            .keyID("test-kid-1")
+            .build();
+        String jwksJson = new JWKSet(rsaKey.toPublicJWK()).toString();
+
+        AtomicReference<String> issuerHolder = new AtomicReference<>();
+        AtomicReference<String> subjectHolder = new AtomicReference<>(OWNER_SUB);
+        AtomicReference<String> nonceHolder = new AtomicReference<>();
+
+        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder);
+        try {
+            String baseUrl = "http://127.0.0.1:" + idpServer.getAddress().getPort();
+            issuerHolder.set(baseUrl);
+
+            RecordingStreakLog streakLog = new RecordingStreakLog();
+            try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+                ctx.setServletContext(new MockServletContext());
+                ctx.addBeanFactoryPostProcessor(bf -> {
+                    bf.registerSingleton("idpBaseUrl", baseUrl);
+                    bf.registerSingleton("recordingStreakLog", streakLog);
+                });
+                ctx.register(OidcIntegrationConfig.class);
+                ctx.refresh();
+
+                MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                    .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                    .build();
+
+                PreAuthSessionGuard preAuthGuard = ctx.getBean(PreAuthSessionGuard.class);
+                BrowserSessionAdapter sessionAdapter = ctx.getBean(BrowserSessionAdapter.class);
+                LoginThrottle throttle = ctx.getBean(LoginThrottle.class);
+
+                // 1. Non-owner subject -> OwnerSubjectRejectedException -> onOidcFailure 403 HTML + CSP + session invalidated + streak
+                subjectHolder.set("intruder-sub-99");
+                StartSession nonOwnerStart = startOidcFlow(mvc, nonceHolder);
+                assertThat(preAuthGuard.activePreAuthCount()).isEqualTo(1);
+
+                MvcResult nonOwnerCallback = mvc.perform(get("/login/oauth2/code/oidc")
+                        .servletPath("/login/oauth2/code/oidc")
+                        .session(nonOwnerStart.session())
+                        .param("code", "auth-code-1")
+                        .param("state", nonOwnerStart.state()))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                    .andExpect(header().string("Content-Security-Policy", "default-src 'none'"))
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("403 Forbidden")))
+                    .andReturn();
+
+                assertThat(nonOwnerCallback.getRequest().getSession(false)).isNull();
+                assertThat(nonOwnerStart.session().isInvalid()).isTrue();
+                assertThat(preAuthGuard.activePreAuthCount()).isZero();
+                assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+                assertThat(streakLog.recorded).hasSize(1);
+                assertThat(streakLog.recorded.getFirst().subjectKey()).contains("intruder-sub-99");
+
+                // 2. Provider error (with active pre-auth session) -> onOidcFailure 302 /login?error
+                StartSession errorStart = startOidcFlow(mvc, nonceHolder);
+                MvcResult providerErr = mvc.perform(get("/login/oauth2/code/oidc")
+                        .servletPath("/login/oauth2/code/oidc")
+                        .session(errorStart.session())
+                        .param("error", "access_denied")
+                        .param("state", errorStart.state()))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string(HttpHeaders.LOCATION, "/login?error"))
+                    .andReturn();
+                assertThat(providerErr.getRequest().getSession(false)).isNull();
+                assertThat(errorStart.session().isInvalid()).isTrue();
+
+                // Provider callback without existing session (session == null branch in onOidcFailure) -> 302 /login?error
+                mvc.perform(get("/login/oauth2/code/oidc")
+                        .servletPath("/login/oauth2/code/oidc")
+                        .param("error", "access_denied")
+                        .param("state", "missing-state"))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string(HttpHeaders.LOCATION, "/login?error"));
+
+                // 3. Authorized owner -> ownerEnforcingUserService accepts + onOidcSuccess promotes session, closes streak, 302 /
+                subjectHolder.set(OWNER_SUB);
+                StartSession ownerStart = startOidcFlow(mvc, nonceHolder);
+                String preAuthId = ownerStart.session().getId();
+                assertThat(preAuthGuard.activePreAuthCount()).isEqualTo(1);
+
+                MvcResult ownerCallback = mvc.perform(get("/login/oauth2/code/oidc")
+                        .servletPath("/login/oauth2/code/oidc")
+                        .session(ownerStart.session())
+                        .param("code", "auth-code-2")
+                        .param("state", ownerStart.state()))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string(HttpHeaders.LOCATION, "/"))
+                    .andReturn();
+
+                MockHttpSession authedSession = (MockHttpSession) ownerCallback.getRequest().getSession(false);
+                assertThat(authedSession).isNotNull();
+                assertThat(authedSession.getId()).isNotEqualTo(preAuthId);
+                assertThat(sessionAdapter.isAuthenticatedSession(authedSession)).isTrue();
+                assertThat(preAuthGuard.activePreAuthCount()).isZero();
+                assertThat(streakLog.closed).containsExactly(RefusalStreakKind.ADMIN_LOGIN_REFUSED);
+                assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("127.0.0.1"))).isZero();
+            }
+        } finally {
+            idpServer.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("D-0080: exercises missing ClientRegistrationRepository refusal and custom OidcUserService null-issuer branch")
+    void exercisesMissingRepoAndNullIssuerBranches() throws Exception {
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.OIDC,
+            null,
+            null,
+            "https://admin.opermand.test",
+            "https://idp.example",
+            CLIENT_ID,
+            SecretValue.of("secret"),
+            OWNER_SUB,
+            null,
+            "",
+            "",
+            false
+        );
+        Clock clock = Clock.fixed(Instant.parse("2026-11-30T10:00:00Z"), ZoneOffset.UTC);
+        OidcAdminAuthMethod missingRepo = new OidcAdminAuthMethod(
+            new OwnerSubjectPolicy(settings),
+            new AdminRequestPolicy(settings),
+            new LoginThrottle(clock),
+            new LoginRefusalRecorder(new RecordingStreakLog(), clock),
+            new PreAuthSessionGuard(),
+            new BrowserSessionAdapter(clock),
+            new SecurityRefusal(JsonMapper.builder().build()),
+            emptyProvider(),
+            emptyProvider()
+        );
+        assertThatThrownBy(() -> missingRepo.configure(null))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("ClientRegistrationRepository");
+
+        // Custom OidcUserService returning user with null issuer in idToken -> rejected via real callback
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(2048);
+        KeyPair kp = gen.generateKeyPair();
+        RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) kp.getPublic())
+            .privateKey((RSAPrivateKey) kp.getPrivate())
+            .keyID("test-kid-2")
+            .build();
+        String jwksJson = new JWKSet(rsaKey.toPublicJWK()).toString();
+        AtomicReference<String> issuerHolder = new AtomicReference<>();
+        AtomicReference<String> subjectHolder = new AtomicReference<>(OWNER_SUB);
+        AtomicReference<String> nonceHolder = new AtomicReference<>();
+
+        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder);
+        try {
+            String baseUrl = "http://127.0.0.1:" + idpServer.getAddress().getPort();
+            issuerHolder.set(baseUrl);
+
+            OidcUser noIssuerUser = new DefaultOidcUser(
+                List.of(),
+                new OidcIdToken("tok", Instant.parse("2026-11-30T10:00:00Z"), Instant.parse("2026-11-30T10:05:00Z"), Map.of("sub", OWNER_SUB)),
+                new OidcUserInfo(Map.of("sub", OWNER_SUB)),
+                "sub"
+            );
+            OAuth2UserService<OidcUserRequest, OidcUser> customUserService = req -> noIssuerUser;
+            RecordingStreakLog streakLog = new RecordingStreakLog();
+
+            try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+                ctx.setServletContext(new MockServletContext());
+                ctx.addBeanFactoryPostProcessor(bf -> {
+                    bf.registerSingleton("idpBaseUrl", baseUrl);
+                    bf.registerSingleton("recordingStreakLog", streakLog);
+                    bf.registerSingleton("customOidcUserService", customUserService);
+                });
+                ctx.register(OidcIntegrationConfig.class);
+                ctx.refresh();
+
+                MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                    .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                    .build();
+
+                StartSession start = startOidcFlow(mvc, nonceHolder);
+                mvc.perform(get("/login/oauth2/code/oidc")
+                        .servletPath("/login/oauth2/code/oidc")
+                        .session(start.session())
+                        .param("code", "auth-code-3")
+                        .param("state", start.state()))
+                    .andExpect(status().isForbidden())
+                    .andExpect(header().string("Content-Security-Policy", "default-src 'none'"));
+
+                assertThat(streakLog.recorded).hasSize(1);
+                assertThat(streakLog.recorded.getFirst().subjectKey()).isEqualTo("OWNER_MISMATCH:|" + OWNER_SUB);
+            }
+        } finally {
+            idpServer.stop(0);
+        }
+    }
+
+    private static HttpServer startStubIdp(
+        String jwksJson,
+        RSAKey rsaKey,
+        AtomicReference<String> issuerHolder,
+        AtomicReference<String> subjectHolder,
+        AtomicReference<String> nonceHolder
+    ) throws Exception {
+        HttpServer idpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        idpServer.createContext("/jwks", exchange -> {
+            byte[] bytes = jwksJson.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        idpServer.createContext("/token", exchange -> {
+            try {
+                Instant now = Instant.now();
+                JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
+                    .issuer(issuerHolder.get())
+                    .subject(subjectHolder.get())
+                    .audience(CLIENT_ID)
+                    .issueTime(Date.from(now))
+                    .expirationTime(Date.from(now.plusSeconds(300)));
+                if (nonceHolder.get() != null) {
+                    claims.claim("nonce", nonceHolder.get());
+                }
+                SignedJWT jwt = new SignedJWT(
+                    new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(rsaKey.getKeyID()).type(JOSEObjectType.JWT).build(),
+                    claims.build()
+                );
+                jwt.sign(new RSASSASigner(rsaKey));
+                String tokenBody = "{\"access_token\":\"access-1\",\"token_type\":\"Bearer\",\"expires_in\":300,\"id_token\":\"" + jwt.serialize() + "\"}";
+                byte[] bytes = tokenBody.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            } catch (Exception ex) {
+                exchange.sendResponseHeaders(500, -1);
+            } finally {
+                exchange.close();
+            }
+        });
+        idpServer.start();
+        return idpServer;
+    }
+
+    private static StartSession startOidcFlow(MockMvc mvc, AtomicReference<String> nonceHolder) throws Exception {
+        MvcResult start = mvc.perform(get("/oauth2/authorization/oidc").servletPath("/oauth2/authorization/oidc"))
+            .andExpect(status().isFound())
+            .andReturn();
+        String location = start.getResponse().getHeader(HttpHeaders.LOCATION);
+        assertThat(location).isNotBlank();
+        String state = extractQueryParam(location, "state");
+        String nonce = extractQueryParam(location, "nonce");
+        nonceHolder.set(nonce);
+        MockHttpSession session = (MockHttpSession) start.getRequest().getSession(false);
+        assertThat(session).isNotNull();
+        return new StartSession(session, state);
+    }
+
+    private static String extractQueryParam(String url, String key) {
+        int q = url.indexOf('?');
+        String query = q >= 0 ? url.substring(q + 1) : "";
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && pair.substring(0, eq).equals(key)) {
+                return URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
+    private static <T> ObjectProvider<T> emptyProvider() {
+        return new ObjectProvider<>() {
+            @Override
+            public T getObject() {
+                return null;
+            }
+
+            @Override
+            public T getIfAvailable() {
+                return null;
+            }
+
+            @Override
+            public T getIfUnique() {
+                return null;
+            }
+        };
+    }
+
+    private record StartSession(MockHttpSession session, String state) {
+    }
+
+    private record StreakEvent(RefusalStreakKind kind, String sourceKey, String subjectKey) {
+    }
+
+    static final class RecordingStreakLog implements RefusalStreakLog {
+        final List<StreakEvent> recorded = new ArrayList<>();
+        final List<RefusalStreakKind> closed = new ArrayList<>();
+
+        @Override
+        public void record(RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
+            recorded.add(new StreakEvent(kind, sourceKey, subjectKey));
+        }
+
+        @Override
+        public void closeOpen(RefusalStreakKind kind, String sourceKey, Instant at) {
+            closed.add(kind);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ImportAutoConfiguration({
+        DispatcherServletAutoConfiguration.class,
+        WebMvcAutoConfiguration.class,
+        JacksonAutoConfiguration.class,
+        SecurityAutoConfiguration.class,
+        ServletWebSecurityAutoConfiguration.class,
+        SecurityFilterAutoConfiguration.class
+    })
+    @Import({
+        StaticPageConfiguration.class,
+        AdminSecurityConfiguration.class,
+        AdminRouteMatchers.class,
+        AdminRequestPolicy.class,
+        SecurityRefusal.class,
+        BrowserSessionAdapter.class,
+        PreAuthSessionGuard.class,
+        LoginThrottle.class,
+        LoginRefusalRecorder.class,
+        OwnerSubjectPolicy.class,
+        BearerTokenAuthenticationProvider.class,
+        TokenAdminAuthMethod.class,
+        OidcAdminAuthMethod.class,
+        SessionProbeController.class
+    })
+    static class OidcIntegrationConfig {
+
+        @Bean
+        Clock clock() {
+            return Clock.systemUTC();
+        }
+
+        @Bean
+        Digester digester() {
+            return new Sha256Digester();
+        }
+
+        @Bean
+        WebSecuritySettings webSecuritySettings(String idpBaseUrl) {
+            return new WebSecuritySettings(
+                AdminAuthMode.OIDC,
+                SecretValue.of("mcp-oidc-test-token-01"),
+                SecretValue.of("adm-oidc-test-token-01"),
+                "https://admin.opermand.test",
+                idpBaseUrl,
+                CLIENT_ID,
+                SecretValue.of("client-secret"),
+                OWNER_SUB,
+                null,
+                "Opermand",
+                "Target",
+                false
+            );
+        }
+
+        @Bean
+        ClientRegistrationRepository clientRegistrationRepository(WebSecuritySettings settings, String idpBaseUrl) {
+            ClientRegistration reg = ClientRegistration.withRegistrationId(OidcAdminAuthMethod.REGISTRATION_ID)
+                .clientId(settings.oidcClientId())
+                .clientSecret("client-secret")
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri(settings.oidcRedirectUri())
+                .scope("openid")
+                .authorizationUri(idpBaseUrl + "/authorize")
+                .tokenUri(idpBaseUrl + "/token")
+                .jwkSetUri(idpBaseUrl + "/jwks")
+                .issuerUri(idpBaseUrl)
+                .userNameAttributeName("sub")
+                .build();
+            return new InMemoryClientRegistrationRepository(reg);
+        }
+
+        @Bean
+        DeviceTokenService deviceTokenService(Digester digester, Clock clock) {
+            return new DeviceTokenService(
+                new DeviceTokenStore() {
+                    @Override
+                    public void insert(DeviceToken token) {
+                    }
+
+                    @Override
+                    public java.util.Optional<DeviceToken> findById(DeviceTokenId id) {
+                        return java.util.Optional.empty();
+                    }
+
+                    @Override
+                    public List<DeviceTokenSummary> listAll() {
+                        return List.of();
+                    }
+
+                    @Override
+                    public boolean appendRevocationIfAbsent(DeviceTokenId id, Instant revokedAt, String revokedBy) {
+                        return false;
+                    }
+                },
+                event -> {
+                },
+                digester,
+                clock
+            );
+        }
+    }
+}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Opermand Administration</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar" hidden>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">&gt;_</span>
+        <div>
+          <strong id="brand-name">Opermand</strong>
+          <small id="brand-target"></small>
+        </div>
+      </div>
+      <nav aria-label="Administration navigation">
+        <a href="/" data-nav-path="/">Work</a>
+        <a href="/history" data-nav-path="/history">History</a>
+        <a href="/servers" data-nav-path="/servers">Servers &amp; Policy</a>
+        <a href="/devices" data-nav-path="/devices">Device Tokens</a>
+        <a href="/reconciliation" data-nav-path="/reconciliation">Reconciliation</a>
+        <a href="/bridge" data-nav-path="/bridge">Environment</a>
+        <a href="/preferences" data-nav-path="/preferences">Preferences</a>
+      </nav>
+      <div class="sidebar-actions">
+        <button type="button" id="logout-btn" class="btn secondary">Sign out</button>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar" id="topbar">
+        <div class="topbar-meta">
+          <span id="version-badge" class="pill" hidden></span>
+          <button type="button" id="version-refresh-btn" class="btn secondary small" hidden>Check updates</button>
+          <a id="version-notes-link" class="link" href="https://github.com/jaeseongs95/Opermand/releases" target="_blank" rel="noopener noreferrer" hidden>Release notes</a>
+        </div>
+        <div class="session-pill">
+          <span id="connection-status" class="pill">Checking session...</span>
+        </div>
+      </header>
+
+      <div id="reconciliation-banner" class="banner" role="alert" hidden>
+        <span id="reconciliation-banner-text"></span>
+        <a href="/reconciliation" data-nav-path="/reconciliation" class="btn small">Reconcile now</a>
+      </div>
+
+      <main id="main-content" tabindex="-1">
+        <div id="view-root" class="view-root">
+          <p class="muted">Loading Opermand...</p>
+        </div>
+      </main>
+
+      <footer class="footer">
+        <a id="source-offer-link" href="https://github.com/jaeseongs95/Opermand/tree/v3.0.0" target="_blank" rel="noopener noreferrer">Source code (AGPL-3.0-or-later)</a>
+      </footer>
+    </div>
+  </div>
+</body>
+</html>

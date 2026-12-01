@@ -1,0 +1,382 @@
+package io.github.jaeseongs95.opermand.server.assembly;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.web.client.RestClient;
+
+import io.github.jaeseongs95.opermand.app.agentcli.AgentReleaseCatalog;
+import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
+import io.github.jaeseongs95.opermand.app.policy.ConfiguredFilePathPolicy;
+import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
+import io.github.jaeseongs95.opermand.app.remote.FilePathPolicy;
+import io.github.jaeseongs95.opermand.app.remote.SshSettings;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
+import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
+import io.github.jaeseongs95.opermand.domain.command.CommandPolicyDocument;
+import io.github.jaeseongs95.opermand.domain.command.PolicySnapshot;
+import io.github.jaeseongs95.opermand.domain.command.TargetPolicy;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
+import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
+import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
+import io.github.jaeseongs95.opermand.domain.target.ResolvedTargets;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.Target;
+import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
+import io.github.jaeseongs95.opermand.server.config.BridgeTargetsConverter;
+import io.github.jaeseongs95.opermand.server.config.SecretValueConverter;
+import io.github.jaeseongs95.opermand.server.config.StorageLocationValidator;
+import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartBlocker;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.ShutdownHandler;
+import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
+import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
+import io.github.jaeseongs95.opermand.server.secret.LocalFileSecretStore;
+import io.github.jaeseongs95.opermand.server.secret.VaultSecretStore;
+import io.github.jaeseongs95.opermand.ssh.profile.ProfileCatalog;
+import io.github.jaeseongs95.opermand.ssh.profile.ProfileEntry;
+import io.github.jaeseongs95.opermand.ssh.profile.TomlProfileLoader;
+import io.github.jaeseongs95.opermand.ssh.session.SessionReapSettings;
+import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
+import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.web.release.NpmRegistryCatalog;
+import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+
+/**
+ * Product configuration assembly binding {@link BridgeProperties} ({@code BRIDGE_*}) to {@link PortalAssembly},
+ * secret resolvers (U8), and process lifecycle management (U19) (stage 4 design A.1, S4-AS-01, D-0138).
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(BridgeProperties.class)
+@Import({
+    PortalAssembly.class,
+    SecretValueConverter.class,
+    BridgeTargetsConverter.class,
+    StorageLocationValidator.class
+})
+public class SettingsAssembly {
+
+    private static final Logger LOG = LoggerFactory.getLogger(SettingsAssembly.class);
+
+    @Bean
+    @ConditionalOnMissingBean
+    public StorageSettings storageSettings(BridgeProperties properties, StorageLocationValidator validator) {
+        Path dataDir = properties.data().dir();
+        if (dataDir == null) {
+            throw new IllegalStateException("BRIDGE_DATA_DIR must be configured");
+        }
+        validator.validate(dataDir);
+        ArtifactLimits limits = new ArtifactLimits(
+            properties.transfer().budget().bytes(),
+            properties.transfer().max().bytes(),
+            ArtifactLimits.CHUNK_BYTES,
+            ArtifactLimits.UPLOAD_TTL,
+            ArtifactLimits.DEFAULT_DISK_MARGIN_BYTES
+        );
+        return StorageSettings.underDataDir(dataDir, limits, StagingTimes.defaults());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ConnectionFiles connectionFiles(BridgeProperties properties) {
+        Path configPath = properties.config().path();
+        if (configPath == null) {
+            throw new IllegalStateException("BRIDGE_CONFIG_PATH must be configured");
+        }
+        Path dataDir = properties.data().dir();
+        Path knownHosts;
+        if (dataDir != null) {
+            knownHosts = dataDir.toAbsolutePath().normalize().resolve("known_hosts");
+        } else {
+            Path parent = configPath.toAbsolutePath().normalize().getParent();
+            knownHosts = parent != null ? parent.resolve("known_hosts") : Path.of("known_hosts").toAbsolutePath();
+        }
+        return new ConnectionFiles(configPath, knownHosts);
+    }
+
+    @Bean
+    public SshSettings sshSettings(BridgeProperties properties, ConnectionFiles files) {
+        return new SshSettings(
+            SshSettings.DEFAULT_CONNECT_TIMEOUT,
+            SshSettings.DEFAULT_HEARTBEAT_INTERVAL,
+            SshSettings.DEFAULT_HEARTBEAT_NO_REPLY_MAX,
+            SshSettings.DEFAULT_IDLE_PROBE_AFTER,
+            SshSettings.DEFAULT_EXEC_REPLY_TIMEOUT,
+            SshSettings.DEFAULT_CHANNEL_PERMITS,
+            SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS,
+            properties.host().resolvedMode(),
+            files.knownHosts()
+        );
+    }
+
+    @Bean
+    public SessionReapSettings sessionReapSettings() {
+        return SessionReapSettings.defaults();
+    }
+
+    @Bean
+    public ConcurrencyLimits concurrencyLimits(BridgeProperties properties) {
+        ConcurrencyLimits limits = ConcurrencyLimits.defaults();
+        if (properties.max().concurrency() != null) {
+            limits = limits.withGlobalConcurrency(new Capacity(properties.max().concurrency()));
+        }
+        if (properties.queue().capacity() != null) {
+            limits = limits.withQueueCapacity(new Capacity(properties.queue().capacity()));
+        }
+        for (Target target : properties.targets().targets()) {
+            if (target.maxConcurrency() instanceof CapacityOverride.Explicit explicit) {
+                limits = limits.withTargetConcurrency(target.id(), explicit.capacity());
+            }
+            if (target.queueCapacity() instanceof CapacityOverride.Explicit explicit) {
+                limits = limits.withTargetQueueCapacity(target.id(), explicit.capacity());
+            }
+        }
+        return limits;
+    }
+
+    @Bean
+    public AdmissionLimits admissionLimits() {
+        return AdmissionLimits.defaults();
+    }
+
+    @Bean
+    public ApprovalPolicy approvalPolicy(BridgeProperties properties) {
+        return new ApprovalPolicy(new Capacity(properties.request().capacity()));
+    }
+
+    @Bean
+    public ExecutionLimits executionLimits() {
+        return ExecutionLimits.defaults();
+    }
+
+    @Bean
+    public ProfileCatalog profileCatalog(TomlProfileLoader loader, ConnectionFiles files) {
+        return loader.load(files.profileFile());
+    }
+
+    @Bean
+    public ConfiguredTargets configuredTargets(BridgeProperties properties) {
+        List<Target> configured = properties.targets().targets();
+        return () -> configured;
+    }
+
+    @Bean
+    public TargetSource targetSource(BridgeProperties properties, ProfileCatalog catalog, Digester digester) {
+        List<Target> configured = properties.targets().targets();
+        if (configured.isEmpty()) {
+            return new ResolvedTargets(List.of())::lookup;
+        }
+        List<ResolvedTarget> resolved = new ArrayList<>(configured.size());
+        for (Target target : configured) {
+            ConnectionProfile reader = requireProfile(catalog, target.readProfile(), target);
+            ConnectionProfile writer = requireProfile(catalog, target.writeProfile(), target);
+            List<ConnectionProfile> jumps = resolveJumpChain(catalog, writer);
+            resolved.add(ResolvedTarget.of(target, reader, writer, jumps, digester));
+        }
+        ResolvedTargets targets = new ResolvedTargets(resolved);
+        return targets::lookup;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AgentReleaseCatalog agentReleaseCatalog() {
+        return new NpmRegistryCatalog(RestClient.builder());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public FilePathPolicy filePathPolicy(TargetSource targets, ObjectProvider<CommandPolicyStore> policyProvider) {
+        CommandPolicyStore policies = policyProvider.getIfAvailable(EmptyPolicyStore::new);
+        return new ConfiguredFilePathPolicy(targets, policies);
+    }
+
+    private static final class EmptyPolicyStore implements CommandPolicyStore {
+        @Override
+        public PolicySnapshot current() {
+            return new PolicySnapshot(0L, CommandPolicyDocument.empty());
+        }
+
+        @Override
+        public TargetPolicy targetPolicy(io.github.jaeseongs95.opermand.domain.id.TargetId targetId) {
+            return TargetPolicy.none();
+        }
+
+        @Override
+        public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+            return new PolicySnapshot(expectedRevision + 1, next);
+        }
+    }
+
+    @Bean
+    public ThreadPoolTaskScheduler taskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(8);
+        scheduler.setThreadNamePrefix("portal-timer-");
+        scheduler.setDaemon(true);
+        return scheduler;
+    }
+
+    @Bean
+    @Primary
+    public TaskExecutor taskExecutor() {
+        SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("portal-work-");
+        executor.setVirtualThreads(true);
+        return executor;
+    }
+
+    @Bean
+    public LocalFileSecretStore localFileSecretStore(BridgeProperties properties, PrivateStorages privateStorages) {
+        return new LocalFileSecretStore(properties.secret().store().dir(), privateStorages);
+    }
+
+    @Bean
+    public VaultSecretStore vaultSecretStore(BridgeProperties properties, LocalFileSecretStore localFileSecretStore) {
+        return new VaultSecretStore(
+            properties.vault().url(),
+            properties.vault().mount(),
+            properties.vault().token().ref(),
+            localFileSecretStore
+        );
+    }
+
+    @Bean
+    public SystemdEntry systemdEntry() {
+        return new SystemdEntry();
+    }
+
+    @Bean
+    public RestartBlocker maintenanceRestartBlocker(MaintenanceStore maintenanceStore) {
+        Objects.requireNonNull(maintenanceStore, "maintenanceStore");
+        return new RestartBlocker() {
+            @Override
+            public String blockerName() {
+                return "maintenance";
+            }
+
+            @Override
+            public boolean isBusy() {
+                return maintenanceStore.occupied();
+            }
+        };
+    }
+
+    @Bean
+    public RestartGate restartGate(List<RestartBlocker> blockers) {
+        return new RestartGate(blockers);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ShutdownHandler shutdownHandler(ConfigurableApplicationContext context) {
+        return exitStatus -> {
+            int code = SpringApplication.exit(context, () -> exitStatus);
+            LOG.info("Application context closed with exit code {}", code);
+        };
+    }
+
+    @Bean
+    public RestartRequester restartRequester(RestartGate gate, SystemdEntry systemdEntry, Environment environment, ShutdownHandler shutdownHandler) {
+        SupervisorKind supervisor = systemdEntry.detectSupervisor(environment, WindowsServiceEntry.isWindowsServiceActive());
+        return new ExitCodeRestartRequester(gate, supervisor, shutdownHandler);
+    }
+
+    @Bean
+    public StartupFailureGuard startupFailureGuard(BridgeProperties properties, StorageSettings storageSettings) {
+        Path dir = properties.data().dir();
+        if (dir == null) {
+            Path parent = storageSettings.artifactsFolder().toAbsolutePath().normalize().getParent();
+            dir = parent != null ? parent : storageSettings.artifactsFolder().toAbsolutePath().normalize();
+        }
+        return new StartupFailureGuard(dir);
+    }
+
+    @Bean
+    public PortalLifecycle portalLifecycle(RestartRequester restartRequester, StartupFailureGuard startupFailureGuard, ShutdownHandler shutdownHandler) {
+        return new PortalLifecycle(restartRequester, startupFailureGuard, shutdownHandler);
+    }
+
+    @Bean
+    public WebSecuritySettings webSecuritySettings(BridgeProperties properties) {
+        boolean multiTarget = properties.targets().targets().size() > 1;
+        return new WebSecuritySettings(
+            AdminAuthMode.parse(properties.admin().auth().mode()),
+            properties.mcp().token(),
+            properties.admin().token(),
+            properties.admin().origin(),
+            properties.oidc().issuer(),
+            properties.oidc().client().id(),
+            properties.oidc().client().secret(),
+            properties.oidc().owner().subject(),
+            properties.ui().ticket().key(),
+            properties.display().name(),
+            properties.target().display().name(),
+            multiTarget,
+            properties.ui().enabled()
+        );
+    }
+
+    @Bean
+    public SourceOffer sourceOffer(BridgeProperties properties) {
+        Package pkg = SettingsAssembly.class.getPackage();
+        String version = pkg != null ? pkg.getImplementationVersion() : null;
+        return SourceOffer.resolve(properties.source().url(), version);
+    }
+
+    private static ConnectionProfile requireProfile(ProfileCatalog catalog, ProfileAlias alias, Target target) {
+        return catalog.find(alias)
+            .map(ProfileEntry::connection)
+            .orElseThrow(() -> new IllegalStateException("Target '" + target.id().value() + "' references unknown SSH profile '" + alias.value() + "'"));
+    }
+
+    private static List<ConnectionProfile> resolveJumpChain(ProfileCatalog catalog, ConnectionProfile leaf) {
+        List<ConnectionProfile> jumps = new ArrayList<>();
+        Set<ProfileAlias> visited = new HashSet<>();
+        Setting<ProfileAlias> next = leaf.via();
+        while (next instanceof Setting.Given<ProfileAlias> given) {
+            ProfileAlias alias = given.value();
+            if (!visited.add(alias)) {
+                throw new IllegalStateException("Cyclic SSH jump chain detected at profile '" + alias.value() + "'");
+            }
+            ConnectionProfile jump = catalog.find(alias)
+                .map(ProfileEntry::connection)
+                .orElseThrow(() -> new IllegalStateException("Unknown jump SSH profile '" + alias.value() + "'"));
+            jumps.add(jump);
+            next = jump.via();
+        }
+        return List.copyOf(jumps);
+    }
+}

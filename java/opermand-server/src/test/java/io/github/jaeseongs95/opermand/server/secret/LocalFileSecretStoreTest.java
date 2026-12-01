@@ -1,0 +1,234 @@
+package io.github.jaeseongs95.opermand.server.secret;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileStore;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.secret.SecretResolutionException;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+
+class LocalFileSecretStoreTest {
+
+    private static PrivateStorages privateStorages() {
+        return new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+    }
+
+    private static Path createPrivateDir(Path root) throws IOException {
+        Path secretDir = root.resolve("secrets");
+        privateStorages().createFolder(secretDir);
+        return secretDir;
+    }
+
+    private static void writePrivateSecret(Path file, byte[] bytes) throws IOException {
+        try (FileChannel channel = privateStorages().open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ByteBuffer buf = ByteBuffer.wrap(bytes);
+            while (buf.hasRemaining()) {
+                channel.write(buf);
+            }
+        }
+    }
+
+    private static void writePrivateSecret(Path file, String text) throws IOException {
+        writePrivateSecret(file, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("S4-RK-04: resolves secret://file/<name> from BRIDGE_SECRET_STORE_DIR and strips trailing line endings")
+    void resolvesSecretAndStripsTrailingNewlines(@TempDir Path dir) throws Exception {
+        Path secretDir = createPrivateDir(dir);
+        writePrivateSecret(secretDir.resolve("ssh-pass"), "s3cr3t-pass\r\n");
+        LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
+
+        assertThat(store.provider()).isEqualTo("file");
+        assertThat(store.resolve(SecretReference.parse("secret://file/ssh-pass")))
+            .isEqualTo(SecretValue.of("s3cr3t-pass"));
+    }
+
+    @Test
+    @DisplayName("S4-RK-04: rejects unconfigured dir, wrong provider, missing file, directory entry, and empty file")
+    void rejectsInvalidEntriesWithoutLeakingValues(@TempDir Path dir) throws Exception {
+        LocalFileSecretStore unconfigured = new LocalFileSecretStore(null);
+        assertThatThrownBy(() -> unconfigured.resolve(SecretReference.parse("secret://file/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("BRIDGE_SECRET_STORE_DIR");
+
+        Path secretDir = createPrivateDir(dir);
+        LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://vault/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Expected provider 'file'");
+
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/missing")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("not found");
+
+        Files.createDirectory(secretDir.resolve("subdir"));
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/subdir")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("not a regular file");
+
+        writePrivateSecret(secretDir.resolve("empty"), "\r\n");
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/empty")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("empty");
+
+        LocalFileSecretStore missingDirStore = new LocalFileSecretStore(secretDir.resolve("no-such-dir"));
+        assertThatThrownBy(() -> missingDirStore.resolve(SecretReference.parse("secret://file/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("does not exist");
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("S4-RK-04 / D-0064: rejects symbolic links without leaking secret target contents")
+    void rejectsSymbolicLinksWithoutLeakingValues(@TempDir Path dir) throws Exception {
+        Path secretDir = createPrivateDir(dir);
+        LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
+        Path outside = Files.writeString(dir.resolve("real-target"), "outside-secret", StandardCharsets.UTF_8);
+        Path link = secretDir.resolve("linked-secret");
+        boolean linked;
+        try {
+            Files.createSymbolicLink(link, outside);
+            linked = true;
+        } catch (UnsupportedOperationException | IOException ex) {
+            linked = false;
+        }
+        assertThat(linked).as("this test is tagged fs-links and requires symbolic link creation support").isTrue();
+
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/linked-secret")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Symbolic links")
+            .hasMessageNotContaining("outside-secret");
+    }
+
+    @Test
+    @DisplayName("SEC-06: rejects secret files exceeding MAX_SECRET_BYTES without leaking contents")
+    void rejectsOversizedSecretFileWithoutLeakingValues(@TempDir Path dir) throws Exception {
+        Path secretDir = createPrivateDir(dir);
+        String oversized = "OVERSIZE_MARKER_" + "A".repeat(LocalFileSecretStore.MAX_SECRET_BYTES);
+        writePrivateSecret(secretDir.resolve("too-big"), oversized);
+        LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
+
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/too-big")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("maximum size")
+            .hasMessageNotContaining("OVERSIZE_MARKER_");
+    }
+
+    @Test
+    @DisplayName("SEC-06: rejects invalid UTF-8 bytes in secret files without leaking raw content")
+    void rejectsInvalidUtf8Bytes(@TempDir Path dir) throws Exception {
+        Path secretDir = createPrivateDir(dir);
+        writePrivateSecret(secretDir.resolve("bad-utf8"), new byte[] {(byte) 0xFF, (byte) 0xFE, 0x41});
+        LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
+
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/bad-utf8")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("UTF-8");
+    }
+
+    @Test
+    @DisplayName("SEC-06: rejects wide directory and file permissions on POSIX/NTFS and via PrivateStorages policy")
+    void rejectsWideDirectoryOrFilePermissions(@TempDir Path dir) throws Exception {
+        Path wideDir = dir.resolve("wide-dir");
+        Files.createDirectories(wideDir);
+        PosixFileAttributeView dirPosix = Files.getFileAttributeView(wideDir, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        if (dirPosix != null) {
+            dirPosix.setPermissions(PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        Files.writeString(wideDir.resolve("secret-1"), "top-secret-value", StandardCharsets.UTF_8);
+
+        LocalFileSecretStore wideDirStore = new LocalFileSecretStore(wideDir);
+        assertThatThrownBy(() -> wideDirStore.resolve(SecretReference.parse("secret://file/secret-1")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("owner-only")
+            .hasMessageNotContaining("top-secret-value");
+
+        Path strictDir = createPrivateDir(dir);
+        Path wideFile = strictDir.resolve("wide-file");
+        writePrivateSecret(wideFile, "wide-secret-value");
+        PosixFileAttributeView filePosix = Files.getFileAttributeView(wideFile, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        if (filePosix != null) {
+            filePosix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
+        } else {
+            AclFileAttributeView parentAcl = Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            AclFileAttributeView wideFileAcl = Files.getFileAttributeView(wideFile, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            if (parentAcl != null && wideFileAcl != null) {
+                wideFileAcl.setAcl(parentAcl.getAcl());
+            }
+        }
+        LocalFileSecretStore strictDirStore = new LocalFileSecretStore(strictDir);
+        if (filePosix != null) {
+            assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/wide-file")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("owner-only")
+                .hasMessageNotContaining("wide-secret-value");
+        }
+
+        PrivateStorage rejectingRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore store) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) {
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) {
+                throw new UnsafeStorageException(file.toString(), "rejected by policy");
+            }
+        };
+        LocalFileSecretStore policyStore = new LocalFileSecretStore(strictDir, new PrivateStorages(List.of(rejectingRule)));
+        writePrivateSecret(strictDir.resolve("policy-checked"), "policy-secret-value");
+        assertThatThrownBy(() -> policyStore.resolve(SecretReference.parse("secret://file/policy-checked")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("owner-only")
+            .hasMessageNotContaining("policy-secret-value");
+
+        // Regular file passed as storeDir, missing entry & directory entry rejected
+        Path notADir = Files.writeString(dir.resolve("regular-as-dir"), "x", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> new LocalFileSecretStore(notADir).resolve(SecretReference.parse("secret://file/a")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("does not exist");
+        Files.createDirectories(strictDir.resolve("subdir-entry"));
+        assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/missing-entry")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("not found");
+        assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/subdir-entry")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("regular file");
+    }
+}
