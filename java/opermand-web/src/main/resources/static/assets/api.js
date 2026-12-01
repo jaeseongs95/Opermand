@@ -1,3 +1,5 @@
+import { getLang } from './i18n.js';
+
 const state = {
   csrfToken: null,
 };
@@ -13,6 +15,9 @@ export function getCsrfToken() {
 export async function apiRequest(path, { method = 'GET', body = undefined, headers = {} } = {}) {
   const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };
+  if (!reqHeaders['Accept-Language']) {
+    reqHeaders['Accept-Language'] = getLang() === 'ko' ? 'ko-KR,ko;q=0.9,en;q=0.8' : 'en-US,en;q=0.9';
+  }
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(upperMethod);
 
   if (isMutation && state.csrfToken && !reqHeaders['X-CSRF-TOKEN']) {

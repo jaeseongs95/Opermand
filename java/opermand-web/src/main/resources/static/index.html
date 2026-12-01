@@ -8,7 +8,7 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#main-content">Skip to content</a>
+  <a class="skip-link" href="#main-content" data-i18n="skipToContent">Skip to content</a>
   <div class="layout">
     <aside class="sidebar" id="sidebar" hidden>
       <div class="brand">
@@ -18,17 +18,17 @@
           <small id="brand-target"></small>
         </div>
       </div>
-      <nav aria-label="Administration navigation">
-        <a href="/" data-nav-path="/">Work</a>
-        <a href="/history" data-nav-path="/history">History</a>
-        <a href="/servers" data-nav-path="/servers">Servers &amp; Policy</a>
-        <a href="/devices" data-nav-path="/devices">Device Tokens</a>
-        <a href="/reconciliation" data-nav-path="/reconciliation">Reconciliation</a>
-        <a href="/bridge" data-nav-path="/bridge">Environment</a>
-        <a href="/preferences" data-nav-path="/preferences">Preferences</a>
+      <nav aria-label="Administration navigation" data-i18n-aria-label="navLabel">
+        <a href="/" data-nav-path="/" data-i18n="navWork">Work</a>
+        <a href="/history" data-nav-path="/history" data-i18n="navHistory">History</a>
+        <a href="/servers" data-nav-path="/servers" data-i18n="navServers">Servers &amp; Policy</a>
+        <a href="/devices" data-nav-path="/devices" data-i18n="navDevices">Device Tokens</a>
+        <a href="/reconciliation" data-nav-path="/reconciliation" data-i18n="navReconciliation">Reconciliation</a>
+        <a href="/bridge" data-nav-path="/bridge" data-i18n="navBridge">Environment</a>
+        <a href="/preferences" data-nav-path="/preferences" data-i18n="navPreferences">Preferences</a>
       </nav>
       <div class="sidebar-actions">
-        <button type="button" id="logout-btn" class="btn secondary">Sign out</button>
+        <button type="button" id="logout-btn" class="btn secondary" data-i18n="signOut">Sign out</button>
       </div>
     </aside>
 
@@ -36,27 +36,31 @@
       <header class="topbar" id="topbar">
         <div class="topbar-meta">
           <span id="version-badge" class="pill" hidden></span>
-          <button type="button" id="version-refresh-btn" class="btn secondary small" hidden>Check updates</button>
-          <a id="version-notes-link" class="link" href="https://github.com/jaeseongs95/Opermand/releases" target="_blank" rel="noopener noreferrer" hidden>Release notes</a>
+          <button type="button" id="version-refresh-btn" class="btn secondary small" data-i18n="checkUpdates" hidden>Check updates</button>
+          <a id="version-notes-link" class="link" href="https://github.com/jaeseongs95/Opermand/releases" target="_blank" rel="noopener noreferrer" data-i18n="releaseNotes" hidden>Release notes</a>
         </div>
-        <div class="session-pill">
-          <span id="connection-status" class="pill">Checking session...</span>
+        <div class="topbar-controls">
+          <label class="lang-switcher" for="topbar-lang">
+            <span class="sr-only" data-i18n="languageLabel">Language</span>
+            <select id="topbar-lang" class="lang-select" aria-label="Language"></select>
+          </label>
+          <span id="connection-status" class="pill" data-i18n="checkingSession">Checking session...</span>
         </div>
       </header>
 
       <div id="reconciliation-banner" class="banner" role="alert" hidden>
         <span id="reconciliation-banner-text"></span>
-        <a href="/reconciliation" data-nav-path="/reconciliation" class="btn small">Reconcile now</a>
+        <a href="/reconciliation" data-nav-path="/reconciliation" class="btn small" data-i18n="reconcileNow">Reconcile now</a>
       </div>
 
       <main id="main-content" tabindex="-1">
         <div id="view-root" class="view-root">
-          <p class="muted">Loading Opermand...</p>
+          <p class="muted" data-i18n="loadingApp">Loading Opermand...</p>
         </div>
       </main>
 
       <footer class="footer">
-        <a id="source-offer-link" href="https://github.com/jaeseongs95/Opermand/tree/v3.0.0" target="_blank" rel="noopener noreferrer">Source code (AGPL-3.0-or-later)</a>
+        <a id="source-offer-link" href="https://github.com/jaeseongs95/Opermand/tree/v3.0.0" target="_blank" rel="noopener noreferrer" data-i18n="sourceCodeLink">Source code (AGPL-3.0-or-later)</a>
       </footer>
     </div>
   </div>
