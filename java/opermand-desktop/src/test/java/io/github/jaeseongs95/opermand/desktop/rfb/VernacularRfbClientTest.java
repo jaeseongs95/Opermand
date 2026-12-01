@@ -83,7 +83,7 @@ class VernacularRfbClientTest {
                     new DesktopAction.TextAction("A\n\t한")
                 )));
 
-                server.awaitEvents(10, Duration.ofSeconds(5));
+                server.awaitEvents(12, Duration.ofSeconds(5));
                 assertThat(server.keys).contains(
                     new RecordedKey(true, 0xffe1),
                     new RecordedKey(true, 0x41),
@@ -101,7 +101,7 @@ class VernacularRfbClientTest {
                 );
 
                 assertThat(client.releaseHeldInputs()).isTrue();
-                server.awaitEvents(12, Duration.ofSeconds(5));
+                server.awaitEvents(14, Duration.ofSeconds(5));
                 assertThat(server.keys).contains(new RecordedKey(false, 0xffe1));
                 assertThat(server.pointers).contains(new RecordedPointer(0, 2, 1));
             }
