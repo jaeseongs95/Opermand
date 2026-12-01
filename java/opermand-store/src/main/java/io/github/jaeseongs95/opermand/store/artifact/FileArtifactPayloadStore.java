@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
-import java.nio.file.AccessDeniedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -41,6 +40,7 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * {@link ArtifactPayloadStore} over one folder, {@code StorageRoots#artifacts()}: the bytes of an artifact are stored encrypted at rest as {@code <id>.part} using
@@ -62,8 +62,6 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
      * without triggering Windows mandatory-lock read failures on data bytes {@code [0..fileSize)} (SSH_PORTAL-D-0167).
      */
     private static final long WRITE_LOCK_OFFSET = Long.MAX_VALUE - 1L;
-    private static final int MAX_TRANSIENT_MOVE_ATTEMPTS = 5;
-    private static final long INITIAL_MOVE_RETRY_DELAY_MS = 10L;
 
     @FunctionalInterface
     interface FileMover {
@@ -71,14 +69,14 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     }
 
     private final Path root;
-    private final PrivateStorages storages;
+    private final PrivateFileVault vault;
     private final ChunkedAeadCodec codec;
-    private final FileMover mover;
-    private final LongConsumer retryWait;
 
     @Autowired
     public FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec) {
-        this(roots, storages, codec, Files::move, ms -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(ms)));
+        this.root = Objects.requireNonNull(roots, "roots").artifacts();
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"));
+        this.codec = Objects.requireNonNull(codec, "codec");
     }
 
     /** Convenience constructor for unit tests without Spring: derives a keyring under {@code roots.keyring()}. */
@@ -88,10 +86,10 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
 
     FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec, FileMover mover, LongConsumer retryWait) {
         this.root = Objects.requireNonNull(roots, "roots").artifacts();
-        this.storages = Objects.requireNonNull(storages, "storages");
+        Objects.requireNonNull(mover, "mover");
+        Objects.requireNonNull(retryWait, "retryWait");
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"), (src, dst, opts) -> mover.move(src, dst), dir -> { }, retryWait);
         this.codec = Objects.requireNonNull(codec, "codec");
-        this.mover = Objects.requireNonNull(mover, "mover");
-        this.retryWait = Objects.requireNonNull(retryWait, "retryWait");
     }
 
     private static ChunkedAeadCodec defaultCodec(StorageRoots roots, PrivateStorages storages) {
@@ -110,9 +108,9 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Path folder = preparedRoot();
         Path file = fileOf(folder, id);
         try {
-            boolean exists = Files.exists(file, LinkOption.NOFOLLOW_LINKS);
+            boolean exists = vault.exists(file);
             if (exists) {
-                storages.requireRegularFile(file);
+                vault.requireRegularFile(file);
             } else if (offset != 0) {
                 // A file is created by its first chunk only; creating it for a later one would leave an empty file behind a refusal.
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
@@ -198,7 +196,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     public void delete(ArtifactId id) {
         Path file = fileOf(preparedRoot(), id);
         try {
-            Files.deleteIfExists(file);
+            vault.deleteIfExists(file);
         } catch (IOException e) {
             throw ioFailure(e);
         }
@@ -213,20 +211,10 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Path folder = preparedRoot();
         Path file = fileOf(folder, id);
         try {
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            if (!vault.exists(file)) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
-            Path quarantine = folder.resolve(QUARANTINE_FOLDER);
-            storages.createFolder(quarantine);
-            for (int attempt = 0; ; attempt++) {
-                Path candidate = attempt == 0 ? quarantine.resolve(id.value()) : quarantine.resolve(id.value() + "-" + attempt);
-                try {
-                    moveWithTransientRetry(file, candidate);
-                    return;
-                } catch (FileAlreadyExistsException ignored) {
-                    // Another file already holds this quarantine name; try the next suffix without overwriting.
-                }
-            }
+            vault.quarantineUnique(file, folder.resolve(QUARANTINE_FOLDER), id.value());
         } catch (UnsafeStorageException e) {
             throw unsafe(e);
         } catch (IOException e) {
@@ -242,7 +230,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             for (Path entry : entries) {
                 String name = entry.getFileName().toString();
                 if (STORED_NAME.matcher(name).matches()) {
-                    storages.requireRegularFile(entry);
+                    vault.requireRegularFile(entry);
                     found.add(new ArtifactId(name));
                 }
             }
@@ -284,9 +272,10 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
 
     @Override
     public DiskSpace usable() {
-        Path folder = preparedRoot();
         try {
-            return new DiskSpace(Files.getFileStore(folder).getUsableSpace());
+            return new DiskSpace(vault.usableBytes(root));
+        } catch (UnsafeStorageException e) {
+            throw unsafe(e);
         } catch (IOException e) {
             throw ioFailure(e);
         }
@@ -304,11 +293,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
 
     private Path preparedRoot() {
         try {
-            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
-                storages.createFolder(root);
-            }
-            storages.requireFolder(root);
-            return root;
+            return vault.ensureDirectory(root);
         } catch (UnsafeStorageException e) {
             throw unsafe(e);
         } catch (IOException e) {
@@ -318,11 +303,11 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
 
     private Path existingFile(ArtifactId id) {
         Path file = fileOf(preparedRoot(), id);
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+        if (!vault.exists(file)) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
         }
         try {
-            storages.requireRegularFile(file);
+            vault.requireRegularFile(file);
         } catch (UnsafeStorageException e) {
             throw unsafe(e);
         }
@@ -337,23 +322,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Set<OpenOption> options = create
             ? Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
             : Set.of(StandardOpenOption.READ, StandardOpenOption.WRITE);
-        return storages.open(file, options);
-    }
-
-    private void moveWithTransientRetry(Path source, Path target) throws IOException {
-        long delayMs = INITIAL_MOVE_RETRY_DELAY_MS;
-        for (int attempt = 1; ; attempt++) {
-            try {
-                mover.move(source, target);
-                return;
-            } catch (AccessDeniedException e) {
-                if (attempt >= MAX_TRANSIENT_MOVE_ATTEMPTS) {
-                    throw e;
-                }
-                retryWait.accept(delayMs);
-                delayMs = Math.min(delayMs * 2L, 80L);
-            }
-        }
+        return vault.openChannel(file, options);
     }
 
     private RequestRefusedException readFailure(IOException cause) {

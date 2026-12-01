@@ -2,15 +2,11 @@ package io.github.jaeseongs95.opermand.store.output;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
-import java.nio.file.AccessDeniedException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.Objects;
@@ -30,6 +26,7 @@ import io.github.jaeseongs95.opermand.app.output.OutputId;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 
@@ -65,8 +62,6 @@ public class OutputFiles {
     private static final Logger LOG = LoggerFactory.getLogger(OutputFiles.class);
     private static final Pattern STORED_NAME = Pattern.compile("([a-f0-9]{48})(?:00|01|02)");
     private static final String QUARANTINE_FOLDER = "quarantine";
-    private static final int MAX_TRANSIENT_MOVE_ATTEMPTS = 5;
-    private static final long INITIAL_MOVE_RETRY_DELAY_MS = 10L;
 
     @FunctionalInterface
     interface FileMover {
@@ -79,14 +74,12 @@ public class OutputFiles {
     }
 
     private final Path root;
-    private final PrivateStorages storages;
-    private final FileMover mover;
-    private final DirectorySyncer syncer;
-    private final LongConsumer retryWait;
+    private final PrivateFileVault vault;
 
     @Autowired
     public OutputFiles(StorageRoots roots, PrivateStorages storages) {
-        this(roots, storages, Files::move, OutputFiles::defaultDirectorySync, ms -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(ms)));
+        this.root = Objects.requireNonNull(roots, "roots").outputs().toAbsolutePath();
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"));
     }
 
     OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer) {
@@ -95,28 +88,16 @@ public class OutputFiles {
 
     OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer, LongConsumer retryWait) {
         this.root = Objects.requireNonNull(roots, "roots").outputs().toAbsolutePath();
-        this.storages = Objects.requireNonNull(storages, "storages");
-        this.mover = Objects.requireNonNull(mover, "mover");
-        this.syncer = Objects.requireNonNull(syncer, "syncer");
-        this.retryWait = Objects.requireNonNull(retryWait, "retryWait");
-    }
-
-    private static void defaultDirectorySync(Path directory) throws IOException {
-        if (supportsPosix(directory)) {
-            try (FileChannel folder = FileChannel.open(directory, StandardOpenOption.READ)) {
-                folder.force(true);
-            }
-        }
+        Objects.requireNonNull(mover, "mover");
+        Objects.requireNonNull(syncer, "syncer");
+        Objects.requireNonNull(retryWait, "retryWait");
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"), mover::move, syncer::sync, retryWait);
     }
 
     /** The output folder, created private to its owner when it does not exist yet; a path that is not a folder is refused. A folder that exists is used as it is. */
     public Path directory() {
         try {
-            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
-                storages.createFolder(root);
-            }
-            storages.requireFolder(root);
-            return root;
+            return vault.ensureDirectory(root);
         } catch (UnsafeStorageException e) {
             throw unsafe(root, e);
         } catch (IOException e) {
@@ -130,13 +111,15 @@ public class OutputFiles {
 
     /** True when the name exists, whether it is a file or a link (a link is not followed). */
     public boolean exists(Path file) {
-        return Files.exists(file, LinkOption.NOFOLLOW_LINKS);
+        return vault.exists(file);
     }
 
     /** The free bytes of the file store of the output folder. */
     public long usableBytes() {
         try {
-            return Files.getFileStore(directory()).getUsableSpace();
+            return vault.usableBytes(root);
+        } catch (UnsafeStorageException e) {
+            throw unsafe(root, e);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -145,7 +128,7 @@ public class OutputFiles {
     /** Refuses a file that is not a regular file (a folder, a device, a link whose target is missing). A link to a regular file is followed; who may use the file is not asked. */
     public void requireRegular(Path file) {
         try {
-            storages.requireRegularFile(file);
+            vault.requireRegularFile(file);
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         }
@@ -199,18 +182,10 @@ public class OutputFiles {
      */
     public void moveIntoPlace(Path part, Path target) {
         try {
-            moveWithTransientRetry(() -> {
-                try {
-                    mover.move(part, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException e) {
-                    LOG.warn("Atomic move not supported for {} -> {}; falling back to standard replace move", part.getFileName(), target.getFileName(), e);
-                    mover.move(part, target, StandardCopyOption.REPLACE_EXISTING);
-                }
-            });
+            vault.moveReplacingWithSync(part, target);
         } catch (IOException e) {
             throw failure(e);
         }
-        syncDirectory();
     }
 
     /**
@@ -219,18 +194,13 @@ public class OutputFiles {
      * {@code UnsupportedOperationException}, log a warning and continue rather than failing output completion only on Linux (defect D-0151).
      */
     public void syncDirectory() {
-        Path dir = directory();
-        try {
-            syncer.sync(dir);
-        } catch (IOException | UnsupportedOperationException e) {
-            LOG.warn("Directory fsync is unsupported or failed for {}; continuing after rename", dir, e);
-        }
+        vault.syncDirectoryBestEffort(directory());
     }
 
     /** Deletes the file or the link (the link's target is not touched); a missing file is not an error. */
     public void delete(Path file) {
         try {
-            Files.deleteIfExists(file);
+            vault.deleteIfExists(file);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -239,40 +209,12 @@ public class OutputFiles {
     /** Moves the file into the quarantine folder inside the output folder, under a name that is not taken yet. */
     public void quarantine(Path file) {
         try {
-            Path folder = directory().resolve(QUARANTINE_FOLDER);
-            storages.createFolder(folder);
-            Path target = folder.resolve(file.getFileName().toString());
-            for (int copy = 1; Files.exists(target, LinkOption.NOFOLLOW_LINKS); copy++) {
-                target = folder.resolve(file.getFileName().toString() + "-" + copy);
-            }
-            final Path destination = target;
-            moveWithTransientRetry(() -> mover.move(file, destination));
+            vault.quarantineUnique(file, directory().resolve(QUARANTINE_FOLDER), file.getFileName().toString());
             LOG.warn("Moved the payload {} of an output without a manifest to the quarantine folder", file.getFileName());
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         } catch (IOException e) {
             throw failure(e);
-        }
-    }
-
-    @FunctionalInterface
-    private interface IoAction {
-        void run() throws IOException;
-    }
-
-    private void moveWithTransientRetry(IoAction action) throws IOException {
-        long delayMs = INITIAL_MOVE_RETRY_DELAY_MS;
-        for (int attempt = 1; ; attempt++) {
-            try {
-                action.run();
-                return;
-            } catch (AccessDeniedException e) {
-                if (attempt >= MAX_TRANSIENT_MOVE_ATTEMPTS) {
-                    throw e;
-                }
-                retryWait.accept(delayMs);
-                delayMs = Math.min(delayMs * 2L, 80L);
-            }
         }
     }
 
@@ -298,28 +240,12 @@ public class OutputFiles {
      */
     private FileChannel open(Path file, Set<? extends OpenOption> newOptions, Set<? extends OpenOption> existingOptions) {
         try {
-            directory();
-            Set<OpenOption> creating = new HashSet<>(newOptions);
-            creating.add(StandardOpenOption.CREATE_NEW);
-            try {
-                return storages.open(file, creating);
-            } catch (IOException notCreated) { // FileAlreadyExistsException, and on Windows an AccessDeniedException for a folder
-                if (!exists(file)) {
-                    throw notCreated;
-                }
-                requireRegular(file);
-                return storages.open(file, existingOptions);
-            }
+            return vault.openPrivate(root, file, newOptions, existingOptions);
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         } catch (IOException e) {
             throw failure(e);
         }
-    }
-
-    /** Only the fsync of the folder depends on the posix view: Java can open and force a folder there and nowhere else. This is not a protection rule. */
-    private static boolean supportsPosix(Path path) throws IOException {
-        return Files.getFileStore(path).supportsFileAttributeView("posix");
     }
 
     private RequestRefusedException unsafe(Path file, UnsafeStorageException cause) {
