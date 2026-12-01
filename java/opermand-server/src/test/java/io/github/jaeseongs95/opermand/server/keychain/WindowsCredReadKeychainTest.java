@@ -15,8 +15,8 @@ import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
@@ -53,11 +53,12 @@ class WindowsCredReadKeychainTest {
     private static final VarHandle PERSIST = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("Persist"));
 
     @Test
+    @Tag("fs-acl")
     @DisplayName("Real Windows Credential Manager FFM roundtrip reads UTF-16LE secret and returns NotFound after delete")
     @SuppressWarnings("restricted")
     void realWindowsCredentialManagerRoundtrip() throws Throwable {
         WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
-        Assumptions.assumeTrue(keychain != null, "Advapi32.dll is unavailable on this host");
+        assertThat(keychain).as("Advapi32.dll available on Windows").isNotNull();
 
         SymbolLookup advapi32 = SymbolLookup.libraryLookup("Advapi32", Arena.global());
         Linker linker = Linker.nativeLinker();

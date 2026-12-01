@@ -52,20 +52,31 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("CredentialBlob"));
 
     private static final StructLayout CAPTURED_STATE_LAYOUT = Linker.Option.captureStateLayout();
-    private static final VarHandle GET_LAST_ERROR_HANDLE =
-        CAPTURED_STATE_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
 
     private final MethodHandle credReadW;
     private final MethodHandle credFree;
+    private final VarHandle getLastErrorHandle;
 
     WindowsCredReadKeychain(MethodHandle credReadW, MethodHandle credFree) {
         this.credReadW = credReadW;
         this.credFree = credFree;
+        this.getLastErrorHandle = resolveGetLastErrorHandle(CAPTURED_STATE_LAYOUT);
+    }
+
+    static VarHandle resolveGetLastErrorHandle(StructLayout layout) {
+        boolean hasGetLastError = layout.memberLayouts().stream()
+            .anyMatch(m -> "GetLastError".equals(m.name().orElse("")));
+        return hasGetLastError
+            ? layout.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"))
+            : null;
     }
 
     /** Attempts to bind {@code Advapi32.dll} via FFM; returns {@code null} when running on a non-Windows host. */
     @SuppressWarnings("restricted")
     public static WindowsCredReadKeychain tryCreate() {
+        if (resolveGetLastErrorHandle(CAPTURED_STATE_LAYOUT) == null) {
+            return null;
+        }
         try {
             SymbolLookup advapi32 = SymbolLookup.libraryLookup("Advapi32", Arena.global());
             MemorySegment readAddr = advapi32.find("CredReadW").orElse(null);
@@ -114,7 +125,10 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             MemorySegment capturedState = arena.allocate(CAPTURED_STATE_LAYOUT);
             int ok = (int) credReadW.invokeExact(capturedState, targetWide, CRED_TYPE_GENERIC, 0, outCredPtr);
             if (ok == 0) {
-                int lastError = (int) GET_LAST_ERROR_HANDLE.get(capturedState, 0L);
+                if (getLastErrorHandle == null) {
+                    return new KeychainLookupResult.Unavailable("CredReadW failed (GetLastError unavailable)");
+                }
+                int lastError = (int) getLastErrorHandle.get(capturedState, 0L);
                 if (lastError == ERROR_NOT_FOUND) {
                     return new KeychainLookupResult.NotFound();
                 }

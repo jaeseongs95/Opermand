@@ -7,6 +7,7 @@ import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.foreign.Arena;
+import java.lang.foreign.Linker;
 import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.StructLayout;
@@ -20,6 +21,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -75,12 +77,11 @@ class KeychainCoverageTest {
     }
 
     @Test
+    @Tag("fs-acl")
     @DisplayName("WindowsCredReadKeychain reports Unavailable when Win32 CredReadW returns a non-NOT_FOUND error")
     void windowsCredReadWin32ParameterError() {
         WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
-        if (keychain == null) {
-            return;
-        }
+        assertThat(keychain).isNotNull();
         assertThat(keychain.lookup("svc-" + "x".repeat(40_000), "acct"))
             .isInstanceOf(KeychainLookupResult.Unavailable.class);
     }
@@ -191,6 +192,12 @@ class KeychainCoverageTest {
         );
         assertThat(new WindowsCredReadKeychain(readThrows, freeStub).lookup("svc", "acct"))
             .isInstanceOf(KeychainLookupResult.Unavailable.class);
+
+        // 5. Non-Windows capture state layout (errno only) -> GetLastError handle is absent (null) cleanly
+        StructLayout errnoOnly = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("errno"));
+        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(errnoOnly)).isNull();
+        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(Linker.Option.captureStateLayout()))
+            .isNotNull();
     }
 
     private static int stubReadSegment(MemorySegment toWrite, MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outPtr) {
