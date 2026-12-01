@@ -54,6 +54,7 @@ import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
 import io.github.jaeseongs95.opermand.server.config.BridgeTargetsConverter;
 import io.github.jaeseongs95.opermand.server.config.SecretValueConverter;
 import io.github.jaeseongs95.opermand.server.config.StorageLocationValidator;
+import io.github.jaeseongs95.opermand.server.keychain.KeychainConfiguration;
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartBlocker;
@@ -86,7 +87,8 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
     PortalAssembly.class,
     SecretValueConverter.class,
     BridgeTargetsConverter.class,
-    StorageLocationValidator.class
+    StorageLocationValidator.class,
+    KeychainConfiguration.class
 })
 public class SettingsAssembly {
 

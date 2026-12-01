@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,8 @@ import org.springframework.stereotype.Component;
 import io.github.jaeseongs95.opermand.app.remote.CredentialLookup;
 import io.github.jaeseongs95.opermand.app.remote.CredentialMiss;
 import io.github.jaeseongs95.opermand.app.remote.CredentialPart;
+import io.github.jaeseongs95.opermand.app.remote.KeychainCredentialProvider;
+import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SshCredential;
 import io.github.jaeseongs95.opermand.app.remote.SshCredentialSource;
@@ -105,16 +108,36 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private final Environment environment;
     private final ProfileCatalog catalog;
     private final PrivateStorages storages;
+    private final KeychainCredentialProvider keychain;
 
     @Autowired
-    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages) {
+    public EnvironmentCredentialSource(
+        Environment environment,
+        ProfileCatalog catalog,
+        PrivateStorages storages,
+        ObjectProvider<KeychainCredentialProvider> keychain
+    ) {
+        this(
+            environment,
+            catalog,
+            storages,
+            Objects.requireNonNull(keychain, "keychain").getIfAvailable(() -> KeychainCredentialProvider.UNAVAILABLE)
+        );
+    }
+
+    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages, KeychainCredentialProvider keychain) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.storages = Objects.requireNonNull(storages, "storages");
+        this.keychain = Objects.requireNonNull(keychain, "keychain");
+    }
+
+    public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages) {
+        this(environment, catalog, storages, KeychainCredentialProvider.UNAVAILABLE);
     }
 
     public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog) {
-        this(environment, catalog, new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
+        this(environment, catalog, new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())), KeychainCredentialProvider.UNAVAILABLE);
     }
 
     @Override
@@ -126,7 +149,45 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             case AGENT -> agent(alias, prefix, profile);
             case PASSWORD -> password(prefix);
             case KEY -> privateKey(alias, prefix, profile);
-            case KEYCHAIN -> new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN);
+            case KEYCHAIN -> keychain(alias, prefix, profile);
+        };
+    }
+
+    private CredentialLookup keychain(ProfileAlias alias, CredentialPrefix prefix, ConnectionProfile profile) {
+        Setting<String> entrySetting = catalog.find(alias).map(entry -> entry.options().keychainEntry()).orElseGet(Setting::unset);
+        String service = "ssh-mcp";
+        String account = alias.value();
+        if (entrySetting instanceof Setting.Given<String> given) {
+            String raw = given.value();
+            int slash = raw.indexOf('/');
+            String rawService = slash >= 0 ? raw.substring(0, slash) : "";
+            String rawAccount = slash >= 0 ? raw.substring(slash + 1) : raw;
+            if (!rawService.isBlank()) {
+                service = rawService.trim();
+            }
+            if (!rawAccount.isBlank()) {
+                account = rawAccount.trim();
+            }
+        }
+        return switch (keychain.lookup(service, account)) {
+            case KeychainLookupResult.Found found -> {
+                if (keyReference(profile).isPresent()) {
+                    Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE"))
+                        .or(() -> secret(GLOBAL_PASSPHRASE))
+                        .<Setting<SecretValue>>map(Setting::given)
+                        .orElseGet(Setting::unset);
+                    yield new CredentialLookup.Resolved(new SshCredential.PrivateKey(found.secret(), passphrase, Setting.unset()));
+                }
+                yield new CredentialLookup.Resolved(new SshCredential.Password(found.secret()));
+            }
+            case KeychainLookupResult.NotFound ignored -> {
+                CredentialPart part = keyReference(profile).isPresent() ? CredentialPart.PRIVATE_KEY : CredentialPart.PASSWORD;
+                yield missing(part, "OS keychain entry " + service + "/" + account);
+            }
+            case KeychainLookupResult.Unavailable unavailable -> {
+                LOG.debug("OS keychain unavailable for profile {}: {}", alias.value(), unavailable.reason());
+                yield new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN);
+            }
         };
     }
 

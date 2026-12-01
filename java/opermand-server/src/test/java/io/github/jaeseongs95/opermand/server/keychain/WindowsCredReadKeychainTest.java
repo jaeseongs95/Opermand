@@ -1,0 +1,113 @@
+package io.github.jaeseongs95.opermand.server.keychain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
+
+/**
+ * Verifies {@link WindowsCredReadKeychain} against the real Windows Credential Manager via JDK 25 FFM
+ * ({@code Advapi32.dll!CredWriteW} / {@code CredReadW} / {@code CredDeleteW}) when {@code Advapi32} is present.
+ */
+class WindowsCredReadKeychainTest {
+
+    private static final int CRED_TYPE_GENERIC = 1;
+    private static final int CRED_PERSIST_SESSION = 1;
+
+    private static final StructLayout CREDENTIAL_W_LAYOUT = MemoryLayout.structLayout(
+        ValueLayout.JAVA_INT.withName("Flags"),
+        ValueLayout.JAVA_INT.withName("Type"),
+        ValueLayout.ADDRESS.withName("TargetName"),
+        ValueLayout.ADDRESS.withName("Comment"),
+        ValueLayout.JAVA_LONG.withName("LastWritten"),
+        ValueLayout.JAVA_INT.withName("CredentialBlobSize"),
+        MemoryLayout.paddingLayout(4),
+        ValueLayout.ADDRESS.withName("CredentialBlob"),
+        ValueLayout.JAVA_INT.withName("Persist"),
+        ValueLayout.JAVA_INT.withName("AttributeCount"),
+        ValueLayout.ADDRESS.withName("Attributes"),
+        ValueLayout.ADDRESS.withName("TargetAlias"),
+        ValueLayout.ADDRESS.withName("UserName")
+    );
+
+    private static final VarHandle TYPE = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("Type"));
+    private static final VarHandle TARGET_NAME = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("TargetName"));
+    private static final VarHandle BLOB_SIZE = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("CredentialBlobSize"));
+    private static final VarHandle BLOB = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("CredentialBlob"));
+    private static final VarHandle PERSIST = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("Persist"));
+
+    @Test
+    @DisplayName("Real Windows Credential Manager FFM roundtrip reads UTF-16LE secret and returns NotFound after delete")
+    @SuppressWarnings("restricted")
+    void realWindowsCredentialManagerRoundtrip() throws Throwable {
+        WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
+        Assumptions.assumeTrue(keychain != null, "Advapi32.dll is unavailable on this host");
+
+        SymbolLookup advapi32 = SymbolLookup.libraryLookup("Advapi32", Arena.global());
+        Linker linker = Linker.nativeLinker();
+        MethodHandle credWriteW = linker.downcallHandle(
+            advapi32.find("CredWriteW").orElseThrow(),
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)
+        );
+        MethodHandle credDeleteW = linker.downcallHandle(
+            advapi32.find("CredDeleteW").orElseThrow(),
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT)
+        );
+
+        String service = "opermand-test-" + UUID.randomUUID();
+        String account = "prod-ssh";
+        String target = service + "/" + account;
+        String secretText = "win-cred-secret-!@#42";
+
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment targetWide = WindowsCredReadKeychain.allocateWideString(arena, target);
+            byte[] secretBytes = secretText.getBytes(StandardCharsets.UTF_16LE);
+            MemorySegment blobSeg = arena.allocate(secretBytes.length);
+            blobSeg.copyFrom(MemorySegment.ofArray(secretBytes));
+
+            MemorySegment cred = arena.allocate(CREDENTIAL_W_LAYOUT);
+            TYPE.set(cred, 0L, CRED_TYPE_GENERIC);
+            TARGET_NAME.set(cred, 0L, targetWide);
+            BLOB_SIZE.set(cred, 0L, secretBytes.length);
+            BLOB.set(cred, 0L, blobSeg);
+            PERSIST.set(cred, 0L, CRED_PERSIST_SESSION);
+
+            int written = (int) credWriteW.invokeExact(cred, 0);
+            assertThat(written).as("CredWriteW should succeed").isNotZero();
+            try {
+                KeychainLookupResult found = keychain.lookup(service, account);
+                assertThat(found).isInstanceOf(KeychainLookupResult.Found.class);
+                char[] revealed = ((KeychainLookupResult.Found) found).secret().reveal();
+                assertThat(new String(revealed)).isEqualTo(secretText);
+            } finally {
+                int deleted = (int) credDeleteW.invokeExact(targetWide, CRED_TYPE_GENERIC, 0);
+                assertThat(deleted).isNotZero();
+            }
+        }
+
+        assertThat(keychain.lookup(service, account)).isInstanceOf(KeychainLookupResult.NotFound.class);
+    }
+
+    @Test
+    @DisplayName("decodeCredentialBlob handles both UTF-16LE (Windows UI/cmdkey) and UTF-8 payloads")
+    void decodesUtf16LeAndUtf8() {
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-16\0".getBytes(StandardCharsets.UTF_16LE))).isEqualTo("hello-16");
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-8".getBytes(StandardCharsets.UTF_8))).isEqualTo("hello-8");
+    }
+}
