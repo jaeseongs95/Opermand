@@ -1,0 +1,551 @@
+import { formatNumber, t } from './i18n.js';
+
+export const COMMAND_MAX_BYTES = 32 * 1024;
+export const COMMAND_IMPORT_DRAFT_KEY = 'opermand.commandImportDraft';
+
+const encoder = new TextEncoder();
+
+export function utf8WithinLimit(text, maxBytes = COMMAND_MAX_BYTES) {
+  return typeof text === 'string' && encoder.encode(text).byteLength <= maxBytes;
+}
+
+const POSIX_RESERVED = new Set([
+  'if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done',
+  'case', 'esac', 'function', 'select', 'time', '!', '{', '}',
+]);
+
+const SUDO_BOOLEAN_FLAGS = new Set(['-n', '--non-interactive', '-H', '-E', '--preserve-env', '-S', '-k']);
+const SUDO_ARG_FLAGS = new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-C', '-T', '-R', '-D']);
+const SUDO_TERM_FLAGS = new Set(['-l', '--list', '-v', '--validate', '-V', '--version', '--help']);
+const SHELL_WRAPPERS = new Set(['sh', 'bash', 'dash', 'zsh']);
+
+export function commandLineNames(source, nesting = 0) {
+  const names = new Set();
+  let i = 0;
+  let usesSudo = false;
+  let complete = true;
+  const fail = () => {
+    complete = false;
+    throw new Error('Unknown command structure');
+  };
+
+  function handleInvocation(words, depth) {
+    if (!words.length || nesting + depth > 16) fail();
+    const head = words[0];
+    if (head.text.split('/').at(-1) === 'sudo') {
+      usesSudo = true;
+    }
+    if (head.dynamic || !/^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/.test(head.text) || POSIX_RESERVED.has(head.text)) {
+      fail();
+    }
+    names.add(head.text);
+
+    if (head.text === 'sudo') {
+      usesSudo = true;
+      let n = 1;
+      while (words[n]?.text.startsWith('-')) {
+        if (words[n].dynamic) fail();
+        const flag = words[n++].text;
+        if (flag === '--') break;
+        if (SUDO_BOOLEAN_FLAGS.has(flag) || /^--(?:user|group|host|prompt|preserve-env)=/.test(flag)) continue;
+        if (SUDO_ARG_FLAGS.has(flag)) {
+          if (!words[n] || words[n].dynamic) fail();
+          n++;
+          continue;
+        }
+        if (SUDO_TERM_FLAGS.has(flag) && n === words.length) return;
+        fail();
+      }
+      if (n === words.length) fail();
+      handleInvocation(words.slice(n), depth + 1);
+      return;
+    }
+
+    if (SHELL_WRAPPERS.has(head.text)) {
+      let codeIdx = -1;
+      for (let n = 1; n < words.length && /^[+-]/.test(words[n].text); n++) {
+        const flag = words[n];
+        if (flag.dynamic) fail();
+        if (flag.text === '--') break;
+        if (['--noprofile', '--norc', '--posix', '--restricted'].includes(flag.text)) continue;
+        if (!/^[+-][abefhkmnprtuvxBCEHPTilrs]*c?[abefhkmnprtuvxBCEHPTilrs]*$/.test(flag.text)
+          || (flag.text.startsWith('+') && flag.text.includes('c'))) {
+          fail();
+        }
+        if (flag.text.includes('c')) {
+          codeIdx = n + 1;
+          break;
+        }
+      }
+      if (codeIdx < 0) return;
+      if (!words[codeIdx] || words[codeIdx].dynamic || depth >= 16) fail();
+      const inner = commandLineNames(words[codeIdx].text, nesting + depth + 1);
+      for (const name of inner.names) names.add(name);
+      usesSudo = usesSudo || inner.usesSudo;
+      if (!inner.complete) fail();
+    }
+  }
+
+  function readWord(depth) {
+    let text = '';
+    let dynamic = false;
+    let quote = '';
+    let started = false;
+    while (i < source.length) {
+      const c = source[i];
+      if (!quote && /[ \t;&|()<>]/.test(c)) break;
+      started = true;
+      if (c === "'" && quote !== '"') {
+        quote = quote === "'" ? '' : "'";
+        i++;
+        continue;
+      }
+      if (c === '"' && quote !== "'") {
+        quote = quote === '"' ? '' : '"';
+        i++;
+        continue;
+      }
+      if (c === '\\' && quote !== "'") {
+        i++;
+        if (i === source.length) fail();
+        if (quote === '"' && !['$', '`', '"', '\\'].includes(source[i])) text += '\\';
+        text += source[i++];
+        continue;
+      }
+      if (c === '$' && quote !== "'") {
+        dynamic = true;
+        if (source[i + 1] === '(' && source[i + 2] !== '(') {
+          i += 2;
+          readLine(depth + 1, true);
+          text += '<substitution>';
+          continue;
+        }
+        if (source[i + 1] === '{' || source[i + 1] === '(') fail();
+        const variable = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/.exec(source.slice(i));
+        if (!variable) fail();
+        text += variable[0];
+        i += variable[0].length;
+        continue;
+      }
+      if (c === '`' && quote !== "'") {
+        const end = source.indexOf('`', i + 1);
+        if (end < 0) fail();
+        const program = source.slice(i + 1, end);
+        if (program.includes('\\')) fail();
+        const inner = commandLineNames(program, nesting + depth + 1);
+        for (const name of inner.names) names.add(name);
+        usesSudo = usesSudo || inner.usesSudo;
+        if (!inner.complete) fail();
+        dynamic = true;
+        text += '<substitution>';
+        i = end + 1;
+        continue;
+      }
+      if (!quote && /[*?\[\]{}~]/.test(c)) dynamic = true;
+      text += c;
+      i++;
+    }
+    if (!started || quote) fail();
+    return { text, dynamic };
+  }
+
+  function readLine(depth, nested = false) {
+    if (depth > 16) fail();
+    let words = [];
+    let needCommand = true;
+    const flush = () => {
+      handleInvocation(words, depth);
+      words = [];
+      needCommand = false;
+    };
+    while (i < source.length) {
+      if (/[ \t]/.test(source[i])) {
+        i++;
+        continue;
+      }
+      if (source[i] === '#') {
+        i = source.length;
+        break;
+      }
+      if (source[i] === ')') {
+        if (!nested) fail();
+        if (words.length) flush();
+        if (needCommand) fail();
+        i++;
+        return;
+      }
+      if (source[i] === '(') fail();
+      const descriptor = /^[0-9]+(?=[<>])/.exec(source.slice(i));
+      if (descriptor) {
+        i += descriptor[0].length;
+        continue;
+      }
+      if (/[;&|]/.test(source[i])) {
+        if (!words.length) fail();
+        flush();
+        const operator = source[i++];
+        const doubled = source[i] === operator && operator !== ';';
+        if (doubled) i++;
+        needCommand = doubled || operator === '|';
+        continue;
+      }
+      if (/[<>]/.test(source[i])) {
+        const operator = source[i++];
+        if (source[i] === operator) {
+          if (operator === '<') fail();
+          i++;
+        }
+        if (source[i] === '(' || source[i] === '&') fail();
+        while (/[ \t]/.test(source[i] ?? '') && i < source.length) i++;
+        readWord(depth);
+        continue;
+      }
+      words.push(readWord(depth));
+      needCommand = true;
+    }
+    if (nested) fail();
+    if (words.length) flush();
+    if (needCommand) fail();
+  }
+
+  try {
+    if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.length || nesting > 16 || /[\r\n\0]/.test(source)) {
+      fail();
+    }
+    readLine(0);
+  } catch {
+    complete = false;
+  }
+  return { names: [...names], complete: complete && names.size > 0, usesSudo };
+}
+
+const WIN_MODULE_COMMAND = /^[a-z0-9_][a-z0-9_.-]*\\[a-z][a-z0-9]*-[a-z][a-z0-9]*$/i;
+const WIN_EXECUTABLE = /^[a-z0-9_][a-z0-9_.+-]*\.(?:exe|com|cmd|bat)$/i;
+const WIN_ABS_EXECUTABLE = /^[a-z]:[\\/].+\.(?:exe|com|cmd|bat|ps1)$/i;
+const CURVED_QUOTE = /[\u2018\u2019\u201c\u201d]/;
+
+export function windowsPolicyName(value) {
+  if (
+    typeof value !== 'string'
+    || !utf8WithinLimit(value, 512)
+    || value !== value.trim()
+    || CURVED_QUOTE.test(value)
+    || /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/.test(value)
+  ) {
+    return null;
+  }
+  if (WIN_MODULE_COMMAND.test(value) || WIN_EXECUTABLE.test(value)) {
+    return value.toLowerCase();
+  }
+  if (
+    !WIN_ABS_EXECUTABLE.test(value)
+    || /[<>"|?*`$]/.test(value)
+    || value.slice(2).includes(':')
+    || value.split(/[\\/]/).slice(1).some(part => !part || part === '.' || part === '..' || /[. ]$/.test(part))
+  ) {
+    return null;
+  }
+  return value.replaceAll('/', '\\').toLowerCase();
+}
+
+export function windowsCommandLineNames(source) {
+  const names = new Set();
+  let i = 0;
+  const fail = () => {
+    throw new Error('Unsupported PowerShell command structure');
+  };
+  const skipWs = () => {
+    while (source[i] === ' ' || source[i] === '\t') i++;
+  };
+  function readWord() {
+    const quote = source[i] === "'" || source[i] === '"' ? source[i++] : null;
+    let text = '';
+    if (quote) {
+      let closed = false;
+      while (i < source.length) {
+        const ch = source[i++];
+        if (ch === quote) {
+          if (quote === "'" && source[i] === "'") {
+            text += "'";
+            i++;
+            continue;
+          }
+          closed = true;
+          break;
+        }
+        if (quote === '"' && /[$`]/.test(ch)) fail();
+        text += ch;
+      }
+      if (!closed || (i < source.length && !/[ \t;|]/.test(source[i]))) fail();
+    } else {
+      while (i < source.length && !/[ \t;|]/.test(source[i])) {
+        const ch = source[i++];
+        if (/['"`$@(){}\[\],&<>#~]/.test(ch)) fail();
+        text += ch;
+      }
+      if (!text || text === '--%') fail();
+    }
+    return { text, quoted: Boolean(quote) };
+  }
+
+  try {
+    if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.trim() || CURVED_QUOTE.test(source) || /[\u0000-\u001f\u007f-\u009f]/.test(source)) {
+      fail();
+    }
+    while (i < source.length) {
+      skipWs();
+      let callOperator = false;
+      if (source[i] === '&') {
+        callOperator = true;
+        i++;
+        skipWs();
+      }
+      const head = readWord();
+      const name = windowsPolicyName(head.text);
+      if (!name || (head.quoted && !callOperator)) fail();
+      names.add(name);
+      skipWs();
+      while (i < source.length && source[i] !== ';' && source[i] !== '|') {
+        readWord();
+        skipWs();
+      }
+      if (i === source.length) break;
+      const sep = source[i++];
+      skipWs();
+      if (i === source.length) {
+        if (sep === '|') fail();
+        break;
+      }
+      if (source[i] === ';' || source[i] === '|') fail();
+    }
+    return { names: [...names], complete: names.size > 0, usesSudo: false };
+  } catch {
+    return { names: [...names], complete: false, usesSudo: false };
+  }
+}
+
+export function parseCommandImport(source, platform = 'linux') {
+  const fail = reason => ({ complete: false, names: [], usesSudo: false, reason });
+  if (typeof source !== 'string' || !source.trim()) return fail('empty');
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES)) return fail('length');
+  const result = platform === 'windows' ? windowsCommandLineNames(source) : commandLineNames(source);
+  if (!result.complete) return fail('unsupported');
+  if (platform !== 'windows' && result.names.some(name => name.length > 80)) return fail('name_length');
+  return { complete: true, names: result.names, usesSudo: result.usesSudo };
+}
+
+function splitNonEmptyLines(value) {
+  return String(value ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
+
+/** Browser-local command-line importer bound to a target rule's allow/deny textareas. */
+export function createCommandLineImport({ document = globalThis.document, commandsInput, deniedInput, onChange, onError, getPlatform = () => 'linux' }) {
+  const mk = (tag, text = '', cls = '') => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  };
+  const keyOf = name => (getPlatform() === 'windows' ? (windowsPolicyName(name) ?? name.toLowerCase()) : name);
+  const includesName = (list, name) => list.some(item => keyOf(item) === keyOf(name));
+
+  const panel = mk('details', '', 'policy-details command-import');
+  panel.append(mk('summary', t('cmdImportTitle')));
+
+  const source = mk('textarea', '', '');
+  source.rows = 3;
+  source.spellcheck = false;
+  source.autocomplete = 'off';
+  const label = mk('label', '', 'field');
+  label.append(mk('span', t('cmdImportInputLabel')), source);
+  panel.append(label, mk('p', t('cmdImportHint'), 'muted'));
+
+  const actions = mk('div', '', 'actions');
+  panel.append(actions);
+
+  const status = mk('p', '', 'muted');
+  status.setAttribute('role', 'status');
+  panel.append(status);
+
+  const candidates = mk('div', '', 'command-import-candidates');
+  candidates.tabIndex = 0;
+  candidates.setAttribute('role', 'region');
+  candidates.setAttribute('aria-label', t('cmdImportCandidatesRegion'));
+  candidates.hidden = true;
+  panel.append(candidates);
+
+  const selection = mk('div', '', 'actions');
+  panel.append(selection);
+
+  const warning = mk('p', t('cmdImportWarning'), 'alert info');
+  panel.append(warning, mk('p', t('cmdImportPrivacyNote'), 'muted'));
+
+  let choices = [];
+  let analyzedSource;
+  let allowedBefore;
+  let deniedBefore;
+
+  const selectedNames = () => choices.filter(c => c.input.checked && !c.input.disabled).map(c => c.name);
+  const updateSelection = () => {
+    addBtn.disabled = selectedNames().length === 0;
+    allBtn.disabled = !choices.some(c => !c.input.disabled);
+    noneBtn.disabled = choices.length === 0;
+    status.textContent = t('cmdImportSelectionStatus', {
+      selected: formatNumber(selectedNames().length),
+      total: formatNumber(choices.length),
+    });
+  };
+
+  function clearResults(msg = '') {
+    analyzedSource = undefined;
+    choices = [];
+    candidates.replaceChildren();
+    candidates.hidden = true;
+    addBtn.disabled = true;
+    allBtn.disabled = true;
+    noneBtn.disabled = true;
+    status.textContent = msg;
+  }
+
+  function reset() {
+    source.value = '';
+    source.removeAttribute('aria-invalid');
+    clearResults();
+    panel.open = false;
+  }
+
+  function refresh() {
+    if (analyzedSource === undefined || (commandsInput.value === allowedBefore && deniedInput.value === deniedBefore)) {
+      return;
+    }
+    allowedBefore = commandsInput.value;
+    deniedBefore = deniedInput.value;
+    const allowed = splitNonEmptyLines(commandsInput.value);
+    const blocked = splitNonEmptyLines(deniedInput.value);
+    for (const choice of choices) {
+      const blockedHit = includesName(blocked, choice.name);
+      const allowedHit = includesName(allowed, choice.name);
+      choice.input.disabled = blockedHit || allowedHit;
+      if (choice.input.disabled) {
+        choice.input.checked = false;
+      }
+      choice.stateEl.textContent = blockedHit
+        ? t('cmdImportBlockedReason')
+        : allowedHit
+          ? t('cmdImportAlreadyAllowedReason')
+          : '';
+    }
+    updateSelection();
+  }
+
+  function extract() {
+    clearResults();
+    const parsed = parseCommandImport(source.value, getPlatform());
+    if (!parsed.complete) {
+      status.textContent = parsed.reason === 'length'
+        ? t('cmdImportErrLength')
+        : parsed.reason === 'name_length'
+          ? t('cmdImportErrNameLen')
+          : t('cmdImportErrUnsupported');
+      source.setAttribute('aria-invalid', 'true');
+      return;
+    }
+    source.removeAttribute('aria-invalid');
+    analyzedSource = source.value;
+    allowedBefore = undefined;
+    deniedBefore = undefined;
+    for (const name of parsed.names) {
+      const row = mk('label', '', 'command-import-choice');
+      const input = mk('input');
+      input.type = 'checkbox';
+      input.setAttribute('aria-label', name);
+      input.checked = false;
+      const meta = mk('span', '', 'choice-meta');
+      const code = mk('code', name);
+      const stateEl = mk('small', '', 'muted');
+      meta.append(code, stateEl);
+      row.append(input, meta);
+      candidates.append(row);
+      input.onchange = updateSelection;
+      choices.push({ name, input, stateEl });
+    }
+    candidates.hidden = false;
+    refresh();
+  }
+
+  function stageSelected() {
+    if (source.value !== analyzedSource) {
+      clearResults(t('cmdImportStale'));
+      return;
+    }
+    const picked = selectedNames();
+    const existing = splitNonEmptyLines(commandsInput.value);
+    const blocked = splitNonEmptyLines(deniedInput.value);
+    if (picked.some(name => includesName(blocked, name))) {
+      refresh();
+      return;
+    }
+    const fresh = picked.filter(name => !includesName(existing, name));
+    if (!fresh.length) {
+      refresh();
+      return;
+    }
+    if (existing.length + fresh.length > 128) {
+      const msg = t('cmdImportMaxItems');
+      status.textContent = msg;
+      onError?.(msg);
+      return;
+    }
+    commandsInput.value += (commandsInput.value && !commandsInput.value.endsWith('\n') ? '\n' : '') + fresh.join('\n');
+    onChange?.();
+    refresh();
+    status.textContent = t('cmdImportAdded', { count: formatNumber(fresh.length) });
+  }
+
+  const mkBtn = (labelKey, onClick) => {
+    const b = mk('button', t(labelKey), 'btn secondary small');
+    b.type = 'button';
+    b.onclick = onClick;
+    return b;
+  };
+
+  actions.append(
+    mkBtn('cmdImportExtract', extract),
+    mkBtn('cmdImportClear', () => { reset(); panel.open = true; source.focus(); })
+  );
+
+  const allBtn = mkBtn('cmdImportSelectAll', () => {
+    choices.forEach(c => { if (!c.input.disabled) c.input.checked = true; });
+    updateSelection();
+  });
+  const noneBtn = mkBtn('cmdImportSelectNone', () => {
+    choices.forEach(c => { c.input.checked = false; });
+    updateSelection();
+  });
+  const addBtn = mkBtn('cmdImportAddSelected', stageSelected);
+  addBtn.disabled = true;
+  allBtn.disabled = true;
+  noneBtn.disabled = true;
+  selection.append(allBtn, noneBtn, addBtn);
+
+  source.oninput = () => {
+    source.removeAttribute('aria-invalid');
+    clearResults(t('cmdImportStale'));
+  };
+
+  return {
+    panel,
+    source,
+    refresh,
+    reset,
+    open(value) {
+      reset();
+      panel.open = true;
+      if (value !== undefined) {
+        source.value = value;
+        extract();
+      }
+      source.focus();
+    },
+  };
+}

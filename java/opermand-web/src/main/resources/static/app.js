@@ -256,9 +256,17 @@ async function renderCurrentRoute() {
     return;
   }
 
+  if (typeof globalThis.__opermandViewCleanup === 'function') {
+    globalThis.__opermandViewCleanup();
+    globalThis.__opermandViewCleanup = null;
+  }
+  const registerCleanup = fn => {
+    globalThis.__opermandViewCleanup = fn;
+  };
+
   switch (pathname) {
     case '/history':
-      await renderHistoryView(viewRoot);
+      await renderHistoryView(viewRoot, { navigate });
       break;
     case '/devices':
       await renderDevicesView(viewRoot);
@@ -271,13 +279,13 @@ async function renderCurrentRoute() {
       await renderServersView(viewRoot);
       break;
     case '/bridge':
-      await renderBridgeView(viewRoot);
+      await renderBridgeView(viewRoot, { registerCleanup });
       break;
     case '/preferences':
       renderPreferencesView(viewRoot, { onPreferenceChange: () => void renderCurrentRoute() });
       break;
     default:
-      await renderWorkView(viewRoot, { onRefreshBanner: refreshReconciliationBanner });
+      await renderWorkView(viewRoot, { onRefreshBanner: refreshReconciliationBanner, registerCleanup });
       break;
   }
 }

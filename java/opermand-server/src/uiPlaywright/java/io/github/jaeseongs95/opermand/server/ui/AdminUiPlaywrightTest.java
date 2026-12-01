@@ -238,6 +238,54 @@ class AdminUiPlaywrightTest {
 
                 page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Revoke")).first().click();
                 page.locator("table tbody td", new Page.LocatorOptions().setHasText("Revoked")).waitFor();
+
+                // Exercise /history date filters, /servers visual policy + command-line import, /bridge, /preferences, KO toggle, and responsive viewports
+                List<String> unexpectedConsoleErrors = new ArrayList<>();
+                List<String> unexpectedHttpErrors = new ArrayList<>();
+                Set<String> optionalUnavailablePaths = Set.of("/api/environment", "/api/agent-cli");
+                page.onConsoleMessage(msg -> {
+                    if ("error".equals(msg.type()) && !msg.text().contains("status of 404 (Not Found)")) {
+                        unexpectedConsoleErrors.add(msg.text());
+                    }
+                });
+                page.onResponse(res -> {
+                    String path = URI.create(res.url()).getPath();
+                    if (res.status() >= 400 && !optionalUnavailablePaths.contains(path)) {
+                        unexpectedHttpErrors.add(res.status() + " " + path);
+                    }
+                });
+
+                page.locator("nav a[href='/history']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Operation History")).waitFor();
+                page.locator("input[type='date']").first().waitFor();
+
+                page.locator("nav a[href='/servers']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Servers, Command Policy & Capacity")).waitFor();
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Add rule for alpha")).click();
+                page.locator("details.command-import summary").click();
+                page.locator("details.command-import textarea").fill("uptime && uname -a");
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Extract command names")).click();
+                page.locator("details.command-import .command-import-candidates input[type='checkbox']").first().waitFor();
+
+                page.locator("nav a[href='/bridge']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+
+                page.locator("#topbar-lang").selectOption("ko");
+                page.locator("nav a[href='/preferences']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("화면 설정")).waitFor();
+
+                for (int[] vp : new int[][]{{1123, 914}, {390, 844}}) {
+                    page.setViewportSize(vp[0], vp[1]);
+                    for (String route : List.of("/", "/history", "/servers", "/devices", "/reconciliation", "/bridge", "/preferences")) {
+                        page.locator("nav a[href='" + route + "']").click();
+                        page.locator("#view-root h1").waitFor();
+                        Boolean noOverflow = (Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth");
+                        assertThat(noOverflow).as("no horizontal overflow on %s at %dx%d", route, vp[0], vp[1]).isTrue();
+                    }
+                }
+
+                assertThat(unexpectedConsoleErrors).isEmpty();
+                assertThat(unexpectedHttpErrors).isEmpty();
                 assertThat(pageErrors).isEmpty();
             }
         }

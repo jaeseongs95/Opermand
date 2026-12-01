@@ -138,6 +138,21 @@ class StaticPageConfigurationTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"));
 
+            for (String moduleAsset : List.of(
+                "/assets/dom.js",
+                "/assets/command-line-import.js",
+                "/assets/work-view.js",
+                "/assets/command-policy.js",
+                "/assets/servers-panels.js",
+                "/assets/history-view.js",
+                "/assets/bridge-view.js"
+            )) {
+                mvc.perform(get(moduleAsset))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                    .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+            }
+
             // Disallowed extension and dot-segment under /assets/** must return 404
             mvc.perform(get("/assets/.secret.js")).andExpect(status().isNotFound());
             mvc.perform(get("/assets/readme.txt")).andExpect(status().isNotFound());
@@ -223,6 +238,13 @@ class StaticPageConfigurationTest {
         String apiJs = readClasspath("static/assets/api.js");
         String i18nJs = readClasspath("static/assets/i18n.js");
         String viewsJs = readClasspath("static/assets/views.js");
+        String workJs = readClasspath("static/assets/work-view.js");
+        String policyJs = readClasspath("static/assets/command-policy.js");
+        String serversJs = readClasspath("static/assets/servers-panels.js");
+        String historyJs = readClasspath("static/assets/history-view.js");
+        String bridgeJs = readClasspath("static/assets/bridge-view.js");
+        String importJs = readClasspath("static/assets/command-line-import.js");
+        String domJs = readClasspath("static/assets/dom.js");
         String stylesCss = readClasspath("static/assets/styles.css");
 
         assertThat(html).contains("<script type=\"module\" src=\"/app.js\"></script>");
@@ -235,16 +257,22 @@ class StaticPageConfigurationTest {
 
         assertThat(apiJs).contains("/api/session").contains("X-CSRF-TOKEN").contains("/login/token").contains("/logout");
         assertThat(i18nJs).contains("detectBrowserLang").contains("opermand.lang").contains("en:").contains("ko:");
+        assertThat(domJs).contains("runLocked").contains("alertBox").contains("isComposingEvent");
+        assertThat(importJs).contains("parseCommandImport").contains("windowsCommandLineNames").contains("commandLineNames");
         assertThat(viewsJs)
             .contains("/oauth2/authorization/oidc")
             .contains("/api/devices")
             .contains("/api/operations/reconciliation")
             .contains("/reconcile")
-            .contains("/api/environment")
-            .contains("/api/command-policy")
-            .contains("/api/capacity")
-            .contains("/api/history")
-            .contains("/api/pending");
+            .contains("./work-view.js")
+            .contains("./history-view.js")
+            .contains("./servers-panels.js")
+            .contains("./bridge-view.js");
+        assertThat(workJs).contains("/api/pending").contains("/api/requests").contains("/api/outputs/");
+        assertThat(policyJs).contains("/api/command-policy").contains("/api/command-policy/review");
+        assertThat(serversJs).contains("/api/capacity").contains("/api/desktop/").contains("/api/agent-cli");
+        assertThat(historyJs).contains("/api/history").contains("/api/automation-metrics");
+        assertThat(bridgeJs).contains("/api/environment").contains("/api/version");
         assertThat(stylesCss).contains(".banner.saturated");
 
         CardResource card = new CardResource();
