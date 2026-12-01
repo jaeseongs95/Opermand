@@ -55,7 +55,7 @@ class FileArtifactPayloadStoreTest {
     private final ArtifactFixtures fixtures = new ArtifactFixtures();
 
     @Test
-    @DisplayName("RC-B-093: an append writes at the end; an unacknowledged tail is cut back by truncate; a wrong offset, an oversize chunk and a truncate past the end are refused; the file ends up byte for byte the original")
+    @DisplayName("an append writes at the end; an unacknowledged tail is cut back by truncate; a wrong offset, an oversize chunk and a truncate past the end are refused; the file ends up byte for byte the original")
     void aTailIsCutBackAndTheFileIsTheOriginal(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -98,7 +98,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-180 / RC-B-583: binary bytes with CR, LF and a byte over 127 are stored and read back unchanged, and the open read reports its size")
+    @DisplayName("binary bytes with CR, LF and a byte over 127 are stored and read back unchanged, and the open read reports its size")
     void binaryBytesRoundTrip(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -113,7 +113,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-167: a missing file is NOT_FOUND for length and open, delete of a missing file is a no-op, and an append at an offset past zero does not create a file")
+    @DisplayName("a missing file is NOT_FOUND for length and open, delete of a missing file is a no-op, and an append at an offset past zero does not create a file")
     void missingFilesAreAnswered(@TempDir Path dir) {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -129,7 +129,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-178: the root folder is created when it is not there, as a folder (not a link), empty, private to the owner where the file store has POSIX permissions")
+    @DisplayName("the root folder is created when it is not there, as a folder (not a link), empty, private to the owner where the file store has POSIX permissions")
     void theRootIsPreparedPrivately(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         Path root = dir.resolve("artifacts");
@@ -152,7 +152,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04, RC-A-178: a plain file where the root folder should be is refused and its content is kept")
+    @DisplayName("S-D0117-04: a plain file where the root folder should be is refused and its content is kept")
     void aPlainFileAsRootIsRefused(@TempDir Path dir) throws IOException {
         Path root = dir.resolve("artifacts");
         Files.writeString(root, "keep", StandardCharsets.UTF_8);
@@ -166,7 +166,7 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03, RC-A-179: a symbolic link as the root folder is followed and stays a link (runs where the file store allows symbolic links)")
+    @DisplayName("S-D0117-03: a symbolic link as the root folder is followed and stays a link (runs where the file store allows symbolic links)")
     void aSymbolicLinkAsRootIsFollowed(@TempDir Path dir) throws IOException {
         Path real = Files.createDirectory(dir.resolve("real"));
         Path root = dir.resolve("artifacts");
@@ -185,7 +185,7 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03, RC-A-166: a symbolic link in place of a payload is followed by every operation, the target is the payload, and deleting removes the link only (runs where the file store allows symbolic links)")
+    @DisplayName("S-D0117-03: a symbolic link in place of a payload is followed by every operation, the target is the payload, and deleting removes the link only (runs where the file store allows symbolic links)")
     void aSymbolicLinkPayloadIsFollowed(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -210,7 +210,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0117-03, RC-A-171: a payload with a second hard link is used as it is; deleting it removes the name only")
+    @DisplayName("S-D0117-03: a payload with a second hard link is used as it is; deleting it removes the name only")
     void aHardLinkedPayloadIsUsed(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         byte[] evidence = fixtures.bytes(48, 'c');
@@ -282,7 +282,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-167: a payload without metadata is moved to the orphans folder with every byte; a second one of the same id gets its own name; delete never touches the orphans")
+    @DisplayName("a payload without metadata is moved to the orphans folder with every byte; a second one of the same id gets its own name; delete never touches the orphans")
     void aQuarantinedPayloadKeepsItsBytes(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = new ArtifactId("f".repeat(48));
@@ -306,7 +306,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-169 (file half): quarantined bytes keep their content and their modification time through every later operation of the store")
+    @DisplayName("(file half): quarantined bytes keep their content and their modification time through every later operation of the store")
     void quarantinedBytesAreNotRewritten(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId orphan = ids.next();
@@ -328,7 +328,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-B-063 (file half): after appends, a quarantine and a delete, the folder holds regular files only (no link), each with one name and, where POSIX permissions exist, private to the owner")
+    @DisplayName("(file half): after appends, a quarantine and a delete, the folder holds regular files only (no link), each with one name and, where POSIX permissions exist, private to the owner")
     void theFolderStaysClean(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId kept = ids.next();
@@ -366,7 +366,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-164 (file half): a second writer of the same file is refused as ARTIFACT_BUSY while another holder has it locked, and the file is not changed")
+    @DisplayName("(file half): a second writer of the same file is refused as ARTIFACT_BUSY while another holder has it locked, and the file is not changed")
     void aLockedFileIsBusy(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -384,7 +384,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0167: sentinel write lock at Long.MAX_VALUE - 1 blocks concurrent writes as ARTIFACT_BUSY without blocking reads of data bytes on Windows")
+    @DisplayName("sentinel write lock at Long.MAX_VALUE - 1 blocks concurrent writes as ARTIFACT_BUSY without blocking reads of data bytes on Windows")
     void sentinelWriteLockDoesNotBlockConcurrentReads(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -402,7 +402,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0168: quarantine retries boundedly on transient AccessDeniedException")
+    @DisplayName("quarantine retries boundedly on transient AccessDeniedException")
     void quarantineRetriesOnTransientAccessDenied(@TempDir Path dir) throws IOException {
         StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
         java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
@@ -428,7 +428,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0139-01 (D-0139): first chunks of the same artifact that arrive together give one winner, and every other one is told BUSY or CHUNK_CONFLICT, never a storage failure")
+    @DisplayName("S-D0139-01: first chunks of the same artifact that arrive together give one winner, and every other one is told BUSY or CHUNK_CONFLICT, never a storage failure")
     void firstChunksThatArriveTogetherAreNeverAStorageFailure(@TempDir Path dir) throws Exception {
         FileArtifactPayloadStore store = storeIn(dir);
         int writers = 8;

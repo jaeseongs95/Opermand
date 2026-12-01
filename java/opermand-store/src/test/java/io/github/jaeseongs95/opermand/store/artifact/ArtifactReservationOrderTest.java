@@ -30,7 +30,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
 /**
- * The three refusals of {@code reserve} on a disk that the test controls (defect D-0012, design 5.2, cases S3-AR-01 to S3-AR-05): the budget is 10,000 bytes, one file
+ * The three refusals of {@code reserve} on a disk that the test controls (design 5.2, cases S3-AR-01 to S3-AR-05): the budget is 10,000 bytes, one file
  * is at most 8,000 bytes and 1,000 bytes of disk must stay free after a file is set aside. The disk's usable space and the bytes in quarantine are values the test sets,
  * so each rule is shown with the one number that decides it.
  *
@@ -77,7 +77,7 @@ class ArtifactReservationOrderTest {
 
     @ParameterizedTest
     @ValueSource(longs = {1_000_000_000_000L, Long.MAX_VALUE, THE_DEFECT_SIZE + MARGIN})
-    @DisplayName("S3-AR-01 (D-0012): a 1090 byte upload is accepted when the budget has room and the disk keeps the margin, whatever the usable space is above that")
+    @DisplayName("S3-AR-01: a 1090 byte upload is accepted when the budget has room and the disk keeps the margin, whatever the usable space is above that")
     void theDefectSizeIsAcceptedWhenTheBudgetHasRoom(long usableBytes) {
         disk.usable(usableBytes);
 

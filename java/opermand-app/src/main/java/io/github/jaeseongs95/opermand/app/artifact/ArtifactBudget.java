@@ -4,7 +4,7 @@ package io.github.jaeseongs95.opermand.app.artifact;
  * The staging budget: what is allowed and what the rows charge now. A {@code CONSUMED} row and an empty file charge one byte each (2.x
  * {@code charge = state === 'consumed' ? 1 : Math.max(1, size)}, {@code artifacts.mjs:18}).
  *
- * <p>{@code retainedBytes} are the bytes in quarantine: payloads that have no row, that the start-up check moved aside and that nothing deletes (defect D-0012). They are a
+ * <p>{@code retainedBytes} are the bytes in quarantine: payloads that have no row, that the start-up check moved aside and that nothing deletes. They are a
  * figure of their own for the owner and are <em>not</em> part of {@code chargedBytes}, so they never decide whether a new transfer fits; the owner clears them by hand.
  *
  * @param budgetBytes   what the budget allows

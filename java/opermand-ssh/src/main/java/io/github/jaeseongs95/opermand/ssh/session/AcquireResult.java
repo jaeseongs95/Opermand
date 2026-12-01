@@ -15,7 +15,7 @@ public sealed interface AcquireResult permits AcquireResult.Leased, AcquireResul
         }
     }
 
-    /** No session could be made (stage 3 design 3.2 P1, defect D-0038: this is {@code SSH_CONNECT_FAILED}, not a full queue and not a lost transport). */
+    /** No session could be made (stage 3 design 3.2 P1: this is {@code SSH_CONNECT_FAILED}, not a full queue and not a lost transport). */
     record Failed(ConnectFailure failure) implements AcquireResult {
         public Failed {
             Objects.requireNonNull(failure, "failure");

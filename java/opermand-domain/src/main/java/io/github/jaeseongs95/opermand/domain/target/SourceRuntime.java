@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.domain.target;
 import java.util.Objects;
 
 /**
- * The configured Python runtime that executes a {@code SOURCE} operation on a target (stage 4 design B-3, defects SSH_PORTAL-D-0170 and D-0172).
+ * The configured Python runtime that executes a {@code SOURCE} operation on a target (stage 4 design B-3).
  * Carrying this sealed type through {@code TargetPlatform.prepareSource} removes the Windows stub refusal while preserving platform separation without OS branches.
  */
 public sealed interface SourceRuntime permits SourceRuntime.Posix, SourceRuntime.WindowsPython {

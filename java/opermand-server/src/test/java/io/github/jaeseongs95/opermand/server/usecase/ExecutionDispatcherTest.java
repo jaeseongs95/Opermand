@@ -162,7 +162,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("S3-UC-02 RC-A-468 a start audit that does not become durable stops the operation with StepFailed(START_AUDIT, AUDIT_FAILED) before the first byte is sent")
+    @DisplayName("S3-UC-02 a start audit that does not become durable stops the operation with StepFailed(START_AUDIT, AUDIT_FAILED) before the first byte is sent")
     void aFailedStartAuditSendsNothing() throws Exception {
         audit.failOn(AuditAction.APPROVED);
         Operation submitted = submitApproved("touch never-sent");
@@ -174,7 +174,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("S3-UC-02 RC-A-471 a final audit that does not become durable changes nothing of the result: the operation stays completed, is marked, ran once, and is announced once")
+    @DisplayName("S3-UC-02 a final audit that does not become durable changes nothing of the result: the operation stays completed, is marked, ran once, and is announced once")
     void aFailedFinalAuditLeavesTheOutcome() throws Exception {
         audit.failOn(AuditAction.COMPLETED);
         Operation submitted = submitApproved("touch audited");
@@ -191,7 +191,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("RC-B-194 RC-B-241 a cancel of a running operation is TERMINATING at once, asks the execution to stop, and the state is CANCELLED only when the executor has settled; nothing is submitted in its place")
+    @DisplayName("a cancel of a running operation is TERMINATING at once, asks the execution to stop, and the state is CANCELLED only when the executor has settled; nothing is submitted in its place")
     void aCancelOfARunningOperationIsTerminatingUntilSettled() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         executor.when("long-running", executor.blocksUntilCancelled(started));
@@ -208,7 +208,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("RC-B-193 RC-B-196 a queued operation is cancelled without starting, one whose deadline passes expires while the running ones go on, and nothing but the running ones was sent")
+    @DisplayName("a queued operation is cancelled without starting, one whose deadline passes expires while the running ones go on, and nothing but the running ones was sent")
     void queuedOperationsAreCancelledOrExpiredWhileTheRunningOnesGoOn() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         executor.when("blocker", executor.blocksUntil(release));
@@ -275,7 +275,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("S-D0154-01 D-0154 a command whose two streams are both at the cap and whose bytes are the worst for the renderings (control characters, invalid UTF-8) is kept: its output is ready and not a capture failure")
+    @DisplayName("S-D0154-01 a command whose two streams are both at the cap and whose bytes are the worst for the renderings (control characters, invalid UTF-8) is kept: its output is ready and not a capture failure")
     void anOutputAtTheCapOnBothStreamsFitsItsReservation() throws Exception {
         int cap = (int) ExecutionLimits.defaults().outputPerStream().toBytes();
         byte[] controls = new byte[cap];
@@ -300,7 +300,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("S-D0154-02 D-0154 both streams made of control characters, the worst case of the JSON rendering, are kept as well")
+    @DisplayName("S-D0154-02 both streams made of control characters, the worst case of the JSON rendering, are kept as well")
     void anOutputOfControlCharactersOnBothStreamsFitsItsReservation() throws Exception {
         int cap = (int) ExecutionLimits.defaults().outputPerStream().toBytes();
         byte[] controls = new byte[cap];

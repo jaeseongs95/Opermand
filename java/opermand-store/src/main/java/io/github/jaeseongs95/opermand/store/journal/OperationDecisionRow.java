@@ -8,7 +8,7 @@ import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
 import io.github.jaeseongs95.opermand.domain.operation.ReviewReason;
 
 /**
- * Table {@code operation_decision}: the rule-based approval decision recorded at intake ({@code DecisionRecord.Decided}, defect D-0119, D-0122).
+ * Table {@code operation_decision}: the rule-based approval decision recorded at intake ({@code DecisionRecord.Decided}).
  */
 @Table("operation_decision")
 public record OperationDecisionRow(@Id String operationId, DecisionKind decision, DecisionReason reasonCode, ReviewReason reviewReason, long policyRevision) {

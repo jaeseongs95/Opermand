@@ -20,7 +20,7 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 
 /**
  * Default {@link FilePathPolicy} resolving allowed-root confinement and test-server bypass from configured targets,
- * optional explicit root bindings, and the current {@link CommandPolicyStore} (SSH_PORTAL-D-0077).
+ * optional explicit root bindings, and the current {@link CommandPolicyStore}.
  *
  * <p>Resolution order:
  * <ol>

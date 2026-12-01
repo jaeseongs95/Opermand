@@ -10,11 +10,11 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-/** RC-A-439, RC-A-752, RC-A-753 and RC-A-758: caller context limits and secret detection (SSH_PORTAL-D-0122). */
+/** caller context limits and secret detection. */
 class CallerContextTest {
 
     @Test
-    @DisplayName("RC-A-752 a sensitive path may be mentioned in a description; the command that reads it is still sensitive")
+    @DisplayName("a sensitive path may be mentioned in a description; the command that reads it is still sensitive")
     void sensitivePathsAreContextButCommandsReadingThemAreSensitive() {
         for (String path : List.of(".env", "/etc/shadow", "/home/operator/.ssh/id_ed25519", "/secrets/service")) {
             String description = "The service reads " + path + " at start and the check is read only.";
@@ -37,7 +37,7 @@ class CallerContextTest {
     }
 
     @Test
-    @DisplayName("RC-A-753 / RC-A-439 credential material in a description is refused with COMMAND_CONTEXT_CONTAINS_SECRET")
+    @DisplayName("credential material in a description is refused with COMMAND_CONTEXT_CONTAINS_SECRET")
     void credentialsAreRefused() {
         for (String text : List.of("-----BEGIN PRIVATE KEY-----", "send Bearer synthetic-credential", "api_key=synthetic", "api-key: x", "apikey = x", "password: x", "secret=x", "token=x",
             "TOKEN = x", "password=synthetic-only")) {
@@ -46,7 +46,7 @@ class CallerContextTest {
     }
 
     @Test
-    @DisplayName("RC-A-753 text with a NUL, or null, is INVALID_COMMAND_CONTEXT; above 8192 characters is COMMAND_CONTEXT_TOO_LARGE; 8192 Hangul syllables pass")
+    @DisplayName("text with a NUL, or null, is INVALID_COMMAND_CONTEXT; above 8192 characters is COMMAND_CONTEXT_TOO_LARGE; 8192 Hangul syllables pass")
     void invalidAndOversizedDescriptions() {
         assertThat(codeOf("a\0b")).isEqualTo(RequestErrorCode.INVALID_COMMAND_CONTEXT);
         assertThat(codeOf(null)).isEqualTo(RequestErrorCode.INVALID_COMMAND_CONTEXT);
@@ -61,7 +61,7 @@ class CallerContextTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0073: hidden BiDi, zero-width, invisible-filler, and Unicode tag characters are refused in CallerContext and FileName")
+    @DisplayName("hidden BiDi, zero-width, invisible-filler, and Unicode tag characters are refused in CallerContext and FileName")
     void hiddenCharactersAreRefusedInContextAndFileName() {
         List<String> disguised = List.of(
             "safe\u202etxt.sh",
@@ -80,7 +80,7 @@ class CallerContextTest {
     }
 
     @Test
-    @DisplayName("RC-A-753 the refusal is a contract answer: it is not retryable and nothing was attempted")
+    @DisplayName("the refusal is a contract answer: it is not retryable and nothing was attempted")
     void theRefusalIsAContractAnswer() {
         assertThatThrownBy(() -> new CallerContext("password=x")).isInstanceOfSatisfying(RequestRefusedException.class, refusal -> {
             assertThat(refusal.retryable()).isFalse();
@@ -90,7 +90,7 @@ class CallerContextTest {
     }
 
     @Test
-    @DisplayName("RC-A-758 a normalised secret reference is a public identifier, not credential material; a literal next to it still is")
+    @DisplayName("a normalised secret reference is a public identifier, not credential material; a literal next to it still is")
     void secretReferences() {
         for (String reference : List.of("secret://local-file/windows-gui-agent", "secret://a/b", "secret://" + "h".repeat(32) + "/n", "secret://h/" + "n".repeat(64))) {
             assertThat(new SensitiveText(reference).containsCredential()).as(reference).isFalse();
@@ -103,7 +103,7 @@ class CallerContextTest {
     }
 
     @Test
-    @DisplayName("RC-A-758 a reference that is not in the normal form is credential material: upper case, spaces, empty name, extra path, query, escapes, over-long parts")
+    @DisplayName("a reference that is not in the normal form is credential material: upper case, spaces, empty name, extra path, query, escapes, over-long parts")
     void malformedSecretReferences() {
         for (String bad : List.of("SECRET://local-file/name", "secret://Local/name", "secret://local file/name", "secret://local/", "secret://local/name/extra", "secret://local/name?x=1",
             "secret://local/name%20x", "secret://local\\name", "xsecret://local/name", "secret://" + "h".repeat(33) + "/n", "secret://h/" + "n".repeat(65), "secret://local/name#frag")) {

@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.app.artifact;
 import java.util.Objects;
 
 /**
- * How the import of a stream into an artifact ended (RC-A-182, RC-A-183). Whatever the answer, a failed or refused import leaves no file and no charge: the reserved
+ * How the import of a stream into an artifact ended. Whatever the answer, a failed or refused import leaves no file and no charge: the reserved
  * bytes are given back and the bytes written so far are deleted before the answer is returned.
  */
 public sealed interface ImportResult permits ImportResult.Imported, ImportResult.Refused, ImportResult.Failed {

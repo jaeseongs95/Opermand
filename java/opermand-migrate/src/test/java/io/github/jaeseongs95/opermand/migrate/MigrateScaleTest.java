@@ -16,7 +16,7 @@ import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
 
 /**
- * Requirement 6 (defect D-0017): the history may be longer than anything 2.x allowed (its journal stopped at 10,000 rows and 64 MiB), and the migration moves all of it in one
+ * Requirement 6: the history may be longer than anything 2.x allowed (its journal stopped at 10,000 rows and 64 MiB), and the migration moves all of it in one
  * run: no row is dropped to make room, no row is refused for the size of the history, and no limit on the number of operations is applied.
  */
 class MigrateScaleTest {

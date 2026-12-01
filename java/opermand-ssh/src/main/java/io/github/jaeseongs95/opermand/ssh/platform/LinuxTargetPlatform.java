@@ -107,7 +107,7 @@ public final class LinuxTargetPlatform implements TargetPlatform {
 
     /**
      * A script without a working directory starts in {@code /}: the receiver needs an absolute one. The configured POSIX Python interpreter comes from
-     * {@link SourceRuntime.Posix}; a non-POSIX runtime is refused with {@link RequestErrorCode#TARGET_CAPABILITY_UNSUPPORTED} (defects D-0170 and D-0172).
+     * {@link SourceRuntime.Posix}; a non-POSIX runtime is refused with {@link RequestErrorCode#TARGET_CAPABILITY_UNSUPPORTED}.
      */
     @Override
     public PreparedCommand prepareSource(SourceText source, SourceArguments args, WorkingDirectory workdir, SourceRuntime runtime, Elevation elevation) {

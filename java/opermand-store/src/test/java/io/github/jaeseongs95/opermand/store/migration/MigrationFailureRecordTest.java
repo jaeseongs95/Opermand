@@ -91,7 +91,7 @@ class MigrationFailureRecordTest {
     }
 
     @Test
-    @DisplayName("S-D0109-28 / D-0141: a non-transactional DDL failure compensates created objects in reverse order so the next attempt with a fixed script succeeds automatically")
+    @DisplayName("S-D0109-28: a non-transactional DDL failure compensates created objects in reverse order so the next attempt with a fixed script succeeds automatically")
     void aHalfAppliedDdlScriptIsCompensatedAutomatically() {
         String halfApplied = "CREATE TABLE half (n INTEGER NOT NULL); CREATE INDEX ix_half_n ON half (n); INSERT INTO no_such_table (n) VALUES (1)";
         ch.qos.logback.classic.Logger runnerLog = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(MigrationRunner.class);
@@ -105,7 +105,7 @@ class MigrationFailureRecordTest {
             runnerLog.detachAppender(logged);
         }
         assertThat(history(jdbc, Phase.EXPAND)).as("the claim was committed by the DDL; the failure adds no second row").containsExactly("1/1/FAILED");
-        assertThat(tableExists(jdbc, "PUBLIC", "half")).as("compensating DROP TABLE cleaned up the partial DDL automatically (D-0141)").isFalse();
+        assertThat(tableExists(jdbc, "PUBLIC", "half")).as("compensating DROP TABLE cleaned up the partial DDL automatically").isFalse();
         assertThat(logged.list).as("the duplicate key of the failure record is logged, not swallowed").anySatisfy(event -> {
             assertThat(event.getLevel()).isEqualTo(Level.WARN);
             assertThat(event.getFormattedMessage()).contains("its attempt is in the history already");
@@ -118,7 +118,7 @@ class MigrationFailureRecordTest {
     }
 
     @Test
-    @DisplayName("D-0141 crash-resume: if a prior crashed attempt left a FAILED history row and an already-created table, the next attempt resumes cleanly")
+    @DisplayName("crash-resume: if a prior crashed attempt left a FAILED history row and an already-created table, the next attempt resumes cleanly")
     void aCrashedNonTransactionalDdlAttemptResumesCleanly() {
         MigrationScript fixed = script(1, "CREATE TABLE crashed_half (n INTEGER NOT NULL); INSERT INTO crashed_half (n) VALUES (42)");
         jdbc.execute("CREATE TABLE crashed_half (n INTEGER NOT NULL)");

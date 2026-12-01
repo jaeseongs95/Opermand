@@ -52,7 +52,7 @@ class JdbcRestartRecoveryTest {
     }
 
     @Test
-    @DisplayName("S2-ST-04, RC-A-427, RC-A-428, RC-B-203: a restart closes every operation that was in flight: waiting for the owner expires, everything else becomes unknown, nothing is replayed")
+    @DisplayName("S2-ST-04: a restart closes every operation that was in flight: waiting for the owner expires, everything else becomes unknown, nothing is replayed")
     void aRestartClosesWhatWasInFlight() {
         Operation pending = fx.pending(journal, fx.command("pending", "alpha", "echo", new ConflictKey.None()));
         Operation queued = fx.queued(journal, fx.command("queued", "alpha", "echo", new ConflictKey.None()));
@@ -66,7 +66,7 @@ class JdbcRestartRecoveryTest {
         List<Operation> changed = recovery.recoverAfterRestart(RESTART);
 
         assertThat(changed.stream().map(Operation::id)).containsExactlyInAnyOrder(pending.id(), starting.id(), running.id());
-        assertThat(journal.find(queued.id()).orElseThrow().snapshot()).as("a queued operation was never tried: it stays as it is (RC-B-203, RC-B-200)").isEqualTo(queued.snapshot());
+        assertThat(journal.find(queued.id()).orElseThrow().snapshot()).as("a queued operation was never tried: it stays as it is").isEqualTo(queued.snapshot());
         Map<String, OperationState> expected = Map.of("pending", OperationState.EXPIRED, "queued", OperationState.QUEUED,
             "starting", OperationState.UNKNOWN, "running", OperationState.UNKNOWN, "done", OperationState.COMPLETED);
         for (Map.Entry<String, OperationState> entry : expected.entrySet()) {
@@ -94,7 +94,7 @@ class JdbcRestartRecoveryTest {
     }
 
     @Test
-    @DisplayName("S2-ST-04, RC-B-203: a second recovery changes nothing and writes no event")
+    @DisplayName("S2-ST-04: a second recovery changes nothing and writes no event")
     void aSecondRecoveryChangesNothing() {
         Operation waiting = fx.pending(journal, fx.command("waiting", "alpha", "echo", new ConflictKey.None()));
         fx.queued(journal, fx.command("queued", "alpha", "echo", new ConflictKey.None()));
@@ -107,7 +107,7 @@ class JdbcRestartRecoveryTest {
     }
 
     @Test
-    @DisplayName("RC-A-428: a request key submitted again after the restart gives the same operation in the state unknown, and it is not queued again")
+    @DisplayName("a request key submitted again after the restart gives the same operation in the state unknown, and it is not queued again")
     void theSameKeyAfterTheRestartIsTheUnknownOperation() {
         Operation startingOperation = starting("again", "alpha");
         recovery.recoverAfterRestart(RESTART);
@@ -145,12 +145,12 @@ class JdbcRestartRecoveryTest {
     }
 
     /**
-     * RC-A-485 in 3.0: the 2.x case stored seven states, one of them {@code accepted}, and expected no UPDATE at all. 3.0.0 has no {@code accepted} (S-D0119-10); the six
+     * in 3.0: the 2.x case stored seven states, one of them {@code accepted}, and expected no UPDATE at all. 3.0.0 has no {@code accepted} (S-D0119-10); the six
      * states that are terminal, and a queued operation (T19 withdrawn: it stays queued), are what a restart
      * must leave untouched. The 2.x trigger that refused every UPDATE is replaced by a comparison of every stored row before and after, which runs the same on every DBMS.
      */
     @Test
-    @DisplayName("RC-A-485: a restart writes nothing for operations that are final, unknown or queued: every row of the journal, its result, slots, fences and the policy keeps its value")
+    @DisplayName("a restart writes nothing for operations that are final, unknown or queued: every row of the journal, its result, slots, fences and the policy keeps its value")
     void aRestartLeavesUnchangedOperationsAlone() {
         Operation completed = settled("completed", "alpha", ExecutionOutcome.exited(0, List.of("kept")));
         Operation failed = settled("failed", "beta", ExecutionOutcome.exited(2, List.of("kept")));
@@ -183,13 +183,13 @@ class JdbcRestartRecoveryTest {
     }
 
     /**
-     * RC-A-486 in 3.0: the 2.x case turned queued into unknown. T19 is withdrawn (main's ruling, design 2.3): a queued operation was never tried and stays queued, so
+     * in 3.0: the 2.x case turned queued into unknown. T19 is withdrawn (main's ruling, design 2.3): a queued operation was never tried and stays queued, so
      * two operations are changed here (a running one becomes unknown, a pending one expires) and the queued one is not. 3.0.0 has no {@code accepted} and no {@code evaluating}
      * row to close (S-D0119-10: an operation is stored once, in the state its judgement gives, so no crash between two commits leaves one). 2.x kept a result on the rows
      * it changed; in 3.0 an operation has no result before it is settled, so the retained result is the one of the completed operation.
      */
     @Test
-    @DisplayName("RC-A-486: a restart closes only what was in flight (a running one is unknown, a pending one expires; queued and completed stay), keeps identity, input and results, and a second recovery changes no row")
+    @DisplayName("a restart closes only what was in flight (a running one is unknown, a pending one expires; queued and completed stay), keeps identity, input and results, and a second recovery changes no row")
     void aRestartChangesOnlyWhatWasInFlightAndTheSecondRecoveryNothing() {
         Operation queued = fx.queued(journal, fx.command("queued", "alpha", "echo", new ConflictKey.None()));
         Operation running = running("running", "beta");
@@ -223,13 +223,13 @@ class JdbcRestartRecoveryTest {
     }
 
     /**
-     * RC-A-047 (the normalisation half) in 3.0: the 2.x agent CLI journal had its own state normalisation; here an agent CLI installation is an operation of the one
+     * (the normalisation half) in 3.0: the 2.x agent CLI journal had its own state normalisation; here an agent CLI installation is an operation of the one
      * journal ({@code AGENT_CLI}, decision D-11), so the one recovery closes it. 2.x turned both {@code pending} and {@code running} into {@code unknown}; in 3.0
      * what waits for the owner expires (T21, nothing was sent) and only what ran is unknown. The remote status and the key conflict halves are in
      * {@code JdbcAgentCliRequestStoreTest}.
      */
     @Test
-    @DisplayName("RC-A-047: an agent CLI operation is recovered with the others: the one that waits for the owner expires, the one that ran becomes unknown, its kind and intent are kept, a second recovery changes nothing")
+    @DisplayName("an agent CLI operation is recovered with the others: the one that waits for the owner expires, the one that ran becomes unknown, its kind and intent are kept, a second recovery changes nothing")
     void anAgentCliOperationIsRecoveredLikeAnyOther() {
         Operation waiting = fx.pending(journal, fx.agentCli("cli-pending", "alpha", new ConflictKey.None()));
         Operation queued = fx.queued(journal, fx.agentCli("cli-running", "beta", new ConflictKey.Of("cli-running")));

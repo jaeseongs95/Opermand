@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class SemanticVersionTest {
 
     @Test
-    @DisplayName("RC-B-525 a version is read with a v prefix and a pre-release, and a text that is no version gives nothing")
+    @DisplayName("a version is read with a v prefix and a pre-release, and a text that is no version gives nothing")
     void parsing() {
         assertThat(SemanticVersion.parse("v2.4.0")).map(SemanticVersion::normalized).hasValue("2.4.0");
         assertThat(SemanticVersion.parse("2.4.1-rc.1")).map(SemanticVersion::normalized).hasValue("2.4.1-rc.1");
@@ -19,7 +19,7 @@ class SemanticVersionTest {
     }
 
     @Test
-    @DisplayName("RC-B-525 versions are compared by number, a release is above its pre-releases, identifiers are compared one by one")
+    @DisplayName("versions are compared by number, a release is above its pre-releases, identifiers are compared one by one")
     void ordering() {
         assertThat(compare("2.5.0", "2.4.0")).isEqualTo(1);
         assertThat(compare("2.4.0", "2.4.0")).isZero();

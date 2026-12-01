@@ -33,7 +33,7 @@ interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
      * Moves a row that is {@code STAGING} or {@code READY} and that nobody keeps to {@code DELETING} in one statement (the version moves with it, so a concurrent step of the
      * optimistic lock loses). It changes one row when the row exists in one of those states and is {@code RELEASABLE}, and none otherwise (the row is gone, already
      * {@code DELETING}, in use, consumed, or pinned by a submitted operation). The retention is part of the condition and not of an earlier read: a reap that listed the row as
-     * expired and was overtaken by a submit that pinned it must not delete the bytes a submitted operation needs (defect D-0095).
+     * expired and was overtaken by a submit that pinned it must not delete the bytes a submitted operation needs.
      */
     @Modifying
     @Query("UPDATE artifact SET state = 'DELETING', version = version + 1 WHERE id = :id AND state IN ('STAGING', 'READY') AND retention = 'RELEASABLE'")
@@ -52,7 +52,7 @@ interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
 
     /**
      * What the rows charge now: a consumed row and an empty file charge one byte each (2.x {@code artifacts.mjs:18}). A row in {@code DELETING} or {@code CONSUMING} charges nothing: its bytes
-     * are being removed and no transfer uses them, so an artifact that cannot be deleted must not eat the application budget for good (defect D-0012, S-D0012-11, S-D0012-18); the
+     * are being removed and no transfer uses them, so an artifact that cannot be deleted must not eat the application budget for good (S-D0012-11, S-D0012-18); the
      * disk check sees the space it still uses.
      */
     @Query("SELECT COALESCE(SUM(CASE WHEN state IN ('DELETING', 'CONSUMING') THEN 0 WHEN state = 'CONSUMED' THEN 1 WHEN size_bytes < 1 THEN 1 ELSE size_bytes END), 0) FROM artifact")

@@ -15,7 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * Principles 6: a log message of this module is a constant text with SLF4J placeholders, never a string that was put together with {@code +} (defect D-0101). The
+ * Principles 6: a log message of this module is a constant text with SLF4J placeholders, never a string that was put together with {@code +}. The
  * placeholder form keeps the message a constant for the log tools and lets the logger skip the work when the level is off; the throwable stays the last argument.
  * The test reads the sources of this module, because no rule on the compiled classes can see a concatenation that the compiler folded into an invokedynamic call.
  */
@@ -25,7 +25,7 @@ class LogMessagesTest {
     private static final Pattern CONCATENATION = Pattern.compile("\"\\s*\\+|\\+\\s*\"");
 
     @Test
-    @DisplayName("S-D0101-01 D-0101 no log call of opermand-app builds its message with +; every message is a constant text with {} placeholders")
+    @DisplayName("S-D0101-01 no log call of opermand-app builds its message with +; every message is a constant text with {} placeholders")
     void noLogMessageIsConcatenated() throws IOException {
         Path sources = Path.of("src", "main", "java");
         assertThat(sources).as("the test runs in the folder of the module").isDirectory();

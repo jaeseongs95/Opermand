@@ -384,7 +384,7 @@ class AdminApiFunctionalTest {
     }
 
     @Test
-    @DisplayName("SEC-04: isolates direct upload staging, operation observation, and download links by device token owner without blocking owner access")
+    @DisplayName("isolates direct upload staging, operation observation, and download links by device token owner without blocking owner access")
     void enforcesDeviceOwnershipIsolationAcrossTransfersOperationsAndDownloads(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);

@@ -220,7 +220,7 @@ class JdbcOutputManifestStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-502: the capacity of an output is checked when it is reserved, before dispatch; the refused reservation leaves no row and no stream, "
+    @DisplayName("the capacity of an output is checked when it is reserved, before dispatch; the refused reservation leaves no row and no stream "
         + "and the output that was accepted still becomes ready")
     void capacityIsCheckedBeforeDispatch(@TempDir Path folder) {
         OutputWorld w = factory.create(folder, limits(1024, 1024, 10, 0L));
@@ -249,7 +249,7 @@ class JdbcOutputManifestStoreTest {
 
         assertThat(w.manifests.expired(T0.plus(Duration.ofMinutes(59)))).isEmpty();
         assertThat(w.manifests.expired(T0.plus(Duration.ofHours(1))).stream().map(OutputManifest::id).toList()).containsExactly(first);
-        // The second output is still being written (PENDING): the cleaner leaves it, whatever its expiry is (D-0162); once it is given up it is listed.
+        // The second output is still being written (PENDING): the cleaner leaves it, whatever its expiry is; once it is given up it is listed.
         assertThat(w.manifests.expired(T0.plus(Duration.ofMinutes(70))).stream().map(OutputManifest::id).toList()).containsExactly(first);
         w.markUnavailable(second, T0.plus(Duration.ofMinutes(65)));
         assertThat(w.manifests.expired(T0.plus(Duration.ofMinutes(70))).stream().map(OutputManifest::id).toList()).containsExactlyInAnyOrder(first, second);

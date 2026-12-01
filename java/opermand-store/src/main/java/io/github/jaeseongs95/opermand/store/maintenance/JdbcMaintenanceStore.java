@@ -13,7 +13,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- * {@link MaintenanceStore} over the single-row table {@code maintenance_reservation} (SSH_PORTAL-D-0124).
+ * {@link MaintenanceStore} over the single-row table {@code maintenance_reservation}.
  * The row id is always 1: the primary key and CHECK constraint guarantee at most one active reservation.
  */
 @Repository

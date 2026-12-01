@@ -52,7 +52,7 @@ public final class SshAlgorithmPolicy {
         return new AlgorithmSelection(keyExchanges, ciphers, hostKeys, macs, unsupported);
     }
 
-    /** Offers {@link #selection()} (plus OpenSSH certificate signature variants for client cert auth, SSH_PORTAL-D-0135) to the client, in order. */
+    /** Offers {@link #selection} (plus OpenSSH certificate signature variants for client cert auth) to the client, in order. */
     public AlgorithmSelection apply(SshClient client) {
         AlgorithmSelection selection = selection();
         List<KeyExchangeFactory> exchanges = new ArrayList<>();

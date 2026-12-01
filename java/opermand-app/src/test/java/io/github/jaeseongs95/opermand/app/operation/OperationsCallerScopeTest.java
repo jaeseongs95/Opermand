@@ -264,7 +264,7 @@ class OperationsCallerScopeTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0074, D-0081 & D-0075: intake tags createdBy and rate-limits bursts; OperationsService enforces caller scoping; ReadCommandService blocks sensitive files")
+    @DisplayName("intake tags createdBy and rate-limits bursts; OperationsService enforces caller scoping; ReadCommandService blocks sensitive files")
     void enforcesCallerScopeRateLimitAndSensitiveReadGuard() throws Exception {
         ResolvedTarget resolved = target();
         TargetSource targetSource = new ResolvedTargets(List.of(resolved))::lookup;

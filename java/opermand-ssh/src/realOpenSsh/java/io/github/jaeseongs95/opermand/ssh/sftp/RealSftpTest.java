@@ -170,7 +170,7 @@ class RealSftpTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0173 the real server, Linux or Win32-OpenSSH, advertises statvfs@openssh.com and answers it for a directory with free space: the disk probe has an answer and says the disk is not full")
+    @DisplayName("the real server, Linux or Win32-OpenSSH, advertises statvfs@openssh.com and answers it for a directory with free space: the disk probe has an answer and says the disk is not full")
     void spaceProbeAnswersOnTheRealServer() throws IOException {
         try (SftpClient sftp = new SftpChannels().open(server.session())) {
             String directory = new SftpLocation(server.homePath(directoryName)).file();
@@ -283,7 +283,7 @@ class RealSftpTest {
     }
 
     @Test
-    @DisplayName("S3-RO-08 S-D0013-02 D-0013 D-0034 a file the account may not read is PERMISSION_DENIED, not a transport error (a POSIX server: chmod 000; a Windows server: a READ_DATA deny entry "
+    @DisplayName("S3-RO-08 S-D0013-02 a file the account may not read is PERMISSION_DENIED, not a transport error (a POSIX server: chmod 000; a Windows server: a READ_DATA deny entry "
         + "of the account in the file's ACL, set through AclFileAttributeView); a write that fails for lack of space is not read as a permission problem either (POSIX: /dev/full)")
     void statusCodesOfARealServer() throws IOException {
         byte[] content = "secret".getBytes(StandardCharsets.UTF_8);

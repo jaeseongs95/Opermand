@@ -1,6 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.schedule;
 
-/** Why nothing could be claimed although operations wait: each limit has its own reason, so a full slot, a busy target, an exhausted budget and a fenced resource are never one answer (defect D-0038). */
+/** Why nothing could be claimed although operations wait: each limit has its own reason, so a full slot, a busy target, an exhausted budget and a fenced resource are never one answer. */
 public enum SaturationReason {
     /** As many operations run as the global concurrency allows. */
     GLOBAL_CONCURRENCY,

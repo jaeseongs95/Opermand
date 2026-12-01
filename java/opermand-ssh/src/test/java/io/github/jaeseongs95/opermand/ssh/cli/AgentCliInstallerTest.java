@@ -97,7 +97,7 @@ import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The agent CLI installer (S3-AG-01 to S3-AG-10, defect D-0035) on the embedded SFTP server: the directories, the reading of {@code current} and the switch are the
+ * The agent CLI installer (S3-AG-01 to S3-AG-10) on the embedded SFTP server: the directories, the reading of {@code current} and the switch are the
  * installer's own SFTP work, run for real; the unpacking, which is the one command of the target, is a test class that does what {@code tar} would do to the server's
  * directory; the upload of the package, which has its own tests, is a test class that writes the file. Where the file system of the machine makes no symbolic link, the
  * installer's own fallback (a pointer file) is what these tests exercise; the Linux build exercises the link.
@@ -325,7 +325,7 @@ class AgentCliInstallerTest {
     // ---- S3-AG-01 to S3-AG-04 ----
 
     @Test
-    @DisplayName("S3-AG-01 S3-AG-10 D-0035 an installation: integrity, SFTP work, the package, one remote command (the unpack), the version read over SFTP, the switch read back, then Installed")
+    @DisplayName("S3-AG-01 S3-AG-10 an installation: integrity, SFTP work, the package, one remote command (the unpack), the version read over SFTP, the switch read back, then Installed")
     void installation() throws IOException {
         Bed bed = bed();
         Release release = release("package one");
@@ -347,7 +347,7 @@ class AgentCliInstallerTest {
     }
 
     @Test
-    @DisplayName("S3-AG-02 RC-B-637 a package that is not the one the release announced is Refused(PACKAGE_INTEGRITY_MISMATCH) and nothing at all is sent to the target")
+    @DisplayName("S3-AG-02 a package that is not the one the release announced is Refused(PACKAGE_INTEGRITY_MISMATCH) and nothing at all is sent to the target")
     void tamperedPackage() throws IOException {
         Bed bed = bed();
         Release release = release("package one");
@@ -363,7 +363,7 @@ class AgentCliInstallerTest {
     }
 
     @Test
-    @DisplayName("S3-AG-03 RC-B-633 a release that is already current is Reused: nothing is written, no command and no upload")
+    @DisplayName("S3-AG-03 a release that is already current is Reused: nothing is written, no command and no upload")
     void sameVersionIsReused() throws IOException {
         Bed bed = bed();
         Release release = release("package one");
@@ -377,7 +377,7 @@ class AgentCliInstallerTest {
     }
 
     @Test
-    @DisplayName("S3-AG-04 RC-B-636 an update keeps the previous version: its directory stays, current moves to the new one")
+    @DisplayName("S3-AG-04 an update keeps the previous version: its directory stays, current moves to the new one")
     void updateKeepsThePreviousVersion() throws IOException {
         Bed bed = bed();
         Release first = release("package one");
@@ -391,10 +391,10 @@ class AgentCliInstallerTest {
         assertThat(toolDirectory().resolve("versions").resolve(first.directory()).resolve("package/package.json")).exists();
     }
 
-    // ---- S3-AG-05, S3-AG-06: after the switch (D-0035) ----
+    // S3-AG-05, S3-AG-06: after the switch ----
 
     @Test
-    @DisplayName("S3-AG-05 D-0035 a read-back of the new current that the server refuses puts the old current back: RolledBack, never Installed")
+    @DisplayName("S3-AG-05 a read-back of the new current that the server refuses puts the old current back: RolledBack, never Installed")
     void failedReadBackIsRolledBack() throws IOException {
         Bed bed = bed();
         Release first = release("package one");
@@ -424,7 +424,7 @@ class AgentCliInstallerTest {
     }
 
     @Test
-    @DisplayName("S3-AG-06 D-0035 a connection lost right after the switch is Unconfirmed(TransportLost): no Installed, no rollback sent over a connection that is gone, the session discarded")
+    @DisplayName("S3-AG-06 a connection lost right after the switch is Unconfirmed(TransportLost): no Installed, no rollback sent over a connection that is gone, the session discarded")
     void connectionLostAfterTheSwitch() throws IOException {
         Bed bed = bed();
         Release release = release("package one");
@@ -440,7 +440,7 @@ class AgentCliInstallerTest {
     }
 
     @Test
-    @DisplayName("S3-AG-06 D-0035 whatever the failure after the switch, the answer is never NotDispatched and never Installed")
+    @DisplayName("S3-AG-06 whatever the failure after the switch, the answer is never NotDispatched and never Installed")
     void nothingAfterTheSwitchIsNotDispatched() throws IOException {
         for (SftpFault.Failure failure : List.of(SftpFault.Failure.PERMISSION_DENIED, SftpFault.Failure.IO_ERROR, SftpFault.Failure.CONNECTION_DROPPED)) {
             Path directory = Files.createTempDirectory(root, "after-");
@@ -633,7 +633,7 @@ class AgentCliInstallerTest {
     }
 
     @Test
-    @DisplayName("S-D0149-03 D-0149 an agent CLI installation invokes the dispatch guard at SFTP preparation, tarball upload and unpack, and sends nothing when the first refuses")
+    @DisplayName("S-D0149-03 an agent CLI installation invokes the dispatch guard at SFTP preparation, tarball upload and unpack, and sends nothing when the first refuses")
     void installationChecksTheGuardAcrossAllThreeSteps() throws IOException {
         Bed bed = bed();
         Release release = release("package guarded");

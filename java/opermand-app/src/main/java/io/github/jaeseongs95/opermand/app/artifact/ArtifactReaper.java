@@ -20,11 +20,11 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
 
 /**
  * Removes the artifacts whose time has come: the bytes, the row and the charge of each (2.x {@code reap}). It asks the {@link ReapGate} before every run, so a
- * maintenance reservation (RC-A-173) and a failing guard of the file stores (RC-B-004) hold the whole run back: nothing is deleted and nothing is un-charged until they are
+ * maintenance reservation and a failing guard of the file stores hold the whole run back: nothing is deleted and nothing is un-charged until they are
  * gone. An artifact that is pinned by a submitted operation is never listed by the registry; a consumed one has no bytes and loses only its row.
  *
- * <p>A row that stayed {@code CONSUMING} is finished too (defect D-0012: a failed settlement used to charge the file for good). The order for the others is the registry's: the row goes to {@code DELETING} first, then the bytes are deleted, then the row is released, so a crash in the middle
- * leaves a row that the next run, or the start-up check, finishes: a row in {@code DELETING} is removed again whatever its expiry (defect D-0012: a failed discard of a download
+ * <p>A row that stayed {@code CONSUMING} is finished too (a failed settlement used to charge the file for good). The order for the others is the registry's: the row goes to {@code DELETING} first, then the bytes are deleted, then the row is released, so a crash in the middle
+ * leaves a row that the next run, or the start-up check, finishes: a row in {@code DELETING} is removed again whatever its expiry (a failed discard of a download
  * used to leave its charge in the budget until the next start). One artifact that cannot be removed is counted and kept for the next run; it does not stop the run. A row that
  * another use case removed meanwhile (a discard that finished after the list was taken) counts as removed. A row in {@code DELETING} is released as {@code ABANDONED}, not as
  * {@code EXPIRED}, because it did not expire.

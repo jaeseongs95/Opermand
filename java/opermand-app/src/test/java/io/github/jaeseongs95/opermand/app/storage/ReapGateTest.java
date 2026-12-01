@@ -7,7 +7,7 @@ import java.io.IOException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-/** The one rule of whether a reaper may delete (S3-UC-06): a maintenance reservation (RC-A-173) and a failing protection of the file stores (RC-B-004) hold it back. */
+/** The one rule of whether a reaper may delete (S3-UC-06): a maintenance reservation and a failing protection of the file stores hold it back. */
 class ReapGateTest {
 
     private final ReapFixtures.Maintenance maintenance = new ReapFixtures.Maintenance();
@@ -21,7 +21,7 @@ class ReapGateTest {
     }
 
     @Test
-    @DisplayName("S3-UC-06 / RC-A-173: a maintenance reservation holds the reap back, and the files are not even looked at")
+    @DisplayName("S3-UC-06: a maintenance reservation holds the reap back, and the files are not even looked at")
     void maintenanceHoldsTheReapBack() {
         maintenance.occupy(true);
 
@@ -33,7 +33,7 @@ class ReapGateTest {
     }
 
     @Test
-    @DisplayName("S3-UC-06 / RC-B-004: a protection that fails forbids the reap, whichever store it is, and an allowed answer returns when the protection is back")
+    @DisplayName("S3-UC-06: a protection that fails forbids the reap, whichever store it is, and an allowed answer returns when the protection is back")
     void aFailingProtectionForbidsTheReap() {
         for (StorageArea area : StorageArea.values()) {
             protection.answer(new ProtectionCheck.Unprotected(area, new IOException("the folder is open to others")));

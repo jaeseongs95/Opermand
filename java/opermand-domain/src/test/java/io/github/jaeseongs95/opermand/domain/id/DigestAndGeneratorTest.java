@@ -51,7 +51,7 @@ class DigestAndGeneratorTest {
     }
 
     @Test
-    @DisplayName("D-0097 / D-0062 Digest.prefixed and parsePrefixed format and validate canonical sha256: labels")
+    @DisplayName("Digest.prefixed and parsePrefixed format and validate canonical sha256: labels")
     void digestPrefixedRoundTripAndValidation() {
         Digest digest = digester.digestUtf8("card");
         String label = digest.prefixed();

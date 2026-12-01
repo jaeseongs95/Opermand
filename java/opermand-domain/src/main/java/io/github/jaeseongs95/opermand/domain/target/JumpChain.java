@@ -7,7 +7,7 @@ import java.util.Objects;
 /**
  * The jump hosts that a connection goes through, nearest to the target first, as the profiles they are looked up as. A profile only names its jump host ({@code via}); the host,
  * the user, the host key and the authentication of that jump host are in another profile, and they decide which machines the connection passes. They are part of what a
- * revision and a connection identity cover, so that an approval given for one route is not carried over to another route behind the same alias (defect D-0083).
+ * revision and a connection identity cover, so that an approval given for one route is not carried over to another route behind the same alias.
  *
  * <p>The chain must be as long as the names say: a profile that names a jump host needs that jump host's profile, the last jump host names none, and a profile that names none has
  * an empty chain. The names of the jump profiles are not kept here (a profile does not know its own alias), so the chain cannot tell that the right profile stands for a name;

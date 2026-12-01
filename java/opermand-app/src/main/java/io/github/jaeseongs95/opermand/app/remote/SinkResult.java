@@ -4,7 +4,7 @@ import java.util.Objects;
 
 /**
  * What a sink answers to a piece of bytes: it took them, or it failed and says why. A failure does not stop the remote work: the adapter keeps emptying the channel
- * and drops what it reads, so the channel is released and the next request on the connection is not blocked (defect D-0040); the result then reports a capture that
+ * and drops what it reads, so the channel is released and the next request on the connection is not blocked; the result then reports a capture that
  * failed and an output that is partial.
  */
 public sealed interface SinkResult permits SinkResult.Accepted, SinkResult.Failed {

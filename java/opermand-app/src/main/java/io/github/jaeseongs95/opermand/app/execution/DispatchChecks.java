@@ -38,7 +38,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
  * the connection is open and before it sends anything that changes the target, so a target or a policy that changed while the connection was being made is never
  * reached under the old approval. It asks again what the claim already asked, because the time and the world moved: the state of the operation, its deadline,
  * maintenance, the authority, the target and its revision, and the current target policy rule (re-evaluating deny lists across all paths and automatic approval
- * retention for automatic operations, defect D-0121).
+ * retention for automatic operations).
  *
  * <p>When every check passes it writes the start audit ({@code approved}, or {@code policy-execution-started} for an automatic start; fail-closed, so an audit that
  * does not become durable stops the operation with {@code AUDIT_FAILED} at {@code START_AUDIT}, decision D3-14), and then stores {@code RUNNING}, so the journal says the
@@ -91,7 +91,7 @@ public class DispatchChecks {
         return tx;
     }
 
-    /** Creates a stateful guard for one execution of {@code id}, so multi-step runners check and record the start once before the first remote step (defect D-0149). */
+    /** Creates a stateful guard for one execution of {@code id}, so multi-step runners check and record the start once before the first remote step. */
     StartGuard guardFor(OperationId id) {
         return new StartGuard(this, id);
     }

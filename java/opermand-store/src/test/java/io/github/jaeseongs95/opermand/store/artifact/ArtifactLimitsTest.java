@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class ArtifactLimitsTest {
 
     @Test
-    @DisplayName("RC-B-440 / RC-A-158: the default limits are 512 MiB budget, 64 MiB per file, 256 KiB chunk and 10 minutes of staging")
+    @DisplayName("the default limits are 512 MiB budget, 64 MiB per file, 256 KiB chunk and 10 minutes of staging")
     void theDefaultsAreThose2xProduct() {
         ArtifactLimits defaults = ArtifactLimits.defaults();
 
@@ -23,7 +23,7 @@ class ArtifactLimitsTest {
     }
 
     @Test
-    @DisplayName("RC-B-440: a limit that the table could not hold (a file over 64 MiB), a chunk over 256 KiB, a zero budget, a zero or negative time and a negative margin are refused")
+    @DisplayName("a limit that the table could not hold (a file over 64 MiB), a chunk over 256 KiB, a zero budget, a zero or negative time and a negative margin are refused")
     void impossibleLimitsAreRefused() {
         Duration ttl = ArtifactLimits.UPLOAD_TTL;
 

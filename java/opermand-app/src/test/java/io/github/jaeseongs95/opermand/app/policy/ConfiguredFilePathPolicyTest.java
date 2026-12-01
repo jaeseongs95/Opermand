@@ -70,7 +70,7 @@ class ConfiguredFilePathPolicyTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0077 resolves Enforce on Windows workdir/explicit roots, NotApplicable on Linux, Bypass on testServer, and Unconfirmed fail-closed")
+    @DisplayName("resolves Enforce on Windows workdir/explicit roots, NotApplicable on Linux, Bypass on testServer, and Unconfirmed fail-closed")
     void resolvesAllowedRootsAndBypassCleanly() {
         ResolvedTarget linux = linuxTarget();
         ResolvedTarget winConfined = windowsTarget(WIN_CONFINED_ID, "C:\\Work\\Allowed");

@@ -42,7 +42,7 @@ class OwnedForwardRegistryTest {
     private final Clock fixedClock = Clock.fixed(T0, ZoneOffset.UTC);
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0021: tracks owned forwards and confirms CLEAN teardown idempotently")
+    @DisplayName("tracks owned forwards and confirms CLEAN teardown idempotently")
     void tracksAndConfirmsCleanTeardown() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger releases = new AtomicInteger();
@@ -71,7 +71,7 @@ class OwnedForwardRegistryTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0021: distinguishes PARTIAL and FAILED teardown when forward cleanup is unconfirmed")
+    @DisplayName("distinguishes PARTIAL and FAILED teardown when forward cleanup is unconfirmed")
     void reportsPartialAndFailedTeardown() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger releases = new AtomicInteger();
@@ -107,7 +107,7 @@ class OwnedForwardRegistryTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0021: releases late or post-close forwards immediately without leaving orphans")
+    @DisplayName("releases late or post-close forwards immediately without leaving orphans")
     void releasesLateAndPostCloseForwardsImmediately() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger lateReleases = new AtomicInteger();
@@ -137,7 +137,7 @@ class OwnedForwardRegistryTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0022: separates lease expiration (DESKTOP_EXPIRED) from forward start deadline (DESKTOP_START_TIMEOUT)")
+    @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from forward start deadline (DESKTOP_START_TIMEOUT)")
     void separatesLeaseExpirationFromForwardStartDeadline() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         RemoteForwarder deadlineForwarder = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);

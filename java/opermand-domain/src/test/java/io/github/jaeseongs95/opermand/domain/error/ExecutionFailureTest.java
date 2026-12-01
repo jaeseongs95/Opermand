@@ -46,7 +46,7 @@ class ExecutionFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-759 the six allowed causes keep their stage, code and remote outcome, and the unclassified fallback is operation, OPERATION_FAILED, unknown")
+    @DisplayName("the six allowed causes keep their stage, code and remote outcome, and the unclassified fallback is operation, OPERATION_FAILED, unknown")
     void sixCausesAndTheFallback() {
         for (ExecutionFailure failure : producedByTwoX()) {
             assertThat(failure.stage().accepts(failure.code())).isTrue();
@@ -71,7 +71,7 @@ class ExecutionFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-760 RC-A-761 S2-FA-01 a diagnosis cannot be forged: a code that does not belong to the stage is refused, and the type has the three fields and no text")
+    @DisplayName("S2-FA-01 a diagnosis cannot be forged: a code that does not belong to the stage is refused, and the type has the three fields and no text")
     void onlyAllowedFieldsAndPairs() {
         for (ExecutionStage stage : ExecutionStage.values()) {
             for (ExecutionErrorCode code : ExecutionErrorCode.values()) {
@@ -87,7 +87,7 @@ class ExecutionFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-762 each tagged cause survives the settlement and the store: not started is failed and certain, any other is unknown and to be reconciled, executed once")
+    @DisplayName("each tagged cause survives the settlement and the store: not started is failed and certain, any other is unknown and to be reconciled, executed once")
     void causesSurviveSettlementAndStore() {
         for (ExecutionFailure failure : producedByTwoX()) {
             boolean notStarted = failure.remoteOutcome() == RemoteOutcome.NOT_STARTED;
@@ -107,7 +107,7 @@ class ExecutionFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-763 an execution rejected for an unknown reason keeps the fixed fallback diagnosis and is unknown")
+    @DisplayName("an execution rejected for an unknown reason keeps the fixed fallback diagnosis and is unknown")
     void unknownRejectionKeepsTheFallback() {
         Operation unknown = running().settle(ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), List.of("Operation failed; do not replay automatically.")),
             T0.plusSeconds(5));

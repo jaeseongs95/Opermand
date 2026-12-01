@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Puts a verified temporary file in place of the target, and says what became of the target (stage 3 design 4.2, defect D-0035). The upload code writes and checks the
+ * Puts a verified temporary file in place of the target, and says what became of the target (stage 3 design 4.2). The upload code writes and checks the
  * temporary file; this class does the replacement and what follows it, and an upload is {@link UploadResult.Published} only from here and only after the
  * replacement is read back.
  *
@@ -272,7 +272,7 @@ public class AtomicReplacer {
 
     /**
      * The close of the read handle comes after the answer: a replacement that was read back and confirmed stays confirmed when the handle cannot be closed (defect
-     * SSH_PORTAL-D-0067; the close failure used to make the confirmation fail and the undo then took a published file back). The failure is logged with its cause; a handle
+     * the close failure used to make the confirmation fail and the undo then took a published file back). The failure is logged with its cause; a handle
      * that stays open goes with the channel.
      */
     private void closeAfterConfirming(SftpClient.CloseableHandle handle) {

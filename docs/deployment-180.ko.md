@@ -15,7 +15,7 @@
 ```json
 {
   "generation": "<release-manifest.json의 64자리 SHA-256>",
-  "sourceDir": "/srv/portal-candidate/ssh-approval-portal-2.0.0",
+  "sourceDir": "/srv/portal-candidate/opermand-2.0.0",
   "appRoot": "/var/lib/ssh-mcp/app",
   "activePath": "/var/lib/ssh-mcp/app/approval-bridge",
   "dataRoot": "/var/lib/ssh-mcp/transfers",

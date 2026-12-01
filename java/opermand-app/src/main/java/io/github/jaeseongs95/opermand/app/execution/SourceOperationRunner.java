@@ -36,7 +36,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Runs operations of kind {@code SOURCE} (stage 4 design B-3, defect SSH_PORTAL-D-0170).
+ * Runs operations of kind {@code SOURCE} (stage 4 design B-3).
  *
  * <p>Consumes the private {@link SourceText} from {@link SourcePlanRegistry}, verifies its UTF-8 byte length and SHA-256 against the stored
  * {@link SourceInput}, reconstructs {@link SourceArguments} from {@code argvJson}, resolves the target's {@link SourceRuntime}, prepares the fixed

@@ -76,7 +76,7 @@ class AgentCliPlansTest {
     }
 
     @Test
-    @DisplayName("S3-AG-10 RC-B-625 the Windows unpack command is one PowerShell line under the shell's 8000-character limit")
+    @DisplayName("S3-AG-10 the Windows unpack command is one PowerShell line under the shell's 8000-character limit")
     void windowsCommand() {
         AgentCliPlan plan = windowsPlan(AgentCliProviderId.parse("codex"));
 

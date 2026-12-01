@@ -66,7 +66,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-496: partial stdout and stderr frames are on disk when append returns (kind byte, 4-byte big-endian length, data) and survive a new store; "
+    @DisplayName("partial stdout and stderr frames are on disk when append returns (kind byte, 4-byte big-endian length, data) and survive a new store "
         + "cursor paging belongs to the output-read use case")
     void framesAreDurableBeforeFinish(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 1024);
@@ -78,14 +78,14 @@ class FileOutputPayloadStoreTest {
         byte[] expected = {0, 0, 0, 0, 2, (byte) 0xe2, (byte) 0x82, 1, 0, 0, 0, 3, (byte) 0xac, (byte) 0xff, 0};
         byte[] rawSpool = Files.readAllBytes(folder.resolve(id.value() + "01"));
         assertThat(new String(rawSpool, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
-        assertThat(Files.exists(folder.resolve(id.value() + ".stream"))).as("D-0093: no type-exposing .stream extension on disk").isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + ".stream"))).as("no type-exposing .stream extension on disk").isFalse();
         FileOutputPayloadStore restarted = store(folder, 1024);
         assertThat(readAll(restarted.openStream(id))).isEqualTo(expected);
         assertThat(restarted.retainedBytes(id)).isEqualTo(15L);
     }
 
     @Test
-    @DisplayName("RC-A-500: the spool never grows beyond the per-output limit, a frame is cut to what fits, and the committed bytes stay after a capture that is too large")
+    @DisplayName("the spool never grows beyond the per-output limit, a frame is cut to what fits, and the committed bytes stay after a capture that is too large")
     void truncationBoundsTheSpool(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 128);
         OutputId id = id("2");
@@ -112,7 +112,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-507: both renderings are stored one after the other byte for byte (text blocks, UTF-8, empty), with the digest of each 16 KiB page, and read back after a restart; "
+    @DisplayName("both renderings are stored one after the other byte for byte (text blocks, UTF-8, empty), with the digest of each 16 KiB page, and read back after a restart "
         + "page assembly at UTF-8 boundaries belongs to the output-read use case")
     void renderingsAreStoredExactly(@TempDir Path folder) throws IOException {
         Sha256Digester digester = new Sha256Digester();
@@ -138,8 +138,8 @@ class FileOutputPayloadStoreTest {
         assertThat(new String(rawOut, StandardCharsets.UTF_8)).doesNotContain("SENTINEL");
         assertThat(store.retainedBytes(id)).isEqualTo((long) json.length + text.length);
         assertThat(Files.exists(folder.resolve(id.value() + "02"))).isFalse();
-        assertThat(Files.exists(folder.resolve(id.value() + ".out"))).as("D-0093: no type-exposing .out extension on disk").isFalse();
-        assertThat(Files.exists(folder.resolve(id.value() + ".part"))).as("D-0093: no type-exposing .part extension on disk").isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + ".out"))).as("no type-exposing .out extension on disk").isFalse();
+        assertThat(Files.exists(folder.resolve(id.value() + ".part"))).as("no type-exposing .part extension on disk").isFalse();
 
         FileOutputPayloadStore restarted = store(folder, 4 * 1024 * 1024);
         assertThat(readAll(restarted.openFormat(id, OutputFormat.JSON, jsonSpan))).isEqualTo(json);
@@ -162,7 +162,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-511 (S-D0117-01, S-D0117-03: a second hard link and rights that others have are no longer refused): only verified bytes are returned: a damaged byte is refused, "
+    @DisplayName("(S-D0117-01, S-D0117-03: a second hard link and rights that others have are no longer refused): only verified bytes are returned: a damaged byte is refused "
         + "and an output id cannot leave the folder; the authorization check per read belongs to the output-read use case")
     void onlyVerifiedBytesAreReturned(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 1024 * 1024);
@@ -203,7 +203,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-510: payload files without a manifest are listed by id (foreign names are not) and moved to the quarantine folder, never deleted; a second file of the same name is kept too")
+    @DisplayName("payload files without a manifest are listed by id (foreign names are not) and moved to the quarantine folder, never deleted; a second file of the same name is kept too")
     void orphansAreListedAndQuarantined(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 1024);
         OutputId orphan = id("f");
@@ -230,7 +230,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S3-AR-06 / RC-A-182 / RC-A-183: openStream delivers the spool as it is stored and streamDigest is the SHA-256 of those bytes; a spool changed on the disk gives another digest")
+    @DisplayName("S3-AR-06: openStream delivers the spool as it is stored and streamDigest is the SHA-256 of those bytes; a spool changed on the disk gives another digest")
     void theSpoolIsOpenedAndHashedAsItIsStored(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 1024);
         OutputId id = id("3");
@@ -273,7 +273,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("D-0150: moveIntoPlace replaces an existing target file and falls back to REPLACE_EXISTING when ATOMIC_MOVE is unsupported")
+    @DisplayName("moveIntoPlace replaces an existing target file and falls back to REPLACE_EXISTING when ATOMIC_MOVE is unsupported")
     void moveIntoPlaceReplacesExistingTargetAcrossOperatingSystems(@TempDir Path folder) throws IOException {
         AtomicInteger calls = new AtomicInteger();
         OutputFiles files = new OutputFiles(new StorageRoots(folder, folder), TestStorage.rules(), (src, dst, options) -> {
@@ -298,7 +298,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("D-0151: syncDirectory continues after rename when a filesystem rejects directory fsync with IOException or UnsupportedOperationException")
+    @DisplayName("syncDirectory continues after rename when a filesystem rejects directory fsync with IOException or UnsupportedOperationException")
     void syncDirectoryDegradesGracefullyWhenUnsupported(@TempDir Path folder) throws IOException {
         for (RuntimeExceptionOrIo failure : List.of(
             new RuntimeExceptionOrIo(new IOException("EINVAL: directory fsync unsupported"), null),
@@ -322,7 +322,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0168: moveIntoPlace retries boundedly on transient AccessDeniedException and succeeds once the lock clears, or fails after the attempt cap")
+    @DisplayName("moveIntoPlace retries boundedly on transient AccessDeniedException and succeeds once the lock clears, or fails after the attempt cap")
     void moveIntoPlaceRetriesOnTransientAccessDenied(@TempDir Path folder) throws IOException {
         AtomicInteger attempts = new AtomicInteger();
         OutputFiles transientOk = new OutputFiles(new StorageRoots(folder, folder), TestStorage.rules(), (src, dst, options) -> {

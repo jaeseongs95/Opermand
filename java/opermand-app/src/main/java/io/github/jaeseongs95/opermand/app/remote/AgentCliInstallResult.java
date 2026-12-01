@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.app.cli.CliVersion;
 
 /**
  * How an agent CLI installation ended. As for an upload, only {@link Installed} is a completed operation, and it exists only after the switch to the new version was
- * read back (defect D-0035); a failure after the switch is {@link RolledBack} when the old version is confirmed back, and {@link Unconfirmed} when it is not.
+ * read back; a failure after the switch is {@link RolledBack} when the old version is confirmed back, and {@link Unconfirmed} when it is not.
  * {@code cleanupFailures} is the number of removals (old versions, partial directories) that failed; 0 means none failed.
  */
 public sealed interface AgentCliInstallResult permits AgentCliInstallResult.Installed, AgentCliInstallResult.Reused, AgentCliInstallResult.Refused,

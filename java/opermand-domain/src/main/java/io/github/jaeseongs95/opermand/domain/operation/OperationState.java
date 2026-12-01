@@ -4,8 +4,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.Locale;
 
 /**
- * Where an operation is in its life. One type has all eleven states (stage 2 design 2.1, changed by defect D-0119): 2.x kept the durable eleven in the journal and two more
- * ({@code pending}, {@code evaluating}) in the memory of the approval queue, and the two disagreed (defect D-0004). 3.0.0 has neither {@code accepted} nor {@code evaluating}: the rule judges at intake and the first stored state is the judgement. The wire value is the lowercase name, the order
+ * Where an operation is in its life. One type has all eleven states (stage 2 design 2.1, changed by): 2.x kept the durable eleven in the journal and two more
+ * ({@code pending}, {@code evaluating}) in the memory of the approval queue, and the two disagreed. 3.0.0 has neither {@code accepted} nor {@code evaluating}: the rule judges at intake and the first stored state is the judgement. The wire value is the lowercase name, the order
  * is the contract's ({@code public-contract.mjs:15}); the database column holds the name.
  *
  * <p>{@link #canMoveTo(OperationState)} is the one table of allowed moves (design 2.3, transitions T1 to T25 without the initial one). {@link Operation} checks it

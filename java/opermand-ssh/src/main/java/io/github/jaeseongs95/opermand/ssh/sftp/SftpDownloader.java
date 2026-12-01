@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 /**
  * The download over an open SFTP channel (stage 3 design 4.1 and 4.3). It only reads: it creates, renames and removes nothing on the target (the 2.x helper copied the
  * file into a staging folder first, which 3.0 does not have). So no download result leaves the target changed or unknown on its side, and a download that is cut short
- * is a failed read, never an {@code UNKNOWN} outcome (decision D3-17, defect D-0013: an 850-byte file that fails to arrive is a failure with its reason).
+ * is a failed read, never an {@code UNKNOWN} outcome (decision D3-17: an 850-byte file that fails to arrive is a failure with its reason).
  *
  * <p>The order: the path is looked at ({@link RemotePathChecker}: no link, a regular file); the size comes from that look and above the limit the answer is
  * {@code TooLarge} before a byte is read; the size is told to the sink ({@link PayloadSink#expect}) before the first block; the bytes flow to the {@link PayloadSink} in blocks while the SHA-256 and the size are counted; the file is looked at again
@@ -30,7 +30,7 @@ import org.springframework.stereotype.Component;
  * <p>What the failures come to: a status the server answered with (permission denied, no such file) is {@code Refused} with its own code; a lost connection is
  * {@code Failed(TRANSPORT_LOST)}; the time limit and the cancel are {@code Failed(DEADLINE)} and {@code Failed(CANCELLED)}. The adapter never reads the file again. A failure of {@code close()} on the read stream is only logged: it comes after the
  * last byte and does not change what was read (size and SHA-256) or what the second look at the file found. A verdict of {@code TRANSPORT_LOST} is logged at WARN with the
- * exception that caused it (defect D-0013), because the result does not carry it; a stop by the time limit or the cancel is not a lost connection and is not logged as one.
+ * exception that caused it, because the result does not carry it; a stop by the time limit or the cancel is not a lost connection and is not logged as one.
  */
 @Component
 public class SftpDownloader {
@@ -95,9 +95,9 @@ public class SftpDownloader {
         StreamDigest digest = StreamDigest.sha256();
         DownloadResult ended;
         try {
-            // Open the read handle and verify its descriptor with fstat before announcing to the sink or reading a single byte (defect SSH_PORTAL-D-0082): if the path was
+            // Open the read handle and verify its descriptor with fstat before announcing to the sink or reading a single byte: if the path was
             // swapped to another file or symlink target between lstat and open, fstat catches the mismatch before any sensitive bytes leave the server. The handle is closed
-            // via closeQuietly so a close error after a verified read does not replace Fetched (defect D-0013, case S-D0013-01).
+            // via closeQuietly so a close error after a verified read does not replace Fetched (case S-D0013-01).
             SftpClient.CloseableHandle handle = client.open(location.file(), EnumSet.of(SftpClient.OpenMode.Read));
             try {
                 SftpClient.Attributes opened = client.stat(handle);
@@ -112,7 +112,7 @@ public class SftpDownloader {
                     LOG.debug("Download handle fstat disagreed with lstat: announced={}, opened={}", announced, openedState);
                     return changed();
                 }
-                // The size the target announced goes to the sink before the first block, so the use case can hold only that much of its budget (defect D-0012).
+                // The size the target announced goes to the sink before the first block, so the use case can hold only that much of its budget.
                 if (sink.expect(announced.size()) instanceof SinkResult.Failed) {
                     return new DownloadResult.Failed(TransferFailureCause.LOCAL_IO_FAILED);
                 }
@@ -190,8 +190,8 @@ public class SftpDownloader {
 
     /**
      * The one place where a download is judged to have lost its connection: the session is discarded, and the exception that showed the loss is logged with its stack and kind,
-     * because the result ({@code Failed(TRANSPORT_LOST)}) carries no cause and the next loss of unknown origin could not be diagnosed otherwise (defect D-0013, cases S-D0013-27
-     * to S-D0013-29). The message names no remote path, which the result never repeats either, and no local path or credential value (D-0137).
+     * because the result ({@code Failed(TRANSPORT_LOST)}) carries no cause and the next loss of unknown origin could not be diagnosed otherwise (cases S-D0013-27
+     * to S-D0013-29). The message names no remote path, which the result never repeats either, and no local path or credential value.
      */
     private DownloadResult connectionLost(SessionLease lease, IOException cause) {
         LOG.warn("A download was judged a lost connection (TRANSPORT_LOST); the target was only read and the session is discarded", cause);

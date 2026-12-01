@@ -53,7 +53,7 @@ public class SftpChannels {
 
     /**
      * Opens the subsystem channel of a transfer: as {@link #open(ClientSession)}, and a stop of the transfer (the owner's cancel or the time limit) that comes while the
-     * open is waited for cancels the open, so the wait ends at once and does not run its {@code SFTP_CHANNEL_OPEN_TIMEOUT} (defect SSH_PORTAL-D-0107). The channel of an open
+     * open is waited for cancels the open, so the wait ends at once and does not run its {@code SFTP_CHANNEL_OPEN_TIMEOUT}. The channel of an open
      * that was cancelled is closed when the server confirms it ({@link GuardedSftpClient}).
      *
      * @param session an authenticated session
@@ -67,7 +67,7 @@ public class SftpChannels {
 
     /**
      * Closes a channel or a stream of the file transfer when the close must not change the result: the result is already known (the bytes were read, the channel was closed
-     * to stop the transfer, the channel only looked), so a {@code close()} that fails is the channel's own business and is logged, never thrown (defect D-0013, case
+     * to stop the transfer, the channel only looked), so a {@code close} that fails is the channel's own business and is logged, never thrown (case
      * S-D0013-01: an exception of a close that covered the result of a read). Nothing happens for {@code null}.
      *
      * <p>The JDK has no such method (principle 2.1, the official text checked on 2026-11-15). {@code Closeable} declares {@code close()} alone and {@code close()} "throws

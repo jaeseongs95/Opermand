@@ -186,7 +186,7 @@ final class TransferBed implements AutoCloseable {
 
     /**
      * The scheduler of the bed. It schedules as {@link ThreadPoolTaskScheduler} does and also keeps the task of the last time limit, so that a test can let the limit run at
-     * the moment of an event it waits for ({@link #expireDeadline()}) instead of guessing a duration that is longer than the steps before it (defect D-0013, case S-D0013-19).
+     * the moment of an event it waits for ({@link #expireDeadline}) instead of guessing a duration that is longer than the steps before it (case S-D0013-19).
      */
     private static final class HeldDeadlineScheduler extends ThreadPoolTaskScheduler {
         private static final long serialVersionUID = 1L;

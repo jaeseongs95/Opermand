@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.Locale;
 
 /**
- * Why the rule-based approval decided as it did at intake (defect D-0119, D-0122). The reason fixes the {@link #kind()}:
+ * Why the rule-based approval decided as it did at intake. The reason fixes the {@link #kind}:
  * only {@link #POLICY_DENIED} refuses, the reasons for which {@link #isAutomatic()} is true start the operation without the owner, every other reason leaves it to the owner.
  * The stored reason is also what the start authority is derived from ({@link StartAuthority.Policy#of}). The wire value is the lowercase name.
  */
@@ -18,7 +18,7 @@ public enum DecisionReason {
     AUTOMATIC_DOWNLOAD,
     /** No rule of the owner covers the request: the owner decides. */
     NO_MATCHING_RULE,
-    /** An agent CLI operation is never judged by a rule: the owner starts it (defect D-0119, decision Q10). */
+    /** An agent CLI operation is never judged by a rule: the owner starts it (decision Q10). */
     AGENT_CLI_REVIEW;
 
     /** True for the reasons under which the server starts an operation by itself. */

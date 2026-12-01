@@ -45,7 +45,7 @@ class OperationSchedulerTest {
     }
 
     @Test
-    @DisplayName("RC-B-186 targets that never started go first by their place in line; the order of starts is a1 b1 c1 a2 b2 a3, one at a time")
+    @DisplayName("targets that never started go first by their place in line; the order of starts is a1 b1 c1 a2 b2 a3, one at a time")
     void targetRingFairness() {
         List<QueuedOperation> remaining = new ArrayList<>(List.of(entry('a', "alpha", 1), entry('b', "alpha", 2), entry('c', "alpha", 3), entry('d', "beta", 4), entry('e', "beta", 5),
             entry('f', "gamma", 6)));
@@ -94,7 +94,7 @@ class OperationSchedulerTest {
     }
 
     @Test
-    @DisplayName("RC-B-188 a fenced resource blocks only its own operations: the next operation of the same target starts, another revision is not fenced")
+    @DisplayName("a fenced resource blocks only its own operations: the next operation of the same target starts, another revision is not fenced")
     void unknownFencesOneConflictKey() {
         QueuedOperation fenced = new QueuedOperation(id('1'), 1, new TargetId("alpha"), REVISION, new ConflictKey.Of("install"), FAR, 1);
         QueuedOperation independent = new QueuedOperation(id('2'), 1, new TargetId("alpha"), REVISION, new ConflictKey.None(), FAR, 2);
@@ -108,14 +108,14 @@ class OperationSchedulerTest {
     }
 
     @Test
-    @DisplayName("RC-A-745 RC-A-746 the limits are checked values; at the limit nothing is claimed, below it one is, and a released slot is claimable again")
+    @DisplayName("the limits are checked values; at the limit nothing is claimed, below it one is, and a released slot is claimable again")
     void claimLimitsAndRelease() {
         ConcurrencyLimits two = ConcurrencyLimits.defaults().withGlobalConcurrency(new Capacity(2)).withTargetConcurrency(new Capacity(2));
         List<QueuedOperation> queue = List.of(entry('1', "alpha", 1), entry('2', "alpha", 2), entry('3', "alpha", 3));
         assertThat(scheduler.select(view(queue, 0, Map.of(), 0, Map.of(), Set.of(), two))).isInstanceOf(SchedulingDecision.Claim.class);
         assertThat(scheduler.select(view(queue, 1, Map.of(new TargetId("alpha"), 1), 0, Map.of(), Set.of(), two))).isInstanceOf(SchedulingDecision.Claim.class);
         assertThat(scheduler.select(view(queue, 2, Map.of(new TargetId("alpha"), 2), 0, Map.of(), Set.of(), two)))
-            .as("RC-A-766 two run at once, the third waits").isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
+            .as("two run at once, the third waits").isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
         assertThat(scheduler.select(view(queue, 1, Map.of(new TargetId("alpha"), 1), 0, Map.of(), Set.of(), two))).as("a released slot is claimable again")
             .isInstanceOf(SchedulingDecision.Claim.class);
         ConcurrencyLimits onePerTarget = ConcurrencyLimits.defaults();
@@ -125,7 +125,7 @@ class OperationSchedulerTest {
     }
 
     @Test
-    @DisplayName("RC-A-767 RC-B-065 a read waits in the same queue behind a running operation; a target runs one at a time while another target proceeds, never more than the global limit")
+    @DisplayName("a read waits in the same queue behind a running operation; a target runs one at a time while another target proceeds, never more than the global limit")
     void waitingAndSerialization() {
         ConcurrencyLimits one = ConcurrencyLimits.defaults().withGlobalConcurrency(new Capacity(1));
         List<QueuedOperation> queue = List.of(entry('1', "alpha", 1));
@@ -138,7 +138,7 @@ class OperationSchedulerTest {
     }
 
     @Test
-    @DisplayName("RC-A-747 RC-B-192 S2-SC-03 the queue admits up to its capacity in total and per target, and refuses the next with OPERATION_QUEUE_FULL")
+    @DisplayName("S2-SC-03 the queue admits up to its capacity in total and per target, and refuses the next with OPERATION_QUEUE_FULL")
     void queueAdmission() {
         ConcurrencyLimits defaults = ConcurrencyLimits.defaults();
         assertThat(defaults.queueCapacity()).as("default 32").isEqualTo(new Capacity(32));
@@ -151,7 +151,7 @@ class OperationSchedulerTest {
         assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.TARGET_QUEUE));
         assertThat(scheduler.admitToQueue(new TargetId("beta"), view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.Admit());
         ConcurrencyLimits shrunk = defaults.withGlobalConcurrency(new Capacity(1)).withTargetConcurrency(new Capacity(1)).withQueueCapacity(new Capacity(1));
-        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("RC-B-192 a reduced capacity refuses new work")
+        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("a reduced capacity refuses new work")
             .isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.EXECUTION_QUEUE));
         assertThat(scheduler.select(view(waiting("alpha", 2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("the running ones are kept and nothing new starts")
             .isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
@@ -160,7 +160,7 @@ class OperationSchedulerTest {
     }
 
     @Test
-    @DisplayName("RC-B-190 S2-SC-03 operations of unknown result that wait for the owner use a shared budget; a new one is refused with OPERATION_RECONCILIATION_CAPACITY")
+    @DisplayName("S2-SC-03 operations of unknown result that wait for the owner use a shared budget; a new one is refused with OPERATION_RECONCILIATION_CAPACITY")
     void unknownBudgetIsShared() {
         ConcurrencyLimits budget = ConcurrencyLimits.defaults().withUnknownBudget(new Capacity(2));
         TargetId alpha = new TargetId("alpha");
@@ -172,7 +172,7 @@ class OperationSchedulerTest {
     }
 
     @Test
-    @DisplayName("RC-B-198 there is no arbitrary upper bound, and the unknown budget follows the global concurrency unless it was set")
+    @DisplayName("there is no arbitrary upper bound, and the unknown budget follows the global concurrency unless it was set")
     void noArbitraryBounds() {
         ConcurrencyLimits big = ConcurrencyLimits.defaults().withGlobalConcurrency(new Capacity(10001));
         assertThat(big.globalConcurrency()).isEqualTo(new Capacity(10001));

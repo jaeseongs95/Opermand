@@ -47,12 +47,12 @@ import org.springframework.stereotype.Component;
  *
  * <p>What a result says (the ports' sealed types):
  * <ul>
- *   <li>an upload is {@code Published} only after the replacement was read back (defect D-0035), {@code Refused} where the target is confirmed unchanged,
+ * <li>an upload is {@code Published} only after the replacement was read back, {@code Refused} where the target is confirmed unchanged,
  *       {@code RolledBack} where a replacement was undone and the original is confirmed back, {@code Unconfirmed} otherwise, and {@code NotDispatched} when nothing was
  *       written;</li>
  *   <li>a download only reads: it is {@code Fetched}, {@code Refused} with the code the server's answer gives (permission denied is {@code PERMISSION_DENIED} and
- *       nothing else), {@code TooLarge}, or {@code Failed} (a lost connection is {@code Failed(TRANSPORT_LOST)}, never an unknown outcome: decision D3-17, defect
- *       D-0013);</li>
+ *       nothing else), {@code TooLarge}, or {@code Failed} (a lost connection is {@code Failed(TRANSPORT_LOST)}, never an unknown outcome: decision D3-17
+ * ); </li>
  *   <li>permission bits: a target that cannot set them ({@code PermissionSupport.Unsupported}, a Windows target) is answered without calling SFTP.</li>
  * </ul>
  * An elevated request ({@link FileAccess.Elevated}) is served by the {@link ElevationPlan} it carries, and in both cases by the same adapter code as a plain one: a POSIX
@@ -61,7 +61,7 @@ import org.springframework.stereotype.Component;
  * What the 2.x Windows helper checked about owners and DACLs is not done here (decision D3-02): the {@code UNTRUSTED_OWNER}, {@code MISSING_DACL},
  * {@code UNSAFE_ANCESTOR}, {@code UNTRUSTED_WRITER}, {@code UNSUPPORTED_ACE} and {@code SECURITY_DESCRIPTOR_TOO_LARGE} codes stay in the contract and are never produced,
  * because the SYSTEM-owned staging root they guarded does not exist in 3.0, SFTP runs with the rights of the login account (the operating system's check is the first
- * control), and the same check refused files wrongly (defect D-0001).
+ * control), and the same check refused files wrongly.
  */
 @Component
 public class MinaRemoteFileTransfer implements RemoteFileTransfer {
@@ -294,7 +294,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             return setElevatedPermissions(client, lease, watch, location, announced, request.mode().bits());
         }
         // The change of the mode is one request and the look at its result one more: from here they run to their end, so a cancel or the time limit no longer closes the
-        // channel half way and turns a live session into a lost transport (defect SSH_PORTAL-D-0085).
+        // channel half way and turns a live session into a lost transport.
         watch.disarm();
         try {
             client.setStat(location.file(), new SftpClient.Attributes().perms(request.mode().bits()));
@@ -312,7 +312,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
 
     /**
      * Elevated chmod opens the target file first, verifies via {@code fstat} that the descriptor matches the regular file observed by {@code lstat}, and applies the mode with
-     * {@code SSH_FXP_FSETSTAT} on that handle rather than path-based {@code chmod} (defect SSH_PORTAL-D-0082).
+     * {@code SSH_FXP_FSETSTAT} on that handle rather than path-based {@code chmod}.
      */
     private PermissionResult setElevatedPermissions(SftpClient client, SessionLease lease, TransferWatch watch, SftpLocation location, LeafState announced, int modeBits) {
         SftpClient.CloseableHandle handle;
@@ -394,7 +394,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
     }
 
     private PermissionResult readBackFailure(SessionLease lease, IOException e) {
-        // The mode was set and could not be read back (defect SSH_PORTAL-D-0086). What the server answered decides: a status that says the file is gone is that, and any
+        // The mode was set and could not be read back. What the server answered decides: a status that says the file is gone is that, and any
         // other status is an answer of a live server, so the session is kept; only a loss of the connection discards it. The cause is logged, not dropped.
         return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
             case SftpFailureClassifier.Verdict.Refusal refusal -> {
@@ -494,7 +494,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
 
     /**
      * A connection that died while the SFTP channel was opened: the session is discarded, and when no time limit or cancel caused the close, the exception is logged at WARN
-     * with its throwable (no remote path in the message), because {@code TRANSPORT_LOST} carries no cause of its own (defect D-0013, audit F1; cases S-D0013-35 and S-D0013-36).
+     * with its throwable (no remote path in the message), because {@code TRANSPORT_LOST} carries no cause of its own (audit F1; cases S-D0013-35 and S-D0013-36).
      */
     private Attempt.Unreachable lostBeforeWork(SessionLease lease, TransferWatch watch, IOException cause) {
         lease.discard();

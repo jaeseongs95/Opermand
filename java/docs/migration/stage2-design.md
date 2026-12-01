@@ -24,7 +24,7 @@
 `feature/v300-prep` 작업 사본의 `java/docs/migration/vendor-ssh-mcp-rules.md`는 2026-11-12 이 문서를 쓰는 시점에 존재하지 않았다(해당 폴더에 `vendor*` 파일 0개를 확인). 그래서 6절의 분류기·redactor 규칙은 「vendor 문서 대기」로 두었다.
 
 ### 0.4 핵심 수치(자체 점검 결과는 부록 A)
-- 상태 값: Operation 상태 11(wire 공개 enum). 2.x는 13개(내구 11 + `pending`·`evaluating`)였으나 3.0.0은 `accepted`·`evaluating`을 없앴다(SSH_PORTAL-D-0119, 2.2절·결정 D-03 개정). 2.x 승인 큐 job 상태는 2.x 13개의 부분집합이었다.
+- 상태 값: Operation 상태 11(wire 공개 enum). 2.x는 13개(내구 11 + `pending`·`evaluating`)였으나 3.0.0은 `accepted`·`evaluating`을 없앴다(2.2절·결정 D-03 개정). 2.x 승인 큐 job 상태는 2.x 13개의 부분집합이었다.
 - ErrorCode: 2.x 소스·기준본에서 잡힌 오류 코드 전부를 3.0 카테고리 enum 8종에 배정했다(5.4절).
 - SQLite 표: 2.x 11개(`operations`, `operation_events`, `operation_legacy_budget`, `operation_schema`, `policy`, `requests`(명령), `requests`(CLI), `reservation`, `last_release`, `runtime_capacity`, `outputs`)와 파일 기반 artifact manifest 1종을 3.0 Flyway 표 26개로 옮겼다(8절).
 - 사례: 2단계에서 닫는 사례 162건, 미루는 사례 558건과 모듈 열이 깨진 6건(9절).
@@ -95,9 +95,9 @@
 
 ### 2.1 두 층을 하나로 합친다 [제안]
 - `[사실]` 2.x는 상태를 두 곳에서 관리한다. 내구 저널은 11종(`operation-store.mjs:6`): `accepted, queued, starting, running, terminating, completed, failed, cancelled, expired, denied, unknown`. 메모리 승인 job은 `pending, evaluating, queued, running`에 종료 6종(`approval-queue.mjs:12`: `completed, failed, denied, expired, cancelled, unknown`)을 더한다. 관찰 응답은 `accepted`를 job 상태 또는 `pending`으로 바꿔 보여 준다(`operations.mjs:15-19`: `state: record.state === 'accepted' ? job?.state ?? 'pending' : record.state`). 공개 enum은 합집합 13종이다(`public-contract.mjs:15`).
-- `[사실]` 두 층이 어긋나면 D-0004 같은 결함(승인된 요청이 대기열 대신 `busy_check`에서 즉시 실패)이 생겼다. `syncOperation`(`approval-queue.mjs:235-244`)이 두 층을 손으로 맞춘다.
+- `[사실]` 두 층이 어긋나면 같은 결함(승인된 요청이 대기열 대신 `busy_check`에서 즉시 실패)이 생겼다. `syncOperation`(`approval-queue.mjs:235-244`)이 두 층을 손으로 맞춘다.
 - `[제안]` 3.0은 `Operation` 하나가 상태를 모두 갖는다. 메모리 job을 두지 않는다. 재시작해도 DB 행이 진실이다.
-- `[개정 D-0119]` 상태는 11개다. 사용자 결정 「규칙 자동 승인 기본」(2026-11-16)에 따라 접수 즉시 소유자의 규칙으로 판정하고, 첫 저장 상태가 판정 결과다(`QUEUED`·`DENIED`·`PENDING`). 판정 앞에 저장되는 상태가 없으므로 `ACCEPTED`가 필요 없고, 판정은 동기라서 기다리는 평가 단계가 없으므로 `EVALUATING`도 필요 없다. 아래 2.2~2.4절의 `ACCEPTED`·`EVALUATING` 서술(표 행, T1~T3, T5~T7, T21, T23, 금지 전이)은 2.x 근거를 보존한 것이고, 3.0.0은 그 행을 쓰지 않는다. `T1`은 `Operation.admit(spec, id, at, Admission)`이 첫 상태를 정하는 것으로 바뀌었고, `T2`·`T3`·`T21`·`T23`은 없다. 읽기 전용 명령의 자동 실행은 읽기 프로필(읽기 도구 경로)에서만이고, 쓰기 프로필로 접수한 읽기 전용 명령은 읽기 전용 단계를 건너뛰어 금지 목록, 허용 목록, 소유자 검토 순으로 판정한다(S-D0119-05).
+- `[개정 ]` 상태는 11개다. 사용자 결정 「규칙 자동 승인 기본」(2026-11-16)에 따라 접수 즉시 소유자의 규칙으로 판정하고, 첫 저장 상태가 판정 결과다(`QUEUED`·`DENIED`·`PENDING`). 판정 앞에 저장되는 상태가 없으므로 `ACCEPTED`가 필요 없고, 판정은 동기라서 기다리는 평가 단계가 없으므로 `EVALUATING`도 필요 없다. 아래 2.2~2.4절의 `ACCEPTED`·`EVALUATING` 서술(표 행, T1~T3, T5~T7, T21, T23, 금지 전이)은 2.x 근거를 보존한 것이고, 3.0.0은 그 행을 쓰지 않는다. `T1`은 `Operation.admit(spec, id, at, Admission)`이 첫 상태를 정하는 것으로 바뀌었고, `T2`·`T3`·`T21`·`T23`은 없다. 읽기 전용 명령의 자동 실행은 읽기 프로필(읽기 도구 경로)에서만이고, 쓰기 프로필로 접수한 읽기 전용 명령은 읽기 전용 단계를 건너뛰어 금지 목록, 허용 목록, 소유자 검토 순으로 판정한다(S-D0119-05).
 
 ### 2.2 `OperationState` enum (2.x 원값 그대로)
 
@@ -105,9 +105,9 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 
 | 상수 | wire(2.x 원값) | 뜻(2.x 근거) | 종료 | 2.x 내구 저널에 있나 |
 |---|---|---|---|---|
-| ~~`ACCEPTED`~~ | ~~`accepted`~~ | **3.0.0에서 삭제(D-0119)**. 2.x는 접수한 의도를 먼저 `accepted`로 저장하고 다음 단계로 옮겼다. 3.0.0은 접수 때 판정해 첫 저장 상태가 판정 결과다 | - | 2.x에만 |
+| ~~`ACCEPTED`~~ | ~~`accepted`~~ | **3.0.0에서 삭제**. 2.x는 접수한 의도를 먼저 `accepted`로 저장하고 다음 단계로 옮겼다. 3.0.0은 접수 때 판정해 첫 저장 상태가 판정 결과다 | - | 2.x에만 |
 | `PENDING` | `pending` | 소유자 승인 대기(`approval-queue.mjs:59`) | 아니오 | 아니오(메모리 job) |
-| ~~`EVALUATING`~~ | ~~`evaluating`~~ | **3.0.0에서 삭제(D-0119)**. 규칙 판정은 동기라 기다리는 단계가 없다. 모델 판정을 연결할 때 필요하면 다시 들인다 | - | 2.x에만(메모리 job) |
+| ~~`EVALUATING`~~ | ~~`evaluating`~~ | **3.0.0에서 삭제**. 규칙 판정은 동기라 기다리는 단계가 없다. 모델 판정을 연결할 때 필요하면 다시 들인다 | - | 2.x에만(메모리 job) |
 | `QUEUED` | `queued` | 승인됐고 실행 대기열에 있음(`operation-scheduler.mjs:129`) | 아니오 | 예 |
 | `STARTING` | `starting` | claim됨, 외부 효과 직전(`operation-store.mjs:258`) | 아니오 | 예 |
 | `RUNNING` | `running` | 실행 중(`operation-scheduler.mjs:66`) | 아니오 | 예 |
@@ -120,8 +120,8 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 | `UNKNOWN` | `unknown` | 결과 불확실, 대조 필요 | 「종료」로 취급(`operation-store.mjs:8`)하지만 `COMPLETED·FAILED·CANCELLED`로만 나갈 수 있음 | 예 |
 
 - `[사실]` 「종료」 집합(`terminal`)은 `completed, failed, cancelled, expired, denied, unknown`이다(`operation-store.mjs:8`, `operation-scheduler.mjs:1`, `approval-queue.mjs:12`). 활성 집합은 `starting, running, terminating`(`operation-store.mjs:9`).
-- `[제안]` 메서드: `isTerminal()`(위 6종), `isFinal()`(`unknown` 제외 5종), `isActive()`, `isPreDispatch()`(`PENDING, QUEUED` — 외부 효과 전이라 만료·거부·취소가 확정 가능한 상태. D-0119로 `ACCEPTED`·`EVALUATING` 제외).
-- `[폐기 D-0119]` ~~새 코드는 `ACCEPTED`를 한 트랜잭션 안에서만 쓴다. `Operation.accept(...)`가 `ACCEPTED`(v1 이벤트)를 만들고 같은 트랜잭션에서 곧바로 `PENDING` 또는 `EVALUATING`(v2 이벤트)으로 전이한다.~~ 3.0.0은 `Operation.admit`가 판정 결과 상태를 v1로 한 번에 삽입한다(`ACCEPTED`·`EVALUATING` 상수와 CHECK 값을 지웠다). 접수와 저장이 두 번의 커밋이라 사이에 죽으면 `ACCEPTED`가 `UNKNOWN`이 되던 경로도 없어진다.
+- `[제안]` 메서드: `isTerminal`(위 6종), `isFinal`(`unknown` 제외 5종), `isActive`, `isPreDispatch`(`PENDING, QUEUED` — 외부 효과 전이라 만료·거부·취소가 확정 가능한 상태. 로 `ACCEPTED`·`EVALUATING` 제외).
+- `[폐기 ]` ~~새 코드는 `ACCEPTED`를 한 트랜잭션 안에서만 쓴다. `Operation.accept(...)`가 `ACCEPTED`(v1 이벤트)를 만들고 같은 트랜잭션에서 곧바로 `PENDING` 또는 `EVALUATING`(v2 이벤트)으로 전이한다.~~ 3.0.0은 `Operation.admit`가 판정 결과 상태를 v1로 한 번에 삽입한다(`ACCEPTED`·`EVALUATING` 상수와 CHECK 값을 지웠다). 접수와 저장이 두 번의 커밋이라 사이에 죽으면 `ACCEPTED`가 `UNKNOWN`이 되던 경로도 없어진다.
 
 ### 2.3 전이표 (출발 · 사건 · 도착 · 조건 · 2.x 근거)
 
@@ -129,11 +129,11 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 
 | # | 출발 | 사건(메서드) | 도착 | 조건 | 2.x 근거 |
 |---|---|---|---|---|---|
-| T1 | (없음) | `Operation.admit(spec, id, at, admission)` | `QUEUED`·`DENIED`·`PENDING` | 요청 키 새로움, 계약 필드 유효, 유지보수 아님. 도착 상태는 접수 때의 규칙 판정이 정한다(D-0119): 실행=`QUEUED`(`AUTOMATIC`, 큐 여유가 있을 때만), 금지=`DENIED`, 그 밖=`PENDING`. 결정(`operation_decision`)과 이벤트 v1이 같은 삽입·같은 트랜잭션 | `operation-store.mjs:165-186`, `approval-queue.mjs:50` |
-| ~~T2~~ | - | - | - | **삭제(D-0119)**: `EVALUATING`이 없다 | `approval-queue.mjs:123` |
-| ~~T3~~ | - | - | - | **삭제(D-0119)**: `PENDING`은 T1이 첫 상태로 직접 만든다 | `approval-queue.mjs:59, 131-137` |
+| T1 | (없음) | `Operation.admit(spec, id, at, admission)` | `QUEUED`·`DENIED`·`PENDING` | 요청 키 새로움, 계약 필드 유효, 유지보수 아님. 도착 상태는 접수 때의 규칙 판정이 정한다: 실행=`QUEUED`(`AUTOMATIC`, 큐 여유가 있을 때만), 금지=`DENIED`, 그 밖=`PENDING`. 결정(`operation_decision`)과 이벤트 v1이 같은 삽입·같은 트랜잭션 | `operation-store.mjs:165-186`, `approval-queue.mjs:50` |
+| ~~T2~~ | - | - | - | **삭제**: `EVALUATING`이 없다 | `approval-queue.mjs:123` |
+| ~~T3~~ | - | - | - | **삭제**: `PENDING`은 T1이 첫 상태로 직접 만든다 | `approval-queue.mjs:59, 131-137` |
 | T4 | `PENDING` | `enqueue(mode)` | `QUEUED` | 소유자의 승인(관리 화면 버튼)만. 유지보수 아님, 만료 아님, 시작 권한 일치(7.3), 큐 포화 아님 | `approval-queue.mjs:159-189`, `operation-scheduler.mjs:115-131` |
-| T5 | `PENDING`·`QUEUED` | `deny` | `DENIED` | 외부 효과 전. 소유자의 거절은 `PENDING`에서만 받고(`OperationIntake.deny`), `QUEUED`에서의 거부는 실행 직전 재판정(D-0121)이 쓴다 | `approval-queue.mjs:108-113, 131-136`, `operation-store.mjs:11-12` |
+| T5 | `PENDING`·`QUEUED` | `deny` | `DENIED` | 외부 효과 전. 소유자의 거절은 `PENDING`에서만 받고(`OperationIntake.deny`), `QUEUED`에서의 거부는 실행 직전 재판정이 쓴다 | `approval-queue.mjs:108-113, 131-136`, `operation-store.mjs:11-12` |
 | T6 | `PENDING`·`QUEUED` | `expire(at)` | `EXPIRED` | `at >= expiresAt`. 철회할 수 없다(감사 실패와 무관) | `approval-queue.mjs:86-92`, `operation-scheduler.mjs:83` |
 | T7 | `PENDING`·`QUEUED` | `requestCancel` | `CANCELLED` | 외부 효과 전, 결과 `outcomeCertainty=NOT_DISPATCHED` | `operation-scheduler.mjs:136` |
 | T8 | `QUEUED` | `claim(at)` | `STARTING` | 한도(전역·대상·unknown 예산·conflictKey 펜스) 통과. 저장 계층이 같은 트랜잭션에서 보장(3.3절) | `operation-store.mjs:248-259` |
@@ -149,9 +149,9 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 | T18 | `STARTING`·`RUNNING`·`TERMINATING` | `recoverAfterRestart` | `UNKNOWN` | 시작 시 활성 상태 전부. `recoveryReason=BRIDGE_RESTART`, `requiresReconciliation` | `operation-store.mjs:270-274` |
 | T19 | `QUEUED` | `recoverAfterRestart` | `UNKNOWN` | 2.x 승인 큐는 재시작 시 `queued`·`running`을 `unknown`으로(메모리 job 복원) | `approval-queue.mjs:119`, `command-state.mjs:23` |
 | T20 | `PENDING` | `recoverAfterRestart` | `EXPIRED` | 시작 시 대기 중이던 소유자 승인 요청은 만료로 닫는다 | `command-state.mjs:24`, `agent-cli-state.mjs:21-27` |
-| ~~T21~~ | - | - | - | **삭제(D-0119)**: `EVALUATING`이 없다 | `command-state.mjs:23` |
+| ~~T21~~ | - | - | - | **삭제**: `EVALUATING`이 없다 | `command-state.mjs:23` |
 | T22 | `UNKNOWN` | `reconcile(evidence)` | `COMPLETED`·`FAILED`·`CANCELLED` | 소유자 대조 근거가 있을 때만 | `operation-store.mjs:16` |
-| ~~T23~~ | - | - | - | **삭제(D-0119)**: 접수와 저장이 한 번의 삽입이라 그 사이에 죽어 남는 `ACCEPTED`가 없다 | `approval-queue.mjs:124`, `operation-store.mjs:11-12` |
+| ~~T23~~ | - | - | - | **삭제**: 접수와 저장이 한 번의 삽입이라 그 사이에 죽어 남는 `ACCEPTED`가 없다 | `approval-queue.mjs:124`, `operation-store.mjs:11-12` |
 | T24 | `QUEUED` | `refuseBeforeDispatch(maintenance)` | `FAILED` | 유지보수 예약 시 대기 작업 닫기 | `approval-queue.mjs:32-37` |
 | T25 | `PENDING` | `refuseBeforeDispatch(queue_full·test_server_bypass)` | `FAILED` | 자동 배차 거절 후 소유자 검토를 남기지 않는 경우만 | `approval-queue.mjs:152-158` |
 
@@ -165,10 +165,10 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 | `UNKNOWN` → `QUEUED·PENDING·STARTING·RUNNING·TERMINATING·EXPIRED·DENIED` | 결과 불명 작업의 자동 재전송 금지(`execution-failure.mjs:6, 13` `automaticReplay:false`, `approval-queue.mjs:253` 「never replay」). 나갈 수 있는 곳은 T22뿐 |
 | `STARTING·RUNNING·TERMINATING` → `QUEUED·PENDING` | 실행 경계를 넘은 뒤에는 되돌리지 않는다. 시작 롤백은 DB 트랜잭션 롤백이지 상태 전이가 아니다(2.x는 메모리 job을 손으로 `pending`으로 되돌렸다 `approval-queue.mjs:181`) |
 | `PENDING` → `STARTING·RUNNING` | 승인(`QUEUED`)을 건너뛰어 실행할 수 없다(`:12-13` 표) |
-| ~~`EVALUATING` → `QUEUED`~~ | 삭제(D-0119): `EVALUATING`이 없다. 규칙이 실행을 판정하면 접수 때 곧바로 `QUEUED`로 저장한다 |
+| ~~`EVALUATING` → `QUEUED`~~ | 삭제: `EVALUATING`이 없다. 규칙이 실행을 판정하면 접수 때 곧바로 `QUEUED`로 저장한다 |
 | `QUEUED` → `RUNNING` | claim(`STARTING`)을 건너뛸 수 없다(`operation-store.mjs:12`) |
 | `RUNNING` → `EXPIRED·DENIED` | 마감·거부는 외부 효과 전에만(`:14` 표에 없음) |
-| 어떤 상태든 → 판정 전 상태 | 없음(D-0119). 첫 상태는 `Operation.admit`이 판정 결과로 정한다 |
+| 어떤 상태든 → 판정 전 상태 | 없음. 첫 상태는 `Operation.admit`이 판정 결과로 정한다 |
 | 계약 필드 변경(`request_key`, `owner`, `target_id`, `target_revision`, `kind`, 입력, `input_digest`, `created_at`, `conflict_key`, `expires_at`, `deadline`) | `OPERATION_CONTRACT_IMMUTABLE`(`operation-store.mjs:153-155`) |
 
 ### 2.5 `settle` 판정표 [사실: `operation-store.mjs:261-269`]
@@ -185,7 +185,7 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 `outcomeCertainty`는 `UNKNOWN`이면 `UNKNOWN`, 아니면 `remoteState` 값(`NOT_DISPATCHED`·`EXITED`)이다(`:268`). `requiresReconciliation`은 상태가 `UNKNOWN`일 때만 참이다.
 
 ### 2.6 불변식 [사실 + 제안]
-1. **완료는 확정 뒤에만(D-0035).** `[제안]` `COMPLETED`로 가는 `settle`은 `CompletionEvidence`(sealed: `CommandExited(exitCode==0)`, `FilePublished(confirmedAt, sha256)`, `FileRead(verified)`)가 있을 때만 성공한다. 파일 교체는 임시 파일 → 교체 확정이 끝난 뒤에만 `FilePublished`를 만들 수 있고(계획 3단계 D-0035), 교체 후 실패는 원본 복원 뒤 `FAILED`다. 증거 없이 `COMPLETED`를 만드는 생성자는 없다.
+1. **완료는 확정 뒤에만.** `[제안]` `COMPLETED`로 가는 `settle`은 `CompletionEvidence`(sealed: `CommandExited(exitCode==0)`, `FilePublished(confirmedAt, sha256)`, `FileRead(verified)`)가 있을 때만 성공한다. 파일 교체는 임시 파일 → 교체 확정이 끝난 뒤에만 `FilePublished`를 만들 수 있고(계획 3단계), 교체 후 실패는 원본 복원 뒤 `FAILED`다. 증거 없이 `COMPLETED`를 만드는 생성자는 없다.
 2. **알 수 없는 결과는 재전송 금지.** `[사실]` 활성 상태는 재시작 시 `UNKNOWN`이고(`operation-store.mjs:272`), 이 상태에서는 어떤 실행 전이도 없다. 같은 요청 키로 관찰만 가능하다(`operations.mjs:60-80`).
 3. **종료 알림·정리는 한 번.** `[사실]` `terminalNotified` 표지(`approval-queue.mjs:224, 238`). `[제안]` 3.0은 `FINISHED` 이벤트를 `@TransactionalEventListener(AFTER_COMMIT)`로 한 번 낸다. 같은 전이는 낙관적 잠금 때문에 한 번만 커밋되므로 표지가 필요 없다.
 4. **낙관적 버전.** `[사실]` 모든 갱신은 `WHERE id=? AND version=?`(`operation-store.mjs:142-144`), 충돌은 `OPERATION_VERSION_CONFLICT`. `expectedState`도 지원(`:152`). `[제안]` `@Version long version`, `OptimisticLockingFailureException`을 저장 어댑터가 `OperationVersionConflictException`(코드 `OPERATION_VERSION_CONFLICT`)으로 바꾼다.
@@ -200,8 +200,8 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 - `final class Operation`(불변). 상태·버전·시각·결과를 모두 보관하고, 전이마다 새 인스턴스를 돌려준다. 바깥 `static` 판정은 두지 않는다. 필드마다 null을 쓰지 않도록 아래를 sealed·enum으로 모델링한다.
   - 식별·계약(불변): `OperationId id`, `RequestKey requestKey`, `OwnerId owner`, `TargetId targetId`, `TargetRevision targetRevision`, `OperationKind kind`(`COMMAND, SOURCE, UPLOAD, DOWNLOAD`), `OperationInput input`(sealed: `CommandInput`·`SourceInput`·`UploadInput`·`DownloadInput`), `Digest contractDigest`, `Instant createdAt`, `Deadline expiry`(sealed: `NoDeadline`·`DeadlineAt(Instant)`), `ConflictKey conflictKey`(sealed: `NoConflictKey`·`ConflictKeyOf(String)`).
   - 가변(전이로만 변경): `OperationState state`, `long version`, `Instant updatedAt`, `ApprovalMode approvalMode`(`OWNER`·`AUTOMATIC`·`NOT_DECIDED` enum — null 대신), `DecisionRecord decision`(sealed: `NoDecision`·`Decided(...)`), `Settlement settlement`(sealed: `Unsettled`·`Settled(ExecutionResult result, OutcomeCertainty certainty, Reconciliation reconciliation, Instant finishedAt)`), `RecoveryReason recovery`(`NONE`·`BRIDGE_RESTART`·`LEGACY_IMPORT`), `Instant cancellationRequestedAt`(sealed 대신 `CancellationRequest`: `NotRequested`·`RequestedAt`).
-- 메서드 시그니처(구현 담당이 이름·인자를 그대로 쓴다): `static Operation admit(NewOperation spec, OperationId id, Instant at, Admission admission)`(D-0119: 첫 저장 상태가 판정 결과. `beginEvaluation`·`awaitOwnerDecision`·`recordDecision`·`abortEvaluation`은 삭제), `Operation enqueue(StartAuthority authority, Instant at)`, `Operation deny(Instant at)`, `Operation expire(Instant at)`, `Operation claim(Instant at)`, `Operation markRunning(Instant at)`, `Operation requestCancel(Instant at)`, `Operation refuseBeforeDispatch(DispatchFailure failure, Instant at)`, `Operation settle(ExecutionOutcome outcome, Instant at)`, `Operation recoverAfterRestart(Instant at)`, `Operation reconcile(ReconciliationEvidence evidence, Instant at)`. 잘못된 전이는 `InvalidOperationTransitionException`(코드 `INVALID_OPERATION_TRANSITION`).
-- `[제안]` `OperationState`의 전이 표는 `OperationState#canMoveTo(OperationState)`(enum 인스턴스 메서드, 표는 2.3절의 데이터)가 한 곳에서 갖고, `Operation` 메서드가 그 표와 추가 조건을 같이 본다. 표는 시험이 2.3·2.4절을 전수 열거로 확인한다(11×11 = 121 조합. D-0119로 `ACCEPTED`·`EVALUATING` 제외).
+- 메서드 시그니처(구현 담당이 이름·인자를 그대로 쓴다): `static Operation admit(NewOperation spec, OperationId id, Instant at, Admission admission)`(첫 저장 상태가 판정 결과. `beginEvaluation`·`awaitOwnerDecision`·`recordDecision`·`abortEvaluation`은 삭제), `Operation enqueue(StartAuthority authority, Instant at)`, `Operation deny(Instant at)`, `Operation expire(Instant at)`, `Operation claim(Instant at)`, `Operation markRunning(Instant at)`, `Operation requestCancel(Instant at)`, `Operation refuseBeforeDispatch(DispatchFailure failure, Instant at)`, `Operation settle(ExecutionOutcome outcome, Instant at)`, `Operation recoverAfterRestart(Instant at)`, `Operation reconcile(ReconciliationEvidence evidence, Instant at)`. 잘못된 전이는 `InvalidOperationTransitionException`(코드 `INVALID_OPERATION_TRANSITION`).
+- `[제안]` `OperationState`의 전이 표는 `OperationState#canMoveTo(OperationState)`(enum 인스턴스 메서드, 표는 2.3절의 데이터)가 한 곳에서 갖고, `Operation` 메서드가 그 표와 추가 조건을 같이 본다. 표는 시험이 2.3·2.4절을 전수 열거로 확인한다(11×11 = 121 조합. 로 `ACCEPTED`·`EVALUATING` 제외).
 
 ---
 
@@ -211,7 +211,7 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 | 층 | 2.x 값·근거 | 포화·초과 시 | 3.0 대응 |
 |---|---|---|---|
 | (a) 요청 입장(프로세스 로컬 HTTP 수용) | 활성 8·대기 32·대기 5000ms·분리 64(`request-admission.mjs:19`). FIFO, 취소·시간 초과·닫힘 | `REQUEST_QUEUE_FULL`(`:85`), `REQUEST_QUEUE_TIMEOUT`, `REQUEST_QUEUE_CLOSED`, `REQUEST_ABORTED`, `REQUEST_WAIT_LIMIT` | D `AdmissionLimits`(검증 값), A `RequestAdmission`(3단계). `Semaphore`+`Duration` |
-| (b) 승인 요청 보관 한도 | `requestCapacity`(기본 100, `BRIDGE_REQUEST_CAPACITY`, `approval-queue.mjs:23`, `settings-contract.json:9`) | 일반 `Queue full`(`:52`) — 코드가 없다 | D `ApprovalPolicy.admit`. `[제안]` 신규 코드 `REQUEST_CAPACITY_EXCEEDED`(D-0038 코드 분리, 12절 D-07) |
+| (b) 승인 요청 보관 한도 | `requestCapacity`(기본 100, `BRIDGE_REQUEST_CAPACITY`, `approval-queue.mjs:23`, `settings-contract.json:9`) | 일반 `Queue full`(`:52`) — 코드가 없다 | D `ApprovalPolicy.admit`. `[제안]` 신규 코드 `REQUEST_CAPACITY_EXCEEDED`(코드 분리, 12절 D-07) |
 | (c) 내구 실행 대기열 | 전역 동시 2·대상 동시 1·큐 32·대상 큐 32·unknown 예산 32(`operation-scheduler.mjs:4`). 설치 기본 `queue=cpus*10`, `concurrency=cpus`(`config/capacity.mjs:5-8`). `unknownBudget` 기본 `max(32, 전역 동시)`(`operation-scheduler.mjs:22`) | `OPERATION_QUEUE_FULL`(`:124`), `OPERATION_RECONCILIATION_CAPACITY`(`:126`), `INVALID_OPERATION_CLAIM_LIMIT`(`operation-store.mjs:250`) | D `ConcurrencyLimits`·`OperationScheduler` |
 | (d) 프로세스 claim(옛 방식) | `createClaims(limit, maxWaiting 32)`(`target-router.mjs:5-48`) | `Global concurrency limit reached`, `EXECUTION_QUEUE_FULL`(`:35` 기준 `application` 코드) | `[제안]` 3.0은 (c)의 DB 상태로 대체한다. 메모리 카운터는 8.15(singleton 가변 필드)에 해당해 두지 않는다 |
 
@@ -263,7 +263,7 @@ wire 값은 `public-contract.mjs:15` 순서다. Java 상수 이름은 대문자,
 - `[사실]` 유효한 위험 응답이 나오면 그 결과가 최종이다. 두 번째 의견을 구하지 않는다(`:85` 주석 「never shop for a second opinion」). 폴백 평가기는 주 평가기가 「사용할 수 없음」일 때만 돈다(`:55-84` 반복, `continue` `:83`).
 - `[사실]` 결정 사유 전체(20종): `policy_denied, test_server_bypass, source_execution_not_enabled, source_privilege_policy_review, source_command_policy_review, sudo_not_enabled, command_set, disclosure_not_enabled, context_required, sensitive_input, source_evidence_too_large, budget_exhausted, policy_changed, evaluation_unavailable, model_passed, model_review, observation_only, evaluation_failed, execution_busy, execution_start_failed`(`:134-159`의 모든 `reasonCode`). 검토 사유 6종: `execution_disabled, threshold_missing, model_mismatch, question_mismatch, basis_mismatch, below_threshold`(`:91-96`) + 라벨 값 `high_risk`.
 - `[제안]` D의 `AutomaticApprovalPolicy`(상태 없음)가 위 표를 한 메서드 `ApprovalDecision decide(ApprovalInput input)`로 구현한다. 입력 `ApprovalInput`: `CommandText`, `TargetRule`(없으면 `NoRule` sealed), `CommandLineAnalysis`(문법 결과, 6.3절), `CallerContext`, `EvaluationResult`(sealed: `NotEvaluated`·`Evaluated(SafetyAssessment, provider, threshold)`·`EvaluationFailed(attempts)`). 모델 호출 자체(Jev)는 A 포트 `RiskEvaluator`(3단계)다. 판정 순서(표의 순서)와 경계값(`≥`)을 시험이 못 박는다(A-420: 0.9 경계 포함).
-- `[제안]` 파일 업로드·다운로드 자동 정책(`automaticUploads/Downloads`)과 `testServer`의 파일 정책 우회(D-0002)는 `TargetRule`의 필드를 읽는 별도 판정(`FileAutomationPolicy`)이며 유스케이스(3단계)가 쓴다. 이 2단계는 `TargetRule`에 필드만 둔다.
+- `[제안]` 파일 업로드·다운로드 자동 정책(`automaticUploads/Downloads`)과 `testServer`의 파일 정책 우회는 `TargetRule`의 필드를 읽는 별도 판정(`FileAutomationPolicy`)이며 유스케이스(3단계)가 쓴다. 이 2단계는 `TargetRule`에 필드만 둔다.
 
 ### 3.6 시간 [제안]
 - 도메인의 시간 판정은 두 가지 방식만 쓴다: (1) `Instant`를 인자로 받는 값 메서드(`Operation.expire(at)`, `Deadline.isReached(at)`), (2) 정책 객체가 생성자로 받은 `java.time.Clock`(`ApprovalPolicy`, `OperationScheduler`). A-TIME이 `Instant.now()`·`ZoneId.systemDefault()`·`Date`를 막으므로 정책 객체는 `clock.instant()`만 쓴다. 한 유스케이스가 시각을 한 번 읽어 `Instant`로 전이에 넘기는 쪽을 기본으로 한다(결정 D-06).
@@ -373,7 +373,7 @@ public sealed interface ExecutionFailure permits ExecutionFailure.Classified, Ex
 ```
 - `ExecutionStage`(6): `ssh_connect, ssh_channel, ssh_execution, output_reservation, output_capture, operation`(`:3`). `ExecutionErrorCode`(7, 5.3절): `SSH_CONNECT_FAILED, SSH_CHANNEL_OPEN_FAILED, SSH_EXECUTION_FAILED, OUTPUT_CAPACITY, OUTPUT_CAPTURE_FAILED, OPERATION_FAILED, ARTIFACT_QUOTA`(`:4`). `RemoteOutcome`(3): `not_started, unknown, completed`(`:5`).
 - 불변식: 자동 재전송은 항상 `false`이므로 필드가 없다(상수). 단계·코드 짝(`SSH_CONNECT_FAILED`↔`ssh_connect` 등)을 `Classified`의 compact constructor가 검사한다. 2.x는 짝을 검사하지 않았다(`:12`) — `[제안]` 짝 표: `SSH_CONNECT_FAILED`→`ssh_connect`, `SSH_CHANNEL_OPEN_FAILED`→`ssh_channel`, `SSH_EXECUTION_FAILED`→`ssh_execution`, `OUTPUT_CAPACITY`→`output_reservation`, `OUTPUT_CAPTURE_FAILED`→`output_capture`, `OPERATION_FAILED`→`operation`, `ARTIFACT_QUOTA`→`output_reservation`·`operation` 중 하나. `ARTIFACT_QUOTA`의 짝은 2.x에서 확인하지 못했다(`[미확인]`, 구현 담당이 `artifacts.mjs`의 던지는 자리에서 확인).
-- D-0009·D-0010 연결: 실제 오류 문구를 일반 문구로 바꾸지 않는다 `[사실]`(VERIFIED). `ExecutionFailure`는 문구를 담지 않고 enum만 담으므로 「실제 오류 문구」는 `ExecutionResult.diagnostic`의 허용 목록 필드(`origin, policyReason, nativeStep, nativeError`)로 따로 전달한다(5절 `Diagnostic`). 60초 종료(D-0010)는 `ExecutionReason.DEADLINE`+`timeoutMs`로 보고한다.
+- 연결: 실제 오류 문구를 일반 문구로 바꾸지 않는다 `[사실]`(VERIFIED). `ExecutionFailure`는 문구를 담지 않고 enum만 담으므로 「실제 오류 문구」는 `ExecutionResult.diagnostic`의 허용 목록 필드(`origin, policyReason, nativeStep, nativeError`)로 따로 전달한다(5절 `Diagnostic`). 60초 종료는 `ExecutionReason.DEADLINE`+`timeoutMs`로 보고한다.
 
 **실행 결과 `ExecutionOutcome`**(`operation`) `[사실: operation-store.mjs:261-269, public-contract.mjs:24-33]`
 - 입력 `Settle`용 값. `record ExecutionOutcome(ExecutionReason reason, RemoteState remoteState, ExitStatus exit, SignalDelivery signalDelivery, Phase phase, CleanupState cleanup, Reconciliation reconciliation, OutputState outputState, CaptureState capture, TimeoutMs timeout, StreamMetadata stdout, StreamMetadata stderr, ExecutionFailure failure, ResultFlag failed, List<String> texts, CompletionEvidence evidence)`.
@@ -400,10 +400,10 @@ public final class ExecutionFailedException extends PortalException { ExecutionF
 | 대상 선택 | `TargetLookup`: `Found(ResolvedTarget)` · `NotRegistered(TargetId)` · `Disabled(TargetId)` | `targets.select`가 모두 `Select a registered enabled target`(`target-router.mjs:53-57`) |
 | 작업 조회 | `Optional<Operation> find(OperationId)`(「찾았지만 없음」 한 가지) | `get` null/예외(`operation-store.mjs:98`) |
 | 출력 조회 | `OutputLookup`: `Ready(OutputSnapshot)` · `Pending` · `Unavailable(UnavailableReason)` · `Expired` · `Missing` | `state`가 `pending/ready/unavailable` + 파생 `expired`(`command-output.mjs:137`) |
-| claim | `ClaimResult`: `Claimed(Operation)` · `NotQueued` · `Contended` · `Saturated(SaturationReason)` | `claim`이 `null` 하나(`operation-store.mjs:252, 256, 257`) → D-0038 코드 분리 |
+| claim | `ClaimResult`: `Claimed(Operation)` · `NotQueued` · `Contended` · `Saturated(SaturationReason)` | `claim`이 `null` 하나(`operation-store.mjs:252, 256, 257`) → 코드 분리 |
 | 접수 | `Admission`: `Accepted(Operation)` · `Existing(Operation)` · `RejectedMaintenance` · `RejectedCapacity(CapacityKind)` · (키 충돌은 예외 `OPERATION_KEY_CONFLICT`) | `submitOperation`이 예외 문자열(`approval-queue.mjs:50, 52`) |
-| artifact 예약 | `ArtifactReservation`: `Reserved(ArtifactId)` · `BudgetExceeded(long requested, long reserved, long budget)` · `DiskSpaceInsufficient(long requested, long usable)` · `FileTooLarge(long limit)` | 모두 `Staging budget exhausted`→`ARTIFACT_QUOTA`(`public-contract.mjs:151`), D-0012 |
-| 원격 결과 | `RemoteOutcome`(`not_started`·`unknown`·`completed`)와 `CompletionEvidence` | `transport_lost`에 모두 뭉침(D-0013) |
+| artifact 예약 | `ArtifactReservation`: `Reserved(ArtifactId)` · `BudgetExceeded(long requested, long reserved, long budget)` · `DiskSpaceInsufficient(long requested, long usable)` · `FileTooLarge(long limit)` | 모두 `Staging budget exhausted`→`ARTIFACT_QUOTA`(`public-contract.mjs:151`) |
+| 원격 결과 | `RemoteOutcome`(`not_started`·`unknown`·`completed`)와 `CompletionEvidence` | `transport_lost`에 모두 뭉침 |
 | 정책 문서 | `RuleLookup`: `Rule(TargetRule)` · `NoRule` | `ruleFor`가 `undefined`(`command-automation.mjs:22`) |
 | 데스크톱 지원 | `DesktopSupport`: `Supported` · `Unsupported(reason)`(5단계) | Windows 서버는 미지원(feature-map) |
 | 권한 지정 | `PermissionResult`: `Applied` · `Unsupported`(3단계 portal-ssh) | Windows chmod |
@@ -422,7 +422,7 @@ public sealed interface Envelope<T> permits Envelope.Success, Envelope.Failure {
 }
 ```
 - `[사실]` 4개 필드는 항상 존재한다(`ok:true`면 `data` 비-null·`error` null, `ok:false`면 반대 — `.refine`). `[사실: 1단계 시범]` null 필드는 `@JsonInclude(ALWAYS)`로 보존해야 기준본과 같다(계획 「1단계 시범 판정」).
-- `content[0].text`는 이 봉투의 JSON, `structuredContent`는 같은 객체(`publicReply`)다. `observe` 본문(D-0036)도 같은 바이트를 두 곳에 싣는다 — 이는 4단계 portal-web 책임이고, 도메인은 같은 `Envelope` 값 하나를 만든다.
+- `content[0].text`는 이 봉투의 JSON, `structuredContent`는 같은 객체(`publicReply`)다. `observe` 본문도 같은 바이트를 두 곳에 싣는다 — 이는 4단계 portal-web 책임이고, 도메인은 같은 `Envelope` 값 하나를 만든다.
 - `ErrorData(ErrorCode code, boolean retryable, ExecutionAttempt executionAttempted)`: `code`는 `^[A-Z][A-Z0-9_]{1,95}$`(wire 값은 enum 이름이 이 정규식을 만족해야 함), 시험이 모든 상수를 이 정규식으로 검사한다.
 
 ### 5.2 데이터 record와 wire enum [사실: public-contract.mjs:15-72, 245-279]
@@ -530,7 +530,7 @@ public sealed interface SafetyAssessment permits SafetyAssessment.Assessed, Safe
     record Unavailable(SafetyFailure reason, DiagnosticNote diagnostic) {}      // DiagnosticNote: sealed NoDiagnostic · Diagnosed(SafetyDiagnostic)
 }
 ```
-- `Assessed` 불변식 `[사실: :29-40]`: 모델명 `^jev-[1-9][0-9]?\.[0-9]{1,2}\.[0-9]{1,2}$`, 라벨 ∈ {`low_risk`, `high_risk`}, `confidence` ∈ [0,1], 확률 두 개 모두 [0,1], 합 = 1 ± 1e-6, **선택 라벨의 확률이 최대**, 토큰 수 ≥ 0. 위반 시 2.x는 `null`을 돌렸다 → 3.0은 `SafetyAssessmentRejected`(sealed `Rejected(SafetyDiagnostic)`)로 진단을 답한다(`assessmentDiagnostic` `:67-80`의 17종 중 해당 값). D-0037: 검증 실패는 항목별로 원값과 함께 보존하고 전체 연구를 중단하지 않는다 — 허용치(1e-6)는 바꾸지 않는다.
+- `Assessed` 불변식 `[사실: :29-40]`: 모델명 `^jev-[1-9][0-9]?\.[0-9]{1,2}\.[0-9]{1,2}$`, 라벨 ∈ {`low_risk`, `high_risk`}, `confidence` ∈ [0,1], 확률 두 개 모두 [0,1], 합 = 1 ± 1e-6, **선택 라벨의 확률이 최대**, 토큰 수 ≥ 0. 위반 시 2.x는 `null`을 돌렸다 → 3.0은 `SafetyAssessmentRejected`(sealed `Rejected(SafetyDiagnostic)`)로 진단을 답한다(`assessmentDiagnostic` `:67-80`의 17종 중 해당 값). 검증 실패는 항목별로 원값과 함께 보존하고 전체 연구를 중단하지 않는다 — 허용치(1e-6)는 바꾸지 않는다.
 - `SafetyLabel`(`LOW_RISK`, `HIGH_RISK`; wire `low_risk`·`high_risk`). `SafetyFailure`(9): `not_configured, busy, invalid_input, input_too_large, timeout, http_error, invalid_response, response_too_large, request_failed`. `SafetyDiagnostic`(17): `ASSESSMENT_STATUS, MODEL_MISMATCH, LABEL_DOMAIN, CONFIDENCE_RANGE, PROBABILITY_KEYS, PROBABILITY_RANGE, PROBABILITY_SUM, CHOICE_NOT_MAX, USAGE_SCHEMA, ANSWER_KEYS, ANSWER_TYPE, CONTENT_TYPE, BODY_MISSING, BODY_READ, UTF8_DECODE, JSON_PARSE, UNCLASSIFIED_VALIDATION_FAILURE`(`safety.mjs:61-64`). 값 모양은 알 수 없는 문자열을 보존하지 않는다: 경계에서 enum으로만 바꾼다(`:83-86`).
 - 후보 일치(`candidateMatch`, `:42-47`): `Assessed#isCandidate()` — `LOW_RISK`이고 `low_risk ≥ 0.999`이고 `confidence ≥ 0.99`(상수는 `SafetyProtocol` record: `version ssh-command-risk-observation-v2`, `adapterRevision typesafe-choice-v1`, `model jev-1.14.0`, `thresholdStatus unvalidated`, 자동 실행 `false`, `:6-14`). 이 값은 **관찰 전용**이며 실행 권한이 없다(`:4`).
 - 입력(`SafetyInput`): `command`(UTF-8 ≤ 32768B), `target`·`environment`(≤ 4096자), `context`(≤ 12288자, 소스일 때 증거 상한)(`:50-58`) — 값 타입 `CommandText`·`CallerContext`·`AssessmentContext`가 각 불변식을 가진다.
@@ -544,7 +544,7 @@ public sealed interface SafetyAssessment permits SafetyAssessment.Assessed, Safe
 ### 6.6 분류기·redactor — vendor 문서 대기
 - `[사실]` 2.x `domain/*`은 명령 분류기를 직접 갖지 않는다. 분류는 vendor `ssh-mcp-2.18.0`의 `policy/classifier.js`(`classify(command) → {class}`)이고 출력 redaction은 `guard/redactor.js`다(feature-map 5절). 결과 `class` ∈ `read-only`·`safe`·`privileged`(+ 분류기 예외 시 `unknown`, `command-policy.mjs:74-84`).
 - `[사실]` 2.x가 vendor 위에 덮어쓴 부분(이 문서가 입력으로 삼을 것):
-  1. 여러 줄 명령은 `read-only`여도 `safe`로 내린다(분류기가 입력을 `trim`해 전체 프로그램이 읽기 전용임을 증명하지 못하므로, `validation.mjs:20`). 사례 B-072~B-074(D-0005 확정).
+ 1. 여러 줄 명령은 `read-only`여도 `safe`로 내린다(분류기가 입력을 `trim`해 전체 프로그램이 읽기 전용임을 증명하지 못하므로, `validation.mjs:20`). 사례 B-072~B-074(확정).
   2. Windows 대상 분류는 vendor를 쓰지 않는다: 모듈 한정 `Microsoft.PowerShell.Utility\Get-Date`·`Microsoft.PowerShell.Management\Get-Location` 한 줄만 `read-only`, 나머지 전부 `safe`(`target-platform.mjs:20-28`). 3단계 `WindowsTargetPlatform`.
   3. `inspectCommand`의 「vendor `safe`는 모르는 프로그램의 대체값일 뿐 안전 증명이 아니다」 규칙: `sudo`는 앞 `sudo [-n]`을 벗긴 뒤 분류하고, 분류기 예외는 `unknown`, 위험 판정은 `민감 텍스트 || 셸 메타문자 || 실행 파일 없음 || class != read-only`(`command-policy.mjs:74-84`).
   4. 자격 증거·민감 경로 정규식(`execution-context.mjs:8-22`)은 vendor redactor와 별개인 2.x 자체 규칙이다.
@@ -889,7 +889,7 @@ CREATE TABLE operation_legacy (
 ```
 - `[사실]` 2.x는 정규 표(`operations`)의 `body` 열에 JSON 한 덩이로 모든 필드를 담고 `contract` 열(정렬된 JSON)과 그 SHA-256 `digest`로 멱등을 확인했다. 3.0은 열로 풀고 계약 digest만 `contract_digest`로 남긴다(`Operation#contractDigest`는 도메인이 계산: 불변 필드 `owner, targetId, targetRevision, kind, 입력, inputDigest, conflictKey, expiresAt, deadline`을 고정 순서 정규형으로 `Digester`에 넣음). 2.x의 `generation`·`policyRevision`·`approval` 계약 필드는 생산 코드에서 설정하는 곳이 0이라 열을 만들지 않았다(`[사실: src/**`에서 `generation:`·`deadline:`을 설정하는 곳을 찾지 못함, 요청 키 검사에만 등장 `operation-store.mjs:28-32`] — 결정 D-10). `deadline_at`·`conflict_key`는 스케줄러가 읽으므로(`operation-scheduler.mjs:99`, `operation-store.mjs:257`) 유지한다.
 - `[제안]` `kind`에 `AGENT_CLI`를 더한 이유: 2.x는 CLI 요청을 별도 SQLite 저널(`agent-cli.sqlite`)에 같은 job 모양으로 두고 스케줄러 슬롯만 공유했다(A-073). 상태 기계를 하나로 합치려고(2.1절) 같은 `operation` 행에 `AGENT_CLI`로 두고 세부는 `agent_cli_request`(V5)에 둔다. 공개 wire `kind` 4값에는 나오지 않는다(owner HTTP 전용, 2.x `kind:'command'`로 보였음 — 표시는 4단계). 결정 D-11.
-- `[제안]` 작업 이력의 상한: 2.x는 `maxRows 10000`·`maxBytes 64MiB`를 넘으면 `OPERATION_CAPACITY`로 새 접수를 거절(`operation-store.mjs:99-102`)하고 저널 행 상한을 명령·CLI 저널에도 10000으로 걸었다(`command-state.mjs:65`). 3.0은 행 수 상한(`COUNT(*) < 10000 + legacy 행 수`)만 둔다. 바이트 상한은 본문이 열·CLOB 길이 제약으로 바뀌어 의미가 없다. 결정 D-12. **[D-0050 정정]** 결정(2026-11-15): 행 수 상한도 두지 않는다(상한 없음, 장부 SSH_PORTAL-D-0050). 작업 이력에 고정 한도를 두지 않으며, 한도 문제를 이력 삭제로 풀지 않는다. 근거: 2.4.2에서 한도(1만 행·64MiB)에 닿아 모든 접수가 `OPERATION_CAPACITY`로 거부된 사례(장부 SSH_PORTAL-D-0050). 위 제안 문장은 기록으로 남기고, `JdbcOperationJournal`의 검사는 제거했다. `OPERATION_CAPACITY` 값은 Contract 2.0 공개 오류 코드 목록의 일부라 enum과 계약 스키마에 남기되 던지는 코드는 없다.
+- `[제안]` 작업 이력의 상한: 2.x는 `maxRows 10000`·`maxBytes 64MiB`를 넘으면 `OPERATION_CAPACITY`로 새 접수를 거절(`operation-store.mjs:99-102`)하고 저널 행 상한을 명령·CLI 저널에도 10000으로 걸었다(`command-state.mjs:65`). 3.0은 행 수 상한(`COUNT(*) < 10000 + legacy 행 수`)만 둔다. 바이트 상한은 본문이 열·CLOB 길이 제약으로 바뀌어 의미가 없다. 결정 D-12. **[ 정정]** 결정(2026-11-15): 행 수 상한도 두지 않는다(상한 없음). 작업 이력에 고정 한도를 두지 않으며, 한도 문제를 이력 삭제로 풀지 않는다. 근거: 2.4.2에서 한도(1만 행·64MiB)에 닿아 모든 접수가 `OPERATION_CAPACITY`로 거부된 사례. 위 제안 문장은 기록으로 남기고, `JdbcOperationJournal`의 검사는 제거했다. `OPERATION_CAPACITY` 값은 Contract 2.0 공개 오류 코드 목록의 일부라 enum과 계약 스키마에 남기되 던지는 코드는 없다.
 - `[제안]` `operation_fence`(선택 O-2): `CREATE TABLE operation_fence (target_id VARCHAR(512) NOT NULL, target_revision VARCHAR(64) NOT NULL, conflict_key VARCHAR(512) NOT NULL, operation_id CHAR(48) NOT NULL, CONSTRAINT pk_operation_fence PRIMARY KEY (target_id, target_revision, conflict_key), CONSTRAINT fk_operation_fence_op FOREIGN KEY (operation_id) REFERENCES operation (id))`. claim이 `STARTING`으로 가면서 한 행을 넣고 종료(`UNKNOWN` 제외 5종)로 가면서 지운다. 같은 키의 동시 claim은 PK 충돌(`DuplicateKeyException`)로 막힌다. 3.3절의 SERIALIZABLE을 H2에서 확인하지 못하면 이 표와 `operation_slot`(전역·대상별 슬롯 PK)으로 한도를 DB 제약으로 옮긴다. 기본안에는 넣지 않았다(표 26개는 이 선택 표를 세지 않음).
 
 **V2__artifact.sql** — artifact 메타(2.x는 `<id>.json` manifest 파일, `artifacts.mjs:91-149`; 바이트는 `<id>.part` 파일)
@@ -1191,7 +1191,7 @@ CREATE TABLE runtime_capacity_target (
 - `[사실]` 2.x는 둘 다 **파일**이다. 출력: 페이로드 `.part`(수집 중)·`.out`(확정, JSON+text 연이어)·`.stream`(5바이트 헤더 프레임: 스트림 종류 1바이트 + 길이 4바이트 BE)을 `<root>/command-outputs/<id>.*`에, 매니페스트만 SQLite(`command-output.mjs:53, 76, 108-117, 249-265`). 한도: 파일당 16MiB, 총 128MiB(`:8`), 소유자 전용 0600·심볼릭 링크·하드 링크 거절(`:30, safe()`). artifact: 바이트 `<root>/<id>.part`, 메타 `<id>.json`(소유자 전용, `fsync` 후 rename이 커밋 지점, 미확인 바이트 꼬리는 재시작 때 `truncate`, `artifacts.mjs:84-149, 130-135`). 한도: 파일당 64MiB, 총 512MiB(`ports.mjs:2`, `artifacts.mjs:61`).
 - `[제안]` 바이트는 **파일에 둔다**(후보 비교: 파일 / DB `BLOB` / 작은 것은 DB·큰 것은 파일). 이유: (1) 최대 16~64MiB 본문을 `BLOB`으로 두면 H2 파일 DB와 사용자가 붙일 JDBC DBMS 모두에서 백업·크기·메모리 부담이 커지고, JDBC `BLOB` 스트리밍 거동이 DBMS마다 달라 개발원칙 4.3(DBMS 중립)과 부딪힌다. (2) 2.x가 이미 파일 + 소유자 전용 권한 검사를 구현했고 그 보안 규칙(심볼릭·하드 링크 거절)은 `Files`·`PosixFilePermissions`·`isSameFile`로 Java에서 옮길 수 있다(개발원칙 1.2). (3) 쿼터가 디스크 여유를 본다(`statfsSync` → Java `FileStore.getUsableSpace()`). 결정 D-13.
 - 파일 쪽 정합: **바이트 `fsync` → 메타 커밋** 순서(바이트 먼저)로 하고, 시작 시 대조 루틴이 (a) 메타 없는 파일은 격리 폴더로, (b) 메타의 `received_bytes`보다 긴 파일은 그 길이로 `truncate`, (c) `received_bytes`보다 짧거나 청크 해시가 다른 파일은 시작 거절(2.x와 같음, `artifacts.mjs:130-144`)한다. 트랜잭션 안에서 파일 I/O를 하지 않는다(개발원칙 4.4) — 7.1절 포트 분리가 이를 구조로 강제한다.
-- `[제안]` D-0012(작은 파일 `ARTIFACT_QUOTA`)를 막는 예약 계산: 예약 가능 여부 = (`budget() − reserved ≥ 요청 크기`) AND (`디스크 여유 ≥ 요청 크기 + 안전 여유`). 앱 예약 예산(`DataSize`, `BRIDGE_TRANSFER_BUDGET_BYTES`)과 디스크 여유를 따로 계산해 4.9절 `ArtifactReservation`의 두 거절을 따로 낸다(2.x는 한 문구).
+- `[제안]` (작은 파일 `ARTIFACT_QUOTA`)를 막는 예약 계산: 예약 가능 여부 = (`budget − reserved ≥ 요청 크기`) AND (`디스크 여유 ≥ 요청 크기 + 안전 여유`). 앱 예약 예산(`DataSize`, `BRIDGE_TRANSFER_BUDGET_BYTES`)과 디스크 여유를 따로 계산해 4.9절 `ArtifactReservation`의 두 거절을 따로 낸다(2.x는 한 문구).
 
 ### 8.6 2.x가 표마다 쓰던 쿼리 → Spring Data JDBC
 `[사실]`은 2.x의 SQL, `[제안]`은 3.0 대응. 파생 쿼리는 메서드 이름, 나머지는 `@Query`(ANSI)다. `LIMIT`은 ANSI가 아니므로 `Pageable`/`Limit` 인자(방언이 처리) 또는 `FETCH FIRST n ROWS ONLY`를 쓴다 `[미확인: Spring Data JDBC가 방언별 limit을 만드는지 공식 문서로 확인 필요 — https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html]`.
@@ -1235,7 +1235,7 @@ CREATE TABLE runtime_capacity_target (
 
 ### 9.1 기준과 수량
 - 대상: 사례 표(`regression-cases.part-a.md` 1절 885행 + `part-b.md` 2절 805행 = 1,690행)에서 「3.0 모듈」 열에 `portal-domain`·`portal-store`·`portal-app`이 하나라도 있는 717건과, 표의 `|`가 모듈 열을 밀어내 열이 깨진 9행(A-228, A-249, A-418, A-460, B-466, B-517, B-566, B-580, B-626)을 사례 본문으로 판정한 것을 합친 726건. 깨진 9행 중 A-418·B-517(portal-app)은 9.3의 미루는 표에, B-580(portal-domain, 원격 경로 문법)은 9.2의 닫는 표에 넣었고, 나머지 6행은 9.4절에서 처리했다.
-- **2단계에서 닫는 사례 162건**: 모듈 열이 `{domain, store, app}`의 부분집합이고, 도메인 객체·저장소·2단계 포트만으로 판정 가능한 것. 「app」이 병기된 사례는 도메인·저장 쪽 판정을 2단계에서 구현하고 유스케이스 흐름이 필요하면 9.3절로 미뤘다. 예외 1건: A-160은 `web`이 병기되었지만 D-0012(예약 계산)의 도메인·저장 반쪽이 핵심이라 포함했다(봉투 반쪽은 4단계에서 같은 ID로 다시 시험).
+- **2단계에서 닫는 사례 162건**: 모듈 열이 `{domain, store, app}`의 부분집합이고, 도메인 객체·저장소·2단계 포트만으로 판정 가능한 것. 「app」이 병기된 사례는 도메인·저장 쪽 판정을 2단계에서 구현하고 유스케이스 흐름이 필요하면 9.3절로 미뤘다. 예외 1건: A-160은 `web`이 병기되었지만 (예약 계산)의 도메인·저장 반쪽이 핵심이라 포함했다(봉투 반쪽은 4단계에서 같은 ID로 다시 시험).
 - 미루는 사례 558건(+ 열이 깨진 6건): 9.3절.
 - ID는 `RC-A-nnn`·`RC-B-nnn`이다(아래 표는 접두 `RC-`를 생략). 자체 점검(부록 A)으로 모든 ID가 사례 표에 있음을 확인했다.
 
@@ -1263,7 +1263,7 @@ CREATE TABLE runtime_capacity_target (
 | 요청 키 영속·시작 복원(S) | A-426, A-427, A-428 | 3 | 요청 키는 재시작 뒤에도 유지·인자 변경 거부, 중단된 평가·실행은 unknown, 시작 시 claim된 명령은 unknown |
 | 저널·정규화(S) | A-027, A-028, A-029, A-047, A-048, A-485, A-486, A-487 | 8 | CLI 이력 keyset·커서 거절, 저널 정규화·키 충돌, 시작 정규화(미변경 행은 UPDATE 안 함·실패 시 전체 롤백). A-048(심볼릭 링크·넓은 권한)은 파일 쪽이라 H2 파일 DB 위치 검사로 대응 |
 | `CommandOutputStore`(S) | A-488, A-489, A-490, A-491, A-492, A-493, A-494, A-495, A-496, A-497, A-498, A-499, A-500, A-501, A-502, A-503, A-504, A-505, A-506, A-507, A-508, A-509, A-510, A-511 | 24 | 출력 회계(`charge`)·스트림 spool·finish·truncation·abandon·유지보수 reap·고아 격리·권한 재검사 |
-| `ArtifactRegistry`·`FileArtifactPayloadStore`(S) | A-158, A-160, A-161, A-162, A-163, A-164, A-165, A-166, A-167, A-168, A-169, A-170, A-171, A-172, A-173, A-176, A-177, A-178, A-179, A-180, A-181, A-182, A-183, B-063, B-068, B-091, B-092, B-093, B-094, B-095, B-440, B-583 | 32 | 보관 시간(스테이징 10분)·예약(D-0012: A-160, B-094)·복구·재시작·복원 검사·staged UUID·CR/LF 거부·tombstone·기본 예산·두 대상 문법 수용 |
+| `ArtifactRegistry`·`FileArtifactPayloadStore`(S) | A-158, A-160, A-161, A-162, A-163, A-164, A-165, A-166, A-167, A-168, A-169, A-170, A-171, A-172, A-173, A-176, A-177, A-178, A-179, A-180, A-181, A-182, A-183, B-063, B-068, B-091, B-092, B-093, B-094, B-095, B-440, B-583 | 32 | 보관 시간(스테이징 10분)·예약(A-160, B-094)·복구·재시작·복원 검사·staged UUID·CR/LF 거부·tombstone·기본 예산·두 대상 문법 수용 |
 | `MaintenanceStore`(S) | B-004, B-008 | 2 | 보호 장치 실패 시 출력 정리, 활성 owner의 독점·비정상 종료 |
 | `RuntimeCapacityStore`(S) | B-405, B-406, B-407, B-408, B-409 | 5 | 저장·상속·축소, CAS·유지보수·검증, 손상 시 정리(타입 열로 손상 불가 → DDL CHECK 시험으로 대응), 제거된 대상 용량 보존 |
 | (S 소계) | | 81 | |
@@ -1318,14 +1318,14 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 
 | ID | 대상 | 입력 | 기대·판정 |
 |---|---|---|---|
-| S2-ST-01 | `OperationState#canMoveTo` | 11×11 = 121 조합(D-0119) | 2.3절 T4~T25의 도메인 전이만 true, 나머지 false. 종료 5종은 출발로 항상 false. `UNKNOWN`의 도착은 `COMPLETED·FAILED·CANCELLED`뿐 |
+| S2-ST-01 | `OperationState#canMoveTo` | 11×11 = 121 조합 | 2.3절 T4~T25의 도메인 전이만 true, 나머지 false. 종료 5종은 출발로 항상 false. `UNKNOWN`의 도착은 `COMPLETED·FAILED·CANCELLED`뿐 |
 | S2-ST-02 | `Operation.settle` 판정표 | 2.5절 5행 × 경계(예: `cleanupComplete=false`+정상 종료) | 표대로 `COMPLETED/FAILED/CANCELLED/UNKNOWN`, `outcomeCertainty`·`reconciliation` 일치 |
-| S2-ST-03 | D-0035 | `FilePublished` 증거 없이 `COMPLETED` 요구 | 컴파일되지 않는 생성자(없음) + 증거가 `CommandExited(코드≠0)`면 `FAILED` |
+| S2-ST-03 | - | `FilePublished` 증거 없이 `COMPLETED` 요구 | 컴파일되지 않는 생성자(없음) + 증거가 `CommandExited(코드≠0)`면 `FAILED` |
 | S2-ST-04 | 시작 복원 | 각 활성·대기 상태 행 | T18~T21대로 `UNKNOWN`/`EXPIRED`, `recoveryReason=BRIDGE_RESTART`, 이벤트 1건 |
 | S2-ST-05 | 불변 필드 | 전이 뒤 `requestKey`·`targetRevision`·입력 비교 | 변하지 않음. 계약 digest가 같음 |
 | S2-ST-06 | 시간 | `Clock.fixed`로 `expire(at)` 경계(`at == expiresAt`, `at+1ns`) | `at >= expiresAt`이면 `EXPIRED` |
 | S2-SC-01 | `OperationScheduler.select` | 대상 3개·각 큐 깊이 다름·`lastStartedAt` 다름 | 가장 오래 쉰 대상 먼저, 같은 상태에서 두 번 호출해도 같은 결과(결정적) |
-| S2-SC-02 | 포화 사유 | 전역 한도·대상 한도·unknown 예산·펜스 | `Saturated(GLOBAL_CONCURRENCY\|TARGET_CONCURRENCY\|UNKNOWN_BUDGET\|CONFLICT_FENCE)`가 각각 다름(D-0038) |
+| S2-SC-02 | 포화 사유 | 전역 한도·대상 한도·unknown 예산·펜스 | `Saturated(GLOBAL_CONCURRENCY\|TARGET_CONCURRENCY\|UNKNOWN_BUDGET\| CONFLICT_FENCE)`가 각각 다름 |
 | S2-SC-03 | 접수 포화 | 큐 32·대상 큐 32·보관 100 | `OPERATION_QUEUE_FULL`·`REQUEST_CAPACITY_EXCEEDED`(채택 시) 구분 |
 | S2-VA-01 | `OperationId`·`Digest`·`RequestKey`·`TargetId`·`ArtifactUuid` | 형식 경계 입력(47/48/49자, 대문자, 끝 개행, 버전 3 UUID) | 정규식대로 거절·수용 |
 | S2-VA-02 | `Utf8Text`·`CommandText` | 짝 없는 서로게이트, 32768/32769바이트(UTF-8 멀티바이트), CRLF 단독 CR | B-072~B-074 경계 + 거절 |
@@ -1339,7 +1339,7 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 | S2-CO-01 | `ErrorCode` 기준본 일치 | 8개 enum 전체 | 5.3절 (1)~(4) |
 | S2-CO-02 | 계약 record 구조 | `OperationData` 등 30여 record를 `null` 포함 직렬화 | `mcp/tools/*.json` outputSchema와 구조 일치(8.1: `properties·required·type·enum·additionalProperties`) |
 | S2-CO-03 | `Envelope` | `ok=true`+`error` 있음, `ok=false`+`data` 있음 | 생성 거절. 직렬화에 4개 필드 모두 존재 |
-| S2-CO-04 | `OperationState` wire | 11개(D-0119, S-D0119-13) | `@JsonValue`가 `public-contract.mjs:15`에서 `accepted`·`evaluating`을 뺀 소문자 11값 |
+| S2-CO-04 | `OperationState` wire | 11개(S-D0119-13) | `@JsonValue`가 `public-contract.mjs:15`에서 `accepted`·`evaluating`을 뺀 소문자 11값 |
 | S2-CO-05 | 상수 | `commandBytes` 등 6개 | `targets.limits`와 일치 |
 | S2-RE-01 | 리소스 바이트 | `risk/command-risks.json`, `risk/automation-risk-question.json` | 길이 22856/4644, SHA-256 `eb65ce4e…3d83`/`ef0f1cc1…8fbc` |
 | S2-RE-02 | 질문 digest | 로더가 만든 압축 JSON | SHA-256 `77634c80b0c225777dca0ddc2766db5072b173b7a34e01fdf8e35a48560ac0c5` |
@@ -1441,17 +1441,17 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 | 번호 | 제목 | 선택지 | 권장 | 근거 |
 |---|---|---|---|---|
 | **D-01** | `CommandLineGrammar` interface의 소유 모듈 | (a) portal-app 포트(feature-map 판정) (b) portal-domain interface, 구현은 portal-ssh | **(b)**. `TargetPlatform`은 portal-app 유지 | `CommandPolicy`(domain)가 문법을 쓰고 domain은 어떤 모듈에도 의존할 수 없다(`ModuleTable.java`: `domain → Set.of()`, A-DIR). DIP: 정책이 자기 interface를 정의(개발원칙 3.0). feature-map 4.1의 한 문장 수정 필요 |
-| D-02 | 작업 상태 기계: 두 층 유지 vs 하나로 통합 | (a) 내구 11종 + 메모리 job (b) `Operation` 13종 통합 | **(b)** | 두 층의 불일치가 D-0004류 결함의 원인(`approval-queue.mjs:235-244`의 수동 동기화). 상태·동작을 한 타입에(개발원칙 3.0 캡슐화) |
-| D-03 | `ACCEPTED`의 취급 | (a) 계속 노출 (b) 같은 트랜잭션에서 `PENDING`·`EVALUATING`으로 곧바로 전이(관찰 불가), 값은 계약·이전용으로 유지 (c) **상태에서 삭제**(D-0119 개정) | **(c)** | 원래 결정 (b)는 2.x 관찰 동작을 보존하려던 것이다. 사용자 결정 「규칙 자동 승인 기본」(접수 즉시 소유자의 규칙으로 판정)으로 접수 때 이미 판정이 끝나므로 첫 저장 상태가 판정 결과(`QUEUED`·`DENIED`·`PENDING`)다. 관찰될 수 없는 값을 계약에 남길 이유가 없고 3.0.0은 하위 호환이 없다. `EVALUATING`도 동기 규칙 판정에는 기다리는 단계가 없어 함께 삭제했다 |
+| D-02 | 작업 상태 기계: 두 층 유지 vs 하나로 통합 | (a) 내구 11종 + 메모리 job (b) `Operation` 13종 통합 | **(b)** | 두 층의 불일치가 류 결함의 원인(`approval-queue.mjs:235-244`의 수동 동기화). 상태·동작을 한 타입에(개발원칙 3.0 캡슐화) |
+| D-03 | `ACCEPTED`의 취급 | (a) 계속 노출 (b) 같은 트랜잭션에서 `PENDING`·`EVALUATING`으로 곧바로 전이(관찰 불가), 값은 계약·이전용으로 유지 (c) **상태에서 삭제**(개정) | **(c)** | 원래 결정 (b)는 2.x 관찰 동작을 보존하려던 것이다. 사용자 결정 「규칙 자동 승인 기본」(접수 즉시 소유자의 규칙으로 판정)으로 접수 때 이미 판정이 끝나므로 첫 저장 상태가 판정 결과(`QUEUED`·`DENIED`·`PENDING`)다. 관찰될 수 없는 값을 계약에 남길 이유가 없고 3.0.0은 하위 호환이 없다. `EVALUATING`도 동기 규칙 판정에는 기다리는 단계가 없어 함께 삭제했다 |
 | D-04 | wire 값과 enum 상수 이름 | (a) 상수를 소문자로 정의 (b) 대문자 상수 + `@JsonValue`로 2.x 소문자 wire 값, DB는 이름 | **(b)** | A-DOMAIN은 jackson-annotations만 허용(`PortalRules.domain`). Spring Data JDBC 기본 「Enums get mapped to their names」(개발원칙 4.2). Java 명명 관례 |
 | D-05 | 스케줄러 공정성 구현 | (a) 메모리 링 유지(2.x) (b) 데이터로 계산(대상별 `lastStartedAt`) | **(b)** | 싱글턴 가변 필드 금지(패턴 8.15). 재시작·이중 실행에 결정적. 사례 B-186 관찰 결과는 같음 |
 | D-06 | 시간 접근 방식 | (a) 전이 메서드에 `Instant` 인자(유스케이스가 `Clock` 한 번 읽음) (b) 도메인 객체 안에서 `Clock` 호출 | **(a)** + 정책 객체는 `Clock` 생성자 주입 | `Clock` 한 빈(개발원칙 4.5), 시험이 결정적. 한 유스케이스 안 시각 일관 |
-| D-07 | 새 오류 코드 허용 | (a) 2.x 코드만 (b) 최소 추가(`REQUEST_CAPACITY_EXCEEDED` 1개, 승인 요청 보관 한도 초과) | **(b)** | D-0038(대기열 포화·연결 실패·transport 실패를 뭉치지 않기). 2.x는 이 경우 코드가 없는 `Queue full`(`approval-queue.mjs:52`). 코드 어휘 확장은 계약 호환(정규식 만족) — 단 기준본 갱신 필요 |
+| D-07 | 새 오류 코드 허용 | (a) 2.x 코드만 (b) 최소 추가(`REQUEST_CAPACITY_EXCEEDED` 1개, 승인 요청 보관 한도 초과) | **(b)** | (대기열 포화·연결 실패·transport 실패를 뭉치지 않기). 2.x는 이 경우 코드가 없는 `Queue full`(`approval-queue.mjs:52`). 코드 어휘 확장은 계약 호환(정규식 만족) — 단 기준본 갱신 필요 |
 | D-08 | `ErrorCode` 구조 | (a) 단일 enum (b) sealed interface + 8개 category enum (c) 열린 interface + 모듈별 enum | **(b)** | 개발원칙 3.4 「sealed 계층과 범주별 코드 enum」, 변환 `switch` 한 곳이 완전(컴파일러가 누락 검사). desktop·ssh 값을 domain이 소유하는 비용은 값 문자열뿐 |
 | D-09 | `TargetRevision` 알고리즘 | (a) 2.x JSON 바이트와 같게(불가능: 입력 형식이 vendor 레지스트리) (b) 새 정규형 + 이전 이력의 `legacy-unbound` 처리 | **(b)** | 2.x 입력(`reader`·`writer`)이 3.0에 없음. 7단계 portal-migrate가 이전 행의 revision을 `legacy-unbound`로 두는 규칙 필요 |
 | D-10 | `operation`의 미사용 계약 필드 | (a) `generation`·`policyRevision`·`approval` 열 유지 (b) 열을 만들지 않음 | **(b)** | 2.x 생산 코드가 설정하는 곳 0(`operation-store.mjs:28-32`의 계약 digest 입력에만 등장). 필요하면 추가 마이그레이션 `V7` |
 | D-11 | CLI 설치 요청의 저장 | (a) 별도 상태·표(2.x 별도 SQLite) (b) `operation`(kind `AGENT_CLI`) + `agent_cli_request` | **(b)** | 상태 기계 하나(D-02). 스케줄러 슬롯을 이미 공유(A-073). 공개 wire `kind`에는 노출 안 함 |
-| D-12 | 이력 상한 | (a) 행 10000 + 바이트 64MiB(2.x) (b) 행 수만 | **(b)** | 본문이 열이 되어 바이트 상한이 의미 없음. 값은 메인이 확정. **[D-0050 정정] 상한 없음으로 바꿈**: (b)의 행 수 상한도 두지 않는다 |
+| D-12 | 이력 상한 | (a) 행 10000 + 바이트 64MiB(2.x) (b) 행 수만 | **(b)** | 본문이 열이 되어 바이트 상한이 의미 없음. 값은 메인이 확정. **[ 정정] 상한 없음으로 바꿈**: (b)의 행 수 상한도 두지 않는다 |
 | D-13 | artifact·출력 바이트 저장 | (a) 파일 (b) `BLOB` (c) 소형 DB·대형 파일 | **(a)** | 2.x가 파일(8.5절 사실), DBMS 중립(개발원칙 4.3), 쿼터가 디스크 여유를 봄. 트랜잭션 밖 파일 I/O(4.4) |
 | D-14 | claim 동시성 | (a) 단일 스케줄러 스레드 + `@Transactional(SERIALIZABLE)` + `@Version` (b) `operation_slot`·`operation_fence` 표 PK 제약 | **(a)**, H2 SERIALIZABLE이 쓰기 왜곡을 막는지 확인 실패 시 (b) | 사실 보존은 FK·CHECK·UNIQUE(개발원칙 4.2~4.3). `[미확인]` H2 문서 확인 |
 | D-15 | 작업 입력·결과의 저장 모양 | (a) 열로 풀기(표 26개) (b) 종류별 JSON을 `CLOB` 한 열 | **(a)** | ANSI·DBMS 중립, 이력·지표 질의가 JSON 함수(DBMS 고유) 없이 가능, CHECK로 어휘 보존. 비용: DDL 길이. (b)는 표 12개로 줄지만 질의·제약 포기 |
@@ -1478,8 +1478,8 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 | 번호 | 판정 | 덧붙임 |
 |---|---|---|
 | D-01 | **(b) 채택** | `CommandLineGrammar` interface는 portal-domain `command`가 소유한다. 구현 2종은 3단계 portal-ssh가 만든다(D-23). feature-map 4.1절의 해당 문장은 prep 쪽에서 고친다 |
-| D-02 | **(b) 채택** | `Operation` 하나가 상태를 모두 가진다(D-0119 이후 11종) |
-| D-03 | **(c) 채택(D-0119 개정)** | `ACCEPTED`·`EVALUATING`을 상태와 wire 계약(11개)에서 삭제한다. 업그레이드 안내(영·한)에 적는다 |
+| D-02 | **(b) 채택** | `Operation` 하나가 상태를 모두 가진다(이후 11종) |
+| D-03 | **(c) 채택(개정)** | `ACCEPTED`·`EVALUATING`을 상태와 wire 계약(11개)에서 삭제한다. 업그레이드 안내(영·한)에 적는다 |
 | D-04 | **(b) 채택** | |
 | D-05 | **(b) 채택** | 2.x 링과 똑같이 관찰되는지는 B-186이 판정한다. 다르면 사례 표의 기대값을 바꾸지 말고 보고한다 |
 | D-06 | **(a) 채택** | |
@@ -1488,7 +1488,7 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 | D-09 | **(b) 채택** | revision 값이 2.x와 달라지므로, 업그레이드 뒤 에이전트가 갖고 있던 2.x revision으로 제출하면 `TARGET_REVISION_CONFLICT`가 난다. 이것은 의도한 결과이며, 7단계 업그레이드 안내에 「업그레이드 후 `targets`를 다시 조회」라고 적는다 |
 | D-10 | **(b) 채택** | |
 | D-11 | **(b) 채택** | |
-| D-12 | **(b) 채택** | 값은 행 10,000으로 2.x와 같다. **[D-0050 정정] 상한 없음으로 바꿈**(2026-11-15 결정, SSH_PORTAL-D-0050: 작업 이력에 고정 한도를 두지 않고, 한도 문제를 이력 삭제로 풀지 않는다). 원래 판정은 기록으로 남기며 3.0.0은 이력 행 수 한도가 없다 |
+| D-12 | **(b) 채택** | 값은 행 10,000으로 2.x와 같다. **[ 정정] 상한 없음으로 바꿈**(2026-11-15 결정: 작업 이력에 고정 한도를 두지 않고, 한도 문제를 이력 삭제로 풀지 않는다). 원래 판정은 기록으로 남기며 3.0.0은 이력 행 수 한도가 없다 |
 | D-13 | **(a) 채택** | |
 | D-14 | **(b)로 변경** | 아래 13.2 |
 | D-15 | **(a) 채택** | |
@@ -1524,16 +1524,16 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
   - 접근자 이름은 필드 이름과 같다(`state()`, `version()` …).
   - 구현 3의 `OperationMapper`는 이 두 메서드만 쓴다.
 - **`TargetRule#denies`**: 인자를 `CommandLineGrammar` 대신 `CommandLineAnalysis`와 `CommandText`로 받는다. 값만 받으면 도메인 시험에 가짜 문법이 필요 없다. 이렇게 해도 interface 소유(D-01)는 그대로다. `AutomaticApprovalPolicy`도 이미 분석 값을 받는다.
-- **AGS run-209의 수용 기준 문구**: `--max-workers=1 -Pportal.test.forks=1`은 그 뒤 사용자 지시(「이 피시 설정만」, 명령줄 덮어쓰기 금지)로 바뀌었다. 빌드는 전용 `GRADLE_USER_HOME`에서 명령줄 인자 없이 돌린다.
+- **기준 형식 run-209의 수용 기준 문구**: `--max-workers=1 -Pportal.test.forks=1`은 그 뒤 사용자 지시(「이 피시 설정만」, 명령줄 덮어쓰기 금지)로 바뀌었다. 빌드는 전용 `GRADLE_USER_HOME`에서 명령줄 인자 없이 돌린다.
 
 ### 13.3a 외부 DBMS 연동(사용자 2026-11-12)
 - 사용자 원문: 「h2 기반이긴하지만 dbms 연동 가능하다. <- 이 정책 고수해.」, 「글고 dbms 연동을 적극 권장한다.」, 「이 pc에도 dbms설치되어있어.」
 - DDL과 `@Query`는 H2, PostgreSQL, MariaDB/MySQL에서 그대로 돌아야 한다.
   - `CLOB`, `GENERATED BY DEFAULT AS IDENTITY`처럼 DBMS마다 지원이 갈리는 타입과 구문은 쓰지 않는다. 식별자는 앱이 만든다. 이벤트 표는 `(operation_id, version)` 복합 PK로 둔다.
   - 공통 타입이 정말 없을 때만 Flyway `{vendor}` 위치에 벤더별 스크립트를 따로 둔다.
-- 로컬 기본 시험은 호환 모드 없는 H2로 한다. 외부 DBMS 확인은 이 PC에 설치된 DBMS(접속 규칙은 AGS 리드에게 확인)와 CI 서비스 컨테이너로 한다.
+- 로컬 기본 시험은 호환 모드 없는 H2로 한다. 외부 DBMS 확인은 이 PC에 설치된 DBMS(접속 규칙은 기준 형식 리드에게 확인)와 CI 서비스 컨테이너로 한다.
 - 8.2절 DDL 초안의 `CLOB`와 IDENTITY는 이 절에 따라 바꾼다.
-- 이 PC의 DBMS(AGS 리드 회신, 2026-11-12 03:35)
+- 이 PC의 DBMS(기준 형식 리드 회신, 2026-11-12 03:35)
   - 버전과 배포판: PostgreSQL 18.6(EDB Windows zip).
   - 주소: `127.0.0.1:55432`. 이 PC 안에서만 접속할 수 있다.
   - 이 프로젝트 몫: 계정과 DB 모두 `ssh_portal_test`. 이 계정은 자기 DB만 소유하고 연결 한도는 10이다. superuser·CREATEDB·CREATEROLE 권한은 없다.
@@ -1544,7 +1544,7 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
     - 서비스를 멈추거나 다시 시작하지 않는다.
     - 새 DB나 계정을 만들지 않는다.
     - 시험 뒤에는 자기 DB의 데이터만 정리한다.
-  - (갱신 03:45) 사용자 지시 「db계정 ags리드한테 받으라고」에 따라 AGS 리드가 계정과 DB를 발급했다. 메인이 접속을 확인했다(`ssh_portal_test|ssh_portal_test|PostgreSQL 18.6 …|UTF8|UTC`, exit 0).
+  - (갱신 03:45) 사용자 지시 「db계정 ags리드한테 받으라고」에 따라 기준 형식 리드가 계정과 DB를 발급했다. 메인이 접속을 확인했다(`ssh_portal_test|ssh_portal_test|PostgreSQL 18.6 …|UTF8|UTC`, exit 0).
   - 비밀번호는 `C:\ags-test-secrets\ags-dbms-ssh_portal_test.pw` 파일에 한 줄로 들어 있다. 프로그램이 이 파일을 읽어 연결 설정에만 넘기고, 값은 출력·로그·커밋에 남기지 않는다. 같은 폴더의 다른 파일은 열지 않는다. 구현 담당(서브에이전트)은 이 폴더에 접근하지 않는다.
   - 외부 DBMS 시험은 별도 Gradle 시험 작업으로 메인이 돌린다. 이 작업은 URL, 계정, 비밀번호 파일 경로만 받는다(값은 받지 않는다). 이 값들은 이 PC 전용 `GRADLE_USER_HOME`의 `gradle.properties`에서 읽고, 시험 JVM에는 시스템 속성으로 넘긴다. 작업 정의는 구현 3이 끝난 뒤 메인이 정한다.
 
@@ -1567,7 +1567,7 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 
 ### 13.6 구현 보고 뒤 판정(2026-11-12)
 - **T19 철회.** `recoverAfterRestart`는 `QUEUED`를 바꾸지 않는다. 3.0 저널은 내구 저장이고 `QUEUED→STARTING` claim은 외부 효과 전에 같은 트랜잭션에서 일어나므로, `QUEUED`는 시도되지 않았음이 확정이다. 2.x approval-queue의 queued→unknown은 메모리 job 유실 때문이었고, 내구 저장소 시험 RC-B-203(`test/operation-store.test.mjs:44`)은 queued를 재시작 전과 같게 보존한다. `UNKNOWN`으로 바꾸면 시도하지 않은 작업에 소유자 대조를 강요한다. T18·T20·T21은 유지한다.
-- **[S-D0012-03으로 대체: 격리 바이트는 스테이징 예산에 넣지 않고 따로 집계한다(`ArtifactBudget.retainedBytes`). 이 판정과 아래 A-170 문단의 합산·`ReservedSplit` 이월은 이행하지 않는다. 3단계 설계 5.3절 「정정」 참조]** **RC-A-169·170 채택.** 복구한 레거시(격리) 보유 바이트는 공유 스테이징 예산에 넣는다(2.x와 같음). 같은 저장 루트의 디스크를 쓰므로, 빼면 실제 사용량이 설정 예산을 넘는다. D-0012 대응(8.5절)은 예산 거절과 디스크 부족 거절을 나누고, 예산 거절 값에 보유분·라이브 예약분을 따로 싣는다.
+- **[S-D0012-03으로 대체: 격리 바이트는 스테이징 예산에 넣지 않고 따로 집계한다(`ArtifactBudget.retainedBytes`). 이 판정과 아래 A-170 문단의 합산·`ReservedSplit` 이월은 이행하지 않는다. 3단계 설계 5.3절 「정정」 참조]** **RC-A-169·170 채택.** 복구한 레거시(격리) 보유 바이트는 공유 스테이징 예산에 넣는다(2.x와 같음). 같은 저장 루트의 디스크를 쓰므로, 빼면 실제 사용량이 설정 예산을 넘는다. 대응(8.5절)은 예산 거절과 디스크 부족 거절을 나누고, 예산 거절 값에 보유분·라이브 예약분을 따로 싣는다.
 - **Flyway 위치.** `db/migration/common`(ANSI 공통)과 `db/migration/{vendor}`(긴 텍스트 열만: H2 `CLOB`, PostgreSQL `TEXT`, MariaDB·MySQL `MEDIUMTEXT`)로 나눈 구현 3안을 채택한다. 서버 설정은 `spring.flyway.locations=classpath:db/migration/common,classpath:db/migration/{vendor}`를 기본값으로 둔다. 8.2절의 `db/migration/V1~V6` 경로는 이것으로 대체한다.
 - **`operation_fence`는 `conflict_digest`(SHA-256 hex) 열로 PK를 만든다.** MariaDB·MySQL InnoDB 색인 한도(3072바이트) 때문이다.
 - **`ReviewReason`은 통합 때 `command`에서 `operation`으로 옮긴다**(패키지 순환 `operation`↔`command` 제거).
@@ -1577,7 +1577,7 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 - **식별자 따옴표 끔.** Spring Data JDBC가 `@Table` 값을 그대로 따옴표로 감싸 H2(대문자 접힘)에서 표를 못 찾았다. `RelationalMappingContext#setForceQuote(false)`로 끄고(`store.IdentifierQuoting`), 따옴표 없는 DDL과 같은 규칙으로 각 DBMS가 접게 한다.
 - **CHECK는 `IN` 목록 대신 `CASE WHEN col = 'A' THEN 1 … ELSE 0 END = 1`.** H2 2.4.240에서 `IN (상수…)` CHECK가 만든 연결이 닫힌 뒤 `Check constraint invalid … The database has been closed`로 실패한다(구현 3이 작은 시험으로 재현, 메인은 재현 결과 원문만 확인). `NoInListInChecksTest`가 재발을 막는다. PostgreSQL·MariaDB에서의 동작은 외부 DBMS 시험에서 확인한다.
 - **Windows(NTFS) 저장 보호.** POSIX 권한이 없는 파일 시스템에서 폴더·파일 보호를 검사하지 않고 통과하던 것은 결함이다. 보호 규칙을 interface 하나와 POSIX·ACL 구현 둘로 두고 `FileStore#supportsFileAttributeView`로 고른다. 둘 다 없으면 거절한다. ACL 경로는 소유자 전용 ACL을 만들고 검사하며, 하드 링크 수는 Java API가 없어 「폴더 ACL이 소유자 전용이므로 다른 주체가 링크를 만들 수 없다」를 근거로 검사하지 않는다(문서화된 판단). 사례 S2-DB-10.
-  - **D-0117로 바뀐 점(이 항목의 검사 부분을 대체).** 개인판은 신뢰 범위가 소유자 1명이므로 읽을 때 넓은 권한(그룹·기타 비트, ACL의 Users·Authenticated Users 등)·소유자 불일치·링크를 이유로 거절하지 않는다. Windows의 비시스템 드라이브나 `C:\` 루트 아래 폴더는 Authenticated Users 수정 권한을 상속해서, 이 검사가 개인판 사용자의 기동을 막았다. 남긴 것은 생성 시점 소유자 전용(`PrivateStorage#createFolder`·`open`: POSIX `rwx------`·`rw-------`, ACL은 소유자·SYSTEM 두 항목)과 종류 검사(`PrivateStorages#requireFolder`·`requireRegularFile`: 정규 파일·폴더가 아니면 거절)다. 링크는 따라간다. 소유자 전용으로 만들 수 없는 파일 시스템(규칙 없음, ACL 설정 실패)은 기동 때 거절하고 요청 중에는 `ARTIFACT_STORAGE_UNSAFE`(출력은 `OUTPUT_CAPTURE_FAILED`)로 답하며, 넓은 권한으로 만들지 않고 만든 것은 되돌린다. `ARTIFACT_STORAGE_UNSAFE`는 「정규 파일·폴더가 아님」과 「소유자 전용으로 만들 수 없음」만 뜻한다. 삭제한 것: `PrivateStorage#requireProtected`, `PrivateStorages#requireSafeFile·requireSafeFolder`, `PosixPrivateStorage`의 그룹·기타·소유자·하드 링크 검사, `AclPrivateStorage`의 ACL 판정. 사례 S-D0117-01~08.
+ - **로 바뀐 점(이 항목의 검사 부분을 대체).** 개인판은 신뢰 범위가 소유자 1명이므로 읽을 때 넓은 권한(그룹·기타 비트, ACL의 Users·Authenticated Users 등)·소유자 불일치·링크를 이유로 거절하지 않는다. Windows의 비시스템 드라이브나 `C:\` 루트 아래 폴더는 Authenticated Users 수정 권한을 상속해서, 이 검사가 개인판 사용자의 기동을 막았다. 남긴 것은 생성 시점 소유자 전용(`PrivateStorage#createFolder`·`open`: POSIX `rwx------`·`rw-------`, ACL은 소유자·SYSTEM 두 항목)과 종류 검사(`PrivateStorages#requireFolder`·`requireRegularFile`: 정규 파일·폴더가 아니면 거절)다. 링크는 따라간다. 소유자 전용으로 만들 수 없는 파일 시스템(규칙 없음, ACL 설정 실패)은 기동 때 거절하고 요청 중에는 `ARTIFACT_STORAGE_UNSAFE`(출력은 `OUTPUT_CAPTURE_FAILED`)로 답하며, 넓은 권한으로 만들지 않고 만든 것은 되돌린다. `ARTIFACT_STORAGE_UNSAFE`는 「정규 파일·폴더가 아님」과 「소유자 전용으로 만들 수 없음」만 뜻한다. 삭제한 것: `PrivateStorage#requireProtected`, `PrivateStorages#requireSafeFile·requireSafeFolder`, `PosixPrivateStorage`의 그룹·기타·소유자·하드 링크 검사, `AclPrivateStorage`의 ACL 판정. 사례 S-D0117-01~08.
   - 구현(`store.storage`): `PrivateStorage` interface, `PosixPrivateStorage`(`@Order(1)`)·`AclPrivateStorage`(`@Order(2)`) `@Component`, 선택·링크·종류 검사는 `PrivateStorages`(`List<PrivateStorage>` 주입) 한 곳. 아티팩트·출력·감사 파일 저장소가 모두 이것을 쓴다.
   - ACL 규칙: 새 폴더·파일의 ACL을 소유자·SYSTEM 전체 권한 두 항목으로 바꾼다(폴더 항목은 상속 가능). 검사는 소유자·SYSTEM·Administrators 밖 주체에게 데이터 읽기·쓰기·추가 또는 ACL·소유자 변경을 주는 ALLOW 항목이 있으면 거절한다. 주체는 이름이 아니라 `UserPrincipal.equals`(SID)로 비교하므로 언어판과 무관하다.
   - 확인 범위: 한국어 Windows 11 한 대(NTFS, 일반 사용자 토큰)에서 실제 ACL로 시험 14건 실행. 관리자 권한 프로세스(소유자가 Administrators로 바뀌는 경우)와 네트워크 드라이브는 미검증이며 8단계 Windows CI·설치 시험에서 확인한다.
@@ -1645,5 +1645,5 @@ A-228, A-249, A-460(브라우저·UI 입력, 4단계 portal-web), B-466(MCP subm
 - 사례 표의 「입력·기대·판정」 셀은 모듈 열과 대상 기능 열만 읽었다. 각 사례의 세부는 이식 때 원 시험으로 확정한다.
 - `preservation-verification.mjs`·`offline-preservation.mjs`·`operation-migration.mjs`는 전체를 읽지 않았다(4·7단계).
 - vendor 규칙 조사 문서는 없었다(0.3절).
-- 읽기 전용 점검 중 셸 명령 한 번이 AGS 훅에 막혔다. 막은 훅 메시지 원문: `[AGS] Product file #3 changed outside the running workflows' writeTargets: (path unknown: Bash) (incl. 2 changed earlier outside them). If this is separate work, start another workflow with non-overlapping writeTargets; …`. 해당 명령은 세션 임시 폴더로 리다이렉션해 ErrorCode 차이를 만들던 점검이었고, 같은 점검을 파일 쓰기 없이(`comm`+프로세스 치환) 다시 했다. 훅을 우회하지 않았다.
+- 읽기 전용 점검 중 셸 명령 한 번이 기준 형식 훅에 막혔다. 막은 훅 메시지 원문: `[기준 형식] Product file #3 changed outside the running workflows' writeTargets: (path unknown: Bash) (incl. 2 changed earlier outside them). If this is separate work, start another workflow with non-overlapping writeTargets; …`. 해당 명령은 세션 임시 폴더로 리다이렉션해 ErrorCode 차이를 만들던 점검이었고, 같은 점검을 파일 쓰기 없이(`comm`+프로세스 치환) 다시 했다. 훅을 우회하지 않았다.
 

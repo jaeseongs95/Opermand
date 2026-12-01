@@ -51,10 +51,10 @@ class WindowsCommandWrapperTest {
     private final RemoteScripts scripts = new RemoteScripts();
     private final WindowsCommandWrapper wrapper = new WindowsCommandWrapper(scripts);
 
-    // ---------------------------------------------------------------- RC-B-558
+    //
 
     @Test
-    @DisplayName("RC-B-558 직접 래퍼·수신기 부트스트랩·gzip 수신기 세 경로 모두 원 오류와 위치를 보고하고 일반 문구는 없다")
+    @DisplayName("직접 래퍼·수신기 부트스트랩·gzip 수신기 세 경로 모두 원 오류와 위치를 보고하고 일반 문구는 없다")
     void everyCatchPathReportsTheOriginalErrorAndPosition() throws IOException {
         String marker = "throw 'deliberate-test-error-7f3a'";
         PreparedCommand direct = wrapper.wrap(marker);
@@ -72,17 +72,17 @@ class WindowsCommandWrapperTest {
         assertThat(receiver).contains("$ProgressPreference='SilentlyContinue'");
     }
 
-    // ---------------------------------------------------------------- RC-B-559
+    //
 
     @Test
-    @DisplayName("RC-B-559 진행 기록만 있는 CLIXML은 표시에서 빈 문자열이고 원문 문자열은 그대로 진행 기록을 가진다")
+    @DisplayName("진행 기록만 있는 CLIXML은 표시에서 빈 문자열이고 원문 문자열은 그대로 진행 기록을 가진다")
     void progressOnlyClixmlShowsNothing() {
         assertThat(wrapper.presentStderr(CLIXML_PROGRESS)).isEmpty();
         assertThat(CLIXML_PROGRESS).contains("progress");
     }
 
     @Test
-    @DisplayName("RC-B-559 진행과 오류가 섞이면 오류 문구는 남고 progress는 빠지며 일반 stderr는 그대로다")
+    @DisplayName("진행과 오류가 섞이면 오류 문구는 남고 progress는 빠지며 일반 stderr는 그대로다")
     void mixedClixmlKeepsTheErrorAndPlainStderrIsUntouched() {
         String mixed = CLIXML_PROGRESS.replace("</Objs>", "<S S=\"Error\">deliberate-test-error-7f3a</S></Objs>");
         String shown = wrapper.presentStderr(mixed);
@@ -93,7 +93,7 @@ class WindowsCommandWrapperTest {
     }
 
     @Test
-    @DisplayName("RC-B-559 진행이 아닌 CLIXML 기록은 원문 그대로 남고 $·역슬래시도 변형되지 않으며 블록 앞뒤 글은 보존된다")
+    @DisplayName("진행이 아닌 CLIXML 기록은 원문 그대로 남고 $·역슬래시도 변형되지 않으며 블록 앞뒤 글은 보존된다")
     void nonProgressRecordsStayVerbatim() {
         String error = "#< CLIXML\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">cost $1 \\ ${x}</S></Objs>";
         assertThat(wrapper.presentStderr(error)).isEqualTo(error);
@@ -102,10 +102,10 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.presentStderr(progressString)).isEqualTo("#< CLIXML\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">kept</S></Objs>");
     }
 
-    // ---------------------------------------------------------------- RC-B-560
+    //
 
     @Test
-    @DisplayName("RC-B-560 정확히 32768바이트 원문은 stdin으로 가고 수신기는 길이·해시에 결속되며 원문은 시작 명령에 없다")
+    @DisplayName("정확히 32768바이트 원문은 stdin으로 가고 수신기는 길이·해시에 결속되며 원문은 시작 명령에 없다")
     void maximumCommandTravelsAsStdinBoundToLengthAndHash() throws IOException {
         String prefix = "Write-Output '한글 😀 %PATH% !X! ` $literal'; #";
         String raw = prefix + "x".repeat(CommandText.MAX_BYTES - prefix.getBytes(StandardCharsets.UTF_8).length);
@@ -130,10 +130,10 @@ class WindowsCommandWrapperTest {
         assertThatThrownBy(() -> new CommandText(raw + "x")).isInstanceOf(IllegalArgumentException.class);
     }
 
-    // ---------------------------------------------------------------- RC-B-561
+    //
 
     @Test
-    @DisplayName("RC-B-561 stdin 읽기 조각은 실제 파이프 종료(109)만 EOF로 보고 핸들·작업 폴더·모듈 자동 로딩을 건드리지 않는다")
+    @DisplayName("stdin 읽기 조각은 실제 파이프 종료(109)만 EOF로 보고 핸들·작업 폴더·모듈 자동 로딩을 건드리지 않는다")
     void stdinReaderTreatsOnlyTheRealPipeEndAsEof() {
         String reader = scripts.line(RemoteScript.WINDOWS_STDIN_READER);
         assertThat(reader).containsPattern("new SafeFileHandle\\(GetStdHandle\\(-10\\),false\\)");
@@ -146,7 +146,7 @@ class WindowsCommandWrapperTest {
     }
 
     @Test
-    @DisplayName("RC-B-561 509개 작은따옴표 작업 폴더로 준비해도 시작 명령은 8000자 미만이고 stdin 읽기는 해시 앞, 길이 검사는 소스 생성 앞이다")
+    @DisplayName("509개 작은따옴표 작업 폴더로 준비해도 시작 명령은 8000자 미만이고 stdin 읽기는 해시 앞, 길이 검사는 소스 생성 앞이다")
     void receiverReadsBeforeHashingAndChecksLengthBeforeCompiling() throws IOException {
         String raw = "Microsoft.PowerShell.Utility\\Get-Date";
         PreparedCommand plan = wrapper.prepare(new CommandText(raw), at("C:\\" + "'".repeat(509)));
@@ -161,10 +161,10 @@ class WindowsCommandWrapperTest {
         assertThat(receiver).containsPattern("if\\(\\$read -eq 0\\)\\{break\\}");
     }
 
-    // ---------------------------------------------------------------- RC-B-563
+    //
 
     @Test
-    @DisplayName("RC-B-563 의사난수 512바이트 작업 폴더와 32KiB 원문·모듈 한정 명령 3종 모두 시작 명령 8000자 이하이고 폴더는 base64 데이터로만 있다")
+    @DisplayName("의사난수 512바이트 작업 폴더와 32KiB 원문·모듈 한정 명령 3종 모두 시작 명령 8000자 이하이고 폴더는 base64 데이터로만 있다")
     void variedMaximumDirectoryStaysInsideTheLimit() throws IOException {
         List<Character> alphabet = new ArrayList<>();
         for (char c = 33; c <= 126; c++) {
@@ -191,10 +191,10 @@ class WindowsCommandWrapperTest {
         }
     }
 
-    // ---------------------------------------------------------------- RC-B-564, RC-B-565
+    //
 
     @Test
-    @DisplayName("RC-B-564 작업 폴더는 base64 데이터 복원식으로 결속되고 평문이 없으며 Set-Location·SetCurrentDirectory·읽기 전용 모듈 고정을 가진다")
+    @DisplayName("작업 폴더는 base64 데이터 복원식으로 결속되고 평문이 없으며 Set-Location·SetCurrentDirectory·읽기 전용 모듈 고정을 가진다")
     void directoryIsBoundAsDataAndReadOnlyModulesStayPinned() throws IOException {
         String workdir = "C:\\한글\\owner's files";
         String receiver = receiverOf(wrapper.prepare(new CommandText("Microsoft.PowerShell.Utility\\Get-Date"), at(workdir)));
@@ -210,7 +210,7 @@ class WindowsCommandWrapperTest {
     }
 
     @Test
-    @DisplayName("RC-B-564 거부 목록 9건은 WindowsRemotePath가 거절해 래퍼에 닿지 않고, 래퍼는 POSIX 경로와 512바이트 초과 경로를 거절한다")
+    @DisplayName("거부 목록 9건은 WindowsRemotePath가 거절해 래퍼에 닿지 않고, 래퍼는 POSIX 경로와 512바이트 초과 경로를 거절한다")
     void badDirectoriesNeverReachTheWrapperOrAreRefused() {
         for (String bad : List.of("C:relative", "\\\\host\\share", "/tmp", "C:\\a\\..\\b", "C:\\a:stream", "C:\\a?", "C:\\a\n", "C:\\a.", "C:\\a\"b")) {
             assertThatThrownBy(() -> new WindowsRemotePath(bad)).as(bad).isInstanceOf(IllegalArgumentException.class);
@@ -224,7 +224,7 @@ class WindowsCommandWrapperTest {
     }
 
     @Test
-    @DisplayName("RC-B-565 일반·곡선 작은따옴표와 곡선 큰따옴표가 든 작업 폴더도 코드가 아니라 데이터로 복원되고 calc.exe 평문이 없다")
+    @DisplayName("일반·곡선 작은따옴표와 곡선 큰따옴표가 든 작업 폴더도 코드가 아니라 데이터로 복원되고 calc.exe 평문이 없다")
     void quotesInTheDirectoryNeverBecomeCode() throws IOException {
         for (String quote : List.of("'", "\u2018", "\u2019", "\u201c", "\u201d")) {
             String workdir = "C:\\한글\\owner" + quote + "; calc.exe; # files";
@@ -238,10 +238,10 @@ class WindowsCommandWrapperTest {
         }
     }
 
-    // ---------------------------------------------------------------- RC-B-624, RC-B-625
+    //
 
     @Test
-    @DisplayName("RC-B-624 한글·이모지·따옴표·%PATH%·!X!·$env:TEMP·역따옴표·exit 7 원문이 복원 스크립트에 정확히 한 번 있고 바깥 명령에는 평문이 없다")
+    @DisplayName("한글·이모지·따옴표·%PATH%·!X!·$env:TEMP·역따옴표·exit 7 원문이 복원 스크립트에 정확히 한 번 있고 바깥 명령에는 평문이 없다")
     void wrappedSentenceKeepsTheTextAndOutsideHasNoPlainText() {
         String raw = "Write-Output '한글 😀 \"따옴표\" %PATH% !X! $env:TEMP'; Write-Output 'x`y'; exit 7";
         PreparedCommand wrapped = wrapper.wrap(raw);
@@ -256,7 +256,7 @@ class WindowsCommandWrapperTest {
     }
 
     @Test
-    @DisplayName("RC-B-624 빈 문장·공백·NUL·CR·ESC·DEL·U+0085·짝 없는 서로게이트는 래퍼가 거절한다")
+    @DisplayName("빈 문장·공백·NUL·CR·ESC·DEL·U+0085·짝 없는 서로게이트는 래퍼가 거절한다")
     void wrapRefusesHiddenOrBlankSentences() {
         for (String bad : List.of("", " ", "x\0y", "x\ry", "x\u001by", "x\u007fy", "x\u0085y", "\uD800")) {
             assertThatThrownBy(() -> wrapper.wrap(bad)).as("sentence %s", bad.length()).isInstanceOf(IllegalArgumentException.class);
@@ -264,7 +264,7 @@ class WindowsCommandWrapperTest {
     }
 
     @Test
-    @DisplayName("RC-B-625 ASCII·한글·이모지 모두 인코딩 뒤 8000자 경계를 지키고 자르지 않으며 초과는 WINDOWS_COMMAND_TOO_LARGE다")
+    @DisplayName("ASCII·한글·이모지 모두 인코딩 뒤 8000자 경계를 지키고 자르지 않으며 초과는 WINDOWS_COMMAND_TOO_LARGE다")
     void theEncodedLineBoundaryIsExactForEveryScript() {
         for (String unit : List.of("x", "가", "😀")) {
             int low = 1;
@@ -293,7 +293,7 @@ class WindowsCommandWrapperTest {
     // ---------------------------------------------------------------- the two read-only modules, determinism
 
     @Test
-    @DisplayName("RC-B-564 모듈 한정 Get-Date·Get-Location(대소문자·앞뒤 공백 무시)만 모듈 경로를 고정하고 다른 명령은 아니다")
+    @DisplayName("모듈 한정 Get-Date·Get-Location(대소문자·앞뒤 공백 무시)만 모듈 경로를 고정하고 다른 명령은 아니다")
     void onlyTheTwoQualifiedQueriesPinTheirModule() {
         String date = decodedScript(wrapper.wrap("Microsoft.PowerShell.Utility\\Get-Date"));
         assertThat(date).contains("$PSModuleAutoLoadingPreference='None'").contains("$PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1'");
@@ -318,10 +318,10 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.prepare(new CommandText("a\r\nb"), at("C:\\work")).stdin().bytes()).as("CR LF is kept").isEqualTo("a\r\nb".getBytes(StandardCharsets.UTF_8));
     }
 
-    // ---------------------------------------------------------------- D-0091 process-tree tagging & cleanup
+    // process-tree tagging & cleanup
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0091: tagged preparation embeds a 6-byte-aligned base64 match token and builds a taskkill /T /F cleanup script")
+    @DisplayName("tagged preparation embeds a 6-byte-aligned base64 match token and builds a taskkill /T /F cleanup script")
     void taggedExecutionAndProcessTreeKillCommand() {
         PreparedCommand tagged = wrapper.prepare(new CommandText("ping.exe -n 30 127.0.0.1"), at("C:\\work"), "op-tag-01");
         assertThat(decodedScript(tagged)).contains("$__opermandTag='op-tag-01';");

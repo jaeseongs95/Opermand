@@ -91,7 +91,7 @@ class DispatchFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-625 S2-FA-01 a diagnosis is two enums and nothing else: no message, no cause, no property of an exception can be part of it")
+    @DisplayName("S2-FA-01 a diagnosis is two enums and nothing else: no message, no cause, no property of an exception can be part of it")
     void aDiagnosisHoldsNoText() {
         for (Class<?> variant : List.of(DispatchFailure.Refused.class, DispatchFailure.StepFailed.class)) {
             assertThat(Arrays.stream(variant.getRecordComponents()).map(RecordComponent::getType)).containsExactlyInAnyOrder(DispatchReason.class, DispatchStage.class);
@@ -100,7 +100,7 @@ class DispatchFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-625 the five fixed diagnoses of the approval step keep their reason and stage, and the operation ends once as failed and not dispatched")
+    @DisplayName("the five fixed diagnoses of the approval step keep their reason and stage, and the operation ends once as failed and not dispatched")
     void fixedDiagnosesEndTheOperationOnce() {
         List<DispatchFailure> failures = List.of(DispatchFailure.stepFailed(DispatchStage.START_PERSISTENCE, PERSISTENCE_FAILED),
             DispatchFailure.stepFailed(DispatchStage.START_PERSISTENCE, PERSISTENCE_FAILED), DispatchFailure.stepFailed(DispatchStage.START_AUDIT, AUDIT_FAILED),
@@ -118,7 +118,7 @@ class DispatchFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-736 the guards of a source request are told apart by reason and step: private plan, target changed, policy changed, policy denied")
+    @DisplayName("the guards of a source request are told apart by reason and step: private plan, target changed, policy changed, policy denied")
     void guardsAreToldApart() {
         List<DispatchFailure> guards = List.of(DispatchFailure.refused(PRIVATE_PLAN, DispatchStage.SOURCE_PLAN), DispatchFailure.refused(TARGET_CHANGED, DispatchStage.TARGET_GUARD),
             DispatchFailure.refused(POLICY_CHANGED, DispatchStage.POLICY_GUARD), DispatchFailure.refused(POLICY_DENIED, DispatchStage.POLICY_GUARD));
@@ -131,7 +131,7 @@ class DispatchFailureTest {
     }
 
     @Test
-    @DisplayName("RC-A-737 RC-A-738 a failed save of the decision and a failed start audit are persistence and audit failures, not a busy executor or a lost transport")
+    @DisplayName("a failed save of the decision and a failed start audit are persistence and audit failures, not a busy executor or a lost transport")
     void persistenceAndAuditAreNotBusy() {
         DispatchFailure decision = DispatchFailure.stepFailed(DispatchStage.DECISION_PERSISTENCE, PERSISTENCE_FAILED);
         DispatchFailure audit = DispatchFailure.stepFailed(DispatchStage.START_AUDIT, AUDIT_FAILED);

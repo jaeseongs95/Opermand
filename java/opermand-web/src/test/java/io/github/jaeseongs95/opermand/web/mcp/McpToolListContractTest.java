@@ -20,7 +20,7 @@ import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 
 /**
  * S4-CB-01, S4-CB-02, S4-MC-01: verifies the 24 product MCP tool definitions against {@code contract/mcp/tools/*.json}
- * (names, descriptions, {@code inputSchema}, {@code outputSchema}, {@code annotations}, {@code _meta}, D-0049, D-0112).
+ * (names, descriptions, {@code inputSchema}, {@code outputSchema}, {@code annotations}, {@code _meta}).
  */
 class McpToolListContractTest {
 

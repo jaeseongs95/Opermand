@@ -16,11 +16,10 @@ import org.springframework.stereotype.Component;
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
 
 /**
- * Builds SQL for the actual business database, resolving its product on first use. Ported from the SqlBuilder of AGS (Agent Governance Suite), as of commit 1ad1b8e7
- * (path {@code java/ags-api/src/main/java/io/github/jaeseongs95/ags/service/database/SqlBuilder.java};
- * same owner, AGPL-3.0-or-later), with the same structure, API, products and limit syntax: the only difference is the exception type, {@link DatabaseProductException}
- * in place of AGS {@code StoreException}; {@link #generateLongText} and {@link #generateEncodingProbe} are added in the shape of
- * {@code generateLimit} (a switch over every product without a default), with the text of the common SqlBuilder (the AGS original has neither method at that commit).
+ * Builds dialect-specific SQL fragments for the configured business database, resolving its product on first use.
+ * Supports H2, PostgreSQL, Oracle, Db2, SQL Server, MariaDB, and MySQL through exhaustive product switches in
+ * {@link #generateLimit}, {@link #generateLongText}, and {@link #generateEncodingProbe}, throwing
+ * {@link DatabaseProductException} when a database product is unrecognized or unsupported.
  * It opens no transaction: it joins the connection of the caller's transaction or borrows one for the single product read.
  */
 @Component
@@ -147,7 +146,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Catalog query returning 1+ when a schema/owner (lower-cased parameter {@code ?}) exists (SSH_PORTAL-D-0109).
+     * Catalog query returning 1+ when a schema/owner (lower-cased parameter {@code ?}) exists.
      * Oracle has no {@code information_schema} (uses {@code all_users}); Db2 uses {@code syscat.schemata}.
      */
     public static String generateSchemaExistsQuery(Database database) {
@@ -159,7 +158,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Catalog query returning 1+ when a table (lower-cased schema {@code ?}, lower-cased table name {@code ?}) exists (SSH_PORTAL-D-0109).
+     * Catalog query returning 1+ when a table (lower-cased schema {@code ?}, lower-cased table name {@code ?}) exists.
      * Oracle has no {@code information_schema} (uses {@code all_tables}); Db2 uses {@code syscat.tables}.
      */
     public static String generateTableExistsQuery(Database database) {
@@ -171,7 +170,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Catalog query returning 1+ when a table (lower-cased table name {@code ?}) exists in the current default schema (SSH_PORTAL-D-0141).
+     * Catalog query returning 1+ when a table (lower-cased table name {@code ?}) exists in the current default schema.
      */
     public static String generateCurrentSchemaTableExistsQuery(Database database) {
         return switch (database) {
@@ -185,7 +184,7 @@ public class SqlBuilder {
     }
 
     /**
-     * Timestamp column declaration for migration history tables (SSH_PORTAL-D-0109).
+     * Timestamp column declaration for migration history tables.
      * MariaDB and MySQL default the first {@code TIMESTAMP NOT NULL} column to {@code ON UPDATE CURRENT_TIMESTAMP} when {@code explicit_defaults_for_timestamp=OFF},
      * silently corrupting {@code applied_at} when {@code outcome} is updated; {@code DATETIME(6)} stores exact UTC without auto-update or 2038 truncation.
      */
@@ -201,7 +200,7 @@ public class SqlBuilder {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     /**
-     * Whether DDL statements participate in transaction rollback (SSH_PORTAL-D-0141).
+     * Whether DDL statements participate in transaction rollback.
      * H2, MariaDB, MySQL, and Oracle implicitly commit on DDL, so mid-script failures require compensating cleanup or resume of already-created objects.
      */
     public static boolean supportsTransactionalDdl(Database database) {
@@ -437,7 +436,7 @@ public class SqlBuilder {
                 if (index > 0) {
                     sql.append(" OR ");
                 }
-                // Locale.ROOT: the suffix is a number in a statement, and the default format locale may write it with other digits (D-0165).
+                // Locale.ROOT: the suffix is a number in a statement, and the default format locale may write it with other digits.
                 sql.append(String.format(Locale.ROOT, pattern, index));
             }
             sql.append(')');

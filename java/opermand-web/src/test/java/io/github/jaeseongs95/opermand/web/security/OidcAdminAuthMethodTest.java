@@ -80,7 +80,7 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.web.ui.StaticPageConfiguration;
 
 /**
- * {@code SSH_PORTAL-D-0080}, {@code S4-SE-04..06}, {@code S4-UI-08}: exercises every branch of
+ * {@code S4-SE-04..06}, {@code S4-UI-08}: exercises every branch of
  * {@link OidcAdminAuthMethod} lines 101-187 ({@code ownerEnforcingUserService}, {@code onOidcSuccess},
  * {@code onOidcFailure} 403 + session invalidation + throttle streak, and {@code /login?error} redirect).
  */
@@ -90,7 +90,7 @@ class OidcAdminAuthMethodTest {
     private static final String CLIENT_ID = "opermand-oidc-client";
 
     @Test
-    @DisplayName("D-0080: exercises owner acceptance, non-owner 403 + streak + session invalidation, and provider error /login?error")
+    @DisplayName("exercises owner acceptance, non-owner 403 + streak + session invalidation, and provider error /login?error")
     void exercisesFullOidcCallbackSuccessAndFailureBranches() throws Exception {
         KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
         gen.initialize(2048);
@@ -202,7 +202,7 @@ class OidcAdminAuthMethodTest {
     }
 
     @Test
-    @DisplayName("D-0080: exercises missing ClientRegistrationRepository refusal and custom OidcUserService null-issuer branch")
+    @DisplayName("exercises missing ClientRegistrationRepository refusal and custom OidcUserService null-issuer branch")
     void exercisesMissingRepoAndNullIssuerBranches() throws Exception {
         WebSecuritySettings settings = new WebSecuritySettings(
             AdminAuthMode.OIDC,

@@ -164,7 +164,7 @@ set "KNOWN_F=%CLIENT%\known_hosts"
 set "KNOWN_F=%KNOWN_F:\=/%"
 
 rem 6b. The Python of the target. The product runs a Python source with the interpreter the administrator configured for the target, by its absolute path (as 2.x did;
-rem the receiver checks that the file exists and never searches the PATH), and the session of sshd does not see the PATH of this step. The tests (RC-B-473, RC-B-349) are
+rem the receiver checks that the file exists and never searches the PATH), and the session of sshd does not see the PATH of this step. The tests are
 rem given the path of the runner's Python instead: the first python.exe on the PATH of this step, which the test account may run (it is in the Users group).
 set "PYEXE="
 for /f "delims=" %%p in ('where python.exe 2^>nul') do if not defined PYEXE set "PYEXE=%%p"

@@ -22,7 +22,7 @@ class X11PreflightCheckTest {
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: detects non-sticky 0755 /tmp and classifies as DESKTOP_XVNC_START_FAILED with actionable message")
+    @DisplayName("detects non-sticky 0755 /tmp and classifies as DESKTOP_XVNC_START_FAILED with actionable message")
     void rejectsNonStickyTmpDirectory(@TempDir Path root) {
         X11PreflightCheck check = new X11PreflightCheck(
             root,
@@ -46,7 +46,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: rejects world-writable 0777 /tmp without sticky bit")
+    @DisplayName("rejects world-writable 0777 /tmp without sticky bit")
     void rejectsWorldWritableWithoutStickyBit(@TempDir Path root) {
         X11PreflightCheck check = new X11PreflightCheck(
             root,
@@ -64,7 +64,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: rejects restrictive /tmp/.X11-unix permissions when /tmp is 1777")
+    @DisplayName("rejects restrictive /tmp/.X11-unix permissions when /tmp is 1777")
     void rejectsNonStickyOrRestrictiveX11SocketDir(@TempDir Path root) throws IOException {
         Path x11Dir = Files.createDirectory(root.resolve(".X11-unix"));
         X11PreflightCheck check = new X11PreflightCheck(
@@ -85,7 +85,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: passes when /tmp and /tmp/.X11-unix have 1777 permissions")
+    @DisplayName("passes when /tmp and /tmp/.X11-unix have 1777 permissions")
     void passesWhenTmpAndX11UnixHave1777(@TempDir Path root) throws IOException {
         Files.createDirectory(root.resolve(".X11-unix"));
         X11PreflightCheck check = new X11PreflightCheck(
@@ -98,7 +98,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: rejects missing tmp directory, regular file as tmp, or file in place of .X11-unix")
+    @DisplayName("rejects missing tmp directory, regular file as tmp, or file in place of .X11-unix")
     void rejectsMissingDirAndNonDirectoryX11Unix(@TempDir Path root) throws IOException {
         X11PreflightCheck missing = new X11PreflightCheck(root.resolve("missing"), classifier);
         assertThatThrownBy(missing::verify)
@@ -178,7 +178,7 @@ class X11PreflightCheckTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0048: IOException during mode probe and raw launch failure sanitize internal details")
+    @DisplayName("IOException during mode probe and raw launch failure sanitize internal details")
     void handlesModeProbeIoExceptionAndSanitizesLaunchFailure(@TempDir Path root) {
         X11PreflightCheck ioFailCheck = new X11PreflightCheck(
             root,
@@ -207,7 +207,7 @@ class X11PreflightCheckTest {
 
     @Test
     @Tag("fs-posix")
-    @DisplayName("SSH_PORTAL-D-0048: real POSIX filesystem permissions detect 0755 vs 1777 on tmp and .X11-unix")
+    @DisplayName("real POSIX filesystem permissions detect 0755 vs 1777 on tmp and .X11-unix")
     void realPosixPermissionsCheck(@TempDir Path root) throws IOException {
         Path tmp = Files.createDirectory(root.resolve("tmp"));
         Files.setAttribute(tmp, "unix:mode", 0755, LinkOption.NOFOLLOW_LINKS);

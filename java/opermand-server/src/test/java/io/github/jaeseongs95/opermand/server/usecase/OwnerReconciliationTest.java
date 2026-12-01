@@ -36,8 +36,8 @@ import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 
 /**
- * The owner's way out of operations of unknown result with the real journal, claim store and use cases over the embedded H2 database (defect D-0153; 2.x had no way out and
- * a bridge with 32 unknown operations refused every command, defect D-0152). The budget is two here, so a test reaches it with two operations; the rule is the same one that
+ * The owner's way out of operations of unknown result with the real journal, claim store and use cases over the embedded H2 database (2.x had no way out and
+ * a bridge with 32 unknown operations refused every command). The budget is two here, so a test reaches it with two operations; the rule is the same one that
  * stops at 32 in a new installation. Only the SSH executor, the audit port and the target platform are plain test classes.
  */
 @UseCaseTest
@@ -99,7 +99,7 @@ class OwnerReconciliationTest {
     }
 
     @Test
-    @DisplayName("S-D0153-01 D-0153 when the unknown budget is used up a new operation is refused with OPERATION_RECONCILIATION_CAPACITY and the backlog says why; the owner's reconciliation opens the queue again and sends nothing to the target")
+    @DisplayName("S-D0153-01 when the unknown budget is used up a new operation is refused with OPERATION_RECONCILIATION_CAPACITY and the backlog says why; the owner's reconciliation opens the queue again and sends nothing to the target")
     void theBudgetRefusesNewWorkUntilTheOwnerReconciles() throws Exception {
         Operation first = unknownOperation("one");
         Operation second = unknownOperation("two");
@@ -154,7 +154,7 @@ class OwnerReconciliationTest {
     }
 
     @Test
-    @DisplayName("S-D0153-02 D-0153 a reconciliation that cannot apply is an answer: an unknown id is NotFound, an operation that is not unknown is NotWaiting, a second call changes nothing; completed and failed evidence settle as such")
+    @DisplayName("S-D0153-02 a reconciliation that cannot apply is an answer: an unknown id is NotFound, an operation that is not unknown is NotWaiting, a second call changes nothing; completed and failed evidence settle as such")
     void aReconciliationThatCannotApplyIsAnAnswer() throws Exception {
         Operation completed = unknownOperation("completed");
         Operation failed = unknownOperation("failed");
@@ -175,7 +175,7 @@ class OwnerReconciliationTest {
     }
 
     @Test
-    @DisplayName("S-D0153-03 D-0153 an operation that waits in the queue because the unknown operations use the budget starts when the owner reconciles one, with no other event")
+    @DisplayName("S-D0153-03 an operation that waits in the queue because the unknown operations use the budget starts when the owner reconciles one, with no other event")
     void aReconciliationWakesTheQueue() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         executor.when("blocker", executor.blocksUntil(release));

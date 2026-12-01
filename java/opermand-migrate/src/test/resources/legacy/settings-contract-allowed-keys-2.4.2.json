@@ -1,5 +1,5 @@
 {
-  "comment": "The allowedKeys of config/settings-contract.json of ssh-approval-portal 2.4.2 (the keys the 2.x environment file accepts, besides SSH_MCP_* credentials); the test compares the migration's table with it.",
+  "comment": "The allowedKeys of config/settings-contract.json of Opermand 2.4.2 (the keys the 2.x environment file accepts, besides SSH_MCP_* credentials); the test compares the migration's table with it.",
   "allowedKeys": [
     "BRIDGE_MCP_TOKEN",
     "BRIDGE_ADMIN_TOKEN",

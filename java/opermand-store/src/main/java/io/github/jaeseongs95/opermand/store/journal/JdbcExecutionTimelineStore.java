@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * Append-only {@link ExecutionTimelineStore} over {@code operation_execution_timeline} (V14, defect SSH_PORTAL-D-0098), falling back to legacy V7 columns on
+ * Append-only {@link ExecutionTimelineStore} over {@code operation_execution_timeline} (V14), falling back to legacy V7 columns on
  * {@code operation_result} only when reading older rows. Inserts one row per reached phase without mutating {@code operation_result}.
  */
 @Repository

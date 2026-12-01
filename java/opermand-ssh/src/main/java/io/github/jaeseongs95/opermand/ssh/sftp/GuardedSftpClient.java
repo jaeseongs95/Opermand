@@ -13,7 +13,7 @@ import org.apache.sshd.sftp.client.SftpVersionSelector;
 import org.apache.sshd.sftp.client.impl.DefaultSftpClient;
 
 /**
- * MINA's SFTP client with one thing added: the channel that its constructor opened does not stay behind when the constructor fails (defect SSH_PORTAL-D-0108). The
+ * MINA's SFTP client with one thing added: the channel that its constructor opened does not stay behind when the constructor fails. The
  * constructor of {@code DefaultSftpClient} registers the channel with the session, writes the open request and waits for the answer with
  * {@code OpenFuture.verify(SFTP_CHANNEL_OPEN_TIMEOUT)}; a wait that ends by the time limit or by an interrupt throws without closing the channel, which then stays in the
  * session (and the server, which answers later, keeps a channel and the program of an elevated one). The constructor does close the channel when the SFTP initialization
@@ -53,8 +53,8 @@ class GuardedSftpClient extends DefaultSftpClient {
     /**
      * Runs the work with a hook that is handed the channel and open future of every client channel the work opens on this thread, as soon as the open request is written and
      * before the constructor waits for the answer or runs the SFTP version handshake. A transfer uses it to cancel the open (or close the already-opened channel during
-     * {@code init()}) when the owner cancels or the time limit passes, so that neither wait runs its whole {@code SFTP_CHANNEL_OPEN_TIMEOUT} after the stop (defect
-     * SSH_PORTAL-D-0107).
+     * {@code init()}) when the owner cancels or the time limit passes, so that neither wait runs its whole {@code SFTP_CHANNEL_OPEN_TIMEOUT} after the stop (
+     * ).
      *
      * @param hook what to do with the opening channel and future
      * @param work opens the clients

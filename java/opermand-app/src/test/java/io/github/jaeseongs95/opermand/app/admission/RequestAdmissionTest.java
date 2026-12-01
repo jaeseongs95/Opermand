@@ -57,7 +57,7 @@ class RequestAdmissionTest {
     }
 
     @Test
-    @DisplayName("RC-B-372 the default limits are 8 active, 32 queued, 5 seconds of waiting and 64 detached; an invalid limit is refused when it is built")
+    @DisplayName("the default limits are 8 active, 32 queued, 5 seconds of waiting and 64 detached; an invalid limit is refused when it is built")
     void defaultsAndInvalidLimits() {
         AdmissionLimits defaults = AdmissionLimits.defaults();
         assertThat(defaults.maxActive().value()).isEqualTo(8);
@@ -72,7 +72,7 @@ class RequestAdmissionTest {
     }
 
     @Test
-    @DisplayName("RC-B-373 the waiters are served in the order they came, a newcomer does not pass them, a full line refuses, and release is idempotent")
+    @DisplayName("the waiters are served in the order they came, a newcomer does not pass them, a full line refuses, and release is idempotent")
     void firstComeFirstServed() {
         RequestAdmission entrance = entrance(1, 2, Duration.ofSeconds(30), 1);
         AdmissionTicket first = granted(entrance.acquire(new CancelSource()));
@@ -93,7 +93,7 @@ class RequestAdmissionTest {
     }
 
     @Test
-    @DisplayName("RC-B-374 a waiter that is cancelled leaves the line with REQUEST_ABORTED, an already cancelled request is refused, and a granted request keeps its place when it is cancelled")
+    @DisplayName("a waiter that is cancelled leaves the line with REQUEST_ABORTED, an already cancelled request is refused, and a granted request keeps its place when it is cancelled")
     void cancelOfWaitersAndOwners() {
         RequestAdmission entrance = entrance(1, 2, Duration.ofSeconds(30), 1);
         CancelSource ownerCancel = new CancelSource();
@@ -119,7 +119,7 @@ class RequestAdmissionTest {
     }
 
     @Test
-    @DisplayName("RC-B-375 a waiter whose time is up is refused with REQUEST_QUEUE_TIMEOUT, leaves the line, and the holder keeps its place")
+    @DisplayName("a waiter whose time is up is refused with REQUEST_QUEUE_TIMEOUT, leaves the line, and the holder keeps its place")
     void waitingTimesOut() {
         RequestAdmission entrance = entrance(1, 2, Duration.ofMillis(50), 1);
         AdmissionTicket holder = granted(entrance.acquire(new CancelSource()));
@@ -130,7 +130,7 @@ class RequestAdmissionTest {
     }
 
     @Test
-    @DisplayName("RC-B-376 a detached request frees its place for the next waiter, detach is idempotent, the detached limit is REQUEST_WAIT_LIMIT, and release gives the count back")
+    @DisplayName("a detached request frees its place for the next waiter, detach is idempotent, the detached limit is REQUEST_WAIT_LIMIT, and release gives the count back")
     void detach() {
         RequestAdmission entrance = entrance(1, 1, Duration.ofSeconds(30), 1);
         AdmissionTicket first = granted(entrance.acquire(new CancelSource()));
@@ -151,7 +151,7 @@ class RequestAdmissionTest {
     }
 
     @Test
-    @DisplayName("RC-B-377 a closed entrance refuses the waiters and every later request with REQUEST_QUEUE_CLOSED, and the owners keep their places until they release")
+    @DisplayName("a closed entrance refuses the waiters and every later request with REQUEST_QUEUE_CLOSED, and the owners keep their places until they release")
     void close() {
         RequestAdmission entrance = entrance(1, 2, Duration.ofSeconds(30), 1);
         AdmissionTicket owner = granted(entrance.acquire(new CancelSource()));
@@ -167,7 +167,7 @@ class RequestAdmissionTest {
     }
 
     @Test
-    @DisplayName("RC-B-378 with no queue and no detach room a full entrance refuses at once with REQUEST_QUEUE_FULL and detach with REQUEST_WAIT_LIMIT")
+    @DisplayName("with no queue and no detach room a full entrance refuses at once with REQUEST_QUEUE_FULL and detach with REQUEST_WAIT_LIMIT")
     void zeroQueueAndZeroDetach() {
         RequestAdmission entrance = entrance(2, 0, Duration.ofSeconds(30), 0);
         AdmissionTicket first = granted(entrance.acquire(new CancelSource()));

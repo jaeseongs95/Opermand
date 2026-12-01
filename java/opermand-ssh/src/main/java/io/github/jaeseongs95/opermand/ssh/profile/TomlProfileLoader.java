@@ -32,7 +32,7 @@ import tools.jackson.dataformat.toml.TomlMapper;
  * <li><b>The path</b> is used as it is given: {@code ~} and variables are not expanded (PF-02). A missing file is a {@link ConfigNotFoundException}; one that exists and
  * cannot be read is a {@link ProfileConfigException} of the code {@code UNREADABLE} (PF-03).
  * <li><b>Who may use the file</b> is not checked: 2.x refused a file or folder that the group or others could use (PF-04) or that another account could change through
- * an access control list (PF-05), and 3.0 does not (decision D-0117: the owner of the installation trusts the machine; what the product creates is created private to its
+ * an access control list (PF-05), and 3.0 does not (decision the owner of the installation trusts the machine; what the product creates is created private to its
  * owner, see {@link PrivateFiles}).
  * <li><b>The parser</b> is Jackson's TOML module (no parser of our own). A syntax error is {@code Failed to parse TOML config at <path>: ...} (PF-06). Unknown keys,
  * a text where a number or a boolean is written and a float where an integer is written are refused, never converted (PF-08, PF-11).
@@ -85,7 +85,7 @@ public final class TomlProfileLoader {
     /**
      * The text of the file. What is at the path must be a regular file (a link is followed first), and it is checked before any byte is read: a folder, a FIFO, a device or a
      * socket is refused, so that reading a FIFO or {@code /dev/zero} never starts. A file with no bytes is refused too: the profile file holds what the owner wrote, and an empty
-     * one is a mistake to name, not a configuration (decision D-0117).
+     * one is a mistake to name, not a configuration (decision).
      */
     private String read(Path path) {
         if (Files.exists(path) && !Files.isRegularFile(path)) {

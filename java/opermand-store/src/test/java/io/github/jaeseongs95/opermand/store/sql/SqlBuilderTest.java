@@ -22,7 +22,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
 
 /**
- * S-SQLB-01, 02, 05, 07, 08, 09, 21 (docs/migration/sqlbuilder-cases.md). Ported from AGS {@code SqlBuilderTest} (AGS, Agent Governance Suite, as of commit 1ad1b8e7): the seven
+ * S-SQLB-01, 02, 05, 07, 08, 09, 21 (docs/migration/sqlbuilder-cases.md). Verifies dialect SQL generation across the seven supported database products: the seven
  * dialects render a bound limit; a complete statement keeps its parameter; an unknown database is refused; the default embedded database is H2.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -62,7 +62,7 @@ class SqlBuilderTest {
                 .isEqualTo("SELECT * FROM prompt WHERE ((host = :host0 AND session_id = :session0) OR (host = :host1 AND session_id = :session1) OR (host = :host2 AND session_id = :session2)) AND text LIKE :pattern ORDER BY received_at DESC FETCH FIRST :limit ROWS ONLY");
     }
 
-    /** D-0165: the suffix is a number in a statement, not text for the reader: a locale with other digits (Devanagari here) must not change the bound names. */
+    /** the suffix is a number in a statement, not text for the reader: a locale with other digits (Devanagari here) must not change the bound names. */
     @Test
     @ResourceLock(Resources.LOCALE)
     @DisplayName("S-D0165-01: orGroup numbers its bound names with ASCII digits whatever the default format locale is")

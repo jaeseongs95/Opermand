@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- * Tells the owner what is in quarantine: the payloads without a row that the start-up check moved aside and that nothing deletes (defect D-0012). The start-up check and
+ * Tells the owner what is in quarantine: the payloads without a row that the start-up check moved aside and that nothing deletes. The start-up check and
  * every reap run end with it, so the figure is in the log without the owner asking for it. It is the one place of the line, which reads {@link ArtifactRegistry#budget()}.
  *
  * <p>Stage 3 shows the figures in the log only. The administrator view and the owner's command that clears the quarantine belong to the administrator API of stage 4; nothing

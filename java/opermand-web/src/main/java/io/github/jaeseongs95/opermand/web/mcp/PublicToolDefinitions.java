@@ -97,7 +97,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /**
  * Registers the 15 public Contract 3.0 MCP tools ({@code targets}, {@code submit}, {@code observe}, {@code cancel},
- * {@code files}, {@code artifact-*}, {@code desktop-*}) and enforces all {@code portalRules}, {@code D-0049}, and {@code D-0112}.
+ * {@code files}, {@code artifact-*}, {@code desktop-*}) and enforces all {@code portalRules},, and.
  */
 @Component
 public class PublicToolDefinitions {

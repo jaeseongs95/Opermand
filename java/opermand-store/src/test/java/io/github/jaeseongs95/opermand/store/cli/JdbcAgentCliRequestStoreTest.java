@@ -50,7 +50,7 @@ import io.github.jaeseongs95.opermand.store.TestSavepoints;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
 
 /**
- * RC-A-027 .. RC-A-029 (2.x {@code test/agent-cli-history.test.mjs}) and the install request round trip. The history cases run on the keyset reader because the
+ * .. (2.x {@code test/agent-cli-history.test.mjs}) and the install request round trip. The history cases run on the keyset reader because the
  * {@code Operation} of an entry comes from the journal's {@code HistoryQuery} (not part of this slice); one case runs the store with a stub of that port.
  * The 2.x cases of a malformed cursor (a missing key, NaN, a string for a number, an extra key) cannot be written any more: the cursor is the typed record
  * {@code HistoryCursor.After}, so only an unknown row remains to be refused. The 2.x assertion that the serialized page has no command text belongs to the web layer.
@@ -99,7 +99,7 @@ class JdbcAgentCliRequestStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-027: the history of a binding holds only the requests of that provider, target, revision and profile, and reading changes no row")
+    @DisplayName("the history of a binding holds only the requests of that provider, target, revision and profile, and reading changes no row")
     void onlyTheCurrentBindingIsListed() {
         OperationId own = operationId(1);
         insertOperation(own, T1000, "alpha", REVISION_A, "alpha-write");
@@ -150,7 +150,7 @@ class JdbcAgentCliRequestStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-028: the keyset pages of 20 hold every request once, newest first, also with equal timestamps and a request that arrives between two pages")
+    @DisplayName("the keyset pages of 20 hold every request once, newest first, also with equal timestamps and a request that arrives between two pages")
     void keysetPagesLoseAndRepeatNothing() {
         for (int number = 1; number <= 41; number++) {
             OperationId id = operationId(number);
@@ -244,7 +244,7 @@ class JdbcAgentCliRequestStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-029: a cursor that names no request of that creation time is refused, another scope is empty, and the End cursor gives an empty End page")
+    @DisplayName("a cursor that names no request of that creation time is refused, another scope is empty, and the End cursor gives an empty End page")
     void unknownCursorsAreRefused() {
         OperationId own = operationId(1);
         insertOperation(own, T1000, "alpha", REVISION_A, "alpha-write");
@@ -269,7 +269,7 @@ class JdbcAgentCliRequestStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-027: the store takes the Operation of each entry from the journal port and refuses the page when that port knows none; another scope is an empty End page")
+    @DisplayName("the store takes the Operation of each entry from the journal port and refuses the page when that port knows none; another scope is an empty End page")
     void theStoreAsksTheJournalForTheOperation() {
         OperationId own = operationId(1);
         insertOperation(own, T1000, "alpha", REVISION_A, "alpha-write");
@@ -281,7 +281,7 @@ class JdbcAgentCliRequestStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-027: an install request is stored and read back equal for every remote status variant")
+    @DisplayName("an install request is stored and read back equal for every remote status variant")
     void everyRemoteStatusRoundTrips() {
         List<RemoteStatus> variants = List.of(new RemoteStatus.NotReported(), new RemoteStatus.NotFound(),
             new RemoteStatus.Known(RemoteState.COMPLETED, new CliVersion("1.2.3"), 0), new RemoteStatus.Known(RemoteState.INSTALLING, new CliVersion("1.2.3"), 2),
@@ -299,7 +299,7 @@ class JdbcAgentCliRequestStoreTest {
     }
 
     @Test
-    @DisplayName("RC-A-027, RC-A-047: the remote status is replaced as a whole; an unknown operation is refused and a second insert for the same operation is refused")
+    @DisplayName("the remote status is replaced as a whole; an unknown operation is refused and a second insert for the same operation is refused")
     void theRemoteStatusIsRecorded() {
         OperationId id = operationId(1);
         insertOperation(id, T1000, "alpha", REVISION_A, "alpha-write");
@@ -320,14 +320,14 @@ class JdbcAgentCliRequestStoreTest {
     }
 
     /**
-     * RC-A-047 (the remote status half) in 3.0: 2.x refused a cleanup count of 0, -1 and the string '1' passed to {@code recordRemote}, and kept private fields of the
+     * (the remote status half) in 3.0: 2.x refused a cleanup count of 0, -1 and the string '1' passed to {@code recordRemote}, and kept private fields of the
      * reported object out of the stored row. In 3.0 the count is an {@code int} of a typed record, so the string cannot be passed and a negative number is refused when
      * the record is built; a count of 0 is the absence of a failure (the record says so) and is stored as null, because the table accepts only a positive count or
      * null. A private field cannot be passed either: {@link RemoteStatus} has no place for one, and the table has a column for nothing but the install request. The
      * pending and running normalisation of the 2.x journal is the one recovery of the operation journal ({@code JdbcRestartRecoveryTest}).
      */
     @Test
-    @DisplayName("RC-A-047: a failed install is stored as the error INSTALL_FAILED with its cleanup failures; a count of 0 is stored as none and a count below 1 is refused by the type and by the table; the row has no column for anything else")
+    @DisplayName("a failed install is stored as the error INSTALL_FAILED with its cleanup failures; a count of 0 is stored as none and a count below 1 is refused by the type and by the table; the row has no column for anything else")
     void aFailedRemoteStatusIsStoredWithItsErrorAndCount() {
         OperationId id = operationId(1);
         insertOperation(id, T1000, "alpha", REVISION_A, "alpha-write");
@@ -397,7 +397,7 @@ class JdbcAgentCliRequestStoreTest {
 
     /** The operation row the install request references (the journal owns this table; the test inserts the NOT NULL columns with plain SQL). */
     private void insertOperation(OperationId id, Instant createdAt, String targetId, String targetRevision, String profile) {
-        // The column holds the UTC date and time of the moment (D-0161), whatever zone the JVM of the run is in.
+        // The column holds the UTC date and time of the moment, whatever zone the JVM of the run is in.
         LocalDateTime at = LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC);
         jdbc.update("""
             INSERT INTO operation (id, request_key, owner_id, target_id, target_revision, kind, state, version, approval_mode, profile,

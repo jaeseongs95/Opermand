@@ -1,4 +1,4 @@
-# 계약 기준본 (Contract Baseline) — ssh-approval-portal 2.4.2 -> Java 3.0.0
+# 계약 기준본 (Contract Baseline) — opermand 2.4.2 -> Java 3.0.0
 
 - 대상 소스: 브랜치 `feature/v300-prep` 작업 사본(HEAD `a44c4d145ca1a3b2fa68701a5b7f5cd92ff15967`, package.json version `2.4.2`).
 - 결정: 「계약 유지」 (MCP 도구 이름·입력 스키마·응답 봉투 Contract 2.0, 관리자 HTTP API, 완료 hook 형식, 설정 키).
@@ -257,17 +257,17 @@ hook에서 `portal-files.mjs`가 받는 하위 명령·인자 (hooks JSON에서 
 
 | 항목 | 이전(2.4.2) | 이후(3.0) | 근거 결정 |
 |---|---|---|---|
-| `mcp/server.json` `contractVersion`·`contractVersionSource` | `"2.0"`, 2.x 소스 위치 | `"3.0"`, 설계 위치와 2.4.2 값 | B-1.1, SSH_PORTAL-D-0112 |
+| `mcp/server.json` `contractVersion`·`contractVersionSource` | `"2.0"`, 2.x 소스 위치 | `"3.0"`, 설계 위치와 2.4.2 값 | B-1.1 |
 | `mcp/server.json` `instructions` | `Contract 2.0. Start with targets; …` | 첫 문장 `Contract 3.0.`, 끝에 `Corresponding source (AGPL-3.0-or-later): {sourceUrl}` | B-1.1, B-1.4, B-9 |
 | `mcp/server.json` `instructionsSource` | 2.x 소스 위치 | 2.x 소스 위치 + 3.0 변경과 `{sourceUrl}` 치환 규칙 | B-1.4 |
 | `mcp/envelope.schema.json` `$id`·`title`·`contractVersion.const` | `contract:2.0`, `Contract 2.0 …`, `"2.0"` | `contract:3.0`, `Contract 3.0 …`, `"3.0"` | B-1.1 |
 | `mcp/tools/*.json` 공개 15개 `outputSchema.properties.contractVersion.const` | `"2.0"` | `"3.0"` | B-1.1 |
 | `show-*` 3개·`ui-*` 6개 `portalRules.outputSchema`의 봉투 문구 | `Not the Contract 2.0 envelope`(show-ui-probe는 `does NOT use the Contract 2.0 envelope`) | 같은 문장의 `3.0` | B-1.1 |
 | `http/admin-routes.json` `GET /api/operations/by-key` `responseShape` | `contractVersion:'2.0'` | `contractVersion:'3.0'` | B-1.1 |
-| `mcp/tools/files.json` `inputSchema.required` | `["action","uuid"]` | `["action","uuid","operationKey"]` | B-1.2, SSH_PORTAL-D-0112 |
+| `mcp/tools/files.json` `inputSchema.required` | `["action","uuid"]` | `["action","uuid","operationKey"]` | B-1.2 |
 | `mcp/tools/files.json` `description` | `Copy/move require operationKey, target, expectedTargetRevision and remotePath.` | `Every action requires a stable operationKey; copy/move also require target, expectedTargetRevision and remotePath.` | B-1.2 |
 | `mcp/tools/files.json` `portalRules.inputSchema` | stat\|remove는 `[action,uuid]`만 | stat\|remove는 `[action,uuid,operationKey]`(3.0 문장 덧붙임) | B-1.2 |
-| `mcp/tools/desktop-open.json` `inputSchema` | `requestKey`(서버 발급 형식), `required` `[target, expectedTargetRevision]` | `operationKey`(공통 키 형식), `required` `[target, expectedTargetRevision, operationKey]` | B-1.3, SSH_PORTAL-D-0112 |
+| `mcp/tools/desktop-open.json` `inputSchema` | `requestKey`(서버 발급 형식), `required` `[target, expectedTargetRevision]` | `operationKey`(공통 키 형식), `required` `[target, expectedTargetRevision, operationKey]` | B-1.3 |
 | `mcp/tools/desktop-open.json` `description` | `… the server-issued requestKey from targets.gui.openRequest.requestKey. Keep that key …` | `… a stable operationKey you choose. Reuse the same operationKey after uncertainty to recover the same lease; never replay with a new key. … A closed/expired lease cannot reopen with the same key. …` | B-1.3 |
 | `mcp/tools/desktop-close.json` `description` | `The original open requestKey cannot create another lease.` | `The original open operationKey cannot create another lease.` | B-1.3 |
 | `mcp/tools/targets.json` `$defs.guiDescriptor.properties.openRequest` | 있음(`requestKey`, `expiresAt`) | 없음 | B-1.3 |
@@ -288,7 +288,7 @@ hook에서 `portal-files.mjs`가 받는 하위 명령·인자 (hooks JSON에서 
 | `settings/settings-contract.json` `defaults` | `BRIDGE_SOURCE_URL` 없음, `BRIDGE_COMMAND_AUTOMATION`·`BRIDGE_JEV_*`(3) 있음 | `"BRIDGE_SOURCE_URL": ""` 추가, `BRIDGE_COMMAND_AUTOMATION`·`BRIDGE_JEV_*`(3) 제거 | B-1.6, B-9, B1(`T4`·`U8`) |
 | `settings/settings-contract.json` `adminAuthModes` | 없음(2.x 값 token·access·oidc) | `["token","oidc"]` | B-1.6 |
 | `settings/settings-contract.json` `keyPrefix`·`unknownKeyPolicy`·`removedKeys` | 없음 | `BRIDGE_`, 옛 키 가드의 규칙, 뺀 12개 키와 교체 이유(허용 키 40 → 32) | A.1(`LegacyKeyGuard`), 검토 N16, B1(`T4`·`U8`) |
-| `mcp/tools/submit.json` `description`·`properties.elevate` | `elevate`의 적용 `kind` 설명 없음 | `command`는 `sudo` 사용(`elevate`는 `source`·`download` 전용) 및 `elevate.description` 명시 | SSH_PORTAL-D-0049, U5 |
+| `mcp/tools/submit.json` `description`·`properties.elevate` | `elevate`의 적용 `kind` 설명 없음 | `command`는 `sudo` 사용(`elevate`는 `source`·`download` 전용) 및 `elevate.description` 명시 | , U5 |
 | hooks 비교 규칙 | 플러그인 매니페스트 전 필드 비교 | 매니페스트 `version` 제외(JSON은 그대로) | B-1.7 |
 
 ### 9.2 `auth30` 범주

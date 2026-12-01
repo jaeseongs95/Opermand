@@ -6,7 +6,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Spring Data JDBC repository for {@code storage_budget} (SSH_PORTAL-D-0058). All quota-charging mutations take this row lock as the first write of the transaction
+ * Spring Data JDBC repository for {@code storage_budget}. All quota-charging mutations take this row lock as the first write of the transaction
  * (Lock Order #1) via a single atomic conditional {@code UPDATE}, eliminating read-then-insert oversubscription and AB-BA deadlocks without dummy lock tables.
  */
 public interface StorageBudgetRowRepository extends CrudRepository<StorageBudgetRow, String> {

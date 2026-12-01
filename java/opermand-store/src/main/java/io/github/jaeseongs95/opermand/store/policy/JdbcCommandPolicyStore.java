@@ -54,7 +54,7 @@ public class JdbcCommandPolicyStore implements CommandPolicyStore {
         return new PolicySnapshot(row.revision(), mapper.document(rules.findAllOrdered(), names.findAllOrdered()));
     }
 
-    /** Reads only the target's rule row and its name rows in the caller's {@code REPEATABLE_READ} snapshot (defect D-0121). */
+    /** Reads only the target's rule row and its name rows in the caller's {@code REPEATABLE_READ} snapshot. */
     @Override
     public TargetPolicy targetPolicy(TargetId targetId) {
         Objects.requireNonNull(targetId, "targetId");
@@ -70,7 +70,7 @@ public class JdbcCommandPolicyStore implements CommandPolicyStore {
     @Override
     public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
         if (policies.advanceRevision(expectedRevision) != 1) {
-            // Another writer moved the revision first (or the caller read an older one): the caller reads the policy again and decides again, which only this code says (D-0164).
+            // Another writer moved the revision first (or the caller read an older one): the caller reads the policy again and decides again, which only this code says.
             throw new RequestRefusedException(RequestErrorCode.POLICY_REVISION_CONFLICT);
         }
         long nextRevision = expectedRevision + 1;

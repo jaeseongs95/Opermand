@@ -21,7 +21,7 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 
 /**
- * The platform of the use case tests answers the deny list as a Linux target does (defect D-0119). The intake asks the platform whether the owner's deny list forbids a
+ * The platform of the use case tests answers the deny list as a Linux target does. The intake asks the platform whether the owner's deny list forbids a
  * line; a platform that always said no made every denied command in the use case tests wait for the owner instead.
  */
 class TestPlatformTest {

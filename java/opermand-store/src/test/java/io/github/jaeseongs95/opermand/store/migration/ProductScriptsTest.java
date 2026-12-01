@@ -27,7 +27,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 
 /**
  * S-D0109-19 to S-D0109-21 and S4-AT-06: the scripts of the product as they are in the jar. They are ANSI SQL in one folder ({@code db/expand}, no folder per DBMS),
- * numbered from 1 without a gap, and the whole set applies on an embedded H2 database without a compatibility mode. After B5-Crypto1 (U18 / D-0092), there are zero
+ * numbered from 1 without a gap, and the whole set applies on an embedded H2 database without a compatibility mode. After B5-Crypto1 (U18), there are zero
  * {@code ${long_text}}, CLOB, BLOB, BYTEA, or unbounded text columns, and every string column has length at most 4096.
  */
 class ProductScriptsTest {
@@ -85,7 +85,7 @@ class ProductScriptsTest {
             placeholders += code.split(Pattern.quote("${long_text}"), -1).length - 1;
         }
         assertThat(offenders).isEmpty();
-        assertThat(placeholders).as("all 10 long-text columns moved to encrypted attachments (D-0092)").isZero();
+        assertThat(placeholders).as("all 10 long-text columns moved to encrypted attachments").isZero();
 
         DataSource database = freshDatabase();
         new MigrationRunner(CLOCK, database).run(Phase.EXPAND);

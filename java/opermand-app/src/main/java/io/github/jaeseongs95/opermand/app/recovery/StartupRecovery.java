@@ -41,7 +41,7 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
  * staged file, a reserved action that was never accepted), arms the timers of the operations that still wait, and opens the dispatcher for the queue that remains.
  *
  * <p><b>When it runs.</b> It is the last {@link StartupStep} ({@link StartupSequence} calls {@link #run()} once per bean factory, after all singletons exist and after the file
- * stores were checked and reconciled: a command that starts here reserves an output, and a pending output of the last run must have been given up before it, defect D-0159).
+ * stores were checked and reconciled: a command that starts here reserves an output, and a pending output of the last run must have been given up before it).
  * The product has one parent (non-web) context and two child web contexts; the refresh event of a child is also delivered to the listeners of the parent, so a
  * {@code ContextRefreshedEvent} listener would recover the journal more than once. The sequence belongs to the factory that owns it, so it runs once.
  * The dispatcher is closed until this method has finished, so the first claim never runs before the recovery. A recovery that cannot be stored stops the start with

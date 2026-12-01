@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * The absolute path of the Python interpreter on a POSIX target (defects SSH_PORTAL-D-0170 and SSH_PORTAL-D-0172): the counterpart of {@link WindowsPythonExecutable},
+ * The absolute path of the Python interpreter on a POSIX target: the counterpart of {@link WindowsPythonExecutable},
  * so that a Linux target whose Python is not {@code /usr/bin/python3} (a distribution that keeps it in {@code /usr/local/bin}, or one that has only {@code python3.12})
  * can run a source as a Windows target can. The path is one quoted word of the command line, so it is refused when it is not an absolute POSIX path naming a Python
  * binary ({@code python}, {@code python3}, {@code python3.12}), has an ISO control character or NUL, or exceeds {@value #MAX_BYTES} UTF-8 bytes.

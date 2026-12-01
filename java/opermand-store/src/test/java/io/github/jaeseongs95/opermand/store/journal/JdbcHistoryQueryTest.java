@@ -61,7 +61,7 @@ class JdbcHistoryQueryTest {
     }
 
     @Test
-    @DisplayName("RC-A-028: the pages of the history cover every operation once, newest first, although all of them were created at the same instant")
+    @DisplayName("the pages of the history cover every operation once, newest first, although all of them were created at the same instant")
     void keysetPagingCoversEveryOperationOnce() {
         for (int number = 0; number < 25; number++) {
             fx.accept(journal, fx.command("h" + number, number % 2 == 0 ? "alpha" : "beta", "echo " + number, new ConflictKey.None()));
@@ -75,7 +75,7 @@ class JdbcHistoryQueryTest {
     }
 
     @Test
-    @DisplayName("RC-A-028: the filter by target and by state is applied on every page")
+    @DisplayName("the filter by target and by state is applied on every page")
     void theFilterAppliesOnEveryPage() {
         for (int number = 0; number < 12; number++) {
             Operation accepted = fx.accept(journal, fx.command("f" + number, number % 3 == 0 ? "alpha" : "beta", "echo " + number, new ConflictKey.None())).operation();
@@ -91,7 +91,7 @@ class JdbcHistoryQueryTest {
     }
 
     @Test
-    @DisplayName("RC-A-029: the end cursor is not a position; asking from it is refused as an invalid cursor")
+    @DisplayName("the end cursor is not a position; asking from it is refused as an invalid cursor")
     void theEndCursorIsNotAPosition() {
         assertThatThrownBy(() -> history.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.End(), 10))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(HistoryErrorCode.HISTORY_INVALID_CURSOR));

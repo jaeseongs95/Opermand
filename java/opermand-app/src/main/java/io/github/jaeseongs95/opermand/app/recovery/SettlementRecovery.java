@@ -32,7 +32,7 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 
 /**
- * Settles what an operation that ended left half done, from what is stored and not from what the memory of the last run knew (defect D-0157). When an operation reaches a
+ * Settles what an operation that ended left half done, from what is stored and not from what the memory of the last run knew. When an operation reaches a
  * final state the {@link TerminalNotifier} tells its listeners, and they unpin the artifact of an upload ({@code UploadArtifactRelease}) and settle the action of a staged file
  * ({@code StagedActionSettlement}). That is a call in memory: an application that stops between the stored final state and the call, or a listener that fails, leaves the artifact
  * {@code PINNED} for good (nothing removes a pinned artifact, its bytes stay charged) and the action {@code SUBMITTED} for good (the staged file is busy and a move is never

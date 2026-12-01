@@ -148,7 +148,7 @@ class RemoteValuesTest {
     }
 
     @Test
-    @DisplayName("RC-A-817 RC-A-828 a stream's end is EXITED exactly when an exit was seen, and the close of a channel alone never makes the cleanup complete")
+    @DisplayName("a stream's end is EXITED exactly when an exit was seen, and the close of a channel alone never makes the cleanup complete")
     void streamEndHoldsTheEvidenceRule() {
         assertThat(new StreamEnd(ExecutionReason.EXIT, RemoteState.EXITED, new ExitStatus.Exited(0), CleanupState.COMPLETE).cleanup()).isEqualTo(CleanupState.COMPLETE);
         assertThat(new StreamEnd(ExecutionReason.CANCEL, RemoteState.UNKNOWN, new ExitStatus.NoExit(), CleanupState.INCOMPLETE).remoteState()).isEqualTo(RemoteState.UNKNOWN);

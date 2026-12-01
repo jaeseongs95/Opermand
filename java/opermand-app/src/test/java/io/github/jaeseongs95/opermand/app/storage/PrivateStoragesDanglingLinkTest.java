@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * A link whose target is missing, standing where a private file should be (the known-hosts file, the audit file), is answered as what it is: not a regular file. The file
- * store of a path is the file store of its target, so asking it for the one of such a link used to fail with {@code NoSuchFileException} (defect D-0146).
+ * store of a path is the file store of its target, so asking it for the one of such a link used to fail with {@code NoSuchFileException}.
  */
 class PrivateStoragesDanglingLinkTest {
 
@@ -24,7 +24,7 @@ class PrivateStoragesDanglingLinkTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0146-01 D-0146 a link without a target where the private file should be is left as it is and then refused as 'not a regular file', not as NoSuchFileException")
+    @DisplayName("S-D0146-01 a link without a target where the private file should be is left as it is and then refused as 'not a regular file', not as NoSuchFileException")
     void aDanglingLinkIsNotARegularFile(@TempDir Path folder) {
         Path link = folder.resolve("known_hosts");
         boolean linked;

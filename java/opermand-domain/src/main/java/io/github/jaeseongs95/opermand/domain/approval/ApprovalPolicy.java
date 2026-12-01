@@ -58,7 +58,7 @@ public final class ApprovalPolicy {
     /**
      * Whether a claimed operation may cross into execution now: the guards are asked again after the claim, because time and the policy moved (2.x {@code executeScheduled}).
      * The authority is derived from what the journal keeps: an owner approval is the owner's, an automatic start is the server's policy for the scope its stored decision
-     * reason stands for ({@link StartAuthority.Policy#of}, defect D-0119). 2.x kept the authority in memory ({@code job.executionAuthority}, approval-queue.mjs:185) and
+     * reason stands for ({@link StartAuthority.Policy#of}). 2.x kept the authority in memory ({@code job.executionAuthority}, approval-queue.mjs:185) and
      * 3.0.0 no longer infers it from the profile or from a missing decision.
      */
     public StartDecision checkDispatch(Operation operation, MaintenanceState maintenance, Instant at) {

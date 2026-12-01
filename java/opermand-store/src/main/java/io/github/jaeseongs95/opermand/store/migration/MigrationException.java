@@ -11,7 +11,7 @@ import java.util.Objects;
  */
 public final class MigrationException extends IllegalStateException {
 
-    /** Why the migration stopped. The meanings are those of the common format (section 4); the names are those of the AGS runner's codes. */
+    /** Why the migration stopped, following the common schema-migration format (edition 4). */
     public enum Reason {
         /** The digest of an applied script differs from the history: the database was made by other text than the jar holds. */
         MIGRATION_CHANGED,

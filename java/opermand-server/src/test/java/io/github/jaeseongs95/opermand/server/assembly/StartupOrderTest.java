@@ -14,7 +14,7 @@ import io.github.jaeseongs95.opermand.app.lifecycle.StartupStep;
 import io.github.jaeseongs95.opermand.app.recovery.StartupRecovery;
 
 /**
- * The start-up steps of the whole product in the order {@code StartupSequence} runs them (defect D-0159): the guard of the stores, then the reconciliation of the file stores
+ * The start-up steps of the whole product in the order {@code StartupSequence} runs them: the guard of the stores, then the reconciliation of the file stores
  * with their rows ({@link StorageStartup}), then the recovery of the journal, which opens the dispatcher. Before the order was declared, the recovery and with it the first
  * dispatch could come before the stores were checked, and a command could reserve its output before the outputs that the last run left pending were given up.
  */
@@ -28,7 +28,7 @@ class StartupOrderTest {
     }
 
     @Test
-    @DisplayName("S-D0159-03 D-0159 in the product the guard of the stores runs first, the reconciliation of the stores second, and the recovery of the journal, which opens the dispatcher, last")
+    @DisplayName("S-D0159-03 in the product the guard of the stores runs first, the reconciliation of the stores second, and the recovery of the journal, which opens the dispatcher, last")
     void theProductStartsTheStoresBeforeItOpensTheDispatcher() {
         assertThat(steps).containsExactly(StartupProtection.class, StorageStartup.class, StartupRecovery.class);
     }

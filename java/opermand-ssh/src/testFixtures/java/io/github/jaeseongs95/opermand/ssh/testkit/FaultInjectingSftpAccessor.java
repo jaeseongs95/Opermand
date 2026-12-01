@@ -83,7 +83,7 @@ final class FaultInjectingSftpAccessor implements SftpFileSystemAccessor {
      * What OpenSSH's {@code sftp-server} does for the plain SFTP {@code rename} of a regular file: {@code link(old, new)} and then {@code unlink(old)}, so that the one
      * step that makes the new name fails when the name is taken, whoever else is renaming at the same moment (the protocol says the rename is an error when the target
      * exists). MINA's default is {@link Files#move} without options, which on a POSIX system looks at the target and then {@code rename(2)}s, and {@code rename(2)} replaces:
-     * two renames onto one new name can then both succeed (defect SSH_PORTAL-D-0131, Linux only: Windows' {@code MoveFileEx} without a replace flag is atomic). A file
+     * two renames onto one new name can then both succeed (Linux only: Windows' {@code MoveFileEx} without a replace flag is atomic). A file
      * system that cannot link falls back to the default, as the OpenSSH server does when {@code link} is not supported.
      */
     private static void renameWithoutReplacing(Path oldPath, Path newPath) throws IOException {

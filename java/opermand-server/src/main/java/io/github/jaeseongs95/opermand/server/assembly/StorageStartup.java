@@ -22,12 +22,12 @@ import io.github.jaeseongs95.opermand.store.output.OutputStartupCheck;
  * off, a deletion that was begun is finished, an output that was pending is given up. It lives in the server because the checks belong to opermand-store and the guard to
  * opermand-app; only the assembly holds both.
  *
- * <p>The guard comes first: when the protection of a store fails, {@link StartupProtection#verify()} stops the start before a file is read (RC-B-004). While a maintenance
+ * <p>The guard comes first: when the protection of a store fails, {@link StartupProtection#verify} stops the start before a file is read. While a maintenance
  * reservation holds the installation (it is stored, so it survives a restart) the expired outputs are not deleted either: only the recovery that deletes nothing runs
- * (RC-A-173).
+ * .
  *
  * <p>It is a {@link StartupStep} that runs after the protection check and before the recovery of the journal, which opens the dispatcher ({@link StartupSequence} runs the
- * steps by their {@link Order}, defect D-0159): a command that starts reserves an output, and the outputs that the last run left pending must be given up before it, not after.
+ * steps by their {@link Order}): a command that starts reserves an output, and the outputs that the last run left pending must be given up before it, not after.
  */
 @Component
 @Order(StartupStep.STORAGE)

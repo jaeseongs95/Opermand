@@ -227,7 +227,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0085 a cancel that comes while the mode is being changed does not close the channel half way: the live session is kept and the result is not a lost transport")
+    @DisplayName("a cancel that comes while the mode is being changed does not close the channel half way: the live session is kept and the result is not a lost transport")
     void aCancelDuringTheModeChangeKeepsTheSession() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWithFault(client -> new SftpDoubles().runningWhenTheModeIsChanged(client, cancel::cancel));
@@ -242,7 +242,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0085 a cancel that came before the change was sent sends nothing: NotDispatched(CANCELLED)")
+    @DisplayName("a cancel that came before the change was sent sends nothing: NotDispatched(CANCELLED)")
     void aCancelBeforeTheModeChangeSendsNothing() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith((target, path) -> new PathPolicyDecision.NotApplicable());
@@ -256,7 +256,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0086 a mode that was set and cannot be read back because the file is gone is FILE_NOT_FOUND, answered by a live server: the session is kept")
+    @DisplayName("a mode that was set and cannot be read back because the file is gone is FILE_NOT_FOUND, answered by a live server: the session is kept")
     void aFileThatVanishedAfterTheModeWasSet() throws IOException {
         TransferBed testBed = startWithFault(client -> new SftpDoubles().refusingToLookAfterTheModeIsSet(client, org.apache.sshd.sftp.common.SftpConstants.SSH_FX_NO_SUCH_FILE));
         Files.write(root.resolve("a.bin"), CONTENT);
@@ -269,7 +269,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0086 any other answer to the read-back look is unconfirmed, and the live session is kept (it used to be discarded as a lost connection)")
+    @DisplayName("any other answer to the read-back look is unconfirmed, and the live session is kept (it used to be discarded as a lost connection)")
     void aRefusedReadBackKeepsTheSession() throws IOException {
         TransferBed testBed = startWithFault(client -> new SftpDoubles().refusingToLookAfterTheModeIsSet(client, org.apache.sshd.sftp.common.SftpConstants.SSH_FX_PERMISSION_DENIED));
         Files.write(root.resolve("a.bin"), CONTENT);
@@ -286,7 +286,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("S-D0013-07 D-0013 a cancel that comes while the path is first looked at and ends the channel is NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
+    @DisplayName("S-D0013-07 a cancel that comes while the path is first looked at and ends the channel is NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
     void cancelDuringTheFirstLookKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWithFault(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, cancel::cancel));
@@ -302,7 +302,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("S-D0013-09 D-0013 a channel that ends at the first look with nobody having stopped the request is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
+    @DisplayName("S-D0013-09 a channel that ends at the first look with nobody having stopped the request is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
     void lossAtTheFirstLookWithoutACauseIsTransportLost() throws IOException {
         TransferBed testBed = startWithFault(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         Files.write(root.resolve("a.bin"), CONTENT);

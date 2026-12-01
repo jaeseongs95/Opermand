@@ -28,7 +28,7 @@ public interface ArtifactRegistry {
     ArtifactRecord append(ArtifactId id, int chunkNo, ChunkDigest chunk);
 
     /**
-     * Acknowledges the next chunk or replays an identical already-acknowledged chunk idempotently (D-0094), extending {@code expiresAt} if {@code nextExpiresAt} is
+     * Acknowledges the next chunk or replays an identical already-acknowledged chunk idempotently, extending {@code expiresAt} if {@code nextExpiresAt} is
      * later. A mismatched duplicate or skipped sequence throws {@code ARTIFACT_CHUNK_CONFLICT}.
      */
     default ArtifactRecord appendIdempotent(ArtifactId id, int chunkNo, ChunkDigest chunk, Instant nextExpiresAt) {
@@ -55,7 +55,7 @@ public interface ArtifactRegistry {
     Optional<ArtifactRecord> findStaged(ArtifactUuid publicUuid);
 
     /**
-     * The staged file of an owner and operation key: the retry of a begin that must answer with the same public UUID (RC-B-091). {@code Optional} here has the one
+     * The staged file of an owner and operation key: the retry of a begin that must answer with the same public UUID. {@code Optional} here has the one
      * meaning "no staged file for this owner and key".
      */
     Optional<ArtifactRecord> findStagedByKey(OwnerId owner, String operationKey);
@@ -73,7 +73,7 @@ public interface ArtifactRegistry {
 
     /**
      * The artifacts whose removal began and did not finish: the row is {@code DELETING}, and the bytes may or may not be gone yet (a use case that failed to delete them
-     * logged the failure and left the row, defect D-0012). The removal is due at once, whatever the expiry, so the reap lists them with {@link #expired} and finishes them.
+     * logged the failure and left the row). The removal is due at once, whatever the expiry, so the reap lists them with {@link #expired} and finishes them.
      */
     List<ArtifactRecord> deleting();
 
@@ -112,8 +112,8 @@ public interface ArtifactRegistry {
     ArtifactRecord beginDelete(ArtifactId id);
 
     /**
-     * {@link #beginDelete} for a caller that expects the row may be gone, such as the reap, whose list can be older than the use case that removed the row meanwhile (defect
-     * D-0012). It answers {@code true} when the row is {@code DELETING} now (it was {@code STAGING} or {@code READY}, or it already was {@code DELETING}) and {@code false}
+     * {@link #beginDelete} for a caller that expects the row may be gone, such as the reap, whose list can be older than the use case that removed the row meanwhile (
+     * ). It answers {@code true} when the row is {@code DELETING} now (it was {@code STAGING} or {@code READY}, or it already was {@code DELETING}) and {@code false}
      * when there is no such artifact, in which case nothing changed: an unknown id is an answer, not a refusal. Every other refusal of {@link #beginDelete} is thrown
      * ({@code ARTIFACT_BUSY} for a file in use, {@code STAGED_FILE_CONSUMED} for a consumed one). It is one conditional update, so it sets no transaction boundary of its own and the loser
      * of a race is told by the rows changed.

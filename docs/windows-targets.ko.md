@@ -47,8 +47,8 @@ powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy B
 
 | 용도 | 기본 경로 |
 | --- | --- |
-| 도우미 | `C:/ProgramData/ssh-approval-portal/windows-file-helper.ps1` |
-| 설치 파일·설정 | `C:/ProgramData/ssh-approval-portal` |
+| 도우미 | `C:/ProgramData/opermand/windows-file-helper.ps1` |
+| 설치 파일·설정 | `C:/ProgramData/opermand` |
 | SFTP 임시 수신 | `C:/ProgramData/ssh-approval-transfer/incoming` |
 
 현재 중계기의 기본 전송 경로를 사용할 때는 기본 설치·임시 경로를 유지합니다. 설치 인자만 바꾸면 중계기 호출 경로가 자동 변경되지는 않습니다. 도우미·설정에는 관리자·시스템의 관리 권한과 지정 SSH 계정의 읽기·실행 권한을, 파일 루트·임시 수신 루트에는 지정 계정의 변경 권한을 설정합니다. 일반 모드의 파일 전송은 설치 때 고정한 파일 루트 내부로 제한됩니다. 유효한 테스트 모드의 예외는 아래 경로·권한 안내를 따릅니다. 이 경계는 파일 도우미에만 적용되며 일반 PowerShell 명령의 파일 접근을 격리하지 않습니다.

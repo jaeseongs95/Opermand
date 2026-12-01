@@ -47,8 +47,8 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * The reaper of the artifacts on the real store and real files (S3-UC-06: a maintenance reservation holds the reap back, RC-A-173), the release of a pinned artifact when its
- * operation settled (S3-AR-07), and the import of a stream into an artifact (RC-A-182, RC-A-183): the capacity is reserved before the source is opened, and a
+ * The reaper of the artifacts on the real store and real files (S3-UC-06: a maintenance reservation holds the reap back), the release of a pinned artifact when its
+ * operation settled (S3-AR-07), and the import of a stream into an artifact: the capacity is reserved before the source is opened, and a
  * failure of any kind leaves no file, no row and no charge.
  */
 @AssemblyTest
@@ -89,7 +89,7 @@ class ReapAndImportTest {
     // ---- reaper ----
 
     @Test
-    @DisplayName("S3-UC-06 / RC-A-173: while a maintenance reservation holds the installation an expired artifact keeps its bytes, its row and its charge; after the release the reap removes all three")
+    @DisplayName("S3-UC-06: while a maintenance reservation holds the installation an expired artifact keeps its bytes, its row and its charge; after the release the reap removes all three")
     void maintenanceHoldsTheReapBack() {
         byte[] bytes = bytes(300, 1);
         ArtifactId id = expiredArtifact(bytes);
@@ -132,7 +132,7 @@ class ReapAndImportTest {
     // ---- import ----
 
     @Test
-    @DisplayName("RC-A-182: the capacity is reserved before the source is opened, the bytes are counted and hashed, and the artifact is ready with the digest of exactly those bytes")
+    @DisplayName("the capacity is reserved before the source is opened, the bytes are counted and hashed, and the artifact is ready with the digest of exactly those bytes")
     void theCapacityIsReservedBeforeTheSourceIsOpened() {
         byte[] bytes = bytes(1200, 3);
         AtomicInteger chargedWhenOpened = new AtomicInteger(-1);
@@ -151,7 +151,7 @@ class ReapAndImportTest {
     }
 
     @Test
-    @DisplayName("RC-A-182 / S3-AR-02: an import that the budget refuses never opens its source and answers the refusal with its numbers")
+    @DisplayName("S3-AR-02: an import that the budget refuses never opens its source and answers the refusal with its numbers")
     void anImportThatTheBudgetRefusesNeverOpensItsSource() {
         for (int i = 0; i < 10; i++) {
             assertThat(registry.reserve(spec(9_500), clock.instant(), DiskCheck.measure(payloads::usable))).isInstanceOf(ArtifactReservation.Reserved.class);
@@ -168,7 +168,7 @@ class ReapAndImportTest {
     }
 
     @Test
-    @DisplayName("RC-A-183: a source that cannot be opened, ends early, gives too much, breaks in the middle or has another digest fails the import and leaves no file, no row and no charge")
+    @DisplayName("a source that cannot be opened, ends early, gives too much, breaks in the middle or has another digest fails the import and leaves no file, no row and no charge")
     void everyFailureLeavesNothingBehind() {
         PayloadSource unopenable = () -> {
             throw new IllegalStateException("the source is gone");

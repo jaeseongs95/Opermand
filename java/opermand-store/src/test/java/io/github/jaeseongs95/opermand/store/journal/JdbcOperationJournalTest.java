@@ -107,7 +107,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("RC-B-201 and S2-DB-04: the same contract is the same operation, a changed contract is OPERATION_KEY_CONFLICT, and the stored copy is the operation of the first intake")
+    @DisplayName("and S2-DB-04: the same contract is the same operation, a changed contract is OPERATION_KEY_CONFLICT, and the stored copy is the operation of the first intake")
     void theSameContractIsTheSameOperation() {
         NewOperation spec = fx.command("same", "alpha", "printf ok", new ConflictKey.None());
         JournalInsert first = accept(spec);
@@ -129,7 +129,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("RC-A-426: the request key is kept: submitting it again gives the same operation and the changed arguments are refused")
+    @DisplayName("the request key is kept: submitting it again gives the same operation and the changed arguments are refused")
     void theRequestKeyIsKept() {
         Operation first = accept(fx.command("fixture-request-0001", "alpha", "sudo id", new ConflictKey.None())).operation();
         assertThat(accept(fx.command("fixture-request-0001", "alpha", "sudo id", new ConflictKey.None())).operation().id()).isEqualTo(first.id());
@@ -151,7 +151,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("RC-B-202: a transition that did not pass the claim cannot move an operation into STARTING (it would take a slot nobody counted)")
+    @DisplayName("a transition that did not pass the claim cannot move an operation into STARTING (it would take a slot nobody counted)")
     void saveRefusesAClaimThatSkippedTheLimits() {
         Operation queued = fx.queued(journal, fx.command("skip", "alpha", "echo", new ConflictKey.None()));
         assertThatThrownBy(() -> journal.save(queued.claim(JournalFixture.NOW), queued.version())).isInstanceOfSatisfying(RequestRefusedException.class,
@@ -163,7 +163,7 @@ class JdbcOperationJournalTest {
     void theJournalHasNoRowLimit() {
         long before = operations.count();
         int filler = 10_000;
-        // The column holds the UTC date and time of the moment (D-0161), whatever zone the JVM of the run is in.
+        // The column holds the UTC date and time of the moment, whatever zone the JVM of the run is in.
         LocalDateTime at = LocalDateTime.ofInstant(JournalFixture.NOW, ZoneOffset.UTC);
         // The rows are written straight into the table (a bulk batch, ANSI SQL): 10,000 intakes through accept would only repeat the same insert. Every NOT NULL column is set.
         jdbc.batchUpdate("INSERT INTO operation (id, request_key, owner_id, target_id, target_revision, kind, state, version, approval_mode, profile, contract_digest, "
@@ -199,7 +199,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("RC-B-204: an executed outcome is stored with the state its verdict gives, and the stored operation is the same value when it is read again")
+    @DisplayName("an executed outcome is stored with the state its verdict gives, and the stored operation is the same value when it is read again")
     void theOutcomeDecidesTheStoredState() {
         Operation running = running("done");
         ExecutionOutcome exited = ExecutionOutcome.exited(0, List.of("ok"));
@@ -215,7 +215,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("RC-B-204: a lost transport is stored as UNKNOWN with the reconciliation required; reconciling it is stored as a final state and the result is kept")
+    @DisplayName("a lost transport is stored as UNKNOWN with the reconciliation required; reconciling it is stored as a final state and the result is kept")
     void anUnprovenOutcomeIsUnknownUntilItIsReconciled() {
         Operation running = running("lost");
         ExecutionFailure failure = new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION, ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.UNKNOWN);
@@ -272,7 +272,7 @@ class JdbcOperationJournalTest {
 
     @Test
     @Tag("zone")
-    @DisplayName("S2-DB-07 (D-0161): two moments that are the same local time of the JVM's zone (the hour that daylight saving time repeats) are stored as two different UTC values, "
+    @DisplayName("S2-DB-07: two moments that are the same local time of the JVM's zone (the hour that daylight saving time repeats) are stored as two different UTC values "
         + "read back as themselves and kept in order")
     void momentsThatShareALocalTimeStayApart() {
         assertThat(ZoneId.systemDefault()).as("the zoneTest task starts this JVM in a zone with daylight saving time").isEqualTo(DAYLIGHT_SAVING_ZONE);
@@ -298,7 +298,7 @@ class JdbcOperationJournalTest {
 
     @Test
     @Tag("zone")
-    @DisplayName("S2-DB-07 (D-0161): what was stored under another zone of the host is read as the same moment: the column holds the UTC date and time, the zone of the JVM is not part of it")
+    @DisplayName("S2-DB-07: what was stored under another zone of the host is read as the same moment: the column holds the UTC date and time, the zone of the JVM is not part of it")
     void theColumnDoesNotDependOnTheZoneOfTheJvm() {
         assertThat(ZoneId.systemDefault()).isEqualTo(DAYLIGHT_SAVING_ZONE);
         NewOperation spec = fx.command("zone-moved", "alpha", "echo moved", new ConflictKey.None());

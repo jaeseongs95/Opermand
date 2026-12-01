@@ -19,7 +19,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 }
 
-// The cases tagged "zone" (D-0161: a moment is stored as UTC, whatever the zone of the JVM is) need a JVM whose default zone repeats an hour when daylight saving time ends. A test
+// The cases tagged "zone" (a moment is stored as UTC, whatever the zone of the JVM is) need a JVM whose default zone repeats an hour when daylight saving time ends. A test
 // cannot give itself that zone: the default zone is read when the JVM starts, and H2 keeps what it read. The zoneTest task starts a second test JVM in such a zone (user.timezone is
 // the JVM's own property, the same on every operating system) and runs those cases only; the test task leaves them out and is finalized by zoneTest, so that
 // "./gradlew :opermand-store:test" and "check" both run every case once.

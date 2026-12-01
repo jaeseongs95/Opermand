@@ -217,7 +217,7 @@ class EnvironmentCredentialSourceTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"relative/home", "."})
-    @DisplayName("SSH_PORTAL-D-0166: a HOME that is not an absolute path on this system (Git Bash gives /c/Users/x on Windows, which has no drive) is not the home folder: user.home is")
+    @DisplayName("a HOME that is not an absolute path on this system (Git Bash gives /c/Users/x on Windows, which has no drive) is not the home folder: user.home is")
     void aHomeThatIsNotAbsoluteHereIsIgnored(String home) throws IOException {
         file("userhome/k", "fallback key\n");
 
@@ -227,7 +227,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0166: a HOME that is not a path at all is not the home folder either, and does not end the lookup with an exception")
+    @DisplayName("a HOME that is not a path at all is not the home folder either, and does not end the lookup with an exception")
     void aHomeThatIsNotAPathIsIgnored() throws IOException {
         file("userhome/k", "fallback key\n");
 
@@ -278,7 +278,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0084: a key file that other accounts may read or change is refused and its path is omitted from logs and misses")
+    @DisplayName("a key file that other accounts may read or change is refused and its path is omitted from logs and misses")
     void aKeyFileThatOthersMayUseIsRefused() throws IOException {
         Path key = file("keys/wide", "key wide\n");
         TestFiles.openUp(key);
@@ -318,7 +318,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0084: a key file owned by another account with wide permissions is refused without leaking its path")
+    @DisplayName("a key file owned by another account with wide permissions is refused without leaking its path")
     void aKeyFileOfAnotherOwnerIsRefused() throws IOException {
         Path foreign = TestFiles.foreignOwnedFile();
 
@@ -458,7 +458,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-03 / SSH_PORTAL-D-0143: an agent profile with both a key and a password returns KeyAndPassword so MINA tries the key first and falls back to the password")
+    @DisplayName("S-D0137-03: an agent profile with both a key and a password returns KeyAndPassword so MINA tries the key first and falls back to the password")
     void theKeyComesBeforeThePassword() throws IOException {
         Path a = file("keys/a", "key a\n");
         Path b = file("keys/b", "key b\n");
@@ -628,7 +628,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0144: ProxyJumpResolver logs every searched credential place when credential lookup returns Missing")
+    @DisplayName("ProxyJumpResolver logs every searched credential place when credential lookup returns Missing")
     void proxyJumpResolverLogsSearchedPlacesOnMissing() throws IOException {
         Path config = Files.writeString(directory.resolve("config-missing-jump.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\nauth = \"password\"\n");
         ProfileCatalog catalog = loader.load(config);

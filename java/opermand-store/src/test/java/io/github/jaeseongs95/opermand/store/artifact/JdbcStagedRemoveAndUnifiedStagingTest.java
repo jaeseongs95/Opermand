@@ -41,7 +41,7 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
-/** Store-level verification for {@link JdbcStagedRemoveStore} and D-0094 unified staging features in {@link JdbcArtifactRegistry}. */
+/** Store-level verification for {@link JdbcStagedRemoveStore} and unified staging features in {@link JdbcArtifactRegistry}. */
 @StoreTest
 @Import({JdbcArtifactRegistry.class, JdbcStagedRemoveStore.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
 class JdbcStagedRemoveAndUnifiedStagingTest {
@@ -67,7 +67,7 @@ class JdbcStagedRemoveAndUnifiedStagingTest {
     }
 
     @Test
-    @DisplayName("D-0094: declared expectedSha256 is verified on markReady, duplicate chunks are idempotent, and chunk uploads extend expiresAt")
+    @DisplayName("declared expectedSha256 is verified on markReady, duplicate chunks are idempotent, and chunk uploads extend expiresAt")
     void unifiedStagingChecksExpectedHashAndReplaysChunks() {
         byte[] payload = {10, 20, 30, 40};
         Digest wrongDigest = fixtures.digest(new byte[] {1, 2, 3, 4});

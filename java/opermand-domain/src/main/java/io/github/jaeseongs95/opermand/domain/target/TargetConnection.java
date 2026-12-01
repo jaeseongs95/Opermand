@@ -10,7 +10,7 @@ import java.util.Objects;
  * The connection identity of a target: the digest of the seven fields that decide which machine, account and authentication method SSH reaches ({@code host},
  * {@code port}, {@code user}, {@code pinnedHostKey}, {@code via}, {@code auth}, {@code keyRef}). Non-connection target settings (display name, queue/concurrency
  * capacities, desktop, Windows runtime paths, profile workdir/tty, read profile alias, credential revision) are excluded so editing them does not silently disable
- * command policy rules bound to this target (defect D-0121).
+ * command policy rules bound to this target.
  */
 public record TargetConnection(Digest value) {
 
@@ -33,7 +33,7 @@ public record TargetConnection(Digest value) {
     }
 
     /**
-     * Computes the canonical connection digest from the seven connection core fields of {@code profile} and of each jump profile it goes through, nearest first (defect D-0083):
+     * Computes the canonical connection digest from the seven connection core fields of {@code profile} and of each jump profile it goes through, nearest first:
      * a policy rule bound to this identity does not apply to a connection that passes other jump hosts behind the same alias.
      *
      * @throws IllegalArgumentException when the jump profiles do not fit the {@code via} links

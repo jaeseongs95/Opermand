@@ -46,7 +46,7 @@ import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 
 /**
- * Runs an approved agent CLI installation (stage 3 design 6.2, defect D-0035). The order is fixed and each step is the guard of the next:
+ * Runs an approved agent CLI installation (stage 3 design 6.2). The order is fixed and each step is the guard of the next:
  * <ol>
  * <li><b>The plan and the intent.</b> The stored release is the one the registry announced (its digest still matches), the plan has not expired, the target is enabled and
  * is still the revision and the profile the operation was approved for, and the intent that these make hashes to the digest the owner approved. A failure is a

@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Where the SFTP server program of a target is looked for (defect SSH_PORTAL-D-0171). The test target has the program at a place that is in no list of the adapter's
+ * Where the SFTP server program of a target is looked for. The test target has the program at a place that is in no list of the adapter's
  * defaults, and {@code sudo -n} of the test target starts an SFTP server only for the exact command line the adapter must write: the program as one quoted shell word.
  */
 @Timeout(120)
@@ -79,7 +79,7 @@ class SudoServerPlaceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0171 a server program in a place that no default names is not found with the defaults: there is no server, and nothing is run")
+    @DisplayName("a server program in a place that no default names is not found with the defaults: there is no server, and nothing is run")
     void theDefaultsDoNotKnowThePlace() {
         SudoSftpChannels.Opening opening = open(new DefaultSftpServerPaths());
 
@@ -88,7 +88,7 @@ class SudoServerPlaceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0171 the place an administrator named for the target is looked at before the usual ones, and the program starts under sudo -n with its path as one quoted word")
+    @DisplayName("the place an administrator named for the target is looked at before the usual ones, and the program starts under sudo -n with its path as one quoted word")
     void aNamedPlaceIsFoundAndQuoted() throws IOException {
         SudoSftpChannels.Opening opening = open(new DefaultSftpServerPaths(List.of(new SftpServerPath(ODD_PLACE))));
 
@@ -97,7 +97,7 @@ class SudoServerPlaceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0171 a place with a single quote in it cannot become code: the quote is closed, escaped and opened again")
+    @DisplayName("a place with a single quote in it cannot become code: the quote is closed, escaped and opened again")
     void aQuoteInAPlaceIsEscaped() throws IOException {
         SudoSftpChannels.Opening opening = open(target -> List.of(new SftpServerPath(QUOTE_PLACE)));
 
@@ -106,7 +106,7 @@ class SudoServerPlaceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0171 the usual places stay after the named ones: the list the adapter asks is the named places first, each place once")
+    @DisplayName("the usual places stay after the named ones: the list the adapter asks is the named places first, each place once")
     void theUsualPlacesFollowTheNamedOnes() {
         SftpServerPath named = new SftpServerPath(ODD_PLACE);
         SftpServerPath usual = DefaultSftpServerPaths.USUAL_PLACES.get(1);
@@ -117,7 +117,7 @@ class SudoServerPlaceTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0171 what is no path of a POSIX target is refused when the place is made: relative, empty, with a line break or a NUL, or very long")
+    @DisplayName("what is no path of a POSIX target is refused when the place is made: relative, empty, with a line break or a NUL, or very long")
     void aPlaceMustBeAnAbsolutePath() {
         for (String bad : List.of("", "sftp-server", "usr/lib/sftp-server", "/usr/lib/sftp-server\nrm -rf /", "/usr/lib/\0sftp-server", "/" + "a".repeat(600))) {
             assertThatThrownBy(() -> new SftpServerPath(bad)).as("place %s", bad.length() > 40 ? bad.substring(0, 40) : bad).isInstanceOf(IllegalArgumentException.class);

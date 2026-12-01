@@ -18,7 +18,7 @@ class AgentCliCatalogTest {
     private final AgentCliCatalog catalog = new AgentCliCatalog(List.of(fx.codex, fx.claude));
 
     @Test
-    @DisplayName("RC-A-088 the catalog lists injected providers in order with their package names and commands")
+    @DisplayName("the catalog lists injected providers in order with their package names and commands")
     void listsTheFixedProvidersInOrder() {
         List<AgentCliProvider> providers = catalog.providers();
 
@@ -31,13 +31,13 @@ class AgentCliCatalogTest {
     @ParameterizedTest(name = "[{index}] {0}")
     @NullAndEmptySource
     @ValueSource(strings = {"__proto__", "constructor", "toString", "Codex", "codex;id", " codex", "claude\n", "unknown-tool"})
-    @DisplayName("RC-A-088 an invalid or unregistered provider name is refused")
+    @DisplayName("an invalid or unregistered provider name is refused")
     void refusesPropertyNamesAndShellInput(String wire) {
         assertThatThrownBy(() -> catalog.provider(AgentCliProviderId.parse(wire))).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    @DisplayName("RC-A-088 the catalog hands out the provider of an id and the list cannot be changed")
+    @DisplayName("the catalog hands out the provider of an id and the list cannot be changed")
     void providersAreFixed() {
         assertThat(catalog.provider(AgentCliProviderId.parse("claude")).command()).isEqualTo(fx.claude.command());
         assertThat(catalog.provider(fx.codexId).packageName()).isEqualTo(fx.codex.packageName());

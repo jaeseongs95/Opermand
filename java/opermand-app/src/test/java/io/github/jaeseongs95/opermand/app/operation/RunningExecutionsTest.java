@@ -15,7 +15,7 @@ class RunningExecutionsTest {
     private static final OperationId OTHER = new OperationId("e".repeat(48));
 
     @Test
-    @DisplayName("RC-B-194 RC-B-241 a cancel reaches the execution that is registered, and only that one")
+    @DisplayName("a cancel reaches the execution that is registered, and only that one")
     void cancelReachesTheRegisteredExecutionOnly() {
         RunningExecutions running = new RunningExecutions();
         CancelSource mine = running.register(ID);
@@ -28,7 +28,7 @@ class RunningExecutionsTest {
     }
 
     @Test
-    @DisplayName("RC-B-194 a cancel of an execution that is not registered, or was released, asks nobody and answers false; a release is idempotent")
+    @DisplayName("a cancel of an execution that is not registered, or was released, asks nobody and answers false; a release is idempotent")
     void cancelOfNothingIsFalse() {
         RunningExecutions running = new RunningExecutions();
         assertThat(running.cancel(ID)).isFalse();

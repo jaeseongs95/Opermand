@@ -12,7 +12,7 @@ import tools.jackson.databind.JsonNode;
 class AdminOriginTest {
 
     @Test
-    @DisplayName("RC-B-888 every shared origin vector: a valid origin is kept as it is, the others are refused")
+    @DisplayName("every shared origin vector: a valid origin is kept as it is, the others are refused")
     void sharedOriginVectors() throws IOException {
         SettingsVectors vectors = new SettingsVectors();
         int checked = 0;
@@ -30,7 +30,7 @@ class AdminOriginTest {
     }
 
     @Test
-    @DisplayName("RC-B-889 an origin is exactly what the URL parser writes back, within the size limit")
+    @DisplayName("an origin is exactly what the URL parser writes back, within the size limit")
     void canonicalOriginAndSizeLimit() throws IOException {
         int limit = new SettingsVectors().originMaxBytes();
         assertThat(new AdminOrigin("https://xn--fa-hia.example").value()).isEqualTo("https://xn--fa-hia.example");
@@ -41,7 +41,7 @@ class AdminOriginTest {
     }
 
     @Test
-    @DisplayName("RC-B-888 the ports 1 to 65535 are accepted except the default port 443, a port outside the range is refused")
+    @DisplayName("the ports 1 to 65535 are accepted except the default port 443, a port outside the range is refused")
     void ports() {
         assertThat(new AdminOrigin("https://admin.example.test:1").value()).endsWith(":1");
         assertThat(new AdminOrigin("https://admin.example.test:65535").value()).endsWith(":65535");

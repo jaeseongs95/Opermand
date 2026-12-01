@@ -37,7 +37,7 @@ import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 
 /**
  * Turns what a file transfer answered into the {@link ExecutionOutcome} that the operation settles from. This is the one place that decides which transfer result is a
- * completion, a failure or an unknown outcome, so the decision of defect D-0035 (no completed operation without confirming evidence) and of decision D3-17 (a read-only
+ * completion, a failure or an unknown outcome, so the decision of (no completed operation without confirming evidence) and of decision D3-17 (a read-only
  * download never leaves the target in doubt) is written once.
  *
  * <ul>
@@ -80,7 +80,7 @@ public class TransferOutcomes {
     /**
      * The outcome of an upload that was published and whose permission bits were then asked for. Only {@link PermissionResult.Applied} completes;
      * deterministic post-publish permission failures ({@link PermissionResult.Unsupported}, {@link PermissionResult.Refused}, {@link PermissionResult.NotDispatched})
-     * settle as {@code FAILED} with clear cause, while only {@link PermissionResult.Unconfirmed} (lost transport) settles as {@code UNKNOWN} (SSH_PORTAL-D-0054).
+     * settle as {@code FAILED} with clear cause, while only {@link PermissionResult.Unconfirmed} (lost transport) settles as {@code UNKNOWN}.
      */
     public ExecutionOutcome uploadWithPermission(UploadResult.Published published, PermissionResult permission) {
         Objects.requireNonNull(published, "published");
@@ -164,7 +164,7 @@ public class TransferOutcomes {
         return readOnlyFailure(ExecutionReason.INPUT_FAILED, OPERATION_NOT_STARTED, List.of(code + ": " + sentence));
     }
 
-    /** A reservation that the budget, the disk or the size limit refused: nothing was sent to the target (D-0012, brief: stage OPERATION, code by refusal, NOT_STARTED). */
+    /** A reservation that the budget, the disk or the size limit refused: nothing was sent to the target (brief: stage OPERATION, code by refusal, NOT_STARTED). */
     public ExecutionOutcome reservationRefused(ArtifactRefusal refusal) {
         Objects.requireNonNull(refusal, "refusal");
         return switch (refusal.detail()) {
@@ -194,7 +194,7 @@ public class TransferOutcomes {
     /**
      * The portal failed on its own side while a read-only operation ran, and it was not a file write: its database or artifact store (a runtime exception or a refusal of the
      * store), or an error of its own code, including the adapter's exceptions that no result describes. The cause is the portal's, not the connection's, and a read-only
-     * operation leaves the target as it was, so nothing is to be reconciled (defect D-0013, audit F2 and F4). The code is the store's own when the failure is a refusal and
+     * operation leaves the target as it was, so nothing is to be reconciled (audit F2 and F4). The code is the store's own when the failure is a refusal and
      * {@code LOCAL_IO_FAILED} otherwise, as for {@link #localFailure}; the sentence does not say a file was written.
      */
     public ExecutionOutcome portalFailure(Throwable cause) {

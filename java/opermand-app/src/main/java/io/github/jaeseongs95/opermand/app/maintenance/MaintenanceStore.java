@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * The maintenance reservation, one row for the single-owner installation (SSH_PORTAL-D-0124). It is stored with its reservation timestamp so it survives a restart.
+ * The maintenance reservation, one row for the single-owner installation. It is stored with its reservation timestamp so it survives a restart.
  */
 public interface MaintenanceStore {
 

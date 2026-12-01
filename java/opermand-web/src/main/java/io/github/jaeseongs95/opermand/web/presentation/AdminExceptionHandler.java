@@ -16,7 +16,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 import io.github.jaeseongs95.opermand.domain.error.PortalException;
 
 /**
- * Single admin HTTP exception handler extending {@link ResponseEntityExceptionHandler} (A-WEB, stage 4 design B-7, SSH_PORTAL-D-0102).
+ * Single admin HTTP exception handler extending {@link ResponseEntityExceptionHandler} (A-WEB, stage 4 design B-7).
  * Translates {@link PortalException}, {@link ArtifactRefusedException}, {@link AdminApiException}, and uncaught {@link DataAccessException}
  * through {@link ResultPresenter} into RFC 9457 {@code application/problem+json} responses.
  */

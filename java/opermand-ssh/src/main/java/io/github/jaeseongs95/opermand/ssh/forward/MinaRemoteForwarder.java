@@ -28,7 +28,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
 /**
- * The {@link RemoteForwarder} of the SSH adapter on Apache MINA (stage 3 design 2.2; defects D-0021, D-0022). It leases a channel permit from the {@link SshSessionPool}
+ * The {@link RemoteForwarder} of the SSH adapter on Apache MINA (stage 3 design 2.2). It leases a channel permit from the {@link SshSessionPool}
  * (the only place a connection is made, and only before anything is sent), asks the owner's {@code DispatchGuard} once more, binds a loopback listener, opens the
  * {@code direct-tcpip} channel and waits for the server's answer under the owner's cancel and the time limit of the request ({@link ChannelOpening}). The answer is a
  * value, and every way of not opening is a value of its own:

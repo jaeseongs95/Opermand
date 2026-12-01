@@ -14,7 +14,7 @@ import java.util.Set;
  * A store with neither is refused by {@link PrivateStorages}.
  *
  * <p>The rule is about <em>creating</em>. Reading or using what already exists does not look at who may use it, who owns it or whether it is reached by a link: the
- * owner of the installation trusts the machine (decision D-0117). Both {@code opermand-store} and {@code opermand-ssh} share this single implementation (SSH_PORTAL-D-0128).
+ * owner of the installation trusts the machine (decision). Both {@code opermand-store} and {@code opermand-ssh} share this single implementation.
  */
 public interface PrivateStorage {
 
@@ -34,7 +34,7 @@ public interface PrivateStorage {
     FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException;
 
     /**
-     * Verifies that an existing private file (such as an SSH private key, SSH_PORTAL-D-0084) is restricted to its owner only.
+     * Verifies that an existing private file (such as an SSH private key) is restricted to its owner only.
      * Rules override this check to reject group/other POSIX bits or non-owner ACL allow entries with {@link UnsafeStorageException}.
      */
     default void verifyOwnerOnly(Path file) throws IOException {

@@ -9,7 +9,7 @@ import org.springframework.context.support.ResourceBundleMessageSource;
 
 /**
  * Resolves user-facing portal messages through Spring's {@link MessageSource} ({@code messages.properties} /
- * {@code messages_ko.properties}) instead of hardcoded English-only strings ({@code SSH_PORTAL-D-0065}).
+ * {@code messages_ko.properties}) instead of hardcoded English-only strings.
  */
 public class PortalMessages {
 

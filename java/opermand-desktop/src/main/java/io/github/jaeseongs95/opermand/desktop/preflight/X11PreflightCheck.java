@@ -15,7 +15,7 @@ import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
 
 /**
  * Preflight checker for {@code /tmp} and {@code /tmp/.X11-unix} prior to starting {@code Xvnc}
- * ({@code SSH_PORTAL-D-0048}). Detects non-sticky {@code /tmp} (for example {@code 0755} instead of
+ * . Detects non-sticky {@code /tmp} (for example {@code 0755} instead of
  * {@code 1777}) and non-writable or improperly permissioned {@code .X11-unix} socket directories,
  * classifying failures as {@code DESKTOP_XVNC_START_FAILED} with an actionable diagnostic message.
  */
@@ -34,7 +34,7 @@ public final class X11PreflightCheck {
 
     /**
      * Returns the fixed POSIX system X11 socket root ({@code /tmp}) solely for read-only
-     * sticky-bit and {@code .X11-unix} preflight checks ({@code SSH_PORTAL-D-0048}); never used
+     * sticky-bit and {@code .X11-unix} preflight checks; never used
      * for creating temporary files.
      */
     public static Path systemX11TmpRoot() {

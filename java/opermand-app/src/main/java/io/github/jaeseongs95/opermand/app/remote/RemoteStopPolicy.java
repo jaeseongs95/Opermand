@@ -4,7 +4,7 @@ import java.util.Objects;
 
 /**
  * Target-specific secondary termination action used when closing the SSH exec channel or sending a POSIX signal is insufficient
- * (for example, terminating a remote Windows process tree spawned inside PowerShell, SSH_PORTAL-D-0091).
+ * (for example, terminating a remote Windows process tree spawned inside PowerShell).
  */
 public sealed interface RemoteStopPolicy permits RemoteStopPolicy.None, RemoteStopPolicy.ProcessTreeKill {
 

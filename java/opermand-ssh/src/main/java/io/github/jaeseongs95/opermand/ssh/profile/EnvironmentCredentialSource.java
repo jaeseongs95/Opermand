@@ -53,7 +53,7 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
  * unreadable is a {@link CredentialLookup.Missing} that names the place where the key was named ({@code keyRef of the profile}, {@code <prefix>_KEY} or
  * {@code SSH_MCP_KEY}) and never the value, which may be a key text (2.x skipped a missing file silently); the lookup of an {@code agent} profile does not go on to the
  * password then. An unreadable file is logged with the name of that place and the kind of the error. Who may use a key file, who owns it and whether the path is a link
- * are not asked (decision D-0117); a link is followed. A leading {@code ~} name of a key path is the home folder ({@code HOME}, else
+ * are not asked (decision); a link is followed. A leading {@code ~} name of a key path is the home folder ({@code HOME}, else
  * {@code user.home}); a name that starts with {@code ~} and a user name is not expanded. Nothing is made of {@code SSH_MCP_SUDO_PASSWORD}: 2.x never read it (EV-03).
  *
  * <p>The secrets are {@link SecretValue}s from the moment they are read, and nothing here logs, prints or puts them in a message: a {@link CredentialMiss} names the
@@ -96,7 +96,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         record NotRegular() implements FileRead {
         }
 
-        /** Private key file permits access to group, others, or non-owner principals (SSH_PORTAL-D-0084). */
+        /** Private key file permits access to group, others, or non-owner principals. */
         record UnsafePermissions() implements FileRead {
         }
 
@@ -193,7 +193,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
 
     /**
      * The agent method: when both a valid key and a password are configured, returns {@link SshCredential.KeyAndPassword} so MINA tries the key first
-     * and falls back to the password if the server rejects the key (SSH_PORTAL-D-0143). A key that is named but unreadable/missing still fails closed as a miss.
+     * and falls back to the password if the server rejects the key. A key that is named but unreadable/missing still fails closed as a miss.
      */
     private CredentialLookup agent(ProfileAlias alias, CredentialPrefix prefix, ConnectionProfile profile) {
         return namedKey(profile, prefix)
@@ -350,7 +350,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
 
     /**
      * Reads a credential file without ever logging its raw path (which may hold pasted key material or local filesystem topology).
-     * When {@code requireOwnerOnly} is true (non-public private keys), verifies strict owner-only permissions via {@link PrivateStorages} (SSH_PORTAL-D-0084).
+     * When {@code requireOwnerOnly} is true (non-public private keys), verifies strict owner-only permissions via {@link PrivateStorages}.
      */
     private FileRead read(Path file, String source, boolean requireOwnerOnly) {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {

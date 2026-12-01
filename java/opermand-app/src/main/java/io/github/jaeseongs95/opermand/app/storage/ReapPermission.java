@@ -18,9 +18,9 @@ public sealed interface ReapPermission permits ReapPermission.Allowed, ReapPermi
 
     /** Why a reap waits. */
     enum SuspendReason {
-        /** A maintenance reservation holds the installation: the files and their accounting must stay as they are until it is released (RC-A-173). */
+        /** A maintenance reservation holds the installation: the files and their accounting must stay as they are until it is released. */
         MAINTENANCE,
-        /** The protection of a file store failed: the portal must not delete what it cannot safely look at (RC-B-004). */
+        /** The protection of a file store failed: the portal must not delete what it cannot safely look at. */
         PROTECTION_FAILED
     }
 }

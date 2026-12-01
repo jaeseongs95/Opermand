@@ -1,6 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.operation;
 
-/** The time limit that ended an execution, in milliseconds, when one did (the 60 second limit of defect D-0010 is reported here). */
+/** The time limit that ended an execution, in milliseconds, when one did (the 60 second limit of is reported here). */
 public sealed interface TimeoutMs permits TimeoutMs.None, TimeoutMs.After {
 
     /** No time limit ended the execution. */

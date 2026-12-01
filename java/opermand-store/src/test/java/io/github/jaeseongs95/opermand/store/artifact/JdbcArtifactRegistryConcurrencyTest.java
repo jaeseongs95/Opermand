@@ -86,7 +86,7 @@ class JdbcArtifactRegistryConcurrencyTest {
     }
 
     @Test
-    @DisplayName("RC-B-095: two callers that complete the same consumption at once: second waits on DB lock, both get tombstone, and storage_budget charges one byte once")
+    @DisplayName("two callers that complete the same consumption at once: second waits on DB lock, both get tombstone, and storage_budget charges one byte once")
     void aDuplicateRemovalChargesOnce() throws Exception {
         ArtifactId id = fixtures.readyArtifact(registry, fixtures.stagedFile(4), fixtures.bytes(4, 5));
         registry.beginConsume(id, ConsumeReason.REMOVED);
@@ -105,7 +105,7 @@ class JdbcArtifactRegistryConcurrencyTest {
     }
 
     @Test
-    @DisplayName("RC-A-161 / RC-A-164: two callers that acknowledge the same chunk number at once: second waits on DB lock then gets ARTIFACT_CHUNK_CONFLICT")
+    @DisplayName("two callers that acknowledge the same chunk number at once: second waits on DB lock then gets ARTIFACT_CHUNK_CONFLICT")
     void theSameChunkNumberIsAcknowledgedOnce() throws Exception {
         ArtifactId id = fixtures.reservedId(tx.execute(status -> registry.reserve(fixtures.upload(8), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
 
@@ -124,7 +124,7 @@ class JdbcArtifactRegistryConcurrencyTest {
     }
 
     @Test
-    @DisplayName("RC-A-164: two operations submitted from one upload at once: second waits on DB lock then gets ARTIFACT_ALREADY_SUBMITTED")
+    @DisplayName("two operations submitted from one upload at once: second waits on DB lock then gets ARTIFACT_ALREADY_SUBMITTED")
     void onlyOneOperationIsBoundToAnUpload() throws Exception {
         ArtifactId id = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 2));
         OperationId first = new OperationId("a".repeat(48));

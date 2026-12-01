@@ -19,7 +19,7 @@ class DesktopFailureClassifierTest {
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0022: lease expiration, start timeout, and operation timeout produce distinct codes and messages")
+    @DisplayName("lease expiration, start timeout, and operation timeout produce distinct codes and messages")
     void separatesLeaseExpirationFromStartAndOperationTimeouts() {
         DesktopFailure expired = classifier.leaseExpired();
         DesktopFailure startTimeout = classifier.startTimeout();

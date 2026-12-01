@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * The one rule by which the store keeps a moment in a {@code TIMESTAMP} column: the column holds the UTC date and time of the {@link Instant}, whatever the time zone
- * of the JVM is (defect D-0161). A {@code TIMESTAMP} has no zone; the driver turns an {@code Instant} or a {@code java.sql.Timestamp} into its date and time in the
+ * of the JVM is. A {@code TIMESTAMP} has no zone; the driver turns an {@code Instant} or a {@code java.sql.Timestamp} into its date and time in the
  * default zone of the JVM, which shifts spring-forward DST gap hours and collapses fall-back repeated hours.
  *
  * <p>The adapters write {@link LocalDateTime} via {@link #write(Instant)} and read {@code TIMESTAMP} columns directly as {@link LocalDateTime} via

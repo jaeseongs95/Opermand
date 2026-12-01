@@ -2,9 +2,9 @@
 
 ## 완료 알림을 hook으로 받기
 
-기존 원격 MCP 연결은 그대로 사용합니다. 로컬 클라이언트가 owner HTTP로 요청 완료를 관찰하고, 완료 metadata를 로컬 SQLite 수신함에 먼저 저장합니다. 같은 세션의 네이티브 hook이 본문을 인수해 에이전트 문맥에 넣습니다. Codex·agy의 별도 깨우기는 `[ssh-mcp:completion:UUID]` 표식만 보냅니다. Claude Code는 공식 `asyncRewake` 백그라운드 hook이 새 본문을 stderr에 출력하고 exit 2로 종료해 유휴 세션을 깨웁니다. AGS 설치나 추가 MCP 연결은 필요하지 않습니다.
+기존 원격 MCP 연결은 그대로 사용합니다. 로컬 클라이언트가 owner HTTP로 요청 완료를 관찰하고, 완료 metadata를 로컬 SQLite 수신함에 먼저 저장합니다. 같은 세션의 네이티브 hook이 본문을 인수해 에이전트 문맥에 넣습니다. Codex·agy의 별도 깨우기는 `[ssh-mcp:completion:UUID]` 표식만 보냅니다. Claude Code는 공식 `asyncRewake` 백그라운드 hook이 새 본문을 stderr에 출력하고 exit 2로 종료해 유휴 세션을 깨웁니다. 별도 외부 에이전트 런타임 설치나 추가 MCP 연결은 필요하지 않습니다.
 
-배포본에는 `scripts/portal-files.mjs`와 호스트별 `hooks/*.json`이 포함됩니다. Codex용 `.codex-plugin/plugin.json`은 hook만 등록합니다. 호스트가 실행할 로컬 hook 정의를 신뢰·재적재해야 하며, 파일을 압축 해제한 것만으로 현재 세션에 적재됐다고 판단하지 않습니다. 기존 AGS·다른 hook·인증 설정을 덮어쓰지 마세요.
+배포본에는 `scripts/portal-files.mjs`와 호스트별 `hooks/*.json`이 포함됩니다. Codex용 `.codex-plugin/plugin.json`은 hook만 등록합니다. 호스트가 실행할 로컬 hook 정의를 신뢰·재적재해야 하며, 파일을 압축 해제한 것만으로 현재 세션에 적재됐다고 판단하지 않습니다. 기존 다른 hook·인증 설정을 덮어쓰지 마세요.
 
 설치기에 TEST/PROD origin과 기존 cloudflared를 지정하면 `completion-watch.json`을 만들고 기존 호스트 hook에 연결합니다. 등록된 SSH MCP의 `submit`·`observe` 호출이 끝나면 훅이 같은 작업의 관찰을 자동으로 시작합니다. 에이전트는 별도 watch 명령이나 추가 MCP 연결 없이 다른 일을 계속합니다. 관찰은 기존 클라이언트의 유한한 백그라운드 작업이며 원격 명령을 다시 실행하지 않습니다.
 
@@ -122,7 +122,7 @@ Claude Code처럼 백그라운드 작업 완료를 자체적으로 통지하는 
 
 ## 배포 파일
 
-ssh-approval-portal-client-2.4.2.tar.gz와 같은 이름의.zip은 동일 클라이언트 소스를 담습니다. client-manifest.json은 포함 파일의 크기·SHA-256과 Node 요구사항을 기록합니다. SHA256SUMS-client-2.4.2은 두 압축 파일의 전체 해시입니다. 서버 설치 파일이나 인증 캐시는 포함하지 않습니다. 실행 진입점은 `scripts/portal-files.mjs`이며 명령은 `doctor`·`upload`·`status`·`watch`입니다. 별도 `scripts/portal-client.mjs`·`scripts/portal-file-mcp.mjs` 실행 스크립트는 이 client 자산에 포함하지 않습니다.
+opermand-client-2.4.2.tar.gz와 같은 이름의.zip은 동일 클라이언트 소스를 담습니다. client-manifest.json은 포함 파일의 크기·SHA-256과 Node 요구사항을 기록합니다. SHA256SUMS-client-2.4.2은 두 압축 파일의 전체 해시입니다. 서버 설치 파일이나 인증 캐시는 포함하지 않습니다. 실행 진입점은 `scripts/portal-files.mjs`이며 명령은 `doctor`·`upload`·`status`·`watch`입니다. 별도 `scripts/portal-client.mjs`·`scripts/portal-file-mcp.mjs` 실행 스크립트는 이 client 자산에 포함하지 않습니다.
 
 개발자는 python scripts/package-client.py --output 새출력폴더로 같은 진입점의 소스 의존 그래프를 묶습니다. 기존 결과물은 덮어쓰지 않습니다. 로컬 생성 허용과 제품 동작 시험은 구분하며, 동작 회귀와 압축 해제 사본의 실행 검사는 승인된 TEST 환경에서 수행합니다.
 

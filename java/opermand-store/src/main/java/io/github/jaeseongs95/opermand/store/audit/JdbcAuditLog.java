@@ -15,7 +15,7 @@ import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 
 /**
- * Append-only {@link AuditLog} over the {@code audit_record} table (stage 4 design B-12, SSH_PORTAL-D-0115).
+ * Append-only {@link AuditLog} over the {@code audit_record} table (stage 4 design B-12).
  * Declares no transactions (Principles 4.4): joins an active service transaction when present, or auto-commits otherwise.
  * Contains only {@code INSERT}; update and delete SQL against {@code audit_record} are forbidden by ArchUnit (S4-AS-02).
  */

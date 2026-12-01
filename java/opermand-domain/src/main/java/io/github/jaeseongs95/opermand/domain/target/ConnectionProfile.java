@@ -45,12 +45,12 @@ public record ConnectionProfile(String host, int port, String user, Setting<Stri
             && auth == other.auth && keyRef.equals(other.keyRef);
     }
 
-    /** Writes only the seven connection core fields into a canonical form, for the connection identity of a target (defect D-0121). */
+    /** Writes only the seven connection core fields into a canonical form, for the connection identity of a target. */
     CanonicalForm describeConnectionTo(CanonicalForm form) {
         return describeConnectionTo(form, "connection");
     }
 
-    /** The seven connection core fields under the prefix: the connection of a jump host is part of the identity of the connection that goes through it (defect D-0083). */
+    /** The seven connection core fields under the prefix: the connection of a jump host is part of the identity of the connection that goes through it. */
     CanonicalForm describeConnectionTo(CanonicalForm form, String prefix) {
         form.field(prefix + ".host", host).field(prefix + ".port", port).field(prefix + ".user", user);
         pinnedHostKey.describeTo(form, prefix + ".pinnedHostKey", key -> key);

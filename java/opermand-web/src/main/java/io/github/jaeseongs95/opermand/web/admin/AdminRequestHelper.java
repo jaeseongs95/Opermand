@@ -90,7 +90,7 @@ public class AdminRequestHelper {
         return new OwnerId(requirePrincipal(authentication).ownerIdentity());
     }
 
-    /** Returns the device's {@link OwnerId} when authenticated as a scoped {@link AdminPrincipal.Device}, or {@code null} for owner principals (SEC-04). */
+    /** Returns the device's {@link OwnerId} when authenticated as a scoped {@link AdminPrincipal.Device}, or {@code null} for owner principals. */
     public OwnerId deviceOwnerOrNull(Authentication authentication) {
         AdminPrincipal principal = requirePrincipal(authentication);
         return principal instanceof AdminPrincipal.Device ? new OwnerId(principal.ownerIdentity()) : null;

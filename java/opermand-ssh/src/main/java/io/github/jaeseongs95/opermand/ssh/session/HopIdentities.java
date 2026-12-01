@@ -28,7 +28,7 @@ import org.slf4j.LoggerFactory;
 /**
  * The identities MINA offers to a server, chosen by the credential of the profile of that server ({@link HopRouting}): the one place a {@link SecretValue} is revealed,
  * and only to hand its characters to MINA. The SSH agent is not supported by this adapter: an {@code Agent} credential offers nothing, so the login fails.
- * When a key credential carries a loaded OpenSSH certificate, it is parsed into an {@link OpenSshCertificate} and presented as {@code KeyPair(cert, privateKey)} (SSH_PORTAL-D-0135).
+ * When a key credential carries a loaded OpenSSH certificate, it is parsed into an {@link OpenSshCertificate} and presented as {@code KeyPair(cert, privateKey)}.
  */
 final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvider {
 
@@ -46,7 +46,7 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
     public Iterable<String> loadPasswords(SessionContext session) {
         Optional<Hop> found = routing.find(session);
         if (found.isEmpty()) {
-            LOG.warn("Withholding password credentials for an unidentified SSH session (fail-closed, SSH_PORTAL-D-0055)");
+            LOG.warn("Withholding password credentials for an unidentified SSH session (fail-closed)");
             return List.of();
         }
         Hop hop = found.orElseThrow();
@@ -65,7 +65,7 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
     public Iterable<KeyPair> loadKeys(SessionContext session) throws IOException, GeneralSecurityException {
         Optional<Hop> found = routing.find(session);
         if (found.isEmpty()) {
-            LOG.warn("Withholding key credentials for an unidentified SSH session (fail-closed, SSH_PORTAL-D-0055)");
+            LOG.warn("Withholding key credentials for an unidentified SSH session (fail-closed)");
             return List.of();
         }
         Hop hop = found.orElseThrow();

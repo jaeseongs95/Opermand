@@ -32,7 +32,7 @@ import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
 /**
  * Verifies B-10a {@code operation_reconciliation} round-trip on {@code NoResult} operations (S4-RC-02), V11 CHECK constraints (S4-RC-08),
- * and D-0098 append-only enforcement in {@link OperationStorage}.
+ * and append-only enforcement in {@link OperationStorage}.
  */
 @JournalTest
 class JdbcOperationReconciliationAndAppendOnlyTest {
@@ -82,7 +82,7 @@ class JdbcOperationReconciliationAndAppendOnlyTest {
     }
 
     @Test
-    @DisplayName("D-0098: OperationStorage refuses mutating an already-written decision or result row rather than deleting and reinserting")
+    @DisplayName("OperationStorage refuses mutating an already-written decision or result row rather than deleting and reinserting")
     void storageRefusesMutatingExistingDecisionOrResult() {
         Operation queued = fx.queued(journal, fx.command("append-only-guard", "alpha", "echo y", new ConflictKey.None()));
         Operation starting = ((io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed)

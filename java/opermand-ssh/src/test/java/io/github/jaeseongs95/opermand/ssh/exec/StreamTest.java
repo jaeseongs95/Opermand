@@ -42,7 +42,7 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
 
 /**
- * The streamed command of the SSH adapter (stage 3 design 2.2, cases RC-A-816 to RC-A-829, defects D-0021, D-0022, D-0068 and D-0091): the real
+ * The streamed command of the SSH adapter (stage 3 design 2.2): the real
  * {@link MinaRemoteStreamExecutor}, session pool and MINA client against the MINA test server and its scripted commands. The open of a channel is held by the server
  * ({@link EmbeddedSshServer#holdChannelOpens()}) where a race is needed, and the test acts only after the server recorded the request, so every wait is an event wait.
  */
@@ -121,7 +121,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-816 bytes written to the input come back on the output unchanged, and a command that ended by itself is released as EXIT, EXITED, COMPLETE")
+    @DisplayName("bytes written to the input come back on the output unchanged, and a command that ended by itself is released as EXIT, EXITED, COMPLETE")
     void bytesBothWays() throws Exception {
         startAll(8, EmbeddedSshServer.builder().script("echo-input", ScriptedCommand.echoesInput(0)));
         StreamHandle handle = opened(open("echo-input"));
@@ -141,7 +141,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-816 the bytes of the request's input are written when the command starts, and the input stays open for the owner")
+    @DisplayName("the bytes of the request's input are written when the command starts, and the input stays open for the owner")
     void initialInput() throws Exception {
         startAll(8, EmbeddedSshServer.builder().script("echo-input", ScriptedCommand.echoesInput(0)));
         PreparedCommand command = new PreparedCommand("echo-input", new StdinBytes("hello".getBytes(java.nio.charset.StandardCharsets.UTF_8)), CommandKind.COMMAND);
@@ -160,7 +160,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-817 RC-A-819 a release stops a running command: the end of the input, INT, then the end is seen: CANCEL, EXITED with the code, COMPLETE")
+    @DisplayName("a release stops a running command: the end of the input, INT, then the end is seen: CANCEL, EXITED with the code, COMPLETE")
     void releaseOfACommandThatEndsOnTheSignal() throws Exception {
         startAll(8, EmbeddedSshServer.builder().script("serve", ScriptedCommand.endsOnSignal(Signal.INT, 130)));
         StreamHandle handle = opened(open("serve", limits(30_000, 5_000), ExecReply.NOT_AWAITED, AdapterFixture.control()));
@@ -173,7 +173,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-817 D-0091 a command that ignores every signal: the channel is closed after the grace and the release says UNKNOWN and INCOMPLETE, because a close proves nothing")
+    @DisplayName("a command that ignores every signal: the channel is closed after the grace and the release says UNKNOWN and INCOMPLETE, because a close proves nothing")
     void aCloseIsNoEvidenceOfTheEnd() throws Exception {
         startAll(8, EmbeddedSshServer.builder().script("stubborn", ScriptedCommand.hangs()));
         StreamHandle handle = opened(open("stubborn", limits(30_000, 600), ExecReply.NOT_AWAITED, AdapterFixture.control()));
@@ -189,7 +189,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-820 a cancel before the open sends nothing and does not even connect")
+    @DisplayName("a cancel before the open sends nothing and does not even connect")
     void cancelledBeforeTheOpen() throws Exception {
         startAll(8, EmbeddedSshServer.builder());
         CancelSource cancel = new CancelSource();
@@ -201,7 +201,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-821 a cancel while the open is held: Refused(CANCELLED), the command never starts, the session is kept and the slot is back")
+    @DisplayName("a cancel while the open is held: Refused(CANCELLED), the command never starts, the session is kept and the slot is back")
     void cancelledWhileTheOpenIsPending() throws Exception {
         startAll(1, EmbeddedSshServer.builder().script("serve", ScriptedCommand.endsOnSignal(Signal.INT, 130)));
         ClientSession session = poolSession();
@@ -226,7 +226,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-822 D-0068 a guard that refuses sends nothing and gives the slot back at once")
+    @DisplayName("a guard that refuses sends nothing and gives the slot back at once")
     void theGuardRefuses() throws Exception {
         startAll(1, EmbeddedSshServer.builder().script("serve", ScriptedCommand.endsOnSignal(Signal.INT, 130)));
         ExecutionControl refusing = new ExecutionControl(new CancelSource(), () -> {
@@ -241,7 +241,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-829 a target that refuses the command: Refused(CHANNEL_OPEN_FAILED) after one request, no replay, and the slot is back")
+    @DisplayName("a target that refuses the command: Refused(CHANNEL_OPEN_FAILED) after one request, no replay, and the slot is back")
     void theTargetRefusesTheCommand() throws Exception {
         startAll(1, EmbeddedSshServer.builder().script("no", ScriptedCommand.refused()).script("serve", ScriptedCommand.endsOnSignal(Signal.INT, 130)));
 
@@ -253,7 +253,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-827 a session lost after the open: the release says TRANSPORT_LOST and COMPLETE (nothing is left to close), the command is not sent again, the next one uses a new session")
+    @DisplayName("a session lost after the open: the release says TRANSPORT_LOST and COMPLETE (nothing is left to close), the command is not sent again, the next one uses a new session")
     void theSessionIsLost() throws Exception {
         startAll(1, EmbeddedSshServer.builder().script("serve", ScriptedCommand.hangs()));
         ClientSession session = poolSession();
@@ -272,7 +272,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-818 the standard error is read and dropped: a command that writes a lot to it neither blocks nor mixes it into the output")
+    @DisplayName("the standard error is read and dropped: a command that writes a lot to it neither blocks nor mixes it into the output")
     void theErrorOutputIsDrained() throws Exception {
         startAll(8, EmbeddedSshServer.builder().script("noisy", ScriptedCommand.emitsBytes(10, 300_000, 0)));
         StreamHandle handle = opened(open("noisy"));
@@ -284,7 +284,7 @@ class StreamTest {
     }
 
     @Test
-    @DisplayName("RC-A-826 a non-zero exit is an exit like another: the release carries the code")
+    @DisplayName("a non-zero exit is an exit like another: the release carries the code")
     void aNonZeroExit() throws Exception {
         startAll(8, EmbeddedSshServer.builder().script("fails", ScriptedCommand.exits(9, "", "boom\n")));
         StreamHandle handle = opened(open("fails"));

@@ -46,20 +46,20 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * {@link ArtifactPayloadStore} over one folder, {@code StorageRoots#artifacts()}: the bytes of an artifact are stored encrypted at rest as {@code <id>.part} using
  * {@link ChunkedAeadCodec} ({@code PAE1}, 16 KiB fixed chunks with AES-256-GCM). Every method does file I/O, so it is called outside a transaction (Principles 4.4).
  *
- * <p>What is created is private to its owner ({@link PrivateStorages}); what exists is used as it is (decision D-0117). An append acquires a file lock, verifies the
+ * <p>What is created is private to its owner ({@link PrivateStorages}); what exists is used as it is (decision). An append acquires a file lock, verifies the
  * logical plaintext offset, re-encrypts any trailing partial chunk with a fresh random IV, and calls {@code FileChannel#force(true)} before returning.
  */
 @Component
 public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedPayloads {
 
-    /** Opaque 48-hex filename with no extension so file kind/purpose is not exposed on disk (SSH_PORTAL-D-0093). */
+    /** Opaque 48-hex filename with no extension so file kind/purpose is not exposed on disk. */
     private static final Pattern STORED_NAME = Pattern.compile("[a-f0-9]{48}");
     private static final Pattern QUARANTINED_NAME = Pattern.compile("[a-f0-9]{48}(?:-[1-9][0-9]*)?");
     private static final String QUARANTINE_FOLDER = "orphans";
     private static final SecureRandom DEFAULT_RANDOM = new SecureRandom();
     /**
      * Sentinel 1-byte lock offset past any real file content so writer serialization conflicts with other writers and full-file external locks
-     * without triggering Windows mandatory-lock read failures on data bytes {@code [0..fileSize)} (SSH_PORTAL-D-0167).
+     * without triggering Windows mandatory-lock read failures on data bytes {@code [0..fileSize)}.
      */
     private static final long WRITE_LOCK_OFFSET = Long.MAX_VALUE - 1L;
 
@@ -129,7 +129,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         } catch (OverlappingFileLockException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY, e);
         } catch (FileAlreadyExistsException e) {
-            // Two first chunks of the same artifact arrive together: both saw no file, one created it, and this one lost the creation (defect D-0139).
+            // Two first chunks of the same artifact arrive together: both saw no file, one created it, and this one lost the creation.
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY, e);
         } catch (UnsafeStorageException e) {
             throw unsafe(e);
@@ -204,7 +204,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
 
     /**
      * Moves the file to {@code orphans/} next to the payloads and keeps every byte; nothing in the store deletes that folder's files. Never uses {@code ATOMIC_MOVE}
-     * (defect D-0150); instead retries on {@code FileAlreadyExistsException} with the next free suffix.
+     * instead retries on {@code FileAlreadyExistsException} with the next free suffix.
      */
     @Override
     public void quarantine(ArtifactId id) {

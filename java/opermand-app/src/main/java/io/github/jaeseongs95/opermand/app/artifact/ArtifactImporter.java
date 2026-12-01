@@ -24,7 +24,7 @@ import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 
 /**
- * Imports a stream into a new artifact: the staged file that is copied for an action, the spool of an output (2.x {@code importFile}, cases RC-A-182 and RC-A-183). The
+ * Imports a stream into a new artifact: the staged file that is copied for an action, the spool of an output (2.x {@code importFile}). The
  * order is the contract of those cases:
  * <ol>
  * <li>the capacity is reserved <em>before</em> the source is opened, so an import that cannot be stored never touches its source;</li>

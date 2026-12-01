@@ -16,8 +16,8 @@ import java.util.regex.Pattern;
 
 /**
  * What the owner allowed for one target: which command names run without asking, which are never run, and the switches for sudo, file transfer, source code and the
- * test server (command-policy.mjs:43-71). A rule belongs to one target, its connection identity ({@link TargetConnection}), write profile and operating system (defect
- * D-0121); a rule written for another machine, account, authentication method, write profile or operating system does not apply.
+ * test server (command-policy.mjs:43-71). A rule belongs to one target, its connection identity ({@link TargetConnection}), write profile and operating system (
+ * ); a rule written for another machine, account, authentication method, write profile or operating system does not apply.
  *
  * <p>A switch that 2.x left out of a stored rule is {@link Toggle#OFF}; the rule never has an "unknown" switch.
  */
@@ -58,7 +58,7 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     /**
      * True when a denied name is among the names the grammar found in the command, or is one of the words of the command text. The second part is a
      * conservative scan that catches what a grammar does not know (a name inside an argument, a path, a quoted string): {@code sudo /bin/rm /tmp/x} is denied by a
-     * rule that denies {@code rm} (command-policy.mjs:98, case RC-A-423).
+     * rule that denies {@code rm} (command-policy.mjs:98).
      */
     public boolean denies(CommandLineAnalysis analysis, CommandText command) {
         return deniesWords(analysis, command.value());
@@ -116,7 +116,7 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
         return List.copyOf(approved);
     }
 
-    /** True when this rule matches the given target, connection identity, write profile and operating system (defect D-0121). */
+    /** True when this rule matches the given target, connection identity, write profile and operating system. */
     public boolean appliesTo(TargetId target, TargetConnection connection, ProfileAlias writeProfile, TargetOs targetOs) {
         return targetId.equals(target) && targetConnection.equals(connection) && profile.equals(writeProfile) && os == targetOs;
     }

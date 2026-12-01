@@ -513,7 +513,7 @@ final class PortalRules {
     }
 
     /**
-     * A-TX-BOUNDARY (SSH_PORTAL-D-0114), Principles 4.4: transaction boundaries belong to the service layer ({@code app}), never to {@code store}, {@code web},
+     * A-TX-BOUNDARY, Principles 4.4: transaction boundaries belong to the service layer ({@code app}), never to {@code store}, {@code web},
      * {@code domain}, {@code ssh}, {@code desktop}, or {@code client}; {@code @Transactional} is also excluded from {@code server} and {@code migrate}, and no
      * {@code @Transactional} class or method may perform direct file I/O inside a DB transaction.
      */
@@ -551,26 +551,26 @@ final class PortalRules {
             rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(springTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Spring @Transactional (Principles 4.4, D-0114)"));
+                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Spring @Transactional (Principles 4.4)"));
             rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(jakartaTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4, D-0114)"));
+                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4)"));
             rules.add(ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(springTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Spring @Transactional (Principles 4.4, D-0114)"));
+                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Spring @Transactional (Principles 4.4)"));
             rules.add(ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(jakartaTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4, D-0114)"));
+                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4)"));
         }
         if (!noTxTypePackages.isEmpty()) {
             String[] pkgArray = noTxTypePackages.toArray(String[]::new);
             rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().dependOnClassesThat(isTxBoundaryType)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no non-service layer depends on TransactionTemplate, TransactionOperations, or PlatformTransactionManager (Principles 4.4, D-0114)"));
+                .as("A-TX-BOUNDARY: no non-service layer depends on TransactionTemplate, TransactionOperations, or PlatformTransactionManager (Principles 4.4)"));
         }
         DescribedPredicate<JavaCall<?>> callsFileIo = call("performs direct file I/O", c -> fileIoOwners.contains(c.getTargetOwner().getName()));
         ArchCondition<JavaMethod> noFileIoCall = new ArchCondition<>("not perform direct file I/O inside a DB transaction") {
@@ -587,11 +587,11 @@ final class PortalRules {
         rules.add(ArchRuleDefinition.noClasses().that().areAnnotatedWith(springTx).or().areAnnotatedWith(jakartaTx)
             .should().callCodeUnitWhere(callsFileIo)
             .allowEmptyShould(true)
-            .as("A-TX-NO-FILE-IO: no @Transactional class performs direct file I/O inside a DB transaction (Principles 4.4, D-0114)"));
+            .as("A-TX-NO-FILE-IO: no @Transactional class performs direct file I/O inside a DB transaction (Principles 4.4)"));
         rules.add(ArchRuleDefinition.methods().that().areAnnotatedWith(springTx).or().areAnnotatedWith(jakartaTx)
             .should(noFileIoCall)
             .allowEmptyShould(true)
-            .as("A-TX-NO-FILE-IO: no @Transactional method performs direct file I/O inside a DB transaction (Principles 4.4, D-0114)"));
+            .as("A-TX-NO-FILE-IO: no @Transactional method performs direct file I/O inside a DB transaction (Principles 4.4)"));
         return List.copyOf(rules);
     }
 

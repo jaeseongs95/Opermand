@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class CardResourceTest {
 
     @Test
-    @DisplayName("D-0097: CardResource uses injected Digester for resource URI and serves card HTML")
+    @DisplayName("CardResource uses injected Digester for resource URI and serves card HTML")
     void cardResourceUsesDigesterAndBuildsSpecification() {
         Sha256Digester digester = new Sha256Digester();
         CardResource defaultCard = new CardResource();

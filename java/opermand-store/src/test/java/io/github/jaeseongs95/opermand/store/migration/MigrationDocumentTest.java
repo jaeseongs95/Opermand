@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * S-D0109-23: the reasons and the decisions are written where a maintainer looks: the runner's javadoc (why Flyway is not used) and {@code docs/migration/migration-runner.md}
- * (the reasons, the correspondence with the AGS runner, the list of differences from it, the choice of the expand execution, the tests that were removed). Paths are relative to
+ * (the reasons, the correspondence with the reference common-format runner, the list of differences from it, the choice of the expand execution, the tests that were removed). Paths are relative to
  * the module directory, the working directory of a Gradle test task.
  */
 class MigrationDocumentTest {

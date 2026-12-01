@@ -21,7 +21,7 @@ import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.store.journal.OperationRow;
 
 /**
- * Regression tests for SSH_PORTAL-D-0161: UTC timestamps falling on local DST spring-forward nonexistent wall-clock times (e.g. {@code 2026-03-08T02:30:00Z} in
+ * Regression tests for UTC timestamps falling on local DST spring-forward nonexistent wall-clock times (e.g. {@code 2026-03-08T02:30:00Z} in
  * {@code America/Los_Angeles} / {@code America/New_York}) and fall-back ambiguous times must survive round-trips through Spring Data JDBC and {@link JdbcTemplate}
  * without shifting by one hour via {@code java.sql.Timestamp}.
  */
@@ -41,7 +41,7 @@ class UtcTimestampsDstTest {
     }
 
     @Test
-    @DisplayName("D-0161: UTC Instant at US DST spring-forward gap (02:30) and fall-back overlap (01:30) round-trips identically in America/Los_Angeles and America/New_York")
+    @DisplayName("UTC Instant at US DST spring-forward gap (02:30) and fall-back overlap (01:30) round-trips identically in America/Los_Angeles and America/New_York")
     void dstSpringForwardAndFallBackInstantsRoundTripWithoutShift() {
         TimeZone original = TimeZone.getDefault();
         try {

@@ -81,7 +81,7 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 
 /**
- * Why the artifact budget filled without the owner's knowledge (defect D-0012) and what keeps it from filling again: a row that a failed discard left {@code DELETING} is removed
+ * Why the artifact budget filled without the owner's knowledge and what keeps it from filling again: a row that a failed discard left {@code DELETING} is removed
  * by the next reap, and its charge is given back. The artifact store is the real one (H2 and real files); the SSH boundary is {@link FakeRemote}.
  *
  * <p>The failed discard is made by a payload store that cannot delete: {@link DownloadService} then does what it does for a real disk error (the row is {@code DELETING}, the
@@ -158,7 +158,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-01 (D-0012): a download holds only the size its file announced: twelve downloads that overlap are all stored, although twelve full reservations (12 x 10,000) are more than the 100,000 byte budget")
+    @DisplayName("S-D0012-01: a download holds only the size its file announced: twelve downloads that overlap are all stored, although twelve full reservations (12 x 10,000) are more than the 100,000 byte budget")
     void overlappingDownloadsHoldOnlyTheSizeTheirFilesAnnounced() {
         int downloadsToOverlap = 12;
         remote.served = new byte[1_000];
@@ -183,7 +183,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-03 (D-0012): bytes in quarantine do not charge the staging budget: with more of them than the whole budget an upload and a download are still accepted, and a reap keeps them")
+    @DisplayName("S-D0012-03: bytes in quarantine do not charge the staging budget: with more of them than the whole budget an upload and a download are still accepted, and a reap keeps them")
     void quarantinedBytesNeitherBlockANewTransferNorGetDeleted() throws IOException {
         byte[] held = new byte[150_000];
         Arrays.fill(held, (byte) 7);
@@ -207,7 +207,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-02 (D-0012): a download whose discard failed leaves its row DELETING (charging nothing, S-D0012-11); the next reap removes the row although it has not expired")
+    @DisplayName("S-D0012-02: a download whose discard failed leaves its row DELETING (charging nothing, S-D0012-11); the next reap removes the row although it has not expired")
     void aRowThatAFailedDiscardLeftDeletingIsRemovedByTheNextReap() {
         UndeletablePayloads locked = new UndeletablePayloads(payloads);
         DownloadService service = new DownloadService(registry, locked, remote, support, outcomes, limits, times, digester, clock);
@@ -228,7 +228,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-04 (D-0012): a discard that finishes between the reap's list and its removal is not a failure: the row is gone, so the run counts it as removed, reports no failure and logs no warning")
+    @DisplayName("S-D0012-04: a discard that finishes between the reap's list and its removal is not a failure: the row is gone, so the run counts it as removed, reports no failure and logs no warning")
     void aDiscardThatFinishesBetweenTheListAndTheRemovalIsNotAFailure() {
         ArtifactId discarding = aRowThatAFailedDiscardLeftDeleting();
         RegistryProbe probe = new RegistryProbe();
@@ -250,7 +250,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-04 (D-0012): a refusal of the removal other than the lost race is still a failure with its warning")
+    @DisplayName("S-D0012-04: a refusal of the removal other than the lost race is still a failure with its warning")
     void anyOtherRefusalOfTheRemovalIsStillAFailure() {
         ArtifactId discarding = aRowThatAFailedDiscardLeftDeleting();
         RegistryProbe probe = new RegistryProbe();
@@ -269,7 +269,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-09 (D-0012): the reap learns that the row is gone from the answer of beginDeleteIfPresent, not from an exception: it counts the row as removed, and calls neither beginDelete nor release")
+    @DisplayName("S-D0012-09: the reap learns that the row is gone from the answer of beginDeleteIfPresent, not from an exception: it counts the row as removed, and calls neither beginDelete nor release")
     void theLostRaceIsToldByTheAnswerAndNotByAnException() {
         ArtifactId discarding = aRowThatAFailedDiscardLeftDeleting();
         RegistryProbe probe = new RegistryProbe();
@@ -292,7 +292,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-10 (D-0012): every refusal of beginDeleteIfPresent is a failure with its cause in the warning, ARTIFACT_NOT_FOUND included: only the answer 'absent' means the row is gone")
+    @DisplayName("S-D0012-10: every refusal of beginDeleteIfPresent is a failure with its cause in the warning, ARTIFACT_NOT_FOUND included: only the answer 'absent' means the row is gone")
     void everyRefusalOfTheRemovalIsAFailureWithItsCause() {
         ArtifactId discarding = aRowThatAFailedDiscardLeftDeleting();
         for (ArtifactErrorCode code : List.of(ArtifactErrorCode.ARTIFACT_NOT_FOUND, ArtifactErrorCode.ARTIFACT_CHANGED)) {
@@ -313,7 +313,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-05 (D-0012): the retry of a row left DELETING is released as ABANDONED, not as EXPIRED, because the row has not expired; a row that did expire is still EXPIRED")
+    @DisplayName("S-D0012-05: the retry of a row left DELETING is released as ABANDONED, not as EXPIRED, because the row has not expired; a row that did expire is still EXPIRED")
     void aRowLeftDeletingIsNotReleasedAsExpired() {
         ArtifactId left = aRowThatAFailedDiscardLeftDeleting();
         ArtifactId old = expiredArtifact(new byte[300]);
@@ -328,7 +328,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-07 (D-0012): every reap run that happens tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold")
+    @DisplayName("S-D0012-07: every reap run that happens tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold")
     void everyReapRunLogsTheQuarantineFigures() throws IOException {
         byte[] held = new byte[150_000];
         payloads.append(LEGACY, 0, held);
@@ -349,7 +349,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-11 (D-0012 rework): a row that cannot be deleted for good charges nothing, so a new transfer is accepted; every reap tries it again, counts it as failed and logs the cause")
+    @DisplayName("S-D0012-11 (rework): a row that cannot be deleted for good charges nothing, so a new transfer is accepted; every reap tries it again, counts it as failed and logs the cause")
     void aRowThatCannotBeDeletedDoesNotEatTheBudget() {
         ArtifactId stuck = aRowThatAFailedDiscardLeftDeleting();
         for (int i = 0; i < 10; i++) {
@@ -368,7 +368,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-18 (D-0012 rework): a CONSUMING row whose bytes cannot be deleted charges nothing, like a DELETING one: a new transfer is accepted while every reap fails on it, and the reap finishes it as soon as the file can be deleted")
+    @DisplayName("S-D0012-18 (rework): a CONSUMING row whose bytes cannot be deleted charges nothing, like a DELETING one: a new transfer is accepted while every reap fails on it, and the reap finishes it as soon as the file can be deleted")
     void aConsumptionThatCannotBeFinishedDoesNotEatTheBudget() {
         ArtifactId stuck = expiredArtifact(new byte[9_000]);
         registry.beginConsume(stuck, ConsumeReason.REMOVED);
@@ -389,7 +389,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-13 (D-0012 rework): a reap finishes a use that began and did not finish, for the reason it recorded: the bytes go, the row is a one byte tombstone; an expired row is released in the same run")
+    @DisplayName("S-D0012-13 (rework): a reap finishes a use that began and did not finish, for the reason it recorded: the bytes go, the row is a one byte tombstone; an expired row is released in the same run")
     void aReapFinishesAnOpenConsumption() {
         ArtifactId open = expiredArtifact(new byte[300]);
         ArtifactId old = expiredArtifact(new byte[200]);
@@ -405,7 +405,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-16 (D-0012 rework): a sink of a download takes no byte before the size was announced and none beyond it; after the announcement it takes the bytes; a refused size fails the sink and says why")
+    @DisplayName("S-D0012-16 (rework): a sink of a download takes no byte before the size was announced and none beyond it; after the announcement it takes the bytes; a refused size fails the sink and says why")
     void aDownloadSinkNeedsTheSizeFirst() {
         ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, new FileName("d.bin"), 0L, new ArtifactOrigin.Transfer(), new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE,
             Elevation.NONE, UploadProtocol.UNSPECIFIED, ArtifactRetention.RELEASABLE, Duration.ofMinutes(10));

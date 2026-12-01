@@ -36,7 +36,7 @@ public record TargetRevision(Digest value) {
     }
 
     /**
-     * The revision of a target with its two profiles and the profiles of the jump hosts the connection goes through, nearest first (defect D-0083): a changed jump host, behind
+     * The revision of a target with its two profiles and the profiles of the jump hosts the connection goes through, nearest first: a changed jump host, behind
      * the same alias, gives another revision, so an approval is not carried over to another route.
      *
      * @throws IllegalArgumentException when the jump profiles do not fit the {@code via} links of the profiles

@@ -12,7 +12,7 @@ public interface CommandPolicyStore {
     PolicySnapshot current();
 
     /**
-     * Reads only the rule for {@code targetId} together with its monotonic {@code ruleRevision} in one {@code REPEATABLE_READ} snapshot (defect D-0121). Returns
+     * Reads only the rule for {@code targetId} together with its monotonic {@code ruleRevision} in one {@code REPEATABLE_READ} snapshot. Returns
      * {@link TargetPolicy#none()} when no rule exists for {@code targetId}.
      */
     TargetPolicy targetPolicy(TargetId targetId);

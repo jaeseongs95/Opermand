@@ -377,14 +377,14 @@
     "responseShape": "200 {id, revokedAt}; idempotent (a second call returns the first revocation); audit DEVICE_TOKEN_REVOKED"
   },
   {
-    "port": "admin", "method": "GET", "pathPattern": "^/api/operations/reconciliation$", "source": "3.0 only: stage4-design.md B-10 (SSH_PORTAL-D-0153)",
+    "port": "admin", "method": "GET", "pathPattern": "^/api/operations/reconciliation$", "source": "3.0 only: stage4-design.md B-10",
     "auth": "3.0 only, no 2.4.2 route.",
     "auth30": "owner",
     "requestShape": "none",
     "responseShape": "200 {unknownCount, budget, saturated, operations:[{id, kind, target, finishedAt, recovery}]}"
   },
   {
-    "port": "admin", "method": "POST", "pathPattern": "^/api/operations/([a-f0-9]{48})/reconcile$", "source": "3.0 only: stage4-design.md B-10 (SSH_PORTAL-D-0153)",
+    "port": "admin", "method": "POST", "pathPattern": "^/api/operations/([a-f0-9]{48})/reconcile$", "source": "3.0 only: stage4-design.md B-10",
     "auth": "3.0 only, no 2.4.2 route.",
     "auth30": "owner",
     "requestShape": "application/json {outcome: completed|failed|never_ran}",

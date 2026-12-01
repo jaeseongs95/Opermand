@@ -46,7 +46,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06, RC-A-178: a folder made by the rule is rwx------ with its new parents, and a file made by it is rw-------")
+    @DisplayName("S-D0117-06: a folder made by the rule is rwx------ with its new parents, and a file made by it is rw")
     void newPathsAreOwnerOnly() throws IOException {
         Path folder = directory.resolve("outer").resolve("private");
         rule.createFolder(folder);

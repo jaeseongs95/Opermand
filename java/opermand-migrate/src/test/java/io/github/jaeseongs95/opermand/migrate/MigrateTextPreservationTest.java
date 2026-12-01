@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
 
 /**
- * Requirement 5 (defect D-0015): the UTF-8 bytes of the command and of its two descriptions are kept as they were, whatever the byte position of a multibyte character is.
+ * Requirement 5: the UTF-8 bytes of the command and of its two descriptions are kept as they were, whatever the byte position of a multibyte character is.
  * The commands put a character of two, three and four bytes so that it starts one, two or three bytes before each of the buffer sizes a reader might use (1 KiB to 32 KiB),
  * so that it is split by a chunk of that size if anything reads the text in chunks. The oracle is the text the test wrote, compared as bytes.
  */

@@ -222,7 +222,7 @@ class DesktopAdminHandlerTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0022: DesktopAdminHandler maps start timeout to DESKTOP_START_TIMEOUT and expired lease to DESKTOP_EXPIRED")
+    @DisplayName("DesktopAdminHandler maps start timeout to DESKTOP_START_TIMEOUT and expired lease to DESKTOP_EXPIRED")
     void translatesStartTimeoutAndLeaseExpirationToDistinctErrorCodes(@TempDir Path tmpDir) throws Exception {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();

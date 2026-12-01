@@ -1,7 +1,7 @@
 package io.github.jaeseongs95.opermand.app.operation;
 
 /**
- * How many operations of unknown result wait for the owner, and how many the installation lets wait (defect D-0153). When the number that wait reaches the budget, a new
+ * How many operations of unknown result wait for the owner, and how many the installation lets wait. When the number that wait reaches the budget, a new
  * operation is refused with {@code OPERATION_RECONCILIATION_CAPACITY} and no queued one starts, and nothing but the owner's reconciliation lowers the number: this is what
  * a caller shows the owner next to that refusal, so the refusal names its cause and its way out ({@link OwnerReconciliation#awaiting}).
  *

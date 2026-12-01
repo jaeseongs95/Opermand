@@ -41,7 +41,7 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 
 /**
  * What the file tests of the store need to stand in for the product's wiring: the {@link PrivateStorages} with both rules, a way to open a folder or a file to other
- * accounts (the product does not refuse what exists, decision D-0117, so the tests make wide paths on purpose), and the check that a path that the product created is
+ * accounts (the product does not refuse what exists, decision, so the tests make wide paths on purpose), and the check that a path that the product created is
  * private to its owner. That check is a test tool: the product does not look at who may use an existing path.
  */
 public final class TestStorage {
@@ -56,7 +56,7 @@ public final class TestStorage {
 
     /**
      * Asserts that a file-system ability ({@code posix}, {@code links}, or {@code acl}) is available when a test tagged {@code fs-<ability>} runs.
-     * Tests for unsupported abilities are excluded by Gradle via JUnit Platform tags instead of skipped via {@code Assumptions.assumeTrue} (SSH_PORTAL-D-0064).
+     * Tests for unsupported abilities are excluded by Gradle via JUnit Platform tags instead of skipped via {@code Assumptions.assumeTrue}.
      */
     public static void requireOrSkip(String ability, boolean available, String message) {
         assertThat(available).as("this test requires file-system ability '%s' (%s)", ability, message).isTrue();
@@ -73,7 +73,7 @@ public final class TestStorage {
 
     /**
      * Resolves a Windows well-known SID to its localized {@code NTAccount} name via .NET {@code SecurityIdentifier.Translate} with separated stdout/stderr, a 5-second timeout,
-     * no silent English fallback, and no caching of failures (SSH_PORTAL-D-0140).
+     * no silent English fallback, and no caching of failures.
      */
     public static String resolveWellKnownSid(String sid) {
         if (sid == null || !SID_PATTERN.matcher(sid).matches()) {
@@ -88,7 +88,7 @@ public final class TestStorage {
         return resolved;
     }
 
-    /** Resolves a Windows well-known SID to a {@link UserPrincipal} on the path's file system (SSH_PORTAL-D-0140). */
+    /** Resolves a Windows well-known SID to a {@link UserPrincipal} on the path's file system. */
     public static UserPrincipal lookupBySid(Path anyPath, String sid) throws IOException {
         String account = resolveWellKnownSid(sid);
         return anyPath.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(account);

@@ -4,7 +4,7 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * The instants of one execution that outlive the process (defect D-0038, stage 3 design 3.4): when the session was ready, when the request was sent, when the channel
+ * The instants of one execution that outlive the process (stage 3 design 3.4): when the session was ready, when the request was sent, when the channel
  * was closed. The operation journal keeps the time of each state change; this keeps the time <em>between</em> the steps of one execution, so that a connection that
  * failed at once can be told from one that was lost later.
  *

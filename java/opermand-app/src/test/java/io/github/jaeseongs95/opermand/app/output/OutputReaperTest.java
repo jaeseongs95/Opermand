@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * The reap of the command outputs (RC-A-173, RC-B-004, S3-UC-06): an expired output is removed with its bytes first and its row second; while a maintenance reservation
+ * The reap of the command outputs (S3-UC-06): an expired output is removed with its bytes first and its row second; while a maintenance reservation
  * holds the installation, or while the protection of a store fails, nothing is deleted and the expired bytes stay as they were.
  */
 class OutputReaperTest {
@@ -50,7 +50,7 @@ class OutputReaperTest {
     }
 
     @Test
-    @DisplayName("S-D0162-01 D-0162: an output that is still pending is not removed by the reap even when its reservation time is over; a ready one with the same time is")
+    @DisplayName("S-D0162-01 an output that is still pending is not removed by the reap even when its reservation time is over; a ready one with the same time is")
     void aPendingOutputIsNotRemoved() {
         outputs.add(id(1), NOW.minusSeconds(1), OutputState.PENDING);
         outputs.add(id(2), NOW.minusSeconds(1), OutputState.READY);
@@ -61,7 +61,7 @@ class OutputReaperTest {
     }
 
     @Test
-    @DisplayName("S3-UC-06 / RC-A-173: while maintenance holds the installation nothing is deleted, and the reap resumes after the release")
+    @DisplayName("S3-UC-06: while maintenance holds the installation nothing is deleted, and the reap resumes after the release")
     void maintenanceHoldsTheReapBack() {
         outputs.add(id(1), NOW.minusSeconds(1));
         maintenance.occupy(true);
@@ -74,7 +74,7 @@ class OutputReaperTest {
     }
 
     @Test
-    @DisplayName("S3-UC-06 / RC-B-004: a protection that fails keeps the expired output: no byte and no row is deleted")
+    @DisplayName("S3-UC-06: a protection that fails keeps the expired output: no byte and no row is deleted")
     void aFailingProtectionKeepsTheExpiredOutput() {
         outputs.add(id(1), NOW.minusSeconds(1));
         protection.answer(new ProtectionCheck.Unprotected(StorageArea.OUTPUTS, new IOException("open to others")));

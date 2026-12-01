@@ -2,7 +2,7 @@ package io.github.jaeseongs95.opermand.app.capacity;
 
 import java.util.Optional;
 
-/** The runtime capacity override, one row for the installation, guarded by a single optimistic-locking version (SSH_PORTAL-D-0124). */
+/** The runtime capacity override, one row for the installation, guarded by a single optimistic-locking version. */
 public interface RuntimeCapacityStore {
 
     /** {@code Optional} here has the one meaning "nothing was stored yet". */

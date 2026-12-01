@@ -38,7 +38,7 @@ class OperationTransitionTest {
     private static final Instant HOUR_AFTER_T0 = T0.plus(Duration.ofHours(1));
 
     @Test
-    @DisplayName("RC-A-765 S-D0119-12 a request no rule covers is stored as pending (there is no accepted), is queued by the owner's start, then claimed, run and completed with its evidence")
+    @DisplayName("S-D0119-12 a request no rule covers is stored as pending (there is no accepted), is queued by the owner's start, then claimed, run and completed with its evidence")
     void lifeOfAnOwnerApprovedCommand() {
         Operation pending = pending();
         assertThat(pending.version()).as("the first stored state is the judgement").isEqualTo(1);
@@ -63,7 +63,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-A-083 the default deadline is one hour after the request; a requested deadline at or before the request, or later than one hour, is refused")
+    @DisplayName("the default deadline is one hour after the request; a requested deadline at or before the request, or later than one hour, is refused")
     void deadlineOfTheApproval() {
         assertThat(pending().expiry()).isEqualTo(new Deadline.At(HOUR_AFTER_T0));
         assertThat(Operation.admit(command("fixture-key-000002", "ls", "alpha", new ConflictKey.None(), new Deadline.At(HOUR_AFTER_T0)), id('2'), T0, review()).expiry())
@@ -76,7 +76,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-A-157 S2-ST-06 an operation expires exactly at its deadline, not a nanosecond before; a restored operation keeps its original deadline")
+    @DisplayName("S2-ST-06 an operation expires exactly at its deadline, not a nanosecond before; a restored operation keeps its original deadline")
     void expiryBoundary() {
         Operation pending = pending();
         assertInvalidTransition(() -> pending.expire(HOUR_AFTER_T0.minusNanos(1)));
@@ -92,7 +92,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-A-157 a final operation never moves again, and an expired one cannot be started")
+    @DisplayName("a final operation never moves again, and an expired one cannot be started")
     void finalStatesAreFinal() {
         Operation expired = pending().expire(HOUR_AFTER_T0);
         assertInvalidTransition(() -> expired.enqueue(new StartAuthority.Owner(), HOUR_AFTER_T0));
@@ -173,7 +173,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("S2-ST-03 RC-A-770 completion needs confirming evidence: none is unknown, an exit code other than 0 is failed, file evidence completes a transfer")
+    @DisplayName("S2-ST-03 completion needs confirming evidence: none is unknown, an exit code other than 0 is failed, file evidence completes a transfer")
     void completionNeedsEvidence() {
         Operation noEvidence = running().settle(outcome(ExecutionReason.EXIT, RemoteState.EXITED, new ExitStatus.Exited(0), CleanupState.COMPLETE, Reconciliation.NOT_REQUIRED,
             ResultFlag.OK, new CompletionEvidence.NoEvidence()), T0.plusSeconds(5));
@@ -197,7 +197,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-A-770 RC-B-359 an uncertain execution is unknown and reconciliation is required; nothing starts it again and the same key finds the same operation")
+    @DisplayName("an uncertain execution is unknown and reconciliation is required; nothing starts it again and the same key finds the same operation")
     void uncertainExecutionIsNeverReplayed() {
         ExecutionOutcome lost = ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), List.of("Operation failed; do not replay automatically."));
         Operation unknown = running().settle(lost, T0.plusSeconds(5));
@@ -214,7 +214,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("S2-ST-04 RC-B-200 a restart makes in-flight operations unknown, an owner step expires, a queued one stays queued (and the scheduler expires it past its deadline)")
+    @DisplayName("S2-ST-04 a restart makes in-flight operations unknown, an owner step expires, a queued one stays queued (and the scheduler expires it past its deadline)")
     void recoverAfterRestart() {
         Instant restart = T0.plusSeconds(100);
         for (Operation inFlight : List.of(starting(), running(), terminating())) {
@@ -235,14 +235,14 @@ class OperationTransitionTest {
         assertThat(waitingInQueue.recoverAfterRestart(restart)).as("a queued operation was never tried and is left as it is").isSameAs(waitingInQueue);
         Operation late = waitingInQueue.recoverAfterRestart(HOUR_AFTER_T0.plusSeconds(1));
         assertThat(late).isSameAs(waitingInQueue);
-        assertThat(late.expire(HOUR_AFTER_T0.plusSeconds(1)).state()).as("RC-B-200 the scheduler expires it by its original deadline").isEqualTo(OperationState.EXPIRED);
+        assertThat(late.expire(HOUR_AFTER_T0.plusSeconds(1)).state()).as("the scheduler expires it by its original deadline").isEqualTo(OperationState.EXPIRED);
         for (Operation done : List.of(pending().deny(restart), running().settle(ExecutionOutcome.exited(0, List.of()), restart))) {
             assertThat(done.recoverAfterRestart(restart)).as("an ended operation is left as it is").isSameAs(done);
         }
     }
 
     @Test
-    @DisplayName("RC-B-195 an owner's denial before dispatch ends the operation without any start")
+    @DisplayName("an owner's denial before dispatch ends the operation without any start")
     void denialBeforeDispatch() {
         for (Operation waiting : List.of(pending(), queued())) {
             Operation denied = waiting.deny(T0.plusSeconds(10));
@@ -256,7 +256,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-B-197 an operation that expires while its dispatch guard runs is expired and never runs")
+    @DisplayName("an operation that expires while its dispatch guard runs is expired and never runs")
     void expiryDuringTheDispatchGuard() {
         Operation expired = starting().expire(HOUR_AFTER_T0);
         assertThat(expired.state()).isEqualTo(OperationState.EXPIRED);
@@ -264,7 +264,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-B-199 RC-A-768 RC-A-625 a guard that refuses before dispatch ends the operation as failed without an effect, once")
+    @DisplayName("a guard that refuses before dispatch ends the operation as failed without an effect, once")
     void guardRefusal() {
         DispatchFailure policyChanged = DispatchFailure.refused(DispatchReason.POLICY_CHANGED, DispatchStage.POLICY_GUARD);
         Operation refused = starting().refuseBeforeDispatch(policyChanged, T0.plusSeconds(4));
@@ -281,7 +281,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-A-626 a failure before dispatch and a failure after it are told apart: not dispatched and certain, against unknown and to be reconciled")
+    @DisplayName("a failure before dispatch and a failure after it are told apart: not dispatched and certain, against unknown and to be reconciled")
     void certaintyAfterAFailure() {
         Operation before = starting().refuseBeforeDispatch(DispatchFailure.stepFailed(DispatchStage.START_PERSISTENCE, DispatchReason.PERSISTENCE_FAILED), T0.plusSeconds(4));
         Operation after = running().settle(ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), List.of()), T0.plusSeconds(5));
@@ -354,7 +354,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-A-771 the identity of a submission is kept in the operation: id, key, owner and the contract digest")
+    @DisplayName("the identity of a submission is kept in the operation: id, key, owner and the contract digest")
     void submissionIdentity() {
         NewOperation spec = command("owner-request-key", "printf ok");
         Operation operation = Operation.admit(spec, id('9'), T0, review());
@@ -368,7 +368,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("RC-B-073 RC-B-187 the same request has the same contract digest, and a changed input, owner, target, conflict key or deadline has another")
+    @DisplayName("the same request has the same contract digest, and a changed input, owner, target, conflict key or deadline has another")
     void contractDigest() {
         String text = "printf first\nprintf second\n";
         Digest base = command("same-request-key-001", text).contractDigest();

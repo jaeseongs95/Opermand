@@ -240,7 +240,7 @@ class RuleFixturesTest {
     }
 
     @Test
-    @DisplayName("D-0114: A-TX-BOUNDARY and A-TX-NO-FILE-IO catch TX misuse in store/web and file I/O in @Transactional while sparing CleanStore")
+    @DisplayName("A-TX-BOUNDARY and A-TX-NO-FILE-IO catch TX misuse in store/web and file I/O in @Transactional while sparing CleanStore")
     void a_txBoundary() {
         assertFlagsAndSparesCleanClasses(PortalRules.transactionBoundary(S3_TABLE),
             "TransactionalStore", "TemplateStore", "TxManagerStore", "TransactionalWebController", "TransactionalFileIoService");

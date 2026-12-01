@@ -60,7 +60,7 @@ public interface TargetPlatform {
 
     /**
      * Variant of {@link #prepareCommand(CommandText, WorkingDirectory)} that associates a deterministic execution tag
-     * for targets requiring remote process-tree termination on cancel (SSH_PORTAL-D-0091).
+     * for targets requiring remote process-tree termination on cancel.
      */
     default PreparedCommand prepareCommand(CommandText command, WorkingDirectory workdir, String executionTag) {
         return prepareCommand(command, workdir);
@@ -74,7 +74,7 @@ public interface TargetPlatform {
 
     /**
      * Variant of {@link #prepareSource(SourceText, SourceArguments, WorkingDirectory, SourceRuntime, Elevation)} with an execution tag
-     * for targets requiring remote process-tree termination on cancel (SSH_PORTAL-D-0091).
+     * for targets requiring remote process-tree termination on cancel.
      */
     default PreparedCommand prepareSource(SourceText source, SourceArguments args, WorkingDirectory workdir, SourceRuntime runtime, Elevation elevation,
                                           String executionTag) {

@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * Disk layout and owner-only file operations for encrypted operation-body attachments (stage 4 design B-15).
  *
  * <p>Files live at {@code <attachments>/<id[0..2]>/<id>} with zero path metadata in the database. Writes go to a temporary file in the same bucket created private to
- * the owner via {@link PrivateStorages}, are {@code force(true)}d, and are moved into place with {@code REPLACE_EXISTING} (never {@code ATOMIC_MOVE}, D-0150).
+ * the owner via {@link PrivateStorages}, are {@code force(true)}d, and are moved into place with {@code REPLACE_EXISTING} (never {@code ATOMIC_MOVE}).
  */
 @Component
 public class AttachmentFiles {
@@ -57,7 +57,7 @@ public class AttachmentFiles {
         return roots.attachments().resolve(QUARANTINE_FOLDER).resolve(id.value());
     }
 
-    /** Writes {@code ciphertext} to a private temp file, calls {@code force(true)}, and moves it into place without {@code ATOMIC_MOVE} (D-0150). */
+    /** Writes {@code ciphertext} to a private temp file, calls {@code force(true)}, and moves it into place without {@code ATOMIC_MOVE}. */
     public void write(AttachmentId id, byte[] ciphertext) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(ciphertext, "ciphertext");

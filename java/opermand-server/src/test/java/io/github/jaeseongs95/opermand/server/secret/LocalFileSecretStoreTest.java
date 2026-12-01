@@ -106,7 +106,7 @@ class LocalFileSecretStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S4-RK-04 / D-0064: rejects symbolic links without leaking secret target contents")
+    @DisplayName("S4-RK-04: rejects symbolic links without leaking secret target contents")
     void rejectsSymbolicLinksWithoutLeakingValues(@TempDir Path dir) throws Exception {
         Path secretDir = createPrivateDir(dir);
         LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
@@ -128,7 +128,7 @@ class LocalFileSecretStoreTest {
     }
 
     @Test
-    @DisplayName("SEC-06: rejects secret files exceeding MAX_SECRET_BYTES without leaking contents")
+    @DisplayName("rejects secret files exceeding MAX_SECRET_BYTES without leaking contents")
     void rejectsOversizedSecretFileWithoutLeakingValues(@TempDir Path dir) throws Exception {
         Path secretDir = createPrivateDir(dir);
         String oversized = "OVERSIZE_MARKER_" + "A".repeat(LocalFileSecretStore.MAX_SECRET_BYTES);
@@ -142,7 +142,7 @@ class LocalFileSecretStoreTest {
     }
 
     @Test
-    @DisplayName("SEC-06: rejects invalid UTF-8 bytes in secret files without leaking raw content")
+    @DisplayName("rejects invalid UTF-8 bytes in secret files without leaking raw content")
     void rejectsInvalidUtf8Bytes(@TempDir Path dir) throws Exception {
         Path secretDir = createPrivateDir(dir);
         writePrivateSecret(secretDir.resolve("bad-utf8"), new byte[] {(byte) 0xFF, (byte) 0xFE, 0x41});
@@ -154,7 +154,7 @@ class LocalFileSecretStoreTest {
     }
 
     @Test
-    @DisplayName("SEC-06: rejects wide directory and file permissions on POSIX/NTFS and via PrivateStorages policy")
+    @DisplayName("rejects wide directory and file permissions on POSIX/NTFS and via PrivateStorages policy")
     void rejectsWideDirectoryOrFilePermissions(@TempDir Path dir) throws Exception {
         Path wideDir = dir.resolve("wide-dir");
         Files.createDirectories(wideDir);

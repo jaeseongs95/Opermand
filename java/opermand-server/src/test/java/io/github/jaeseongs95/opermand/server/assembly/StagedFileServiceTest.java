@@ -55,7 +55,7 @@ import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 
 /**
- * The staged files of the opaque file service (design 0.3 item 5, cases RC-B-091, RC-B-129 to RC-B-138, RC-B-371, RC-A-776) on the real artifact store: begin, append,
+ * The staged files of the opaque file service (design 0.3 item 5) on the real artifact store: begin, append,
  * complete, remove, and copy and move that admit an upload of a copy. {@code remove} uses no SSH at all (the fake remote is never called in this class).
  */
 @AssemblyTest
@@ -101,7 +101,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-091 / RC-B-105: a begin repeated with the same owner and key answers the same UUID, the same key with another size is OPERATION_KEY_CONFLICT, and a staged file is complete after its chunks and its digest")
+    @DisplayName("a begin repeated with the same owner and key answers the same UUID, the same key with another size is OPERATION_KEY_CONFLICT, and a staged file is complete after its chunks and its digest")
     void aBeginIsRepeatableAndAFileCompletes() {
         ArtifactUuid uuid = stage("begin-key-0000000001", bytes(2000, 5));
 
@@ -117,7 +117,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("S3-AR-02 / RC-A-180: a begin that the budget or the file limit refuses answers the refusal with its numbers and stores nothing")
+    @DisplayName("S3-AR-02: a begin that the budget or the file limit refuses answers the refusal with its numbers and stores nothing")
     void aRefusedBeginAnswersTheNumbers() {
         StagedBegin refused = staged.begin(OWNER, "begin-key-0000000002", new FileName("big.bin"), 20_000);
 
@@ -129,7 +129,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-137: a wrong chunk digest changes nothing, another owner's UUID is not found, and removing twice answers the same tombstone")
+    @DisplayName("a wrong chunk digest changes nothing, another owner's UUID is not found, and removing twice answers the same tombstone")
     void aWrongChunkAndAnotherOwnerChangeNothing() {
         ArtifactUuid uuid = begin("chunk-key-0000000001", 10);
         byte[] bytes = bytes(10, 1);
@@ -152,7 +152,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-371: after its time an upload that is still staging refuses a chunk and a completion with ARTIFACT_EXPIRED, and its received bytes do not change")
+    @DisplayName("after its time an upload that is still staging refuses a chunk and a completion with ARTIFACT_EXPIRED, and its received bytes do not change")
     void anExpiredUploadRefusesChunks() {
         ArtifactUuid uuid = new io.github.jaeseongs95.opermand.domain.id.ArtifactUuidGenerator(new java.security.SecureRandom()).next();
         ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, new FileName("f.bin"), 10, new ArtifactOrigin.Staged(uuid, OWNER, "expire-key-0000000001"),
@@ -168,7 +168,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-138: an operation key with a line break at its end is refused before any admission, for copy and for move")
+    @DisplayName("an operation key with a line break at its end is refused before any admission, for copy and for move")
     void aKeyWithALineBreakIsRefusedBeforeAdmission() {
         ArtifactUuid uuid = stage("break-key-0000000001", bytes(100, 3));
 
@@ -182,7 +182,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-129: a copy admits one upload of a bound copy and keeps the staged file; the same key and content answers the same operation without a second admission, other content is OPERATION_KEY_CONFLICT, another revision is TARGET_REVISION_CONFLICT")
+    @DisplayName("a copy admits one upload of a bound copy and keeps the staged file; the same key and content answers the same operation without a second admission, other content is OPERATION_KEY_CONFLICT, another revision is TARGET_REVISION_CONFLICT")
     void aCopyAdmitsOneUploadOfACopyAndIsRepeatable() {
         byte[] bytes = bytes(700, 4);
         ArtifactUuid uuid = stage("copy-key-00000000001", bytes);
@@ -213,7 +213,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("RC-B-130 / RC-B-131 / RC-B-132 / D-0035: a move consumes the staged file only when the operation completed with FilePublished of this very content; a completion without it, with another digest, or an unknown operation consumes nothing; remove is busy while an action is open")
+    @DisplayName("a move consumes the staged file only when the operation completed with FilePublished of this very content; a completion without it, with another digest, or an unknown operation consumes nothing; remove is busy while an action is open")
     void aMoveConsumesTheStagedFileOnlyOnConfirmedPublication() {
         byte[] bytes = bytes(500, 6);
         ArtifactUuid uuid = stage("move-key-00000000001", bytes);
@@ -246,7 +246,7 @@ class StagedFileServiceTest {
     }
 
     @Test
-    @DisplayName("RC-A-776 / RC-A-777: while a maintenance reservation holds the installation no staged file is begun, appended or sent; after the release it works again")
+    @DisplayName("while a maintenance reservation holds the installation no staged file is begun, appended or sent; after the release it works again")
     void maintenanceRefusesStagedWork() {
         ArtifactUuid uuid = stage("maint-key-00000000001", bytes(100, 1));
         maintenance.reserve(java.time.Instant.EPOCH);
@@ -291,7 +291,7 @@ class StagedFileServiceTest {
 
         assertThat(registry.budget().chargedBytes()).isEqualTo(before);
         assertThat(registry.holding()).hasSize(1);
-        assertThat(staged.stat(OWNER, uuid).actions()).as("the reserved action is refused, not left reserved (D-0155)").extracting(StagedAction::state)
+        assertThat(staged.stat(OWNER, uuid).actions()).as("the reserved action is refused, not left reserved").extracting(StagedAction::state)
             .containsExactly(StagedActionState.REFUSED);
     }
 

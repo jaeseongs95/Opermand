@@ -61,8 +61,8 @@ import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
 
 /**
- * What a copy or a move of a staged file leaves behind when it is cut off, and how the same key and the next start settle it (defects D-0155, D-0156 and D-0157; cases
- * RC-B-133 and RC-B-134 in the form this product has them: the journal is the queue). The real journal, artifact registry, payload stores, intake and dispatcher run; the SFTP
+ * What a copy or a move of a staged file leaves behind when it is cut off, and how the same key and the next start settle it (cases
+ * in the form this product has them: the journal is the queue). The real journal, artifact registry, payload stores, intake and dispatcher run; the SFTP
  * boundary is a plain test class. A cut-off is made by wrapping the admission (it admits and then fails, or fails before it admits) and by a journal that cannot be asked for
  * the key for a while, which is what a stop between two steps looks like to the use case.
  */
@@ -132,10 +132,10 @@ class StagedPlacementRecoveryTest {
         targets.reset();
     }
 
-    // ---- RC-B-134: an action whose outcome is not known stops a move ----
+    // an action whose outcome is not known stops a move ----
 
     @Test
-    @DisplayName("S-D0156-01 D-0156 RC-B-134: after a copy whose operation is UNKNOWN a move with another key is OPAQUE_ACTION_RECONCILIATION_REQUIRED, remove is busy, the same copy answers the same operation; once the owner reconciled, the move is accepted")
+    @DisplayName("S-D0156-01 after a copy whose operation is UNKNOWN a move with another key is OPAQUE_ACTION_RECONCILIATION_REQUIRED, remove is busy, the same copy answers the same operation; once the owner reconciled, the move is accepted")
     void anUnknownCopyStopsANewMoveUntilTheOwnerReconciles() throws Exception {
         transfer.onUpload(transfer.losesTheOriginal());
         ArtifactUuid uuid = stage(bytes(300, 1));
@@ -159,7 +159,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0156-02 D-0156 RC-B-134: a submitted copy that is not in the journal stops a move as well; a copy that is only pending does not (each action has a copy of its own)")
+    @DisplayName("S-D0156-02 a submitted copy that is not in the journal stops a move as well; a copy that is only pending does not (each action has a copy of its own)")
     void aMissingCopyStopsAMoveAndAPendingCopyDoesNot() {
         ArtifactUuid uuid = stage(bytes(200, 2));
         OperationId pending = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-pending-key-00001", "/srv/pending.bin")));
@@ -179,10 +179,10 @@ class StagedPlacementRecoveryTest {
             RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.OPAQUE_ACTION_RECONCILIATION_REQUIRED));
     }
 
-    // ---- D-0155: the order, and a key that is sent again ----
+    // the order, and a key that is sent again ----
 
     @Test
-    @DisplayName("S-D0155-01 D-0155: a call cut off after the admission leaves the action reserved; the same key again is the same operation, the action is submitted and the copy is pinned by it, and no second operation exists")
+    @DisplayName("S-D0155-01 a call cut off after the admission leaves the action reserved; the same key again is the same operation, the action is submitted and the copy is pinned by it, and no second operation exists")
     void theSameKeyAfterACutOffCallConvergesOnTheSameOperation() {
         ArtifactUuid uuid = stage(bytes(400, 4));
         AtomicBoolean blind = new AtomicBoolean(true);
@@ -207,7 +207,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0156-03 D-0156 RC-B-133: the start settles a reserved action by the journal: the one whose operation is there is submitted and pins its copy, the one whose operation never reached the journal is refused and nothing is sent")
+    @DisplayName("S-D0156-03 the start settles a reserved action by the journal: the one whose operation is there is submitted and pins its copy, the one whose operation never reached the journal is refused and nothing is sent")
     void theStartSettlesReservedActionsByTheJournal() {
         AtomicBoolean blind = new AtomicBoolean(true);
         ArtifactUuid accepted = stage(bytes(150, 5));
@@ -235,10 +235,10 @@ class StagedPlacementRecoveryTest {
         intake.deny(acceptedAction.requestId());
     }
 
-    // ---- D-0157: the settlement does not depend on the call in memory ----
+    // the settlement does not depend on the call in memory ----
 
     @Test
-    @DisplayName("S-D0157-01 D-0157: an operation that ended while nobody told the listeners leaves its copy pinned and its action submitted; the settlement finds both in the stored state and gives the copy back and settles the action")
+    @DisplayName("S-D0157-01 an operation that ended while nobody told the listeners leaves its copy pinned and its action submitted; the settlement finds both in the stored state and gives the copy back and settles the action")
     void anEndedOperationWhoseListenersWereNotToldIsSettledFromTheStoredState() {
         ArtifactUuid uuid = stage(bytes(250, 7));
         OperationId id = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-lost-call-key-001", "/srv/lost-call.bin")));
@@ -258,7 +258,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0157-02 D-0157: the sweep of every minute leaves an operation that ended a moment ago to the call that ended it; the settlement of the start does not wait")
+    @DisplayName("S-D0157-02 the sweep of every minute leaves an operation that ended a moment ago to the call that ended it; the settlement of the start does not wait")
     void aYoungEndIsLeftToTheCallThatMadeIt() {
         ArtifactUuid uuid = stage(bytes(120, 8));
         OperationId id = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-young-end-key-001", "/srv/young.bin")));
@@ -273,7 +273,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0157-03 D-0157: a copy whose operation is still pending stays pinned and its action submitted whatever the settlement does")
+    @DisplayName("S-D0157-03 a copy whose operation is still pending stays pinned and its action submitted whatever the settlement does")
     void aPendingOperationKeepsItsCopyPinned() {
         ArtifactUuid uuid = stage(bytes(120, 9));
         OperationId id = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-still-pending-key1", "/srv/still.bin")));

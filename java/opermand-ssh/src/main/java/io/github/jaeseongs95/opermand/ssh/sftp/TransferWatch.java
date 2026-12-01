@@ -76,7 +76,7 @@ public final class TransferWatch implements AutoCloseable {
         }
     }
 
-    /** Sealed checkpoint state so transfer loops can pattern-match without Optional.isPresent()/orElseThrow() (SSH_PORTAL-D-0110). */
+    /** Sealed checkpoint state so transfer loops can pattern-match without Optional.isPresent/orElseThrow. */
     public sealed interface StopState permits StopState.Running, StopState.Stopped {
         record Running() implements StopState {
         }

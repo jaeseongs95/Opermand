@@ -11,7 +11,7 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 
 /**
- * Storage port for encrypted operation-body attachments (D-0092, stage 4 design B-15).
+ * Storage port for encrypted operation-body attachments (stage 4 design B-15).
  *
  * <p>File/crypto methods ({@link #prepare}, {@link #discardPrepared}, {@link #decrypt}, {@link #storedFilesOlderThan}, {@link #quarantine}) perform zero database calls
  * and must run outside database transactions (Principles 4.4). Metadata methods ({@link #recordMetadata}, {@link #findMetadata}, {@link #existingMetadataIds}) perform

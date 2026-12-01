@@ -1,7 +1,7 @@
 package io.github.jaeseongs95.opermand.app.remote;
 
 /**
- * The moments of one execution the adapter notes (stage 3 design 3.4, defect D-0038), in the order they normally happen. A phase that did not happen is simply not
+ * The moments of one execution the adapter notes (stage 3 design 3.4), in the order they normally happen. A phase that did not happen is simply not
  * in the timeline: a connection that failed has {@link #CONNECT_STARTED} and nothing after it.
  */
 public enum ExecutionPhase {

@@ -6,7 +6,7 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 
 /**
  * Which limit refused a request. Each has its own error code, so a full request store, a full execution queue and an exhausted reconciliation budget are never one
- * message (defect D-0038; 2.x answered the first with the code-less text "Queue full", approval-queue.mjs:52).
+ * message (2.x answered the first with the code-less text "Queue full", approval-queue.mjs:52).
  */
 public enum CapacityKind {
     /** The approval store holds as many open requests as the request capacity allows. */

@@ -33,7 +33,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
 /**
- * TC-D0124-03/04 & RC-B-405..409: single optimistic lock via Spring Data JDBC {@code @Version} on {@code runtime_capacity}.
+ * TC-D0124-03/04 & ..409: single optimistic lock via Spring Data JDBC {@code @Version} on {@code runtime_capacity}.
  */
 @StoreTest
 @Import({JdbcRuntimeCapacityStore.class, CapacityMapper.class})
@@ -58,7 +58,7 @@ class JdbcRuntimeCapacityStoreTest {
     }
 
     @Test
-    @DisplayName("TC-D0124-03 / RC-B-405: nothing is stored on a fresh installation; the first initialize stores version 1 and a later initialize returns the stored state")
+    @DisplayName("TC-D0124-03: nothing is stored on a fresh installation; the first initialize stores version 1 and a later initialize returns the stored state")
     void theStoredStateWinsOverALaterInitialize() {
         assertThat(store.read()).isEmpty();
         CapacityState first = state(1L, 40, 4, explicit("alpha", 7, null));
@@ -73,7 +73,7 @@ class JdbcRuntimeCapacityStoreTest {
     }
 
     @Test
-    @DisplayName("TC-D0124-03 / RC-B-405: a reduction advances @Version by 1 and a stale version changes nothing")
+    @DisplayName("TC-D0124-03: a reduction advances @Version by 1 and a stale version changes nothing")
     void aReductionIsStoredAndAStaleVersionChangesNothing() {
         CapacityState first = state(1L, 20, 2, explicit("alpha", 7, null), explicit("windows", null, 1));
         store.initialize(first);
@@ -90,7 +90,7 @@ class JdbcRuntimeCapacityStoreTest {
     }
 
     @Test
-    @DisplayName("TC-D0124-04 / RC-B-406: of two writers from the same @Version, the second is refused with CAPACITY_REVISION_CONFLICT and its state is not stored")
+    @DisplayName("TC-D0124-04: of two writers from the same @Version, the second is refused with CAPACITY_REVISION_CONFLICT and its state is not stored")
     void theSecondWriterOfTheSameVersionIsRefused() {
         CapacityState first = state(1L, 10, 2);
         store.initialize(first);
@@ -105,7 +105,7 @@ class JdbcRuntimeCapacityStoreTest {
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @DisplayName("TC-D0124-04 / RC-B-406: two threads writing from the same @Version at once leave exactly one winner (version 2) and refuse the other")
+    @DisplayName("TC-D0124-04: two threads writing from the same @Version at once leave exactly one winner (version 2) and refuse the other")
     void concurrentWritersOfTheSameVersionLeaveOneState() throws Exception {
         CapacityState first = state(1L, 10, 2);
         CapacityState stateB = state(1L, 5, 2, explicit("alpha", 3, null));
@@ -132,7 +132,7 @@ class JdbcRuntimeCapacityStoreTest {
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @DisplayName("RC-B-405: two threads that initialize an empty store at the same time both get the same state, the winner's")
+    @DisplayName("two threads that initialize an empty store at the same time both get the same state, the winner's")
     void concurrentFirstWritersGetOneState() throws Exception {
         CapacityState stateB = state(1L, 5, 2, explicit("alpha", 3, null));
         CapacityState stateC = state(1L, 6, 3, explicit("beta", null, 2));
@@ -152,7 +152,7 @@ class JdbcRuntimeCapacityStoreTest {
     }
 
     @Test
-    @DisplayName("RC-B-407: a value that breaks a CHECK or NOT NULL of the schema cannot be stored")
+    @DisplayName("a value that breaks a CHECK or NOT NULL of the schema cannot be stored")
     void aValueThatBreaksTheSchemaCannotBeStored() {
         String insert = "INSERT INTO runtime_capacity (id, queue_capacity, max_concurrency, version) VALUES (?, ?, ?, ?)";
 
@@ -167,7 +167,7 @@ class JdbcRuntimeCapacityStoreTest {
     }
 
     @Test
-    @DisplayName("RC-B-409: the override of a target that is not in the configuration is stored and read back; a state that names a target twice is refused")
+    @DisplayName("the override of a target that is not in the configuration is stored and read back; a state that names a target twice is refused")
     void theOverrideOfAnUnknownTargetIsKept() {
         CapacityState first = state(1L, 10, 2, explicit("windows", 7, null));
         store.initialize(first);

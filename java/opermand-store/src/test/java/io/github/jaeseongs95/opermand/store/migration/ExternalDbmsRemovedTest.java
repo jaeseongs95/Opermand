@@ -13,7 +13,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * S-D0109-22 (D-0103): the product does not test other DBMSs (Principles 7.3: "other DBMS support is not tested; the driver is the user's part"). The tests run on the
+ * S-D0109-22: the product does not test other DBMSs (Principles 7.3: "other DBMS support is not tested; the driver is the user's part"). The tests run on the
  * embedded H2 database only: there is no PostgreSQL driver on the test class path, no external-DBMS test support, and no test launcher listener or environment
  * post-processor that points the tests at another database.
  */

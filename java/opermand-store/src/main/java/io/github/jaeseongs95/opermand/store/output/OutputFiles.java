@@ -33,7 +33,7 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 /**
  * The files of the output folder (design 8.5): where the three payload files of an output are, and how they are created and opened. The folder and the files that this class
  * creates are private to their owner on every kind of file store: how that is made belongs to {@link PrivateStorages}, which picks the rule by what the file store offers
- * (permission bits, or an access control list on an NTFS volume) and refuses a file store with neither. What exists is used as it is (decision D-0117): who else may use it,
+ * (permission bits, or an access control list on an NTFS volume) and refuses a file store with neither. What exists is used as it is (decision): who else may use it,
  * who owns it and whether it is reached by a link are not asked; a file that is not a regular file and a folder that is not a folder are refused. This class holds no copy
  * of the rule. A refusing or failing file system is a {@link RequestRefusedException} with {@link ExecutionErrorCode#OUTPUT_CAPTURE_FAILED} (the output has no code of its
  * own for an unusable store yet) and the cause attached.
@@ -43,7 +43,7 @@ public class OutputFiles {
 
     /**
      * The payload files of one output: stored with opaque 2-hex tags (no file extension) so the filesystem never reveals whether
-     * an encrypted blob is a raw spool, staging file, or finalized output (SSH_PORTAL-D-0093).
+     * an encrypted blob is a raw spool, staging file, or finalized output.
      */
     public enum PayloadKind {
         STREAM("01"), PART("02"), OUT("00");
@@ -177,7 +177,7 @@ public class OutputFiles {
 
     /**
      * Renames {@code part} to {@code target} with explicit {@code REPLACE_EXISTING} semantics across operating systems, falling back to a non-atomic replace when the
-     * file system does not support {@code ATOMIC_MOVE} (defect D-0150), retrying boundedly on transient {@link AccessDeniedException} (defect D-0168),
+     * file system does not support {@code ATOMIC_MOVE}, retrying boundedly on transient {@link AccessDeniedException},
      * and best-effort forces the folder entry to disk where supported.
      */
     public void moveIntoPlace(Path part, Path target) {
@@ -191,7 +191,7 @@ public class OutputFiles {
     /**
      * Best-effort forces the folder entries to disk. Java has no portable directory fsync: a folder can be opened and forced only on POSIX file stores that support
      * directory fsync. When a file system (such as overlayfs/FUSE/container mounts) rejects directory fsync with {@code IOException} or
-     * {@code UnsupportedOperationException}, log a warning and continue rather than failing output completion only on Linux (defect D-0151).
+     * {@code UnsupportedOperationException}, log a warning and continue rather than failing output completion only on Linux.
      */
     public void syncDirectory() {
         vault.syncDirectoryBestEffort(directory());

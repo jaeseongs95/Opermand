@@ -27,8 +27,8 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 
 /**
- * The administrator's override of the queue and concurrency limits (cases RC-B-410 and its neighbours). A change is one optimistic-locking update on the single monotonic
- * {@code version} the administrator saw (SSH_PORTAL-D-0124). It is refused while a maintenance reservation holds the installation ({@code MAINTENANCE_ACTIVE}), for a stale
+ * The administrator's override of the queue and concurrency limits. A change is one optimistic-locking update on the single monotonic
+ * {@code version} the administrator saw. It is refused while a maintenance reservation holds the installation ({@code MAINTENANCE_ACTIVE}), for a stale
  * version ({@code CAPACITY_REVISION_CONFLICT}), or for a duplicate/unknown target, and no refusal changes the stored value.
  */
 @Service
@@ -93,7 +93,7 @@ public class CapacityService {
     /**
      * Replaces the limits with {@code proposed}, under the version the administrator saw. The version of {@code proposed} is ignored: the store advances the version by 1.
      * Runs inside one transaction: maintenance, version, and target validation are checked against read-only state before any write or default initialization, so a refusal
-     * never mutates or initializes the database (SSH_PORTAL-D-0124).
+     * never mutates or initializes the database.
      */
     @Transactional
     public CapacityState update(long expectedVersion, CapacityState proposed) {

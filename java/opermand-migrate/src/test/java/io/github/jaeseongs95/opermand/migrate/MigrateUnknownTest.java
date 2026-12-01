@@ -37,7 +37,7 @@ import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
 
 /**
- * Requirement 7 (defects D-0152, D-0153: 2.4.2 stopped every new command because 32 operations were unknown). The 3.0 store counts every unknown operation, imported ones
+ * Requirement 7 (2.4.2 stopped every new command because 32 operations were unknown). The 3.0 store counts every unknown operation, imported ones
  * included, against the unknown budget, so the migration refuses a result that would use the budget up, and says why; the count is proved against the store's own claim.
  */
 class MigrateUnknownTest {

@@ -91,7 +91,7 @@ class StartupRecoveryTest {
     }
 
     @Test
-    @DisplayName("S3-UC-05 RC-B-493 an operation that was running is unknown and never sent again, a pending one expires, a finished one is not touched, and a queued one is dispatched once; each ended one is announced once and nobody is audited")
+    @DisplayName("S3-UC-05 an operation that was running is unknown and never sent again, a pending one expires, a finished one is not touched, and a queued one is dispatched once; each ended one is announced once and nobody is audited")
     void inFlightOperationsAreClosedAndNothingIsReplayed() throws Exception {
         Operation wasRunning = running("touch was-running");
         Operation wasPending = pending("touch was-pending");

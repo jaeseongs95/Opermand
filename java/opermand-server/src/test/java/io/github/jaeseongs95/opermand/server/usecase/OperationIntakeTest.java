@@ -84,7 +84,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-B-233 the same key and contract is one operation: a second and a parallel submit return the same identity, and the journal holds one row for the key")
+    @DisplayName("the same key and contract is one operation: a second and a parallel submit return the same identity, and the journal holds one row for the key")
     void theSameKeyIsOneOperation() throws Exception {
         NewOperation spec = kit.command("touch same-key");
         Operation first = intake.submit(spec);
@@ -99,7 +99,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-B-235 the same key with a changed command is OPERATION_KEY_CONFLICT, and an independent key is accepted; the first operation is untouched")
+    @DisplayName("the same key with a changed command is OPERATION_KEY_CONFLICT, and an independent key is accepted; the first operation is untouched")
     void aChangedContractForAKnownKeyIsRefused() {
         RequestKey key = kit.newKey();
         Operation first = intake.submit(kit.command(key, "touch original"));
@@ -113,7 +113,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-B-234 an operation for a target revision that is not the current one is TARGET_REVISION_CONFLICT, a switched-off target is TARGET_UNAVAILABLE, and nothing is written")
+    @DisplayName("an operation for a target revision that is not the current one is TARGET_REVISION_CONFLICT, a switched-off target is TARGET_UNAVAILABLE, and nothing is written")
     void theTargetIsCheckedAtTheDoor() {
         NewOperation stale = kit.command("touch stale");
         targets.change("Web changed");
@@ -129,7 +129,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-B-238 RC-A-469 a request in a maintenance window is MAINTENANCE_ACTIVE and writes nothing, so the same key is accepted after the window")
+    @DisplayName("a request in a maintenance window is MAINTENANCE_ACTIVE and writes nothing, so the same key is accepted after the window")
     void aRefusedRequestFreesItsKey() {
         NewOperation spec = kit.command("touch window");
         maintenance.reserve(java.time.Instant.EPOCH);
@@ -147,7 +147,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-A-145 an audit that does not become durable stops the approval with StepFailed(START_AUDIT, AUDIT_FAILED): the operation stays pending, nothing runs, and the approval works when the audit does")
+    @DisplayName("an audit that does not become durable stops the approval with StepFailed(START_AUDIT, AUDIT_FAILED): the operation stays pending, nothing runs, and the approval works when the audit does")
     void anApprovalNeedsItsAudit() throws Exception {
         Operation pending = intake.submit(kit.command("touch audited-approval"));
         audit.failOn(AuditAction.EXECUTION_QUEUED);
@@ -165,7 +165,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-A-144 a denied operation never runs, is audited and announced once, and cannot be approved afterwards")
+    @DisplayName("a denied operation never runs, is audited and announced once, and cannot be approved afterwards")
     void aDeniedOperationNeverRuns() {
         Operation pending = intake.submit(kit.command("touch denied"));
         Operation denied = intake.deny(pending.id());
@@ -180,7 +180,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-A-146 RC-A-470 an operation whose deadline passes while it waits for the owner expires by its own timer, wakes the observer, is audited, and can no longer be approved")
+    @DisplayName("an operation whose deadline passes while it waits for the owner expires by its own timer, wakes the observer, is audited, and can no longer be approved")
     void aPendingOperationExpiresByItsTimer() throws Exception {
         Operation pending = intake.submit(kit.command("touch late", new Deadline.At(Instant.now().plusMillis(400))));
         Observation seen = operations.observe(pending.id(), Duration.ofSeconds(10), new CancelSource()).toCompletableFuture().get(15, TimeUnit.SECONDS);
@@ -195,7 +195,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-A-142 an observer that waits for a change is woken by the approval and sees the new state, not a timeout")
+    @DisplayName("an observer that waits for a change is woken by the approval and sees the new state, not a timeout")
     void anObserverIsWokenByTheApproval() throws Exception {
         Operation pending = intake.submit(kit.command("touch wake-me"));
         CompletableFuture<Observation> watching = operations.observe(pending.id(), Duration.ofSeconds(20), new CancelSource()).toCompletableFuture();
@@ -208,7 +208,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-B-242 RC-B-193 an observe without a wait returns the running operation at once; an observer that aborts ends only its wait with OPERATION_OBSERVER_ABORTED and the operation runs on")
+    @DisplayName("an observe without a wait returns the running operation at once; an observer that aborts ends only its wait with OPERATION_OBSERVER_ABORTED and the operation runs on")
     void observeReturnsRunningAndAnAbortCancelsNothing() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         executor.when("held", executor.blocksUntil(release));
@@ -233,7 +233,7 @@ class OperationIntakeTest {
     }
 
     @Test
-    @DisplayName("RC-B-234 an observer that waited, and a cancel, are TARGET_REVISION_CONFLICT when the target changed since the operation was approved")
+    @DisplayName("an observer that waited, and a cancel, are TARGET_REVISION_CONFLICT when the target changed since the operation was approved")
     void aChangedTargetIsAConflictAfterTheWaitAndForACancel() throws Exception {
         Operation pending = intake.submit(kit.command("touch moved-target"));
         CompletionStage<Observation> waiting = operations.observe(pending.id(), Duration.ofMillis(300), new CancelSource());

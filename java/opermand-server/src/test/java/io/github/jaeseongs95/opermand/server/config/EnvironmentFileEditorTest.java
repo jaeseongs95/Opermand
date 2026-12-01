@@ -344,7 +344,7 @@ class EnvironmentFileEditorTest {
     }
 
     @Test
-    @DisplayName("W6-SEC-05: uses keyed HMAC revisions, rejects oversized or wide-permission env files")
+    @DisplayName("uses keyed HMAC revisions, rejects oversized or wide-permission env files")
     void enforcesHmacRevisionSizeCapAndOwnerOnlyPermissions(@TempDir Path root) throws Exception {
         Path envFile = root.resolve("hmac.env");
         String content = "BRIDGE_DISPLAY_NAME=Alpha\nBRIDGE_ADMIN_TOKEN=token-value-123456\n";
@@ -400,7 +400,7 @@ class EnvironmentFileEditorTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("W6-SEC-05: rejects symbolic-link env files")
+    @DisplayName("rejects symbolic-link env files")
     void rejectsSymlinkEnvFile(@TempDir Path root) throws Exception {
         Path realTarget = root.resolve("real.env");
         writePrivateEnvFile(realTarget, "BRIDGE_DISPLAY_NAME=Real\n");

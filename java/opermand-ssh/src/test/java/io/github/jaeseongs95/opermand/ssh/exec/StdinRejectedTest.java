@@ -29,7 +29,7 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.util.unit.DataSize;
 
 /**
- * An executor that refuses to run the writer of the standard input (defect SSH_PORTAL-D-0052): the input is never written, so a command that waits for it waits for ever,
+ * An executor that refuses to run the writer of the standard input: the input is never written, so a command that waits for it waits for ever,
  * and the run used to go on as if the input had been delivered. The real {@link MinaRemoteExecutor} over the MINA test server; the task executor of the command executor
  * accepts the two readers of the output and refuses the third task, the writer of the input.
  */
@@ -66,7 +66,7 @@ class StdinRejectedTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0052 an executor that refuses the writer of the standard input stops the run as INPUT_FAILED with the end of the command unknown; it is not a run whose input was delivered")
+    @DisplayName("an executor that refuses the writer of the standard input stops the run as INPUT_FAILED with the end of the command unknown; it is not a run whose input was delivered")
     void aRefusedInputWriterStopsTheRun() throws Exception {
         server = EmbeddedSshServer.builder().password(USER, PASSWORD).script("wait-for-input", ScriptedCommand.hangs()).start();
         adapter = AdapterFixture.start(AdapterFixture.defaultSettings(), real -> refusingAfter(real, 2));

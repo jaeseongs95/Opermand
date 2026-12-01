@@ -33,7 +33,7 @@
 
 Playwright 1.62.1로 Chromium·Firefox·WebKit의 같은 93개 검사를 실행해 총 279개가 통과했습니다. 21개 화면 배치와 126개 스크롤 영역 검사를 포함합니다. WebKit은 실제 macOS/iOS Safari 앱 검증과 구분하며 모바일 실기기·모바일 Safari 터치 제스처는 제외했습니다.
 
-2026-10-19에는 최신 후보로 Chromium·Firefox·WebKit 각 114개, 총 342개 검사를 다시 통과했습니다. TEST·운영·AI Research의 배포와 보존 검증, `main` 푸시와 [v1.6.0 릴리스](https://github.com/jaeseongs95/ssh-approval-portal/releases/tag/v1.6.0) 발행을 마쳤습니다. 릴리스 자산 다섯 개의 공개 다운로드 크기와 SHA-256도 확인했습니다.
+2026-10-19에는 최신 후보로 Chromium·Firefox·WebKit 각 114개, 총 342개 검사를 다시 통과했습니다. TEST·운영·AI Research의 배포와 보존 검증, `main` 푸시와 [v1.6.0 릴리스](https://github.com/jaeseongs95/Opermand/releases/tag/v1.6.0) 발행을 마쳤습니다. 릴리스 자산 다섯 개의 공개 다운로드 크기와 SHA-256도 확인했습니다.
 
 ## 로컬 후속 수정
 
@@ -60,7 +60,7 @@ Playwright 1.62.1로 Chromium·Firefox·WebKit의 같은 93개 검사를 실행�
 2. **공급자 독립 — 로컬 HTTPS·토큰 검증 완료:** [Cloudflare 없는 HTTPS·토큰 경로](non-cloudflare-https.ko.md)의 설치·승인·실제 SSH·전송과 인증/TLS 실패 거부를 Ubuntu 24.04·22.04 격리 환경에서 확인했습니다. 공개 CA·DNS·실제 SSO 로그인은 별도입니다.
 
    **후속 개발 중:** [일반 OIDC 경로](oidc-https.ko.md)에 issuer·client·서명·검증된 owner 이메일 확인과 관리자 토큰 fallback 거부를 추가하고 있습니다. 세션·code/state/nonce/PKCE는 OAuth2 Proxy가 처리하며 중계기는 ID 토큰을 독립 검증합니다. Caddy와 OAuth2 Proxy의 실제 설정 파싱은 격리 환경에서 확인했고, 실제 공개 인증서·공개 DNS·외부 계정 로그인과 배포는 아직 검증하지 않았습니다.
-3. **AIK·AGS 실제 통합 — 상위 계약 대기:** AI-Kubernetes `07ebe7242e97ec13316cdbb017a0408a3b0775fe`의 공개 계약을 읽기 전용으로 확인했습니다. runtime integration 미인증과 AGS 2.9.0 host integration manifest 부재가 남아 있습니다. 권한·작업·실행·결과의 실제 연결은 미완료이며 합성 fixture로 대체하지 않습니다.
+3. **외부 오케스트레이터 통합 — 상위 계약 대기:** 상위 공통 계약 확인 및 런타임 연동 매니페스트 검증이 남아 있습니다. 권한·작업·실행·결과의 실제 연결은 미완료이며 합성 fixture로 대체하지 않습니다.
 4. **여러 서버 통합 관리자 — 로컬 구현·검증 완료:** [다중 대상 관리자](multi-targets.ko.md)는 기존 한 중계기의 등록 대상을 활용합니다. 요청 조회·정책 편집·전체 ENV 범위, 명시적 정책 이동, 서버별 초안, 비활성 정책 보존, 조회 경합·언어 변경 보호를 확인했습니다. Chromium·Firefox·WebKit 각 108개 검사와 Ubuntu 24.04의 Node 270개·Python 34개 검사, 실제 SSH·전송·보존·복구 및 독립 감사를 통과했습니다. 별도 설치된 시험·운영·Research 중계기의 federation은 포함하지 않습니다.
 5. **모바일 실기기 — 사용자 요청으로 제외:** iOS·Android 실제 기기와 모바일 Safari 터치 검증은 이번 범위에 포함하지 않습니다. Playwright의 화면 크기·키보드·스크롤 검사와 구분합니다.
 6. **플랫폼별 파일 전달:** ChatGPT·Claude의 실제 입력·수신과 계정별 제약을 확인합니다. 불투명 ID를 주소로 꾸미거나 인증을 우회하지 않습니다.

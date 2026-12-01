@@ -78,8 +78,8 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * The upload and the download use cases on the real artifact store (H2 and real files) with the SSH boundary faked: cases of defects D-0035 (no completed operation without
- * the evidence), D-0013 and decision D3-17 (a read-only download never leaves the target in doubt), D-0012 (the reservation refusal and its numbers), and design 4.6 (permission
+ * The upload and the download use cases on the real artifact store (H2 and real files) with the SSH boundary faked: cases of (no completed operation without
+ * the evidence) and decision D3-17 (a read-only download never leaves the target in doubt) (the reservation refusal and its numbers), and design 4.6 (permission
  * bits are never set on a target that cannot set them, and never ignored silently).
  */
 @AssemblyTest
@@ -122,7 +122,7 @@ class TransferServicesTest {
     // ---- upload ----
 
     @Test
-    @DisplayName("S3-SF-01 / D-0035 / G4: a published upload completes only with the FilePublished evidence of the approved digest; the target got exactly the stored bytes, once")
+    @DisplayName("S3-SF-01 / G4: a published upload completes only with the FilePublished evidence of the approved digest; the target got exactly the stored bytes, once")
     void aPublishedUploadCompletesWithItsEvidence() {
         byte[] bytes = bytes(1500, 7);
         UploadJob job = uploadJob(readyUpload(bytes), bytes, new FilePermission.PlatformDefault(), Elevation.NONE, targets.linux());
@@ -139,7 +139,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("D-0035: the answers of an upload that is not a confirmed publication are never a completion: the digest that does not match the approved one, a failure after the replacement, a refusal, a result that is not known")
+    @DisplayName("the answers of an upload that is not a confirmed publication are never a completion: the digest that does not match the approved one, a failure after the replacement, a refusal, a result that is not known")
     void onlyAConfirmedPublicationCompletes() {
         byte[] bytes = bytes(600, 3);
         Digest other = DIGEST.digest(bytes(5, 9));
@@ -194,7 +194,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("S3-SF-12 / SSH_PORTAL-D-0054: an explicit mode on a Linux target is applied after the publication; Unsupported/Refused/NotDispatched settle as FAILED while only Unconfirmed settles as UNKNOWN")
+    @DisplayName("S3-SF-12: an explicit mode on a Linux target is applied after the publication; Unsupported/Refused/NotDispatched settle as FAILED while only Unconfirmed settles as UNKNOWN")
     void anExplicitModeIsAppliedAfterThePublication() {
         byte[] bytes = bytes(100, 2);
 
@@ -214,7 +214,7 @@ class TransferServicesTest {
             remote.permissionAnswer = deterministicFailure;
             ExecutionOutcome outcome = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()),
                 CONTROL);
-            assertThat(outcome.verdict()).as("deterministic permission failure (%s) settles as FAILED, not UNKNOWN (D-0054)", deterministicFailure).isEqualTo(OperationState.FAILED);
+            assertThat(outcome.verdict()).as("deterministic permission failure (%s) settles as FAILED, not UNKNOWN", deterministicFailure).isEqualTo(OperationState.FAILED);
         }
 
         jdbc.update("DELETE FROM artifact_chunk");
@@ -227,7 +227,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("G4 / S-D0054-01 D-0054: an artifact that is no longer what was approved is refused as a file guard with the reason authority before any byte is sent: another digest, a file that is not ready, and a missing one")
+    @DisplayName("G4 / S-D0054-01 an artifact that is no longer what was approved is refused as a file guard with the reason authority before any byte is sent: another digest, a file that is not ready, and a missing one")
     void anArtifactThatChangedIsRefusedBeforeDispatch() {
         byte[] bytes = bytes(100, 4);
         ArtifactId id = readyUpload(bytes);
@@ -238,7 +238,7 @@ class TransferServicesTest {
 
         for (UploadJob job : new UploadJob[] {changed, missing, notReady}) {
             assertThatThrownBy(() -> uploads.upload(job, CONTROL)).isInstanceOfSatisfying(DispatchRefusedException.class,
-                e -> assertThat(e.failure()).as("the approval no longer covers the artifact: authority, not unknown (D-0054)")
+                e -> assertThat(e.failure()).as("the approval no longer covers the artifact: authority, not unknown")
                     .isEqualTo(DispatchFailure.refused(DispatchReason.AUTHORITY, DispatchStage.FILE_GUARD)));
         }
         assertThat(remote.uploads).isEmpty();
@@ -260,7 +260,7 @@ class TransferServicesTest {
     // ---- download ----
 
     @Test
-    @DisplayName("S3-SF-06 / D-0013: an 850 byte download is stored, verified and ready with its real size and digest; the outcome completes with FileRead(verified), at the read profile")
+    @DisplayName("S3-SF-06: an 850 byte download is stored, verified and ready with its real size and digest; the outcome completes with FileRead(verified), at the read profile")
     void aSmallDownloadIsStoredAndVerified() {
         remote.served = bytes(850, 9);
 
@@ -307,7 +307,7 @@ class TransferServicesTest {
     @DisplayName("S-D0012-14 (S3-AR-02 replaced): a small file is downloaded although less than a whole file (10,000) of the budget is left: the target is asked for the size first and the budget judges that size")
     void aSmallDownloadFitsWhereTheLargestFileWouldNot() {
         // Ten uploads leave 5,000 of the budget of 100,000, less than the whole file (10,000) that the old reservation held for every download; nine left 14,500 and
-        // passed with the old reservation as well (defect D-0147).
+        // passed with the old reservation as well.
         for (int i = 0; i < 10; i++) {
             reserveUpload(bytes(9_500, i));
         }
@@ -341,7 +341,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("RC-A-182 / RC-A-183: bytes whose digest is not the one the adapter confirmed are not delivered: the artifact, its bytes and its charge are gone")
+    @DisplayName("bytes whose digest is not the one the adapter confirmed are not delivered: the artifact, its bytes and its charge are gone")
     void bytesThatDoNotMatchWhatTheAdapterConfirmedAreNotDelivered() {
         remote.served = bytes(300, 2);
         remote.lieAboutTheDigest = true;
@@ -356,7 +356,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("D-0013: an exception of the adapter (the dispatch guard) discards the artifact and goes on to the caller; nothing stays reserved")
+    @DisplayName("an exception of the adapter (the dispatch guard) discards the artifact and goes on to the caller; nothing stays reserved")
     void anExceptionOfTheAdapterDiscardsTheArtifact() {
         remote.downloadFailure = new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
 

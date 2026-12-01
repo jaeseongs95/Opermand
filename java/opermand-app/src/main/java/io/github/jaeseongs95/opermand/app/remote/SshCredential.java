@@ -40,7 +40,7 @@ public sealed interface SshCredential permits SshCredential.Agent, SshCredential
 
     /**
      * Both a private key and a fallback password resolved for an {@code agent}/default profile so MINA can offer the key first
-     * and fall back to password authentication if the server rejects the key (SSH_PORTAL-D-0143).
+     * and fall back to password authentication if the server rejects the key.
      */
     record KeyAndPassword(PrivateKey privateKey, Password password) implements SshCredential {
 

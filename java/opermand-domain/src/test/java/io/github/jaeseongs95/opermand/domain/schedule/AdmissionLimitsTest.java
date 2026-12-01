@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class AdmissionLimitsTest {
 
     @Test
-    @DisplayName("RC-A-745 the request entrance has 8 active, 32 waiting, 5 seconds and 64 detached by default, and refuses invalid numbers")
+    @DisplayName("the request entrance has 8 active, 32 waiting, 5 seconds and 64 detached by default, and refuses invalid numbers")
     void defaultsAndValidation() {
         AdmissionLimits defaults = AdmissionLimits.defaults();
         assertThat(defaults).isEqualTo(new AdmissionLimits(new Capacity(8), 32, Duration.ofMillis(5000), 64));

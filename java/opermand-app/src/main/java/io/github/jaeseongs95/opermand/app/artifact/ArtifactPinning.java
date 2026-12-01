@@ -14,7 +14,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * artifact pinned: the owner reconciles it and may need the bytes to compare with the target, and nothing runs again by itself.
  *
  * <p>The call comes from the listener of the terminal operations, which is a call in memory; it is not the only way an artifact is given back. {@code SettlementRecovery} finds
- * the artifacts that are still pinned by an operation that is in a final state, at the start and every minute, and has this class called for them (defect D-0157).
+ * the artifacts that are still pinned by an operation that is in a final state, at the start and every minute, and has this class called for them.
  */
 @Component
 public class ArtifactPinning {

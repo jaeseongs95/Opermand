@@ -27,7 +27,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * Regression tests for SSH_PORTAL-D-0055: {@link HopRouting} must fail closed on unidentified sessions instead of falling back to {@link HopRouting#target()} and leaking
+ * Regression tests for {@link HopRouting} must fail closed on unidentified sessions instead of falling back to {@link HopRouting#target} and leaking
  * target credentials or applying target host-key verification.
  */
 class HopRoutingTest {
@@ -59,7 +59,7 @@ class HopRoutingTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0055 unidentified session (null address, wrong host/port/user, or non-ClientSession) returns empty and never leaks target credentials")
+    @DisplayName("unidentified session (null address, wrong host/port/user, or non-ClientSession) returns empty and never leaks target credentials")
     void unidentifiedSessionFailsClosedAndWithholdsTargetCredentials() throws Exception {
         Hop jump = hop("bastion", "bastion.example", 2222, "jump-user", "jump-secret");
         Hop target = hop("prod", "prod.example", 22, "prod-user", "prod-secret");
@@ -100,7 +100,7 @@ class HopRoutingTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0055 verified jump and forwarded target sessions bind to their own hops and reveal only their own credentials")
+    @DisplayName("verified jump and forwarded target sessions bind to their own hops and reveal only their own credentials")
     void verifiedSessionsBindToTheirOwnHops() {
         Hop jump = hop("bastion", "[::1]", 2222, "jump-user", "jump-secret");
         Hop target = hop("prod", "prod.example", 22, "prod-user", "prod-secret");
@@ -119,7 +119,7 @@ class HopRoutingTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0055 ambiguous multi-hop loopback sessions without TARGET_SERVER fail closed instead of guessing target")
+    @DisplayName("ambiguous multi-hop loopback sessions without TARGET_SERVER fail closed instead of guessing target")
     void ambiguousMultiHopLoopbackFailsClosed() {
         Hop jump1 = hop("j1", "j1.example", 2201, "ops", "s1");
         Hop jump2 = hop("j2", "j2.example", 2202, "ops", "s2");

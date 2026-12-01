@@ -74,7 +74,7 @@ class JdbcOperationQueueViewTest {
     }
 
     @Test
-    @DisplayName("RC-B-189: the queue limit of the view cuts the list in ready order")
+    @DisplayName("the queue limit of the view cuts the list in ready order")
     void theViewCutsTheQueue() {
         for (int number = 0; number < 4; number++) {
             fx.queued(journal, fx.command("q" + number, "alpha", "echo " + number, new ConflictKey.None()));
@@ -83,7 +83,7 @@ class JdbcOperationQueueViewTest {
     }
 
     @Test
-    @DisplayName("RC-B-192: the counts of the states and the list of the operations of a state and a target")
+    @DisplayName("the counts of the states and the list of the operations of a state and a target")
     void countsAndLists() {
         fx.pending(journal, fx.command("pending", "alpha", "echo", new ConflictKey.None()));
         Operation queuedAlpha = fx.queued(journal, fx.command("qa", "alpha", "echo", new ConflictKey.None()));

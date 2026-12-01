@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * What proves that an operation did what it was asked to. An operation is completed only with evidence that confirms it (defect D-0035: a file transfer that
+ * What proves that an operation did what it was asked to. An operation is completed only with evidence that confirms it (a file transfer that
  * reported success before the replacement was final). There is no evidence-free way to build a completed result: {@link Operation#settle} turns an outcome without
  * confirming evidence into an unknown one, which the owner reconciles, never into a completed one.
  */

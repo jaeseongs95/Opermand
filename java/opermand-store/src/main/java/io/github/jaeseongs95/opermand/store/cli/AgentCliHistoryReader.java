@@ -89,7 +89,7 @@ class AgentCliHistoryReader {
             parameters.addValue("createdAt", timestamps.write(cursor.createdAt())).addValue("id", cursor.id().value());
         }
         // The column is read as a date and time (getObject with LocalDateTime), not as a java.sql.Timestamp: the driver makes a Timestamp in the zone of the JVM, which cannot
-        // hold a date and time that zone skips (D-0161).
+        // hold a date and time that zone skips.
         List<Key> keys = jdbc.query(statement(cursor != null), parameters,
             (rows, number) -> new Key(new OperationId(rows.getString("operation_id")), timestamps.read(rows.getObject("created_at", LocalDateTime.class))));
         boolean more = keys.size() > PAGE_SIZE;

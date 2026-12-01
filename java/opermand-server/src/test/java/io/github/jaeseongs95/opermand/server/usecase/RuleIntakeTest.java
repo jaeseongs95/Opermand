@@ -52,7 +52,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * The rule judgement at intake with the real journal (defect D-0119, cases S-D0119-01 to -03, -05, -10 to -12): the first stored state is the judgement, a read-only
+ * The rule judgement at intake with the real journal (cases S-D0119-01 to -03, -05, -10 to -12): the first stored state is the judgement, a read-only
  * command runs by rule on the read profile only (and the deny list stops it there), a full queue stores nothing, and the owner's button works on a pending operation only.
  */
 @UseCaseTest
@@ -440,7 +440,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-01 S-D0121-02 D-0121 editing another target's policy or adding another allowed command keeps queued automatic operations running, while revoking the command refuses with POLICY_CHANGED")
+    @DisplayName("S-D0121-01 S-D0121-02 editing another target's policy or adding another allowed command keeps queued automatic operations running, while revoking the command refuses with POLICY_CHANGED")
     void unrelatedPolicyEditsKeepQueuedAutomaticOperationsRunningWhileRevocationRefuses() throws Exception {
         rule(List.of("touch"), List.of());
         CountDownLatch firstHold = new CountDownLatch(1);
@@ -502,7 +502,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-03 RC-A-433 D-0121 a newly denied command is refused with POLICY_DENIED on owner approve and before dispatch across owner and read-only paths")
+    @DisplayName("S-D0121-03 a newly denied command is refused with POLICY_DENIED on owner approve and before dispatch across owner and read-only paths")
     void newlyDeniedCommandsAreRefusedOnApproveAndBeforeDispatch() throws Exception {
         Operation pendingOwner = intake.submit(kit.command("sudo id"));
         assertThat(pendingOwner.state()).isEqualTo(OperationState.PENDING);
@@ -546,7 +546,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-04 S-D0121-05 D-0121 renaming a target keeps its allow and deny lists active, while changing the SSH host invalidates the old rule")
+    @DisplayName("S-D0121-04 S-D0121-05 renaming a target keeps its allow and deny lists active, while changing the SSH host invalidates the old rule")
     void nonConnectionTargetChangePreservesRuleWhileHostChangeInvalidatesRule() throws Exception {
         rule(List.of("touch"), List.of("rm"));
         var originalRevision = targets.current().revision();

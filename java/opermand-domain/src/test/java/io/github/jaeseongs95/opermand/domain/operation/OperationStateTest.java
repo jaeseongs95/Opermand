@@ -34,7 +34,7 @@ class OperationStateTest {
         UNKNOWN, EnumSet.of(COMPLETED, FAILED, CANCELLED));
 
     @Test
-    @DisplayName("S2-ST-01 all 11 x 11 = 121 combinations (D-0119: no accepted, no evaluating): only the moves of 2.3 are possible, the five final states move nowhere, unknown moves only to a confirmed result")
+    @DisplayName("S2-ST-01 all 11 x 11 = 121 combinations (no accepted, no evaluating): only the moves of 2.3 are possible, the five final states move nowhere, unknown moves only to a confirmed result")
     void everyCombination() {
         int possible = 0;
         for (OperationState from : OperationState.values()) {

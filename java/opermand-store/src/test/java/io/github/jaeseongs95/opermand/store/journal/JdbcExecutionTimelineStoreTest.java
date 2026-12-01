@@ -44,7 +44,7 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
 /**
- * The execution timeline of an operation (migration V7, decision D3-04, defect D-0038) and the failure code that V7 lets the result store
+ * The execution timeline of an operation (migration V7, decision D3-04) and the failure code that V7 lets the result store
  * ({@code ARTIFACT_STORAGE_FULL}, decision D3-03). The table is the real one of the migrated H2 database.
  */
 @JournalTest
@@ -67,7 +67,7 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-04 / D-0038: the instants of connected, request sent and closed are stored with the result and read back in order; the other phases are not stored")
+    @DisplayName("D3-04: the instants of connected, request sent and closed are stored with the result and read back in order; the other phases are not stored")
     void theThreeInstantsAreStoredAndReadBack() {
         Operation settled = settledAfterRunning("timeline", ExecutionOutcome.exited(0, List.of("ok")));
         ExecutionTimeline all = ExecutionTimeline.empty().marked(ExecutionPhase.CONNECT_STARTED, T.plusSeconds(10)).marked(ExecutionPhase.CONNECTED, T.plusSeconds(11))
@@ -85,7 +85,7 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-04 / D-0098: execution timeline is append-only: unreached phases stay empty, missing phases append idempotently, conflicting timestamps are refused, and operation_result is never updated")
+    @DisplayName("D3-04: execution timeline is append-only: unreached phases stay empty, missing phases append idempotently, conflicting timestamps are refused, and operation_result is never updated")
     void anUnreachedStepHasNoInstantAndTimelineIsAppendOnly() {
         Operation settled = settledAfterRunning("partial", ExecutionOutcome.exited(0, List.of("ok")));
 

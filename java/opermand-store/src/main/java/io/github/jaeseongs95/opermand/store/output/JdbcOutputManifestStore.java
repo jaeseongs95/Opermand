@@ -30,7 +30,7 @@ import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRow;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
 
 /**
- * {@link OutputManifestStore} over {@code command_output}, {@code command_output_format}, {@code command_output_page}, and {@code storage_budget} (SSH_PORTAL-D-0058).
+ * {@link OutputManifestStore} over {@code command_output}, {@code command_output_format}, {@code command_output_page}, and {@code storage_budget}.
  * Transaction boundaries belong to the calling service (Principles 4.4); this repository opens no transactions and performs no file I/O.
  * Every quota-changing mutation locks {@code storage_budget} first (Lock Order #1) before mutating {@code command_output}.
  */

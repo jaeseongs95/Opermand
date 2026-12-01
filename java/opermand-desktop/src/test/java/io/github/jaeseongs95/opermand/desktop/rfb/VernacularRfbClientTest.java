@@ -110,7 +110,7 @@ class VernacularRfbClientTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0022: separates handshake timeout (DESKTOP_START_TIMEOUT) from observe timeout (DESKTOP_TIMEOUT)")
+    @DisplayName("separates handshake timeout (DESKTOP_START_TIMEOUT) from observe timeout (DESKTOP_TIMEOUT)")
     void separatesHandshakeTimeoutFromObserveTimeout() throws Exception {
         try (ServerSocket silentServer = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             RfbSessionOptions shortConnect = new RfbSessionOptions(true, 4_194_304, Duration.ofMillis(150), Duration.ofSeconds(1));

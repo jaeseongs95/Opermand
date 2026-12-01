@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 
 /**
- * In-memory registry of private {@code SOURCE} script bodies keyed by {@link OperationId} (stage 4 design B-3, defect SSH_PORTAL-D-0170).
+ * In-memory registry of private {@code SOURCE} script bodies keyed by {@link OperationId} (stage 4 design B-3).
  *
  * <p>Source text is never written to the database or disk: it lives only here for the lifetime of an open operation, is consumed once when
  * {@link SourceOperationRunner} dispatches the operation, and is removed automatically when an operation reaches any terminal state (expired, denied,

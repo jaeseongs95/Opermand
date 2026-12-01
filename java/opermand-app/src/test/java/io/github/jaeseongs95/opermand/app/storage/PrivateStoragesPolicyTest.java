@@ -85,7 +85,7 @@ class PrivateStoragesPolicyTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0145: FAT/exFAT and unprotected stores return structured StoreCapability diagnostics and throw UnsafeStorageException")
+    @DisplayName("FAT/exFAT and unprotected stores return structured StoreCapability diagnostics and throw UnsafeStorageException")
     void handlesUnprotectedAndFatExfatStoresExplicitly(@TempDir Path dir) throws IOException {
         Path key = Files.writeString(dir.resolve("id_ed25519"), "key");
 
@@ -119,7 +119,7 @@ class PrivateStoragesPolicyTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0084: PosixPrivateStorage and AclPrivateStorage enforce strict owner-only permissions on private key files")
+    @DisplayName("PosixPrivateStorage and AclPrivateStorage enforce strict owner-only permissions on private key files")
     void enforcesOwnerOnlyPermissionsOnPosixAndAcl(@TempDir Path dir) throws IOException {
         Path key = Files.writeString(dir.resolve("id_key"), "key-material");
 

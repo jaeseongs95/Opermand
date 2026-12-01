@@ -15,7 +15,7 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- * Bounded sliding-window admission rate guard protecting operation intake from burst flooding (SSH_PORTAL-D-0081).
+ * Bounded sliding-window admission rate guard protecting operation intake from burst flooding.
  * Uses an injected {@link Clock} and throws {@link RequestRefusedException} with {@link CapacityErrorCode#REQUEST_CAPACITY_EXCEEDED}
  * (and {@link ExecutionAttempt#NOT_ATTEMPTED}) when the submission rate exceeds the configured bound.
  */

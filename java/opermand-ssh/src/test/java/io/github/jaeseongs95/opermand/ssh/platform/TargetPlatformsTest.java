@@ -82,7 +82,7 @@ class TargetPlatformsTest {
     }
 
     @Test
-    @DisplayName("S3-TP-03 RC-B-568 a Windows target runs sources only with a configured Python; a Linux target always does")
+    @DisplayName("S3-TP-03 a Windows target runs sources only with a configured Python; a Linux target always does")
     void capabilities() {
         assertThat(windows.capabilities(fixtures.target(TargetOs.WINDOWS, false)).pythonSource()).isFalse();
         assertThat(windows.capabilities(fixtures.target(TargetOs.WINDOWS, true)).pythonSource()).isTrue();
@@ -90,7 +90,7 @@ class TargetPlatformsTest {
     }
 
     @Test
-    @DisplayName("S3-TP-08 RC-B-626 Windows: only the two module-qualified cmdlets without arguments are read-only, everything else safe, and the POSIX classifier is not asked")
+    @DisplayName("S3-TP-08 Windows: only the two module-qualified cmdlets without arguments are read-only, everything else safe, and the POSIX classifier is not asked")
     void windowsClassification() {
         for (String readOnly : List.of("Microsoft.PowerShell.Utility\\Get-Date", "Microsoft.PowerShell.Management\\Get-Location", "  microsoft.powershell.utility\\get-date  ")) {
             assertThat(windows.classify(new CommandText(readOnly)).commandClass()).as(readOnly).isEqualTo(CommandClass.READ_ONLY);
@@ -141,7 +141,7 @@ class TargetPlatformsTest {
     }
 
     @Test
-    @DisplayName("S3-TP-06 D-0170 D-0172 Linux and Windows prepareSource dispatch by SourceRuntime and Elevation, refusing mismatched runtimes")
+    @DisplayName("S3-TP-06 Linux and Windows prepareSource dispatch by SourceRuntime and Elevation, refusing mismatched runtimes")
     void sources() {
         SourceText source = new SourceText("print('ok')\n");
         SourceRuntime posixDefault = new SourceRuntime.Posix(PosixPythonExecutable.DEFAULT);

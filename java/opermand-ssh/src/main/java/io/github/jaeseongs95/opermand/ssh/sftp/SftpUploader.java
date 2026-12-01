@@ -119,7 +119,7 @@ public class SftpUploader {
         };
     }
 
-    /** Outcome of staging the temporary file over a single pinned handle (SSH_PORTAL-D-0082), evaluated after the handle is closed. */
+    /** Outcome of staging the temporary file over a single pinned handle, evaluated after the handle is closed. */
     private sealed interface Staging permits Staging.Ready, Staging.CopyIssue, Staging.RemoteError {
         record Ready() implements Staging {
         }
@@ -160,7 +160,7 @@ public class SftpUploader {
 
     /**
      * Creates, protects ({@code 0600}), writes, reads back, and applies inherited mode/owner on one exclusively created SFTP handle ({@code O_RDWR|O_CREAT|O_EXCL}),
-     * closing the handle before returning. Never re-opens {@code tempPath} by path and never invokes path-based {@code chown}/{@code chmod} (defect SSH_PORTAL-D-0082).
+     * closing the handle before returning. Never re-opens {@code tempPath} by path and never invokes path-based {@code chown}/{@code chmod}.
      */
     private Staging stageOverSingleHandle(SftpClient client, TransferWatch watch, UploadRequest request, PayloadSource source, String tempPath,
                                           PathInspection original) {
@@ -209,7 +209,7 @@ public class SftpUploader {
     }
 
     /**
-     * Sets the mode of a new temporary file to {@code 0600}. Every failure ends the upload (defect SSH_PORTAL-D-0056): a file that other accounts may read must not
+     * Sets the mode of a new temporary file to {@code 0600}. Every failure ends the upload: a file that other accounts may read must not
      * receive the content, and a server that could not set the mode of the file it just made gives no proof that the file is private. (This method used to go on after the
      * plain failure and the unknown status, with the mode the umask of the server gives, and only a debug line said so.) The temporary file is removed by the caller's
      * clean-up and the result is a refusal that names the cause of the server's answer.
@@ -220,7 +220,7 @@ public class SftpUploader {
 
     /**
      * A file that is replaced keeps the permission bits (and under elevation, numeric owner/group) it had: applied on the pinned temporary handle via {@code SSH_FXP_FSETSTAT}
-     * before the file goes in place (defect SSH_PORTAL-D-0082). A path in Windows syntax has no POSIX mode.
+     * before the file goes in place. A path in Windows syntax has no POSIX mode.
      */
     private ModeOutcome inheritMode(SftpClient client, SftpClient.Handle handle, UploadRequest request, PathInspection original) {
         if (!(original instanceof PathInspection.Present present) || request.path() instanceof WindowsRemotePath) {
@@ -325,7 +325,7 @@ public class SftpUploader {
     /**
      * A request the server refused or a connection that broke while the temporary file was being made, written or read. A time limit or a cancel that fired closed the channel
      * and made the request fail: that is the stop, not a lost connection, so the cause stays what stopped the upload, the live session is kept and the temporary file is
-     * removed on a channel of its own (defect SSH_PORTAL-D-0089; the stage of the temporary file and of the mode used to report {@code Unconfirmed(TransportLost)} and
+     * removed on a channel of its own (the stage of the temporary file and of the mode used to report {@code Unconfirmed(TransportLost)} and
      * to discard the session).
      */
     private UploadResult failedRemotely(SftpClient client, SessionLease lease, TransferWatch watch, SftpLocation location, String tempName, String tempPath, IOException cause,

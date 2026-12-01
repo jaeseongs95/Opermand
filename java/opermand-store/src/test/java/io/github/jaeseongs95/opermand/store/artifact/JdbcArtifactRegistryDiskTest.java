@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 
 /**
  * The registry on a disk that is "short" by construction: the margin that must stay free is larger than any real disk, while the budget is the 2.x default and has
- * plenty of room. A refusal can then only be the disk's, which is the separation that defect D-0012 asked for (2.x refused a small file as over quota because the
+ * plenty of room. A refusal can then only be the disk's, which is the separation that asked for (2.x refused a small file as over quota because the
  * disk was short).
  */
 @StoreTest
@@ -43,7 +43,7 @@ class JdbcArtifactRegistryDiskTest {
     }
 
     @Test
-    @DisplayName("RC-A-160 / RC-B-094 / S3-AR-03 (D-0012): a 1 byte file on a disk without room is refused as DiskSpaceInsufficient, not as a budget refusal, with the usable space and the margin, and no row is created")
+    @DisplayName("S3-AR-03: a 1 byte file on a disk without room is refused as DiskSpaceInsufficient, not as a budget refusal, with the usable space and the margin, and no row is created")
     void aSmallFileIsRefusedByTheDiskNotByTheBudget() {
         ArtifactReservation refused = registry.reserve(fixtures.upload(1), fixtures.at(), DiskCheck.measure(payloads::usable));
 
@@ -59,7 +59,7 @@ class JdbcArtifactRegistryDiskTest {
     }
 
     @Test
-    @DisplayName("RC-A-160: the per-file limit is answered before the disk is asked")
+    @DisplayName("the per-file limit is answered before the disk is asked")
     void thePerFileLimitComesBeforeTheDisk() {
         assertThat(registry.reserve(fixtures.upload(ArtifactLimits.MAX_FILE_BYTES + 1), fixtures.at(), DiskCheck.measure(payloads::usable))).isEqualTo(
             new ArtifactReservation.FileTooLarge(ArtifactLimits.MAX_FILE_BYTES + 1, ArtifactLimits.MAX_FILE_BYTES));

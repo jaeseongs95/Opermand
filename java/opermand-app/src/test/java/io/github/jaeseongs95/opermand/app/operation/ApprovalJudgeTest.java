@@ -91,7 +91,7 @@ import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * What the judge hands to the rule (defect D-0119): S-D0119-05 (a read-only command runs by rule only on the read profile, and the owner's deny list reaches it),
+ * What the judge hands to the rule: S-D0119-05 (a read-only command runs by rule only on the read profile, and the owner's deny list reaches it),
  * S-D0119-08 and -09 (the elevation and the overwrite of a file operation are the arguments of the judgement), S-D0119-14 (an agent CLI operation is always the owner's)
  * and the deny list read by the target's platform (D5).
  */
@@ -160,7 +160,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("SSH_PORTAL-D-0075: sensitive targets such as /etc/shadow, .ssh/id_*, .env, and /secrets/ never receive READ_ONLY auto-approval")
+    @DisplayName("sensitive targets such as /etc/shadow, .ssh/id_*, .env, and /secrets/ never receive READ_ONLY auto-approval")
     void sensitiveReadCommandsRequireOwnerReview() {
         for (String sensitive : List.of("cat /etc/shadow", "cat /home/ops/.ssh/id_ed25519", "cat /srv/app/.env", "cat /etc/secrets/token")) {
             Admission admission = judge.judge(command(READ, sensitive), target);

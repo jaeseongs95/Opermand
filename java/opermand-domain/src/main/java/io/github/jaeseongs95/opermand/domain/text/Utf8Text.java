@@ -52,7 +52,7 @@ public record Utf8Text(String value) {
         return new Utf8Text(value.substring(start, end));
     }
 
-    /** True when any hidden, control, bidirectional, invisible-filler, or format character is present (SSH_PORTAL-D-0073). */
+    /** True when any hidden, control, bidirectional, invisible-filler, or format character is present. */
     public boolean hasHiddenCharacters() {
         return value.codePoints().anyMatch(Utf8Text::isHiddenCodePoint);
     }
@@ -64,7 +64,7 @@ public record Utf8Text(String value) {
 
     /**
      * Rejects control (Cc), format (Cf — including BiDi marks/overrides, ZWSP/ZWNJ/ZWJ, soft hyphen, BOM, Unicode Tag block U+E0000..U+E007F),
-     * line/paragraph separators (Zl/Zp), and invisible filler code points that can disguise commands, contexts, or filenames in approval UIs (SSH_PORTAL-D-0073).
+     * line/paragraph separators (Zl/Zp), and invisible filler code points that can disguise commands, contexts, or filenames in approval UIs.
      */
     private static boolean isHiddenCodePoint(int cp) {
         int type = Character.getType(cp);

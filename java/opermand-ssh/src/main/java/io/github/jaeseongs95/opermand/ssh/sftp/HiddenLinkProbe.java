@@ -14,7 +14,7 @@ import java.util.Objects;
  * ({@code fileio_stat_or_lstat_internal} and {@code fileio_readlink} of {@code contrib/win32/win32compat/fileio.c} in PowerShell/openssh-portable). A junction (a mount
  * point reparse point) therefore looks like a plain directory to every SFTP request, {@code readlink} included, and a transfer through it would leave the folder that was
  * asked for. The 2.x helper refused every reparse point ({@code windows-file-native.cs}: the handle of each component was opened without following and the reparse attribute
- * was refused, case RC-B-621). A target of that kind is therefore checked with one fixed read-only command, and the answer is a value of this type.
+ * was refused). A target of that kind is therefore checked with one fixed read-only command, and the answer is a value of this type.
  *
  * <p>The probes of the application are the beans of this type; a path is checked by the first one that {@link #applies}, and a path that none of them wants (a POSIX path)
  * has nothing to check beyond the SFTP inspection.

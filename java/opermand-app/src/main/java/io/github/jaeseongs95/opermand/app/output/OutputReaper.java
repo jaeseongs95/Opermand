@@ -20,7 +20,7 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
 /**
  * Removes the command outputs whose retention has ended: the bytes first, then the row, so a crash leaves a row whose bytes are gone, never bytes without a row
  * (2.x {@code reap}). It asks the {@link ReapGate} before every run: while a maintenance reservation holds the installation, or while the guard of the file stores
- * fails, nothing is deleted and the expired bytes stay as they are (RC-B-004: a protection that fails keeps the expired output, and the application does not start without it).
+ * fails, nothing is deleted and the expired bytes stay as they are (a protection that fails keeps the expired output, and the application does not start without it).
  * An output that cannot be removed is counted and kept for the next run.
  */
 @Component

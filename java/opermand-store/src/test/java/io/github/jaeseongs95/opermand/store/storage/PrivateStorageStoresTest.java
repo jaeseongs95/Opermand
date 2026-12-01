@@ -45,7 +45,7 @@ class PrivateStorageStoresTest {
     private static final OutputId OUTPUT = new OutputId("c".repeat(48));
 
     @Test
-    @DisplayName("S-D0117-06, RC-A-178: the artifact store makes its folder and its files private on this file store, and uses them")
+    @DisplayName("S-D0117-06: the artifact store makes its folder and its files private on this file store, and uses them")
     void theArtifactStoreCreatesPrivatePaths(@TempDir Path directory) throws IOException {
         Path root = directory.resolve("nested").resolve("artifacts");
         FileArtifactPayloadStore store = new FileArtifactPayloadStore(new StorageRoots(root, directory.resolve("outputs")), TestStorage.rules());
@@ -59,7 +59,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01, RC-A-179: the artifact store uses a root folder and a payload that others can use, changes no right, and answers every operation")
+    @DisplayName("S-D0117-01: the artifact store uses a root folder and a payload that others can use, changes no right, and answers every operation")
     void theArtifactStoreUsesWideRights(@TempDir Path directory) throws IOException {
         Path root = Files.createDirectory(directory.resolve("artifacts"));
         TestStorage.openUp(root);

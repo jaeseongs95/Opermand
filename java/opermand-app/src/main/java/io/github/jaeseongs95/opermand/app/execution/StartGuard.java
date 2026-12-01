@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * The per-execution {@link DispatchGuard} created by {@link DispatchChecks#guardFor(OperationId)} for one run of an operation (defect D-0149). An execution may cross to
+ * The per-execution {@link DispatchGuard} created by {@link DispatchChecks#guardFor(OperationId)} for one run of an operation. An execution may cross to
  * its target in several remote steps (a Windows link probe and administrator check before an SFTP transfer, a file upload followed by {@code chmod}, an agent CLI
  * preparation, upload and unpack), and each step calls {@link #beforeDispatch()} after opening its channel.
  *

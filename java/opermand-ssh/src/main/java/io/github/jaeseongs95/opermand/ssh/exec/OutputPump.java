@@ -17,7 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 
 /**
- * Empties one output stream of a channel into the {@link OutputSink} (stage 3 design 3.4, defects D-0040 and D-0012's output cap). It reads the <em>inverted</em> stream of
+ * Empties one output stream of a channel into the {@link OutputSink} (stage 3 design 3.4, 's output cap). It reads the <em>inverted</em> stream of
  * the channel ({@code getInvertedOut}, {@code getInvertedErr}) on a thread of the injected executor, so a slow sink slows only this pump and never MINA's I/O thread; MINA
  * gives the window back as the bytes are read.
  *
@@ -55,7 +55,7 @@ final class OutputPump {
         try {
             executor.execute(this::pump);
         } catch (RuntimeException e) {
-            // The stream is never read: the output is not there, and the capture says so instead of looking like a stream that was empty (defect SSH_PORTAL-D-0053).
+            // The stream is never read: the output is not there, and the capture says so instead of looking like a stream that was empty.
             readFailed.set(true);
             LOG.warn("The executor refused to read the {} stream of a channel; its output is lost", kind, e);
             done.complete(null);
@@ -99,7 +99,7 @@ final class OutputPump {
                 }
             }
         } catch (IOException e) {
-            // The channel ended abnormally: what was read is what there is, and the capture says that the stream was not read to its end (defect SSH_PORTAL-D-0053); the
+            // The channel ended abnormally: what was read is what there is, and the capture says that the stream was not read to its end; the
             // supervisor decides what the end of the execution means.
             readFailed.set(true);
             LOG.debug("The {} stream of a channel ended with an I/O failure after {} bytes", kind, received.get(), e);

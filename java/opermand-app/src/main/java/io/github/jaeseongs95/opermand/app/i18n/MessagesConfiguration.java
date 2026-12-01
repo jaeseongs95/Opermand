@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Standalone {@link MessageSource} and {@link PortalMessages} configuration for localized portal messages
- * ({@code SSH_PORTAL-D-0065}).
+ * .
  */
 @Configuration(proxyBeanMethods = false)
 public class MessagesConfiguration {
