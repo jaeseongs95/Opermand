@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.client.autostart;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,5 +68,23 @@ class HookLauncherTest {
         });
         assertThatThrownBy(() -> badLauncher.ensureResident(config, tempDir.resolve("bad.pid")))
             .isInstanceOf(IllegalStateException.class);
+
+        // Blank PID file and stale non-live positive PID both trigger a fresh spawn
+        Files.writeString(pidFile, "   \n", StandardCharsets.UTF_8);
+        HookLauncher.LaunchOutcome fromBlank = launcher.ensureResident(config, pidFile);
+        assertThat(fromBlank.startedNew()).isTrue();
+        assertThat(fromBlank.pid()).isEqualTo(5003L);
+
+        Files.writeString(pidFile, "9999\n", StandardCharsets.UTF_8);
+        HookLauncher.LaunchOutcome fromDead = launcher.ensureResident(config, pidFile);
+        assertThat(fromDead.startedNew()).isTrue();
+        assertThat(fromDead.pid()).isEqualTo(5004L);
+
+        // Writing PID into a path occupied by a directory throws UncheckedIOException
+        Path dirAsPid = tempDir.resolve("pid-is-dir");
+        Files.createDirectories(dirAsPid);
+        assertThatThrownBy(() -> launcher.ensureResident(config, dirAsPid))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("Failed writing resident PID file");
     }
 }

@@ -180,4 +180,40 @@ class RequestAdmissionTest {
         second.release();
         assertThat(entrance.snapshot().active()).isZero();
     }
+
+    @Test
+    @DisplayName("promote rejects an already-expired waiter with REQUEST_QUEUE_TIMEOUT even before its timer fires and tolerates null timer handles")
+    void promoteRejectsExpiredWaiterAndHandlesNullTimer() {
+        java.time.Instant base = java.time.Instant.parse("2026-11-17T00:00:00Z");
+        java.util.concurrent.atomic.AtomicReference<java.time.Instant> now = new java.util.concurrent.atomic.AtomicReference<>(base);
+        Clock mutableClock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return now.get();
+            }
+        };
+        org.springframework.scheduling.TaskScheduler nullTimerScheduler = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
+        RequestAdmission entrance = new RequestAdmission(new AdmissionLimits(new Capacity(1), 2, Duration.ofSeconds(10), 1), nullTimerScheduler, mutableClock);
+
+        AdmissionTicket holder = granted(entrance.acquire(new CancelSource()));
+        CompletionStage<AdmissionTicket> expiredWaiter = entrance.acquire(new CancelSource());
+
+        now.set(base.plusSeconds(15));
+        holder.release();
+        assertThat(refusedWith(expiredWaiter)).isEqualTo(CapacityErrorCode.REQUEST_QUEUE_TIMEOUT);
+        assertThat(entrance.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
+
+        // Detach after release is a no-op
+        holder.detach();
+    }
 }

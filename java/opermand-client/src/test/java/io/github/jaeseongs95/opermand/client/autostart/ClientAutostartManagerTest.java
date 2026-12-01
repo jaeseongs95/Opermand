@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.client.autostart;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -106,6 +107,42 @@ class ClientAutostartManagerTest {
         AutostartConfig quoted = new AutostartConfig("good", abs, List.of("bad\"quote"), abs, abs);
         assertThatThrownBy(() -> failingManager.buildWindowsRunCommand(quoted)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> failingManager.renderSystemdUserUnit(quoted)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("AutostartConfig rejects dotted traversal names, relative working directories, CR and NUL arguments, and manager wraps Linux IO errors")
+    void autostartAdditionalBoundariesAndIoErrors(@TempDir Path tempDir) throws Exception {
+        Path abs = tempDir.toAbsolutePath();
+        assertThatThrownBy(() -> new AutostartConfig("bad..name", abs, List.of(), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of(), abs, Path.of("rel-work")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of("bad\rarg"), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of("bad\0arg"), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        RecordingRunner runner = new RecordingRunner();
+        ClientAutostartManager manager = new ClientAutostartManager(runner);
+        AutostartConfig pctConfig = new AutostartConfig("good", abs.resolve("bin/node"), List.of("--fmt=%s"), abs, abs);
+        assertThat(manager.renderSystemdUserUnit(pctConfig)).contains("\"--fmt=%%s\"");
+
+        Path blockedHome = tempDir.resolve("blocked-home").toAbsolutePath();
+        Files.createDirectories(blockedHome);
+        Files.writeString(blockedHome.resolve(".config"), "blocking file", StandardCharsets.UTF_8);
+        AutostartConfig writeFailConfig = new AutostartConfig("good", abs.resolve("bin/node"), List.of(), blockedHome, abs);
+        assertThatThrownBy(() -> manager.register(ClientPlatform.LINUX, writeFailConfig))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("Failed writing systemd --user unit");
+
+        Path deleteHome = tempDir.resolve("delete-home").toAbsolutePath();
+        AutostartConfig deleteFailConfig = new AutostartConfig("good", abs.resolve("bin/node"), List.of(), deleteHome, abs);
+        Path unitDir = manager.systemdUserUnitPath(deleteFailConfig);
+        Files.createDirectories(unitDir);
+        Files.writeString(unitDir.resolve("nonempty"), "x", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> manager.unregister(ClientPlatform.LINUX, deleteFailConfig))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("Failed deleting systemd --user unit");
     }
 
     private static final class RecordingRunner implements CommandRunner {

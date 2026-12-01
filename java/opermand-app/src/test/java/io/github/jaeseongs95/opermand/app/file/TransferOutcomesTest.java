@@ -16,6 +16,8 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.app.remote.DownloadResult;
 import io.github.jaeseongs95.opermand.app.remote.FileDiagnostic;
 import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
+import io.github.jaeseongs95.opermand.app.remote.UnconfirmedCause;
+import io.github.jaeseongs95.opermand.app.remote.UploadResult;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
@@ -108,5 +110,28 @@ class TransferOutcomesTest {
         assertThat(outcomes.downloaded().verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(outcomes.completed(new CompletionEvidence.NoEvidence(), "done").verdict()).as("an evidence that does not confirm gives UNKNOWN").isEqualTo(OperationState.UNKNOWN);
         assertThat(outcomes.completed(new CompletionEvidence.FileRead(false), "done").verdict()).isEqualTo(OperationState.UNKNOWN);
+    }
+
+    @ParameterizedTest
+    @EnumSource(TransferErrorCode.class)
+    @DisplayName("every TransferErrorCode renders a descriptive prefixed refusal sentence")
+    void everyTransferErrorCodeRendersDescriptiveSentence(TransferErrorCode code) {
+        ExecutionOutcome outcome = outcomes.download(new DownloadResult.Refused(code, new FileDiagnostic.None()), DEADLINE);
+
+        assertThat(outcome.verdict()).isEqualTo(OperationState.FAILED);
+        assertThat(outcome.texts().get(0)).startsWith(code.name() + ": ");
+    }
+
+    @Test
+    @DisplayName("CleanupUnconfirmed upload outcome settles as UNKNOWN requiring reconciliation and names the leftover temporary file")
+    void cleanupUnconfirmedUploadSettlesAsUnknown() {
+        io.github.jaeseongs95.opermand.domain.id.Digest digest = new io.github.jaeseongs95.opermand.domain.id.Digest("a".repeat(64));
+        ExecutionOutcome outcome = outcomes.upload(
+            new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(".tmp-upload-1"), io.github.jaeseongs95.opermand.domain.operation.CleanupState.INCOMPLETE),
+            digest, DEADLINE);
+
+        assertThat(outcome.verdict()).isEqualTo(OperationState.UNKNOWN);
+        assertThat(outcome.reconciliation()).isEqualTo(Reconciliation.REQUIRED);
+        assertThat(outcome.texts().get(0)).contains(".tmp-upload-1");
     }
 }

@@ -1,0 +1,668 @@
+package io.github.jaeseongs95.opermand.app.file;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactDirection;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactOrigin;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactProvenance;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRetention;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactSpec;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactState;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactSubmission;
+import io.github.jaeseongs95.opermand.app.artifact.BindingKind;
+import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
+import io.github.jaeseongs95.opermand.app.artifact.ConsumeState;
+import io.github.jaeseongs95.opermand.app.artifact.ContentDigest;
+import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
+import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
+import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
+import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
+import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
+import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
+import io.github.jaeseongs95.opermand.domain.contract.ArtifactPage;
+import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.domain.file.FileBinding;
+import io.github.jaeseongs95.opermand.domain.file.FileName;
+import io.github.jaeseongs95.opermand.domain.file.FileTargetBinding;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
+import io.github.jaeseongs95.opermand.domain.id.Digest;
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.operation.Admission;
+import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
+import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
+import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
+import io.github.jaeseongs95.opermand.domain.operation.Deadline;
+import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
+import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
+import io.github.jaeseongs95.opermand.domain.operation.Elevation;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
+import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
+import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
+import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
+import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
+import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
+import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
+import io.github.jaeseongs95.opermand.domain.target.AccessMode;
+import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
+import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
+import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
+import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.Target;
+import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
+import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+
+class DirectTransferServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
+    private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    private static final Sha256Digester DIGESTER = new Sha256Digester();
+    private static final OwnerId OWNER = new OwnerId("owner");
+    private static final OwnerId OTHER_OWNER = new OwnerId("other");
+    private static final ArtifactId ART_ID = new ArtifactId("c".repeat(48));
+    private static final OperationId OP_ID = new OperationId("3".repeat(48));
+    private static final TargetId TARGET_ID = new TargetId("linux-1");
+    private static final TargetId OTHER_TARGET_ID = new TargetId("linux-2");
+    private static final ResolvedTarget TARGET = resolvedTarget(TARGET_ID, "host1.example");
+    private static final ResolvedTarget OTHER_TARGET = resolvedTarget(OTHER_TARGET_ID, "host2.example");
+    private static final PosixRemotePath REMOTE_PATH = new PosixRemotePath("/srv/data/file.bin");
+    private static final FileName FILE_NAME = new FileName("file.bin");
+    private static final Digest DIGEST = DIGESTER.digest("hello".getBytes(StandardCharsets.UTF_8));
+    private static final Digest OTHER_DIGEST = DIGESTER.digest("world".getBytes(StandardCharsets.UTF_8));
+
+    private ArtifactRegistry registry;
+    private ArtifactPayloadStore payloads;
+    private MaintenanceStore maintenance;
+    private CurrentTargets targets;
+    private TargetPlatformRegistry platforms;
+    private UploadAdmission admission;
+    private OperationJournal journal;
+    private DirectTransferService service;
+
+    @BeforeEach
+    void setUp() {
+        registry = mock(ArtifactRegistry.class);
+        payloads = mock(ArtifactPayloadStore.class);
+        maintenance = mock(MaintenanceStore.class);
+        targets = mock(CurrentTargets.class);
+        TargetPlatform linuxPlatform = mock(TargetPlatform.class);
+        when(linuxPlatform.os()).thenReturn(TargetOs.LINUX);
+        when(linuxPlatform.pathSyntax()).thenReturn(PathSyntax.POSIX);
+        TargetPlatform windowsPlatform = mock(TargetPlatform.class);
+        when(windowsPlatform.os()).thenReturn(TargetOs.WINDOWS);
+        when(windowsPlatform.pathSyntax()).thenReturn(PathSyntax.WINDOWS);
+        platforms = new TargetPlatformRegistry(List.of(linuxPlatform, windowsPlatform));
+        admission = mock(UploadAdmission.class);
+        journal = mock(OperationJournal.class);
+
+        when(maintenance.occupied()).thenReturn(false);
+        when(payloads.usable()).thenReturn(new DiskSpace(1024L * 1024L * 1024L));
+        when(targets.requireAt(TARGET_ID, TARGET.revision())).thenReturn(TARGET);
+        when(targets.requireAt(OTHER_TARGET_ID, OTHER_TARGET.revision())).thenReturn(OTHER_TARGET);
+
+        service = new DirectTransferService(registry, payloads, maintenance, targets, platforms,
+            StagingTimes.defaults(), DIGESTER, fixedOpIds(), CLOCK, admission, journal);
+    }
+
+    @Test
+    @DisplayName("beginUpload enforces maintenance, handles 9-arg overload, stale key cache, and transfer begin mismatch branches")
+    void beginUploadHandlesMaintenanceOverloadAndConflictBranches() {
+        when(maintenance.occupied()).thenReturn(true);
+        assertThatThrownBy(() -> service.beginUpload(TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_MAINTENANCE);
+
+        when(maintenance.occupied()).thenReturn(false);
+        ArtifactRecord created = transferUploadRecord(OWNER, ArtifactState.STAGING, 5L, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.reserve(any(), any(), any())).thenReturn(new ArtifactReservation.Reserved(ART_ID));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(created));
+
+        assertThat(service.beginUpload(TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isEqualTo(new DirectTransferService.DirectBegin.Begun(created));
+
+        RequestKey opKey = new RequestKey("direct-key-1234567890");
+        assertThat(service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isEqualTo(new DirectTransferService.DirectBegin.Begun(created));
+
+        // Mismatch targetId
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, OTHER_TARGET_ID, OTHER_TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
+
+        // Mismatch targetRevision
+        when(targets.requireAt(TARGET_ID, OTHER_TARGET.revision())).thenReturn(TARGET);
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, OTHER_TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
+
+        // Unassigned destination in cached record
+        ArtifactRecord unassigned = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER),
+                new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST),
+            ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(unassigned));
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
+
+        // Cached id no longer in registry -> reserves fresh
+        when(registry.find(ART_ID)).thenReturn(Optional.empty()).thenReturn(Optional.of(created));
+        assertThat(service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isEqualTo(new DirectTransferService.DirectBegin.Begun(created));
+    }
+
+    @Test
+    @DisplayName("appendChunk validates chunk size limits, prior chunk conflicts, non-transfer origins, and wrong direction")
+    void appendChunkValidatesBoundsPriorChunksAndTransferOrigin() {
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, new byte[0], null, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
+
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, new byte[ChunkDigest.MAX_CHUNK_BYTES + 1], null, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
+
+        ArtifactRecord staging = transferUploadRecord(OWNER, ArtifactState.STAGING, 10L, 5L, 1,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(staging));
+
+        byte[] hello = "hello".getBytes(StandardCharsets.UTF_8);
+        when(registry.chunks(ART_ID)).thenReturn(null);
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, hello, DIGEST, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
+
+        when(registry.chunks(ART_ID)).thenReturn(List.of());
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, hello, DIGEST, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
+
+        when(registry.chunks(ART_ID)).thenReturn(List.of(new ChunkDigest(5, OTHER_DIGEST)));
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, hello, DIGEST, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
+
+        ArtifactRecord stagedOrigin = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Staged(new ArtifactUuid(UUID.randomUUID()), OWNER, "staged-key-12345678"),
+                new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15)),
+            ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(stagedOrigin));
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, hello, DIGEST, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+
+        ArtifactRecord downloadDir = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.DOWNLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER),
+                new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15)),
+            ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(downloadDir));
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, hello, DIGEST, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("status checks submitted operation owner, retention expiry, and missing journal")
+    void statusChecksOperationOwnerExpiryAndMissingJournal() {
+        ArtifactRecord submittedRec = transferUploadRecord(OWNER, ArtifactState.READY, 5L, 5L, 1,
+            new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.SubmittedAs(OP_ID), ArtifactRetention.PINNED, NOW.minusSeconds(10));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(submittedRec));
+
+        Operation otherOwnerOp = commandOperation(OP_ID, OTHER_OWNER);
+        when(journal.find(OP_ID)).thenReturn(Optional.of(otherOwnerOp));
+        assertThatThrownBy(() -> service.status(ART_ID, OWNER))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+
+        Operation sameOwnerOp = commandOperation(OP_ID, OWNER);
+        when(journal.find(OP_ID)).thenReturn(Optional.of(sameOwnerOp));
+        DirectTransferService.TransferStatusView heldView = service.status(ART_ID, OWNER);
+        assertThat(heldView.operation()).isSameAs(sameOwnerOp);
+        assertThat(heldView.expired()).isFalse();
+
+        when(journal.find(OP_ID)).thenReturn(Optional.empty());
+        DirectTransferService.TransferStatusView noOpView = service.status(ART_ID, OWNER);
+        assertThat(noOpView.operation()).isNull();
+
+        ArtifactRecord expiredRec = transferUploadRecord(OWNER, ArtifactState.STAGING, 5L, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.minusSeconds(1));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(expiredRec));
+        assertThat(service.status(ART_ID).expired()).isTrue();
+    }
+
+    @Test
+    @DisplayName("finishUpload covers owner check on submitted op, unassigned destination, READY/DELETING states, zero-byte hash, IO error, and unavailable ports")
+    void finishUploadCoversAllEdgePaths() {
+        ArtifactRecord submittedRec = transferUploadRecord(OWNER, ArtifactState.READY, 5L, 5L, 1,
+            new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.SubmittedAs(OP_ID), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(submittedRec));
+        when(journal.find(OP_ID)).thenReturn(Optional.of(commandOperation(OP_ID, OTHER_OWNER)));
+
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER, true))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+
+        ArtifactRecord unassigned = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER),
+                new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST),
+            ArtifactState.STAGING, 5L, 1, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(unassigned));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_INTERNAL_ERROR);
+
+        ArtifactRecord deleting = transferUploadRecord(OWNER, ArtifactState.DELETING, 5L, 5L, 1,
+            new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(deleting));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
+
+        ArtifactRecord zeroByteStaging = transferUploadRecord(OWNER, ArtifactState.STAGING, 0L, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
+        Digest emptyDigest = DIGESTER.digest(new byte[0]);
+        ArtifactRecord zeroByteReady = transferUploadRecord(OWNER, ArtifactState.READY, 0L, 0L, 0,
+            new ContentDigest.Sealed(emptyDigest), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(zeroByteStaging));
+        when(registry.markReady(ART_ID, emptyDigest)).thenReturn(zeroByteReady);
+        when(admission.admit(any(), any())).thenReturn(OP_ID);
+        Operation admittedOp = commandOperation(OP_ID, OWNER);
+        when(journal.find(OP_ID)).thenReturn(Optional.of(admittedOp));
+        assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
+
+        // Already READY bypasses markReady
+        when(registry.find(ART_ID)).thenReturn(Optional.of(zeroByteReady));
+        assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
+
+        // hashStoredBytes early EOF and IOException
+        ArtifactRecord fiveByteStaging = transferUploadRecord(OWNER, ArtifactState.STAGING, 5L, 5L, 1,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(fiveByteStaging));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream("ab".getBytes(StandardCharsets.UTF_8))), 2L));
+        when(registry.markReady(ART_ID, DIGESTER.digest("ab".getBytes(StandardCharsets.UTF_8)))).thenReturn(zeroByteReady);
+        assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
+
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(failingReadChannel(), 5L));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+
+        // Unavailable admission / journal providers
+        DirectTransferService noAdmission = new DirectTransferService(registry, payloads, maintenance, targets, platforms,
+            StagingTimes.defaults(), DIGESTER, fixedOpIds(), CLOCK, null, journal);
+        when(registry.find(ART_ID)).thenReturn(Optional.of(zeroByteReady));
+        assertThatThrownBy(() -> noAdmission.finishUpload(ART_ID, OWNER))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATIONS_UNAVAILABLE);
+
+        DirectTransferService noJournal = new DirectTransferService(registry, payloads, maintenance, targets, platforms,
+            StagingTimes.defaults(), DIGESTER, fixedOpIds(), CLOCK, admission, null);
+        when(registry.find(ART_ID)).thenReturn(Optional.of(submittedRec));
+        assertThatThrownBy(() -> noJournal.status(ART_ID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATIONS_UNAVAILABLE);
+    }
+
+    @Test
+    @DisplayName("readDownloadPage, requireVerifiedDownload, and parseRemotePath cover range limits, state guards, seekable and non-seekable skipping, EOF, and IO errors")
+    void downloadReadingAndPathParsingCoverAllBranches() throws IOException {
+        assertThat(service.parseRemotePath(TARGET, "/srv/data/file.bin")).isEqualTo(REMOTE_PATH);
+        assertThatThrownBy(() -> service.parseRemotePath(TARGET, "/bad\0path"))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.INVALID_REMOTE_PATH);
+
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, -1L, 10))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 0))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, ChunkDigest.MAX_CHUNK_BYTES + 1))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
+
+        Operation nonDownloadOp = commandOperation(OP_ID, OWNER);
+        when(journal.find(OP_ID)).thenReturn(Optional.of(nonDownloadOp));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
+        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
+
+        Operation completedDownload = completedDownloadOperation(OP_ID, OWNER);
+        when(journal.find(OP_ID)).thenReturn(Optional.of(completedDownload));
+
+        ArtifactRecord unsealedArtifact = downloadArtifact(ArtifactState.READY, 10L, new ContentDigest.Pending());
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(unsealedArtifact));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
+        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
+
+        ArtifactRecord notReadyArtifact = downloadArtifact(ArtifactState.STAGING, 10L, new ContentDigest.Sealed(DIGEST));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(notReadyArtifact));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
+        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
+
+        // Zero-length page at EOF
+        ArtifactRecord readyTen = downloadArtifact(ArtifactState.READY, 10L, new ContentDigest.Sealed(DIGEST));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyTen));
+        ArtifactPage emptyAtEof = service.readDownloadPage(OP_ID, 10L, 5);
+        assertThat(emptyAtEof.bytes()).isZero();
+        assertThat(emptyAtEof.eof()).isTrue();
+
+        // SeekableByteChannel skip
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel(content), content.length));
+        ArtifactPage seeked = service.readDownloadPage(OP_ID, 4L, 3);
+        assertThat(new String(java.util.Base64.getDecoder().decode(seeked.data()), StandardCharsets.UTF_8)).isEqualTo("456");
+        assertThat(seeked.eof()).isFalse();
+
+        // Non-seekable ReadableByteChannel skip with short chunks + short read loop + early EOF
+        byte[] big = new byte[20000];
+        for (int i = 0; i < big.length; i++) {
+            big[i] = (byte) (i & 0xFF);
+        }
+        ArtifactRecord readyBig = downloadArtifact(ArtifactState.READY, big.length, new ContentDigest.Sealed(DIGEST));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyBig));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel(big, 4096), big.length));
+        ArtifactPage nonSeekablePage = service.readDownloadPage(OP_ID, 17000L, 100);
+        assertThat(nonSeekablePage.bytes()).isEqualTo(100);
+
+        // Non-seekable early EOF during skip and during read
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abc".getBytes(StandardCharsets.UTF_8), 2), big.length));
+        ArtifactPage shortAfterSkip = service.readDownloadPage(OP_ID, 100L, 50);
+        assertThat(shortAfterSkip.bytes()).isZero();
+
+        // Read IO failure
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(failingReadChannel(), big.length));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE);
+
+        // VerifiedDownload close delegation
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel(content), content.length));
+        try (DirectTransferService.VerifiedDownload vd = service.requireVerifiedDownload(OP_ID, OWNER)) {
+            assertThat(vd.sha256()).isEqualTo(DIGEST);
+        }
+    }
+
+    private ArtifactRecord transferUploadRecord(OwnerId owner, ArtifactState state, long size, long received, int chunks,
+                                                ContentDigest content, ArtifactSubmission submission, ArtifactRetention retention, Instant expiresAt) {
+        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, size, new ArtifactOrigin.Transfer(owner),
+            new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, retention, Duration.ofMinutes(15), DIGEST);
+        return new ArtifactRecord(ART_ID, spec, state, received, chunks, content, submission,
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, expiresAt);
+    }
+
+    private ArtifactRecord downloadArtifact(ArtifactState state, long size, ContentDigest content) {
+        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, FILE_NAME, size, new ArtifactOrigin.Transfer(OWNER),
+            new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15));
+        return new ArtifactRecord(ART_ID, spec, state, size, 1, content, new ArtifactSubmission.SubmittedAs(OP_ID),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+    }
+
+    private Operation commandOperation(OperationId id, OwnerId owner) {
+        NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("cmd-key-1234567890"), owner, TARGET_ID, TARGET.revision(),
+            TARGET.target().writeProfile(), new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")),
+            new ConflictKey.None(), new Deadline.None());
+        return Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
+    }
+
+    private Operation completedDownloadOperation(OperationId id, OwnerId owner) {
+        DownloadInput input = new DownloadInput(REMOTE_PATH, Elevation.NONE,
+            new FileBinding.Bound(new FileTargetBinding(TARGET_ID, TARGET.revision())), new Utf8Text("caller"), new Utf8Text("display"));
+        NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("dl-key-1234567890"), owner, TARGET_ID, TARGET.revision(),
+            TARGET.target().readProfile(), input, new ConflictKey.None(), new Deadline.None());
+        Operation pending = Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
+        Operation queued = pending.enqueue(new StartAuthority.Owner(), NOW);
+        Operation starting = queued.claim(NOW);
+        Operation running = starting.markRunning(NOW);
+        return running.settle(new ExecutionOutcome(
+            io.github.jaeseongs95.opermand.domain.operation.ExecutionReason.EXIT,
+            io.github.jaeseongs95.opermand.domain.operation.RemoteState.EXITED,
+            new io.github.jaeseongs95.opermand.domain.operation.ExitStatus.NoExit(),
+            io.github.jaeseongs95.opermand.domain.operation.SignalDelivery.NOT_SENT,
+            io.github.jaeseongs95.opermand.domain.operation.CleanupState.COMPLETE,
+            io.github.jaeseongs95.opermand.domain.operation.Reconciliation.NOT_REQUIRED,
+            io.github.jaeseongs95.opermand.domain.operation.OutputState.NOT_REPORTED,
+            io.github.jaeseongs95.opermand.domain.operation.CaptureState.NOT_REPORTED,
+            new io.github.jaeseongs95.opermand.domain.operation.TimeoutMs.None(),
+            new io.github.jaeseongs95.opermand.domain.operation.StreamCapture.NotCaptured(),
+            new io.github.jaeseongs95.opermand.domain.operation.StreamCapture.NotCaptured(),
+            new io.github.jaeseongs95.opermand.domain.error.ExecutionFailure.Unclassified(),
+            io.github.jaeseongs95.opermand.domain.operation.ResultFlag.OK,
+            List.of(),
+            new CompletionEvidence.FileRead(true)), NOW);
+    }
+
+    private static io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator fixedOpIds() {
+        return new io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator(new java.util.random.RandomGenerator() {
+            @Override
+            public long nextLong() {
+                return 0L;
+            }
+
+            @Override
+            public void nextBytes(byte[] bytes) {
+                java.util.Arrays.fill(bytes, (byte) 0x33);
+            }
+        });
+    }
+
+    private static ResolvedTarget resolvedTarget(TargetId id, String host) {
+        Target entry = new Target(id, new TargetDisplayName("Linux"), new ProfileAlias("ro"), new ProfileAlias("rw"),
+            new ProfileAlias("cred"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+            new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop());
+        ConnectionProfile ro = new ConnectionProfile(host, 22, "deploy", Setting.given("SHA256:key"), Setting.unset(), AuthMethod.AGENT,
+            Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY);
+        ConnectionProfile rw = new ConnectionProfile(host, 22, "deploy", Setting.given("SHA256:key"), Setting.unset(), AuthMethod.AGENT,
+            Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
+        return ResolvedTarget.of(entry, ro, rw, DIGESTER);
+    }
+
+    private static ReadableByteChannel failingReadChannel() {
+        return new ReadableByteChannel() {
+            @Override
+            public int read(ByteBuffer dst) throws IOException {
+                throw new IOException("read failed");
+            }
+
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static final class ChunkedReadableChannel implements ReadableByteChannel {
+        private final byte[] data;
+        private final int maxPerRead;
+        private int pos;
+
+        ChunkedReadableChannel(byte[] data, int maxPerRead) {
+            this.data = data;
+            this.maxPerRead = maxPerRead;
+        }
+
+        @Override
+        public int read(ByteBuffer dst) {
+            if (pos >= data.length) {
+                return -1;
+            }
+            int count = Math.min(Math.min(dst.remaining(), maxPerRead), data.length - pos);
+            dst.put(data, pos, count);
+            pos += count;
+            return count;
+        }
+
+        @Override
+        public boolean isOpen() {
+            return true;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    private static final class InMemorySeekableChannel implements SeekableByteChannel {
+        private final byte[] data;
+        private long pos;
+        private boolean open = true;
+
+        InMemorySeekableChannel(byte[] data) {
+            this.data = data;
+        }
+
+        @Override
+        public int read(ByteBuffer dst) {
+            if (pos >= data.length) {
+                return -1;
+            }
+            int count = (int) Math.min(dst.remaining(), data.length - pos);
+            dst.put(data, (int) pos, count);
+            pos += count;
+            return count;
+        }
+
+        @Override
+        public int write(ByteBuffer src) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public long position() {
+            return pos;
+        }
+
+        @Override
+        public SeekableByteChannel position(long newPosition) {
+            this.pos = newPosition;
+            return this;
+        }
+
+        @Override
+        public long size() {
+            return data.length;
+        }
+
+        @Override
+        public SeekableByteChannel truncate(long size) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean isOpen() {
+            return open;
+        }
+
+        @Override
+        public void close() {
+            open = false;
+        }
+    }
+}

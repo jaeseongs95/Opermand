@@ -1045,4 +1045,413 @@ class DesktopSessionCoordinatorTest {
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_FOUND));
     }
+
+    @Test
+    @DisplayName("Covers default Xvnc resolver failure, race during open, dispatch guard refusal, observe error teardown, and capacity/validation edges")
+    void coversCoordinatorRaceGuardAndValidationBranches(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget rfbA = resolvedRfbTarget("rfb-race-a", 5901, Toggle.ON);
+        ResolvedTarget rfbB = resolvedRfbTarget("rfb-race-b", 5902, Toggle.ON);
+        ResolvedTarget rfbC = resolvedRfbTarget("rfb-race-c", 5903, Toggle.ON);
+        ResolvedTarget xvnc = resolvedXvncTarget("xvnc-default", Toggle.ON);
+
+        // 1. Default 10-arg constructor Xvnc resolver fails with DESKTOP_BACKEND_UNAVAILABLE after passing preflight
+        RemoteForwarder okForwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 45920;
+            }
+
+            @Override
+            public CleanupState release() {
+                return CleanupState.COMPLETE;
+            }
+        });
+        DesktopSessionCoordinator defaultXvncCoord = new DesktopSessionCoordinator(
+            leaseService, id -> new TargetLookup.Found(xvnc), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        assertThatThrownBy(() -> defaultXvncCoord.open(OWNER_1, xvnc.target().id(), xvnc.revision(), new RequestKey("op-default-xvnc-0001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE));
+
+        // 2. Target changes mid-open -> beforeDispatch throws DispatchRefusedException -> mapped to DESKTOP_STALE_TARGET
+        AtomicReference<TargetLookup> dynamicLookup = new AtomicReference<>(new TargetLookup.Found(rfbA));
+        AtomicInteger lookupCalls = new AtomicInteger();
+        TargetSource mutatingSource = id -> {
+            if (lookupCalls.incrementAndGet() >= 2) {
+                return new TargetLookup.NotRegistered(id);
+            }
+            return dynamicLookup.get();
+        };
+        RemoteForwarder guardedForwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override
+                public int localPort() {
+                    return 45921;
+                }
+
+                @Override
+                public CleanupState release() {
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+        DesktopSessionCoordinator guardCoord = new DesktopSessionCoordinator(
+            leaseService, mutatingSource, guardedForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        assertThatThrownBy(() -> guardCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-guard-missing-001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_TARGET));
+
+        // Target revision changes mid-open -> second branch of verifyTargetBeforeDispatch
+        ResolvedTarget rfbAModified = resolvedRfbTarget("rfb-race-a", 5999, Toggle.ON);
+        AtomicInteger revCalls = new AtomicInteger();
+        DesktopSessionCoordinator revGuardCoord = new DesktopSessionCoordinator(
+            leaseService, id -> revCalls.incrementAndGet() >= 2 ? new TargetLookup.Found(rfbAModified) : new TargetLookup.Found(rfbA),
+            guardedForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        assertThatThrownBy(() -> revGuardCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-guard-rev-0000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_TARGET));
+
+        // 3. Lease expires during openPersistentLease -> immediate DESKTOP_EXPIRED before reserving slot
+        DesktopLeaseStore advancingLeaseStore = new DesktopLeaseStore() {
+            private final InMemoryLeaseStore delegate = new InMemoryLeaseStore();
+
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return delegate.findByOperationKey(operationKey);
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                return delegate.findBySessionId(sessionId);
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                delegate.insert(record);
+                clock.advance(Duration.ofMinutes(20));
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                return delegate.closeIfOpen(sessionId, expectedVersion, closedAt);
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                return delegate.expireIfOpen(sessionId, expectedVersion, expiredAt);
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return delegate.expireAllOpen(expiredAt);
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return delegate.listOpen();
+            }
+
+            @Override
+            public long countOpen() {
+                return delegate.countOpen();
+            }
+        };
+        DesktopSessionCoordinator expOnLeaseCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(advancingLeaseStore, digester, clock),
+            id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        assertThatThrownBy(() -> expOnLeaseCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-lease-pre-exp-001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+
+        // 4. RFB start timeout when lease already expired -> reclassifies DESKTOP_START_TIMEOUT as DESKTOP_EXPIRED
+        DesktopSessionCoordinator startTimeoutExpCoord = new DesktopSessionCoordinator(
+            leaseService, id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> {
+                clock.advance(Duration.ofMinutes(20));
+                throw new DesktopFailureException(classifier.startTimeout());
+            },
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        assertThatThrownBy(() -> startTimeoutExpCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-rfb-to-exp-000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+
+        // 5. Session closed concurrently while rfbClientFactory.open() is in flight -> closes client quietly and throws DESKTOP_EXPIRED
+        AtomicReference<DesktopSessionCoordinator> raceCoordRef = new AtomicReference<>();
+        FakeRfbClient lateClient = new FakeRfbClient(classifier);
+        DesktopSessionCoordinator raceCloseCoord = new DesktopSessionCoordinator(
+            leaseService, id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> {
+                raceCoordRef.get().closeAll();
+                return lateClient;
+            },
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        raceCoordRef.set(raceCloseCoord);
+        assertThatThrownBy(() -> raceCloseCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-race-close-000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertThat(lateClient.closed).isTrue();
+
+        // 6. Shutdown race between initial check and reserveLiveSlot -> throws DESKTOP_CLOSED
+        AtomicReference<DesktopSessionCoordinator> shutdownRaceRef = new AtomicReference<>();
+        DesktopLeaseStore shutdownOnInsertStore = new DesktopLeaseStore() {
+            private final InMemoryLeaseStore delegate = new InMemoryLeaseStore();
+
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return delegate.findByOperationKey(operationKey);
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                return delegate.findBySessionId(sessionId);
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                delegate.insert(record);
+                shutdownRaceRef.get().closeAll();
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                return delegate.closeIfOpen(sessionId, expectedVersion, closedAt);
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                return delegate.expireIfOpen(sessionId, expectedVersion, expiredAt);
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return delegate.expireAllOpen(expiredAt);
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return delegate.listOpen();
+            }
+
+            @Override
+            public long countOpen() {
+                return delegate.countOpen();
+            }
+        };
+        DesktopSessionCoordinator shutdownRaceCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(shutdownOnInsertStore, digester, clock),
+            id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        shutdownRaceRef.set(shutdownRaceCoord);
+        assertThatThrownBy(() -> shutdownRaceCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-shut-race-0000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+
+        // 7. Global maxSessions capacity, observe non-timeout failure, observe lease-expired failure,
+        //    input validation edges, private-to-normal sequence conflict, same-key different-digest conflict,
+        //    close on absent EXPIRED lease, and ownerId validation edges
+        DesktopRuntimeSettings capSettings = new DesktopRuntimeSettings(
+            Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofSeconds(5),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 2, 4_194_304, true, tmpDir
+        );
+        Map<TargetId, TargetLookup> multiTargets = Map.of(
+            rfbA.target().id(), new TargetLookup.Found(rfbA),
+            rfbB.target().id(), new TargetLookup.Found(rfbB),
+            rfbC.target().id(), new TargetLookup.Found(rfbC)
+        );
+        AtomicReference<RuntimeException> nextObserveError = new AtomicReference<>();
+        AtomicReference<Runnable> onObserveCallback = new AtomicReference<>();
+        DesktopSessionCoordinator capCoord = new DesktopSessionCoordinator(
+            leaseService, id -> multiTargets.getOrDefault(id, new TargetLookup.NotRegistered(id)),
+            okForwarder, (h, p, o, c) -> new RfbClientPort() {
+                private boolean closed;
+
+                @Override
+                public DesktopFrame observe(Duration timeout) {
+                    Runnable cb = onObserveCallback.getAndSet(null);
+                    if (cb != null) {
+                        cb.run();
+                    }
+                    RuntimeException err = nextObserveError.getAndSet(null);
+                    if (err != null) {
+                        throw err;
+                    }
+                    return new DesktopFrame(800, 600, 1L, new byte[] {1, 2, 3});
+                }
+
+                @Override
+                public void sendInput(DesktopActions actions) {
+                }
+
+                @Override
+                public boolean releaseHeldInputs() {
+                    return true;
+                }
+
+                @Override
+                public DesktopReadiness readState(Instant observedAt) {
+                    return DesktopReadiness.transportReady(observedAt);
+                }
+
+                @Override
+                public boolean isClosed() {
+                    return closed;
+                }
+
+                @Override
+                public void close() {
+                    closed = true;
+                }
+            },
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, capSettings
+        );
+
+        // validateOwnerId null & over-length
+        assertThatThrownBy(() -> capCoord.open(null, rfbA.target().id(), rfbA.revision(), new RequestKey("op-null-owner-000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_BINDING));
+        assertThatThrownBy(() -> capCoord.open("x".repeat(300), rfbA.target().id(), rfbA.revision(), new RequestKey("op-long-owner-000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_BINDING));
+
+        DesktopSessionSnapshot sA = capCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-cap-a-00000000001"));
+        DesktopSessionSnapshot sB = capCoord.open(OWNER_1, rfbB.target().id(), rfbB.revision(), new RequestKey("op-cap-b-00000000001"));
+        // 3rd session hits global maxSessions=2 -> DESKTOP_CAPACITY
+        assertThatThrownBy(() -> capCoord.open(OWNER_2, rfbC.target().id(), rfbC.revision(), new RequestKey("op-cap-c-00000000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CAPACITY));
+
+        ObserveResult obsA = capCoord.observe(OWNER_1, sA.sessionId(), sA.epoch());
+        DesktopActions actKeyA = new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)));
+        DesktopActions actKeyB = new DesktopActions(List.of(new DesktopAction.KeyAction(0x42, true)));
+
+        // Input validation: geometryRevision < 1, frameId > 256, wrong frameId with matching geometryRevision
+        assertThatThrownBy(() -> capCoord.input(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 0L, 1L, "k1", actKeyA))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+        assertThatThrownBy(() -> capCoord.input(OWNER_1, sA.sessionId(), sA.epoch(), "f".repeat(257), 1L, 1L, "k1", actKeyA))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+        assertThatThrownBy(() -> capCoord.input(OWNER_1, sA.sessionId(), sA.epoch(), "other-frame", 1L, 1L, "k1", actKeyA))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_FRAME));
+
+        // Credential validation: null, >2048 chars, DEL (0x7f)
+        assertThatThrownBy(() -> capCoord.authenticate(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 1L, 1L, "c1", "credential", true, null))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+        assertThatThrownBy(() -> capCoord.authenticate(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 1L, 1L, "c1", "credential", true, "a".repeat(2049).toCharArray()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+        assertThatThrownBy(() -> capCoord.authenticate(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 1L, 1L, "c1", "credential", true, new char[] {'a', 0x7f}))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+
+        // Same sequence + same requestKey + DIFFERENT digest -> DESKTOP_INPUT_CONFLICT
+        capCoord.input(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 1L, 1L, "same-k", actKeyA);
+        assertThatThrownBy(() -> capCoord.input(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 1L, 1L, "same-k", actKeyB))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INPUT_CONFLICT));
+
+        // Normal input replay against a previous private authenticate sequence (lastInputDigest == null) -> DESKTOP_INPUT_SEQUENCE
+        capCoord.authenticate(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 1L, 2L, "auth-k2", "sas", true, null);
+        assertThatThrownBy(() -> capCoord.input(OWNER_1, sA.sessionId(), sA.epoch(), obsA.frameId(), 1L, 2L, "auth-k2", actKeyA))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INPUT_SEQUENCE));
+
+        // Observe throws non-timeout DesktopFailureException while lease is active -> disposes session and rethrows
+        nextObserveError.set(new DesktopFailureException(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")));
+        assertThatThrownBy(() -> capCoord.observe(OWNER_1, sA.sessionId(), sA.epoch()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
+
+        // Observe throws after lease expires during observe -> reclassifies as DESKTOP_EXPIRED and disposes session
+        onObserveCallback.set(() -> clock.advance(Duration.ofMinutes(2)));
+        nextObserveError.set(new DesktopFailureException(classifier.operationTimeout()));
+        assertThatThrownBy(() -> capCoord.observe(OWNER_1, sB.sessionId(), sB.epoch()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+
+        // Absent EXPIRED persistent lease: status with wrong epoch -> DESKTOP_STALE_LEASE; close with matching epoch -> DESKTOP_EXPIRED
+        leaseService.expireAllOpenOnStartup();
+        assertThatThrownBy(() -> capCoord.status(OWNER_1, sB.sessionId(), 99L))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_LEASE));
+        assertThatThrownBy(() -> capCoord.close(OWNER_1, sB.sessionId(), sB.epoch()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+
+        // closePersistentLeaseQuietly swallows runtime exceptions from leaseStore.closeIfOpen, and mapLeaseRefusal handles DESKTOP_EXPIRED
+        DesktopLeaseStore failingCloseStore = new DesktopLeaseStore() {
+            private final InMemoryLeaseStore delegate = new InMemoryLeaseStore();
+
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return delegate.findByOperationKey(operationKey);
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                return delegate.findBySessionId(sessionId);
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                delegate.insert(record);
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                throw new IllegalStateException("db unavailable");
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                return delegate.expireIfOpen(sessionId, expectedVersion, expiredAt);
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return delegate.expireAllOpen(expiredAt);
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return delegate.listOpen();
+            }
+
+            @Override
+            public long countOpen() {
+                return delegate.countOpen();
+            }
+        };
+        DesktopSessionCoordinator quietCloseCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(failingCloseStore, digester, clock),
+            id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, capSettings
+        );
+        DesktopSessionSnapshot sQ = quietCloseCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-quiet-close-00001"));
+        assertThat(quietCloseCoord.close(OWNER_1, sQ.sessionId(), sQ.epoch()).teardown().isClean()).isTrue();
+    }
 }

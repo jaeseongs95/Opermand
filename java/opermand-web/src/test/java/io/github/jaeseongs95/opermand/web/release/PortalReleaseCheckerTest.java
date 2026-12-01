@@ -110,6 +110,37 @@ class PortalReleaseCheckerTest {
 
             body.set("[]");
             assertThat(checker.check(true).status()).isEqualTo("unavailable");
+
+            // Empty body, prerelease=true, non-string fields, blank tag_name, uppercase V and prefixless tag, oversized body, invalid currentVersion
+            body.set("");
+            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+
+            body.set("{\"tag_name\":\"v4.0.0\",\"draft\":false,\"prerelease\":true}");
+            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+
+            body.set("{\"tag_name\":123,\"html_url\":456,\"published_at\":789}");
+            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+
+            body.set("{\"tag_name\":\"   \",\"html_url\":null,\"published_at\":null}");
+            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+
+            body.set("{\"tag_name\":\"V3.2.0\",\"html_url\":null,\"published_at\":null,\"draft\":false,\"prerelease\":false}");
+            ReleaseCheckPort.ReleaseStatusView upperV = checker.check(true);
+            assertThat(upperV.status()).isEqualTo("update_available");
+            assertThat(upperV.latestVersion()).isEqualTo("3.2.0");
+            assertThat(upperV.releaseUrl()).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+
+            body.set("{\"tag_name\":\"3.0.1\",\"draft\":false,\"prerelease\":false}");
+            ReleaseCheckPort.ReleaseStatusView noPrefix = checker.check(true);
+            assertThat(noPrefix.status()).isEqualTo("update_available");
+            assertThat(noPrefix.latestVersion()).isEqualTo("3.0.1");
+
+            body.set("{\"tag_name\":\"v3.2.0\",\"pad\":\"" + "x".repeat(520 * 1024) + "\"}");
+            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+
+            PortalReleaseChecker badCurrent = new PortalReleaseChecker(RestClient.create(), clock, url, "not-semver", Duration.ofMinutes(1));
+            body.set("{\"tag_name\":\"v3.2.0\",\"draft\":false,\"prerelease\":false}");
+            assertThat(badCurrent.check(true).status()).isEqualTo("unavailable");
         } finally {
             server.stop(0);
         }

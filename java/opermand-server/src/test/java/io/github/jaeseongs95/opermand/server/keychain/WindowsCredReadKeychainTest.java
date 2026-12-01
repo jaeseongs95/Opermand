@@ -102,6 +102,45 @@ class WindowsCredReadKeychainTest {
         }
 
         assertThat(keychain.lookup(service, account)).isInstanceOf(KeychainLookupResult.NotFound.class);
+
+        // Zero-length blob, NUL-only blob, and colon fallback target
+        writeAndAssertCred(keychain, credWriteW, credDeleteW, service, "empty-blob", service + "/empty-blob", new byte[0], KeychainLookupResult.NotFound.class);
+        writeAndAssertCred(keychain, credWriteW, credDeleteW, service, "nul-blob", service + "/nul-blob", new byte[] {0, 0}, KeychainLookupResult.NotFound.class);
+        writeAndAssertCred(keychain, credWriteW, credDeleteW, service, "colon-acct", service + ":colon-acct",
+            "colon-secret".getBytes(StandardCharsets.UTF_16LE), KeychainLookupResult.Found.class);
+    }
+
+    private static void writeAndAssertCred(
+        WindowsCredReadKeychain keychain,
+        MethodHandle credWriteW,
+        MethodHandle credDeleteW,
+        String service,
+        String account,
+        String targetName,
+        byte[] blobBytes,
+        Class<? extends KeychainLookupResult> expectedType
+    ) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment targetWide = WindowsCredReadKeychain.allocateWideString(arena, targetName);
+            MemorySegment blobSeg = blobBytes.length == 0 ? MemorySegment.NULL : arena.allocate(blobBytes.length);
+            if (blobBytes.length > 0) {
+                blobSeg.copyFrom(MemorySegment.ofArray(blobBytes));
+            }
+            MemorySegment cred = arena.allocate(CREDENTIAL_W_LAYOUT);
+            TYPE.set(cred, 0L, CRED_TYPE_GENERIC);
+            TARGET_NAME.set(cred, 0L, targetWide);
+            BLOB_SIZE.set(cred, 0L, blobBytes.length);
+            BLOB.set(cred, 0L, blobSeg);
+            PERSIST.set(cred, 0L, CRED_PERSIST_SESSION);
+            int written = (int) credWriteW.invokeExact(cred, 0);
+            assertThat(written).isNotZero();
+            try {
+                assertThat(keychain.lookup(service, account)).isInstanceOf(expectedType);
+            } finally {
+                int deleted = (int) credDeleteW.invokeExact(targetWide, CRED_TYPE_GENERIC, 0);
+                assertThat(deleted).isNotZero();
+            }
+        }
     }
 
     @Test

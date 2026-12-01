@@ -51,7 +51,17 @@ class DesktopFailureClassifierTest {
         assertThat(classifier.sanitizeDetail("   ")).isEmpty();
         assertThat(classifier.sanitizeDetail("java.lang.NullPointerException: boom")).isEmpty();
         assertThat(classifier.sanitizeDetail("com.shinyhut.vernacular.BadError")).isEmpty();
-        assertThat(classifier.sanitizeDetail("Safe\u0007 detail\nsecond line")).isEqualTo("Safe detail");
+        assertThat(classifier.sanitizeDetail("Error: low-level failure")).isEmpty();
+        assertThat(classifier.sanitizeDetail("io.github.jaeseongs95.InternalType")).isEmpty();
+        assertThat(classifier.sanitizeDetail("java.lang.Thread")).isEmpty();
+        assertThat(classifier.sanitizeDetail("Safe\u0007\u007f detail\nsecond line")).isEqualTo("Safe detail");
+        assertThat(classifier.sanitizeDetail("a".repeat(250))).hasSize(200);
+
+        DesktopFailure xvncClassified = classifier.classify(
+            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED,
+            "DESKTOP_XVNC_START_FAILED /tmp missing sticky bit"
+        );
+        assertThat(xvncClassified.diagnosticMessage()).contains("1777").contains("(DESKTOP_XVNC_START_FAILED)");
     }
 
     @Test
@@ -61,8 +71,15 @@ class DesktopFailureClassifierTest {
         DesktopFrame frame = new DesktopFrame(10, 20, 1L, src);
         src[0] = 99;
         assertThat(frame.pngBytes()).containsExactly(1, 2, 3);
+        assertThat(frame).isNotEqualTo("not-a-frame");
+        assertThat(frame).isNotEqualTo(new DesktopFrame(11, 20, 1L, new byte[] {1, 2, 3}));
+        assertThat(frame).isNotEqualTo(new DesktopFrame(10, 21, 1L, new byte[] {1, 2, 3}));
+        assertThat(frame).isNotEqualTo(new DesktopFrame(10, 20, 2L, new byte[] {1, 2, 3}));
+        assertThat(frame).isNotEqualTo(new DesktopFrame(10, 20, 1L, new byte[] {9, 9, 9}));
 
         assertThatThrownBy(() -> new DesktopFrame(0, 10, 1L, new byte[] {1}))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopFrame(10, 0, 1L, new byte[] {1}))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopFrame(10, 10, 0L, new byte[] {1}))
             .isInstanceOf(IllegalArgumentException.class);
@@ -73,9 +90,15 @@ class DesktopFailureClassifierTest {
         assertThat(defaults.allowNoneSecurity()).isTrue();
         assertThatThrownBy(() -> new RfbSessionOptions(true, 0, Duration.ofSeconds(1), Duration.ofSeconds(1)))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RfbSessionOptions(true, Integer.MAX_VALUE, Duration.ofSeconds(1), Duration.ofSeconds(1)))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RfbSessionOptions(true, 100, Duration.ZERO, Duration.ofSeconds(1)))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RfbSessionOptions(true, 100, Duration.ofMillis(-1), Duration.ofSeconds(1)))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RfbSessionOptions(true, 100, Duration.ofSeconds(1), Duration.ofMillis(-1)))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RfbSessionOptions(true, 100, Duration.ofSeconds(1), Duration.ZERO))
             .isInstanceOf(IllegalArgumentException.class);
 
         TeardownReceipt receipt = new TeardownReceipt(TeardownStatus.CLEAN, true, false, 1, 0, null, "ok");
@@ -107,26 +130,47 @@ class DesktopFailureClassifierTest {
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(1),
             Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, 100, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(-1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+            Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, 100, true, tmp))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ZERO, Duration.ofSeconds(1),
             Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, 100, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(-1), Duration.ofSeconds(1),
+            Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, 100, true, tmp))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ZERO,
+            Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, 100, true, tmp))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(-1),
             Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, 100, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
             Duration.ZERO, Duration.ofSeconds(1), 2, 1, 100, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+            Duration.ofSeconds(-1), Duration.ofSeconds(1), 2, 1, 100, true, tmp))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
             Duration.ofSeconds(1), Duration.ZERO, 2, 1, 100, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+            Duration.ofSeconds(1), Duration.ofSeconds(-1), 2, 1, 100, true, tmp))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
             Duration.ofSeconds(1), Duration.ofSeconds(1), 0, 1, 100, true, tmp))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+            Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 0, 100, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
             Duration.ofSeconds(1), Duration.ofSeconds(1), 1, 2, 100, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
             Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, 0, true, tmp))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DesktopRuntimeSettings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+            Duration.ofSeconds(1), Duration.ofSeconds(1), 2, 1, Integer.MAX_VALUE, true, tmp))
             .isInstanceOf(IllegalArgumentException.class);
     }
 }

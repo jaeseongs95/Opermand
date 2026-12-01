@@ -178,6 +178,14 @@ class PrivateStoragesPolicyTest {
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no access control list view");
 
+        AclPrivateStorage nullAcl = new AclPrivateStorage(p -> fakeAclView(owner, null));
+        assertThatThrownBy(() -> nullAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("no access control list entries");
+        assertThatThrownBy(() -> ownerOnlyAcl.verifyOwnerOnly(dir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("not a regular file");
+
         PrivateStorages enforcedPosix = new PrivateStorages(List.of(wideGroup), p -> fakeStore("ext4", true, false));
         assertThatThrownBy(() -> enforcedPosix.requireOwnerOnlyFile(key)).isInstanceOf(UnsafeStorageException.class);
     }

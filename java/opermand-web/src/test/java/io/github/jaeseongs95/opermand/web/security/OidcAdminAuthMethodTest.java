@@ -195,6 +195,42 @@ class OidcAdminAuthMethodTest {
                 assertThat(preAuthGuard.activePreAuthCount()).isZero();
                 assertThat(streakLog.closed).containsExactly(RefusalStreakKind.ADMIN_LOGIN_REFUSED);
                 assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("127.0.0.1"))).isZero();
+
+                // 4. Authenticated session re-hitting authorization start passes through filter cleanly
+                mvc.perform(get("/oauth2/authorization/oidc")
+                        .servletPath("/oauth2/authorization/oidc")
+                        .session(authedSession))
+                    .andExpect(status().isFound());
+
+                // 5. Saturated PreAuthSessionGuard refuses both sessionless and unauthenticated-session starts with 503 LOGIN_BUSY
+                List<MockHttpSession> filler = new ArrayList<>();
+                for (int i = 0; i < PreAuthSessionGuard.MAX_PRE_AUTH_SESSIONS; i++) {
+                    MockHttpSession s = new MockHttpSession();
+                    preAuthGuard.registerPreAuthSession(s);
+                    filler.add(s);
+                }
+                mvc.perform(get("/oauth2/authorization/oidc").servletPath("/oauth2/authorization/oidc"))
+                    .andExpect(status().isServiceUnavailable());
+                mvc.perform(get("/oauth2/authorization/oidc")
+                        .servletPath("/oauth2/authorization/oidc")
+                        .session(new MockHttpSession()))
+                    .andExpect(status().isServiceUnavailable());
+                for (MockHttpSession s : filler) {
+                    preAuthGuard.release(s.getId());
+                }
+
+                // 6. Throttled source hitting authorization start gets 429 LOGIN_THROTTLED
+                SourceAddressKey throttledSrc = SourceAddressKey.fromRemoteAddr("198.51.100.77");
+                for (int i = 0; i < 5; i++) {
+                    throttle.recordFailure(throttledSrc);
+                }
+                mvc.perform(get("/oauth2/authorization/oidc")
+                        .servletPath("/oauth2/authorization/oidc")
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.77");
+                            return req;
+                        }))
+                    .andExpect(status().isTooManyRequests());
             }
         } finally {
             idpServer.stop(0);

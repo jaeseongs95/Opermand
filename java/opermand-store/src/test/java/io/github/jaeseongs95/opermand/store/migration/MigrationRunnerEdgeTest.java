@@ -1,0 +1,250 @@
+package io.github.jaeseongs95.opermand.store.migration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.sql.DataSource;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+
+import com.zaxxer.hikari.HikariDataSource;
+
+import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
+import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+
+/**
+ * Edge-case tests for {@link MigrationRunner}, {@link MigrationScript}, and {@link Migrations}:
+ * SQL statement splitting, schema/table creation races, peer digest conflicts, compensating DDL cleanup errors,
+ * and schema-qualified resume detection.
+ */
+class MigrationRunnerEdgeTest {
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
+
+    @Test
+    @DisplayName("splitStatements handles escaped quotes, comments at EOF, single hyphens/slashes, and empty statements")
+    void splitStatementsCoversLexicalEdgeCases() {
+        String sql = ";;"
+                + "INSERT INTO t VALUES ('a''b;c', 10 - 2 / 1);\n"
+                + "CREATE TABLE \"q\"\"t\" (id INT); -- trailing comment without newline";
+        List<String> parts = MigrationRunner.splitStatements(sql);
+        assertThat(parts).containsExactly(
+                "INSERT INTO t VALUES ('a''b;c', 10 - 2 / 1)",
+                "CREATE TABLE \"q\"\"t\" (id INT)");
+
+        String withBlockComments = "SELECT /* star * inside */ 1; /* unclosed block comment";
+        assertThat(MigrationRunner.splitStatements(withBlockComments)).containsExactly("SELECT   1");
+
+        String trailingTokens = "SELECT 1 - ; SELECT 2 / ; SELECT 'open;quote";
+        assertThat(MigrationRunner.splitStatements(trailingTokens)).containsExactly(
+                "SELECT 1 -",
+                "SELECT 2 /",
+                "SELECT 'open;quote");
+    }
+
+    @Test
+    @DisplayName("Wraps top-level connection SQLException as MIGRATION_FAILED and exposes Migrations.contract()")
+    void wrapsConnectionSqlExceptionAndRunsContractPhase() throws SQLException {
+        DataSource failingDs = Mockito.mock(DataSource.class);
+        Mockito.when(failingDs.getConnection()).thenThrow(new SQLException("cannot connect"));
+
+        MigrationRunner runner = new MigrationRunner(CLOCK, failingDs);
+        assertThatThrownBy(() -> runner.run(Phase.EXPAND, List.of()))
+                .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+
+        try (HikariDataSource ds = freshH2()) {
+            Migrations migrations = new Migrations(CLOCK, ds);
+            assertThat(migrations.contract()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("Recovers when a peer creates the history schema/table concurrently and fails when the object still does not exist")
+    void handlesConcurrentCreateRaceInEnsureHistory() throws Exception {
+        try (HikariDataSource real = freshH2()) {
+            AtomicBoolean injectedSchemaRace = new AtomicBoolean(false);
+            DataSource racingSchemaDs = interceptExecute(real, sql -> {
+                if (sql.startsWith("CREATE SCHEMA ") && injectedSchemaRace.compareAndSet(false, true)) {
+                    try (Connection peer = real.getConnection(); Statement s = peer.createStatement()) {
+                        s.execute(sql);
+                    }
+                    throw new SQLException("Simulated concurrent schema creation");
+                }
+            });
+            MigrationScript v1 = MigrationScript.of(1L, "V1__init.sql", "CREATE TABLE race_demo (id INT);".getBytes(StandardCharsets.UTF_8));
+            assertThat(new MigrationRunner(CLOCK, racingSchemaDs).run(Phase.EXPAND, List.of(v1))).isEqualTo(1);
+        }
+
+        try (HikariDataSource real = freshH2()) {
+            DataSource failingCreateDs = interceptExecute(real, sql -> {
+                if (sql.startsWith("CREATE SCHEMA ")) {
+                    throw new SQLException("Permission denied creating schema");
+                }
+            });
+            MigrationScript v1 = MigrationScript.of(1L, "V1__init.sql", "CREATE TABLE fail_demo (id INT);".getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> new MigrationRunner(CLOCK, failingCreateDs).run(Phase.EXPAND, List.of(v1)))
+                    .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+        }
+    }
+
+    @Test
+    @DisplayName("Resumes schema-qualified tables after a prior failure and captures compensating DDL and rollback failures as suppressed exceptions")
+    void resumesSchemaQualifiedTablesAndCapturesCompensationFailures() throws Exception {
+        try (HikariDataSource real = freshH2()) {
+            MigrationRunner runner = new MigrationRunner(CLOCK, real);
+            // First attempt creates a table and an index, then fails on invalid SQL -> triggers compensation for index + table
+            MigrationScript failingWithIndex = MigrationScript.of(1L, "V1__idx_fail.sql",
+                    "CREATE TABLE comp_tbl (id INT); CREATE INDEX idx_comp ON comp_tbl (id); BROKEN SQL SYNTAX;"
+                            .getBytes(StandardCharsets.UTF_8));
+            // Intercept DROP INDEX and rollback to cover cleanupFailure + rollbackFailure suppression
+            AtomicInteger dropFailures = new AtomicInteger();
+            DataSource failingCleanupDs = interceptExecuteAndRollback(real, sql -> {
+                if (sql.startsWith("DROP INDEX ") || sql.startsWith("DROP TABLE ")) {
+                    dropFailures.incrementAndGet();
+                    throw new SQLException("Simulated drop failure for " + sql);
+                }
+            }, () -> dropFailures.get() > 0);
+
+            assertThatThrownBy(() -> new MigrationRunner(CLOCK, failingCleanupDs).run(Phase.EXPAND, List.of(failingWithIndex)))
+                    .isInstanceOfSatisfying(MigrationException.class, e -> {
+                        assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED);
+                        assertThat(e.getCause().getSuppressed()).isNotEmpty();
+                    });
+
+            // Now resume with a valid script referencing schema-qualified table PUBLIC.comp_tbl that already exists from the failed attempt
+            MigrationScript resumeScript = MigrationScript.of(1L, "V1__idx_fail.sql",
+                    "CREATE TABLE PUBLIC.comp_tbl (id INT); CREATE TABLE comp_tbl_2 (id INT);"
+                            .getBytes(StandardCharsets.UTF_8));
+            assertThat(runner.run(Phase.EXPAND, List.of(resumeScript))).isEqualTo(1);
+        }
+    }
+
+    @Test
+    @DisplayName("Refuses with MIGRATION_CHANGED when a peer succeeds on the same version with a different script digest, and propagates non-duplicate record errors")
+    void refusesPeerDigestMismatchAndNonDuplicateRecordErrors() throws Exception {
+        try (HikariDataSource real = freshH2()) {
+            // Initialize history table with empty script list first
+            new MigrationRunner(CLOCK, real).run(Phase.EXPAND, List.of());
+
+            MigrationScript peerV1 = MigrationScript.of(1L, "V1__peer.sql", "CREATE TABLE peer_tbl (id INT);".getBytes(StandardCharsets.UTF_8));
+            MigrationScript localV1 = MigrationScript.of(1L, "V1__peer.sql", "CREATE TABLE peer_tbl (id BIGINT);".getBytes(StandardCharsets.UTF_8));
+
+            AtomicBoolean peerInserted = new AtomicBoolean(false);
+            DataSource racingPeerDs = interceptPrepare(real, sql -> {
+                if (sql.startsWith("INSERT INTO portal_meta.expand_history") && peerInserted.compareAndSet(false, true)) {
+                    // Peer commits V1 with a different digest just before local runner inserts attempt 1
+                    new MigrationRunner(CLOCK, real).run(Phase.EXPAND, List.of(peerV1));
+                }
+            });
+
+            assertThatThrownBy(() -> new MigrationRunner(CLOCK, racingPeerDs).run(Phase.EXPAND, List.of(localV1)))
+                    .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_CHANGED));
+        }
+
+        // Non-duplicate SQLException during history INSERT rethrows and wraps as MIGRATION_FAILED
+        try (HikariDataSource real = freshH2()) {
+            new MigrationRunner(CLOCK, real).run(Phase.EXPAND, List.of());
+            DataSource failingInsertDs = interceptPrepare(real, sql -> {
+                if (sql.startsWith("INSERT INTO portal_meta.expand_history")) {
+                    throw new SQLException("Transient I/O error on insert", "08006", 99999);
+                }
+            });
+            MigrationScript v1 = MigrationScript.of(1L, "V1__io.sql", "CREATE TABLE io_tbl (id INT);".getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> new MigrationRunner(CLOCK, failingInsertDs).run(Phase.EXPAND, List.of(v1)))
+                    .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+        }
+    }
+
+    @Test
+    @DisplayName("MigrationScript equals, hashCode, and toString compare version, file, bytes, and digest")
+    void migrationScriptValueSemantics() {
+        MigrationScript a = MigrationScript.of(1L, "V1__a.sql", "SELECT 1;".getBytes(StandardCharsets.UTF_8));
+        MigrationScript b = MigrationScript.of(1L, "V1__a.sql", "SELECT 1;".getBytes(StandardCharsets.UTF_8));
+        MigrationScript c = MigrationScript.of(2L, "V2__b.sql", "SELECT 2;".getBytes(StandardCharsets.UTF_8));
+
+        assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
+        assertThat(a).isNotEqualTo(c).isNotEqualTo("other");
+        assertThat(a.toString()).contains("V1__a.sql");
+    }
+
+    private HikariDataSource freshH2() {
+        HikariDataSource ds = new HikariDataSource();
+        ds.setJdbcUrl("jdbc:h2:mem:migedge_" + UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1");
+        ds.setUsername("sa");
+        ds.setMaximumPoolSize(4);
+        return ds;
+    }
+
+    @FunctionalInterface
+    private interface SqlHook {
+        void before(String sql) throws SQLException;
+    }
+
+    private DataSource interceptExecute(DataSource delegate, SqlHook beforeExecute) {
+        return interceptExecuteAndRollback(delegate, beforeExecute, () -> false);
+    }
+
+    private DataSource interceptExecuteAndRollback(DataSource delegate, SqlHook beforeExecute, java.util.function.BooleanSupplier failRollback) {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+            Object res = invoke(delegate, m, args);
+            if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
+                return wrapConnection(conn, beforeExecute, null, failRollback);
+            }
+            return res;
+        });
+    }
+
+    private DataSource interceptPrepare(DataSource delegate, SqlHook beforePrepare) {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+            Object res = invoke(delegate, m, args);
+            if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
+                return wrapConnection(conn, null, beforePrepare, () -> false);
+            }
+            return res;
+        });
+    }
+
+    private Connection wrapConnection(Connection conn, SqlHook beforeExecute, SqlHook beforePrepare, java.util.function.BooleanSupplier failRollback) {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (p, m, args) -> {
+            if ("rollback".equals(m.getName()) && failRollback.getAsBoolean()) {
+                throw new SQLException("Simulated rollback failure");
+            }
+            if ("prepareStatement".equals(m.getName()) && beforePrepare != null && args != null && args.length >= 1 && args[0] instanceof String sql) {
+                beforePrepare.before(sql);
+            }
+            Object res = invoke(conn, m, args);
+            if ("createStatement".equals(m.getName()) && beforeExecute != null && res instanceof Statement stmt) {
+                return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (sp, sm, sargs) -> {
+                    if ("execute".equals(sm.getName()) && sargs != null && sargs.length >= 1 && sargs[0] instanceof String sql) {
+                        beforeExecute.before(sql);
+                    }
+                    return invoke(stmt, sm, sargs);
+                });
+            }
+            return res;
+        });
+    }
+
+    private static Object invoke(Object target, java.lang.reflect.Method method, Object[] args) throws Throwable {
+        try {
+            return method.invoke(target, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getTargetException();
+        }
+    }
+}

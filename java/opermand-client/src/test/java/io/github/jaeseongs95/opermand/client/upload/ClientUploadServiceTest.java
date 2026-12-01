@@ -12,15 +12,32 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.Authenticator;
+import java.net.CookieHandler;
 import java.net.InetSocketAddress;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -222,6 +239,307 @@ class ClientUploadServiceTest {
         @Override
         public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid uuid) {
             return new StagedStatus(beginUuid, statusState, 5, statusReceived, statusDigest);
+        }
+    }
+
+    @Test
+    @DisplayName("ClientUploadService rejects oversized chunk sizes, status UUID or digest mismatch, and vanished source file")
+    void clientUploadAdditionalBoundaries(@TempDir Path tempDir) throws Exception {
+        Sha256Digester digester = new Sha256Digester();
+        ArtifactUuid uuid = ArtifactUuid.parse(UUID_TEXT);
+        ArtifactUuid otherUuid = ArtifactUuid.parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+        Path regular = tempDir.resolve("small.txt");
+        Files.writeString(regular, "hello", StandardCharsets.UTF_8);
+
+        UploadTransport statusUuidMismatch = new UploadTransport() {
+            @Override
+            public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
+                return uuid;
+            }
+
+            @Override
+            public ChunkAck putChunk(URI adminOrigin, String authorizationHeader, ArtifactUuid u, int seq, byte[] bytes, Digest chunkSha256) {
+                return new ChunkAck(u, seq + 1, bytes.length);
+            }
+
+            @Override
+            public ArtifactUuid complete(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return uuid;
+            }
+
+            @Override
+            public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return new StagedStatus(otherUuid, "READY", 5, 5, digester.digestUtf8("hello"));
+            }
+        };
+
+        assertThatThrownBy(() -> new ClientUploadService(statusUuidMismatch, digester, ClientUploadService.DEFAULT_CHUNK_BYTES + 1))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("chunkSize");
+
+        assertThatThrownBy(() -> new ClientUploadService(statusUuidMismatch, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0007"), regular))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("UUID mismatch");
+
+        UploadTransport digestMismatch = new FixedStatusTransport(uuid, uuid, "READY", 5, digester.digestUtf8("world"));
+        assertThatThrownBy(() -> new ClientUploadService(digestMismatch, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0008"), regular))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("digest");
+
+        Path vanishing = tempDir.resolve("vanish.txt");
+        Files.writeString(vanishing, "ephemeral", StandardCharsets.UTF_8);
+        UploadTransport deletesBeforeChunks = new UploadTransport() {
+            @Override
+            public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
+                try {
+                    Files.delete(vanishing);
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+                return uuid;
+            }
+
+            @Override
+            public ChunkAck putChunk(URI adminOrigin, String authorizationHeader, ArtifactUuid u, int seq, byte[] bytes, Digest chunkSha256) {
+                return new ChunkAck(u, seq + 1, bytes.length);
+            }
+
+            @Override
+            public ArtifactUuid complete(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return uuid;
+            }
+
+            @Override
+            public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return new StagedStatus(uuid, "READY", 9, 9, digester.digestUtf8("ephemeral"));
+            }
+        };
+        assertThatThrownBy(() -> new ClientUploadService(deletesBeforeChunks, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0009"), vanishing))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("chunk upload");
+    }
+
+    @Test
+    @DisplayName("HttpUploadTransport handles https origin, IO and interrupt failures, 1xx status, invalid JSON, and typed field errors")
+    void httpUploadTransportErrorAndFieldValidation() {
+        Sha256Digester digester = new Sha256Digester();
+        JsonMapper mapper = JsonMapper.builder().build();
+        ArtifactUuid uuid = ArtifactUuid.parse(UUID_TEXT);
+        URI httpsOrigin = URI.create("https://portal.example.test");
+        byte[] chunk = new byte[] {1, 2, 3};
+        Digest chunkDigest = digester.digest(chunk);
+
+        HttpUploadTransport okHttps = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\"}")), mapper);
+        assertThat(okHttps.complete(httpsOrigin, "Bearer tok", uuid)).isEqualTo(uuid);
+
+        HttpUploadTransport ioFail = new HttpUploadTransport(new StubHttpClient((req) -> {
+            throw new IOException("connection reset");
+        }), mapper);
+        assertThatThrownBy(() -> ioFail.complete(httpsOrigin, "Bearer tok", uuid))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("Upload HTTP request failed");
+
+        HttpUploadTransport interrupted = new HttpUploadTransport(new StubHttpClient((req) -> {
+            throw new InterruptedException("cancelled");
+        }), mapper);
+        try {
+            assertThatThrownBy(() -> interrupted.complete(httpsOrigin, "Bearer tok", uuid))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("interrupted");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+
+        HttpUploadTransport status199 = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 199, "{}")), mapper);
+        assertThatThrownBy(() -> status199.complete(httpsOrigin, "Bearer tok", uuid))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("199");
+
+        HttpUploadTransport invalidJson = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{not-valid-json")), mapper);
+        assertThatThrownBy(() -> invalidJson.complete(httpsOrigin, "Bearer tok", uuid))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Invalid JSON");
+
+        HttpUploadTransport nonStringUuid = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":123}")), mapper);
+        assertThatThrownBy(() -> nonStringUuid.complete(httpsOrigin, "Bearer tok", uuid))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Missing string field 'uuid'");
+
+        HttpUploadTransport missingChunkCount = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\"}")), mapper);
+        assertThatThrownBy(() -> missingChunkCount.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Missing integer field 'chunkCount'");
+
+        HttpUploadTransport nonIntChunkCount = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"chunkCount\":\"bad\"}")), mapper);
+        assertThatThrownBy(() -> nonIntChunkCount.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Missing integer field 'chunkCount'");
+
+        HttpUploadTransport missingReceivedBytes = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"chunkCount\":1}")), mapper);
+        assertThatThrownBy(() -> missingReceivedBytes.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Missing integer field 'receivedBytes'");
+
+        HttpUploadTransport nonLongReceivedBytes = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"chunkCount\":1,\"receivedBytes\":\"bad\"}")), mapper);
+        assertThatThrownBy(() -> nonLongReceivedBytes.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Missing integer field 'receivedBytes'");
+    }
+
+    @FunctionalInterface
+    private interface SendHandler {
+        HttpResponse<String> handle(HttpRequest request) throws IOException, InterruptedException;
+    }
+
+    private static <T> HttpResponse<T> stubResponse(HttpRequest request, int status, T body) {
+        return new HttpResponse<>() {
+            @Override
+            public int statusCode() {
+                return status;
+            }
+
+            @Override
+            public HttpRequest request() {
+                return request;
+            }
+
+            @Override
+            public Optional<HttpResponse<T>> previousResponse() {
+                return Optional.empty();
+            }
+
+            @Override
+            public HttpHeaders headers() {
+                return HttpHeaders.of(Map.of(), (a, b) -> true);
+            }
+
+            @Override
+            public T body() {
+                return body;
+            }
+
+            @Override
+            public Optional<SSLSession> sslSession() {
+                return Optional.empty();
+            }
+
+            @Override
+            public URI uri() {
+                return request.uri();
+            }
+
+            @Override
+            public HttpClient.Version version() {
+                return HttpClient.Version.HTTP_1_1;
+            }
+        };
+    }
+
+    private static final class StubHttpClient extends HttpClient {
+        private final SendHandler handler;
+
+        private StubHttpClient(SendHandler handler) {
+            this.handler = handler;
+        }
+
+        @Override
+        public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler)
+            throws IOException, InterruptedException {
+            HttpResponse<String> raw = handler.handle(request);
+            HttpResponse.ResponseInfo info = new HttpResponse.ResponseInfo() {
+                @Override
+                public int statusCode() {
+                    return raw.statusCode();
+                }
+
+                @Override
+                public HttpHeaders headers() {
+                    return raw.headers();
+                }
+
+                @Override
+                public Version version() {
+                    return raw.version();
+                }
+            };
+            HttpResponse.BodySubscriber<T> subscriber = responseBodyHandler.apply(info);
+            subscriber.onSubscribe(new Flow.Subscription() {
+                @Override
+                public void request(long n) {
+                    // Immediate synchronous delivery in test stub.
+                }
+
+                @Override
+                public void cancel() {
+                    // No-op in test stub.
+                }
+            });
+            subscriber.onNext(List.of(ByteBuffer.wrap(raw.body().getBytes(StandardCharsets.UTF_8))));
+            subscriber.onComplete();
+            return stubResponse(request, raw.statusCode(), subscriber.getBody().toCompletableFuture().join());
+        }
+
+        @Override
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+            HttpRequest request,
+            HttpResponse.BodyHandler<T> responseBodyHandler,
+            HttpResponse.PushPromiseHandler<T> pushPromiseHandler
+        ) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<CookieHandler> cookieHandler() {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<Duration> connectTimeout() {
+            return Optional.empty();
+        }
+
+        @Override
+        public Redirect followRedirects() {
+            return Redirect.NEVER;
+        }
+
+        @Override
+        public Optional<ProxySelector> proxy() {
+            return Optional.empty();
+        }
+
+        @Override
+        public SSLContext sslContext() {
+            return null;
+        }
+
+        @Override
+        public SSLParameters sslParameters() {
+            return new SSLParameters();
+        }
+
+        @Override
+        public Optional<Authenticator> authenticator() {
+            return Optional.empty();
+        }
+
+        @Override
+        public Version version() {
+            return Version.HTTP_1_1;
+        }
+
+        @Override
+        public Optional<Executor> executor() {
+            return Optional.empty();
         }
     }
 }

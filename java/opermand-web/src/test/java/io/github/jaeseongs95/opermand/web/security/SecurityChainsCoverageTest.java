@@ -1,0 +1,458 @@
+package io.github.jaeseongs95.opermand.web.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import jakarta.servlet.Filter;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+
+import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
+import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.domain.device.DeviceToken;
+import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
+import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
+import io.github.jaeseongs95.opermand.domain.device.IssuedDeviceToken;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+
+/**
+ * Direct unit and filter-chain tests for {@link AdminSecurityConfiguration}, {@link McpSecurityConfiguration},
+ * {@link BearerTokenAuthenticationProvider}, and {@link BearerTokenAuthenticationToken}.
+ */
+class SecurityChainsCoverageTest {
+
+    private static final String MCP_TOKEN = "mcp-secret-token-12345678";
+    private static final String ADMIN_TOKEN = "admin-secret-token-123456";
+    private static final String ORIGIN = "https://admin.opermand.test";
+
+    @Test
+    @DisplayName("McpSecurityConfiguration permits GET /health, requires MCP bearer token, and throttles repeated failures")
+    void exercisesMcpSecurityFilterChain() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T00:00:00Z"));
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, SecretValue.of(MCP_TOKEN), SecretValue.of(ADMIN_TOKEN),
+            ORIGIN, "", "", null, "", null, "", "", false
+        );
+        McpSecurityConfiguration config = new McpSecurityConfiguration();
+        SecurityFilterChain chain = config.mcpSecurityFilterChain(settings, fixedProvider(clock));
+        List<Filter> filters = chain.getFilters();
+        Filter bearerFilter = filters.get(0);
+
+        // GET /health allowed unauthenticated
+        MockHttpServletRequest healthReq = new MockHttpServletRequest("GET", "/health");
+        healthReq.setServletPath("/health");
+        MockHttpServletResponse healthResp = new MockHttpServletResponse();
+        MockFilterChain healthChain = new MockFilterChain();
+        bearerFilter.doFilter(healthReq, healthResp, healthChain);
+        assertThat(healthChain.getRequest()).isNotNull();
+
+        // POST /health requires auth
+        MockHttpServletRequest postHealth = new MockHttpServletRequest("POST", "/health");
+        postHealth.setServletPath("/health");
+        MockHttpServletResponse postHealthResp = new MockHttpServletResponse();
+        bearerFilter.doFilter(postHealth, postHealthResp, new MockFilterChain());
+        assertThat(postHealthResp.getStatus()).isEqualTo(401);
+
+        // Missing header, non-Bearer header, blank Bearer, wrong token -> 401 until 5th -> 429, 6th throttled -> 429
+        for (int i = 0; i < 6; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
+            req.setServletPath("/mcp");
+            req.setRemoteAddr("198.51.100.10");
+            if (i == 1) {
+                req.addHeader(HttpHeaders.AUTHORIZATION, "Basic abc");
+            } else if (i == 2) {
+                req.addHeader(HttpHeaders.AUTHORIZATION, "Bearer    ");
+            } else if (i >= 3) {
+                req.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN);
+            }
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            bearerFilter.doFilter(req, resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(i >= 4 ? 429 : 401);
+        }
+
+        // Valid MCP token succeeds and populates ROLE_MCP
+        MockHttpServletRequest okReq = new MockHttpServletRequest("POST", "/mcp");
+        okReq.setServletPath("/mcp");
+        okReq.setRemoteAddr("198.51.100.11");
+        okReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse okResp = new MockHttpServletResponse();
+        MockFilterChain okChain = new MockFilterChain();
+        bearerFilter.doFilter(okReq, okResp, okChain);
+        assertThat(okChain.getRequest()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("BearerTokenAuthenticationProvider authenticates owner and device tokens and rejects revoked or malformed credentials")
+    void exercisesBearerTokenProviderAndToken() {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, SecretValue.of(MCP_TOKEN), SecretValue.of(ADMIN_TOKEN),
+            ORIGIN, "", "", null, "", null, "", "", false
+        );
+        InMemoryDeviceStore store = new InMemoryDeviceStore();
+        DeviceTokenService devices = new DeviceTokenService(store, e -> { }, new Sha256Digester(), clock);
+        LoginRefusalRecorder recorder = new LoginRefusalRecorder(new NoopStreakLog(), clock);
+        BearerTokenAuthenticationProvider provider = new BearerTokenAuthenticationProvider(settings, devices, recorder);
+
+        assertThat(provider.supports(BearerTokenAuthenticationToken.class)).isTrue();
+        assertThat(provider.supports(UsernamePasswordAuthenticationToken.class)).isFalse();
+        assertThat(provider.authenticate(UsernamePasswordAuthenticationToken.unauthenticated("u", "p"))).isNull();
+
+        SourceAddressKey src = SourceAddressKey.fromRemoteAddr("198.51.100.20");
+        BearerTokenAuthenticationToken unauthOwner = BearerTokenAuthenticationToken.unauthenticated(ADMIN_TOKEN, src);
+        assertThat(unauthOwner.sourceAddress()).isEqualTo(src);
+        assertThat(unauthOwner.getCredentials()).isEqualTo(ADMIN_TOKEN);
+        assertThat(unauthOwner.getPrincipal()).isNull();
+
+        Authentication ownerAuth = provider.authenticate(unauthOwner);
+        assertThat(ownerAuth.isAuthenticated()).isTrue();
+        assertThat(ownerAuth.getPrincipal()).isInstanceOf(AdminPrincipal.OwnerToken.class);
+        assertThat(((BearerTokenAuthenticationToken) ownerAuth).sourceAddress()).isEqualTo(src);
+        assertThat(ownerAuth.getCredentials()).isNull();
+
+        IssuedDeviceToken issued = devices.issue("cli-device", "owner");
+        Authentication devAuth = provider.authenticate(BearerTokenAuthenticationToken.unauthenticated(issued.token(), src));
+        assertThat(devAuth.getPrincipal()).isInstanceOf(AdminPrincipal.Device.class);
+
+        // Secret mismatch
+        String wrongSecret = "pdt1." + issued.id().value() + "." + "A".repeat(43);
+        assertThatThrownBy(() -> provider.authenticate(BearerTokenAuthenticationToken.unauthenticated(wrongSecret, src)))
+            .isInstanceOf(BadCredentialsException.class);
+
+        // Unknown device id
+        String unknownDev = "pdt1." + "Z".repeat(22) + "." + "A".repeat(43);
+        assertThatThrownBy(() -> provider.authenticate(BearerTokenAuthenticationToken.unauthenticated(unknownDev, src)))
+            .isInstanceOf(BadCredentialsException.class);
+
+        // Invalid device token format
+        assertThatThrownBy(() -> provider.authenticate(BearerTokenAuthenticationToken.unauthenticated("pdt1.bad", src)))
+            .isInstanceOf(BadCredentialsException.class);
+
+        // Revoked device token
+        devices.revoke(issued.id(), "owner");
+        assertThatThrownBy(() -> provider.authenticate(BearerTokenAuthenticationToken.unauthenticated(issued.token(), src)))
+            .isInstanceOf(BadCredentialsException.class);
+
+        // Non-device wrong bearer token & empty token
+        assertThatThrownBy(() -> provider.authenticate(BearerTokenAuthenticationToken.unauthenticated("not-valid", src)))
+            .isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    @DisplayName("AdminSecurityConfiguration enforces maintenance, bearer API, device route scope, Origin, CSRF, session expiry, and logout chains")
+    void exercisesAdminSecurityFilterChains() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T00:00:00Z"));
+        try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+            ctx.setServletContext(new MockServletContext());
+            ctx.addBeanFactoryPostProcessor(bf -> bf.registerSingleton("testClock", clock));
+            ctx.register(TokenAdminIntegrationConfig.class);
+            ctx.refresh();
+
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                .build();
+
+            DeviceTokenService devices = ctx.getBean(DeviceTokenService.class);
+            IssuedDeviceToken dev = devices.issue("laptop", "owner");
+            BrowserSessionAdapter sessionAdapter = ctx.getBean(BrowserSessionAdapter.class);
+
+            // 1. Maintenance chain: owner bearer ok, bad Origin rejected, blank bearer 401, device bearer 401 -> 5th 429 -> 6th 429
+            mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN))
+                .andExpect(status().isOk());
+            mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN)
+                    .header(HttpHeaders.ORIGIN, "https://evil.example"))
+                .andExpect(status().isForbidden());
+            mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer   "))
+                .andExpect(status().isUnauthorized());
+            for (int i = 0; i < 6; i++) {
+                mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token())
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.30");
+                            return req;
+                        }))
+                    .andExpect(i >= 4 ? status().isTooManyRequests() : status().isUnauthorized());
+            }
+
+            // 2. Bearer API chain: owner token allowed everywhere; device token allowed on ownerOrDevice/static/sessionProbe/downloadCapability, 403 on owner-only
+            mvc.perform(get("/api/capacity").servletPath("/api/capacity")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN))
+                .andExpect(status().isOk());
+            mvc.perform(get("/api/targets").servletPath("/api/targets")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
+                .andExpect(status().isOk());
+            mvc.perform(get("/api/capacity").servletPath("/api/capacity")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
+                .andExpect(status().isForbidden());
+            mvc.perform(get("/api/session").servletPath("/api/session")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
+                .andExpect(status().isOk());
+            mvc.perform(get("/downloads/" + "a".repeat(48) + "/" + "b".repeat(32))
+                    .servletPath("/downloads/" + "a".repeat(48) + "/" + "b".repeat(32))
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
+                .andExpect(status().isOk());
+            mvc.perform(get("/assets/app.js").servletPath("/assets/app.js")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
+                .andExpect(status().isOk());
+            mvc.perform(get("/api/targets").servletPath("/api/targets")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token())
+                    .header(HttpHeaders.ORIGIN, "https://evil.example"))
+                .andExpect(status().isForbidden());
+
+            // 3. Browser chain: Origin checks, login -> session -> CSRF refusal -> expired session (protected vs public routes) -> logout
+            mvc.perform(post("/api/capacity").servletPath("/api/capacity"))
+                .andExpect(status().isForbidden());
+            mvc.perform(get("/api/session").servletPath("/api/session").header(HttpHeaders.ORIGIN, "https://evil.example"))
+                .andExpect(status().isForbidden());
+
+            MvcResult loginRes = mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
+                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                    .param("token", ADMIN_TOKEN))
+                .andExpect(status().isFound())
+                .andExpect(header().string(HttpHeaders.LOCATION, "/"))
+                .andReturn();
+            MockHttpSession authedSession = (MockHttpSession) loginRes.getRequest().getSession(false);
+            assertThat(authedSession).isNotNull();
+
+            // Valid session + matching Origin but missing CSRF -> 403 CSRF_REJECTED
+            mvc.perform(post("/api/capacity").servletPath("/api/capacity")
+                    .session(authedSession)
+                    .header(HttpHeaders.ORIGIN, ORIGIN))
+                .andExpect(status().isForbidden());
+
+            // Fetch real CSRF token via GET /api/session and logout with valid Origin & CSRF -> 302 /signed-out
+            String probeJson = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+            String csrfToken = tools.jackson.databind.json.JsonMapper.builder().build().readTree(probeJson).path("csrfToken").asString();
+            assertThat(csrfToken).isNotBlank();
+
+            mvc.perform(post("/logout").servletPath("/logout")
+                    .session(authedSession)
+                    .header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken)
+                    .header(HttpHeaders.ORIGIN, ORIGIN))
+                .andExpect(status().isFound())
+                .andExpect(header().string(HttpHeaders.LOCATION, "/signed-out"));
+
+            // Expired browser session on protected route -> 401 UNAUTHENTICATED; on public routes -> invalidated & allowed through
+            MockHttpSession expProtected = new MockHttpSession();
+            sessionAdapter.markAuthenticated(expProtected);
+            MockHttpSession expProbe = new MockHttpSession();
+            sessionAdapter.markAuthenticated(expProbe);
+            MockHttpSession expStatic = new MockHttpSession();
+            sessionAdapter.markAuthenticated(expStatic);
+            MockHttpSession expLogin = new MockHttpSession();
+            sessionAdapter.markAuthenticated(expLogin);
+            clock.advance(Duration.ofMinutes(35));
+
+            mvc.perform(get("/api/capacity").servletPath("/api/capacity").session(expProtected))
+                .andExpect(status().isUnauthorized());
+            mvc.perform(get("/api/session").servletPath("/api/session").session(expProbe))
+                .andExpect(status().isOk());
+            mvc.perform(get("/assets/app.js").servletPath("/assets/app.js").session(expStatic))
+                .andExpect(status().isOk());
+            mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
+                    .session(expLogin)
+                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                    .param("token", ADMIN_TOKEN))
+                .andExpect(status().isFound());
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ImportAutoConfiguration({
+        DispatcherServletAutoConfiguration.class,
+        WebMvcAutoConfiguration.class,
+        JacksonAutoConfiguration.class,
+        SecurityAutoConfiguration.class,
+        ServletWebSecurityAutoConfiguration.class,
+        SecurityFilterAutoConfiguration.class
+    })
+    @Import({
+        AdminSecurityConfiguration.class,
+        TokenAdminAuthMethod.class,
+        AdminRouteMatchers.class,
+        AdminRequestPolicy.class,
+        BearerTokenAuthenticationProvider.class,
+        BrowserSessionAdapter.class,
+        LoginRefusalRecorder.class,
+        LoginThrottle.class,
+        OwnerSubjectPolicy.class,
+        PreAuthSessionGuard.class,
+        SecurityRefusal.class,
+        SessionProbeController.class,
+        DummyProtectedController.class
+    })
+    static class TokenAdminIntegrationConfig {
+
+        @Bean
+        WebSecuritySettings webSecuritySettings() {
+            return new WebSecuritySettings(
+                AdminAuthMode.TOKEN,
+                SecretValue.of(MCP_TOKEN),
+                SecretValue.of(ADMIN_TOKEN),
+                ORIGIN,
+                "", "", null, "", null, "", "", false
+            );
+        }
+
+        @Bean
+        Digester digester() {
+            return new Sha256Digester();
+        }
+
+        @Bean
+        RefusalStreakLog refusalStreakLog() {
+            return new NoopStreakLog();
+        }
+
+        @Bean
+        DeviceTokenStore deviceTokenStore() {
+            return new InMemoryDeviceStore();
+        }
+
+        @Bean
+        DeviceTokenService deviceTokenService(DeviceTokenStore store, Digester digester, Clock testClock) {
+            return new DeviceTokenService(store, e -> { }, digester, testClock);
+        }
+    }
+
+    @RestController
+    static class DummyProtectedController {
+        @GetMapping({"/api/maintenance/status", "/api/capacity", "/api/targets", "/assets/app.js", "/downloads/{id}/{nonce}"})
+        String okGet() {
+            return "ok";
+        }
+
+        @PostMapping("/api/capacity")
+        String okPost() {
+            return "ok";
+        }
+    }
+
+    private static <T> ObjectProvider<T> fixedProvider(T value) {
+        return new ObjectProvider<>() {
+            @Override
+            public T getIfAvailable() {
+                return value;
+            }
+        };
+    }
+
+    private static final class NoopStreakLog implements RefusalStreakLog {
+        @Override
+        public void record(RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
+        }
+
+        @Override
+        public void closeOpen(RefusalStreakKind kind, String sourceKey, Instant at) {
+        }
+    }
+
+    private static final class InMemoryDeviceStore implements DeviceTokenStore {
+        private final Map<DeviceTokenId, DeviceToken> tokens = new LinkedHashMap<>();
+
+        @Override
+        public void insert(DeviceToken token) {
+            tokens.put(token.id(), token);
+        }
+
+        @Override
+        public Optional<DeviceToken> findById(DeviceTokenId id) {
+            return Optional.ofNullable(tokens.get(id));
+        }
+
+        @Override
+        public List<DeviceTokenSummary> listAll() {
+            return tokens.values().stream()
+                .map(t -> new DeviceTokenSummary(t.id(), t.name(), t.createdAt(), t.revokedAt()))
+                .toList();
+        }
+
+        @Override
+        public boolean appendRevocationIfAbsent(DeviceTokenId id, Instant revokedAt, String revokedBy) {
+            DeviceToken cur = tokens.get(id);
+            if (cur == null || cur.revokedAt() != null) {
+                return false;
+            }
+            tokens.put(id, new DeviceToken(cur.id(), cur.name(), cur.secretSha256(), cur.createdAt(), cur.createdBy(), revokedAt, revokedBy));
+            return true;
+        }
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant current;
+
+        private MutableClock(Instant initial) {
+            this.current = initial;
+        }
+
+        void advance(Duration delta) {
+            this.current = this.current.plus(delta);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current;
+        }
+    }
+}

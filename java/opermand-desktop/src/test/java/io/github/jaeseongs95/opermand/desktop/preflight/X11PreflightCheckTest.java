@@ -153,6 +153,19 @@ class X11PreflightCheckTest {
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticMessage()).contains("instead of 1777"));
 
+        // Mode with sticky + 0777 plus extra setgid bit (03777) is rejected as not 1777
+        X11PreflightCheck setgidTmp = new X11PreflightCheck(
+            x11Parent,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(03777)
+        );
+        assertThatThrownBy(setgidTmp::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticMessage()).contains("3777").contains("instead of 1777"));
+
+        // Non-POSIX mode probe passes when directories exist and are writable
+        new X11PreflightCheck(x11Parent, classifier, path -> new X11PreflightCheck.ModeResult.NonPosix()).verify();
+
         X11PreflightCheck defaultTmp = new X11PreflightCheck(classifier);
         assertThat(defaultTmp).isNotNull();
 

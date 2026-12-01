@@ -416,12 +416,209 @@ class UiToolDefinitionsTest {
         ), "INVALID_OPERATION_INPUT");
     }
 
+    @Test
+    @DisplayName("Covers show-ui-probe, all job input kinds, ticket error branches, upload finish, numeric types, and multi-target resolution")
+    void coversRemainingUiToolBranchesAndNumericTypes() {
+        Fixture f = new Fixture(true);
+        setRole(BearerTokenAuthenticationProvider.ROLE_OWNER, new AdminPrincipal.OwnerToken());
+
+        // 1. show-ui-probe with settings present
+        CallToolResult probe = invokeRaw(f.uiSpecs, "show-ui-probe", Map.of());
+        assertThat(probe.isError()).isFalse();
+        assertThat(textJson(probe).path("probe").asString()).isEqualTo("SSH_UI_PUBLIC_PROBE");
+
+        // 2. show-file-transfer without target / blank target
+        CallToolResult ftNoTarget = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "/tmp/no-target.txt", "target", "  ", "elevate", true, "overwrite", true
+        ));
+        assertThat(ftNoTarget.isError()).isFalse();
+        String noTargetTicket = metaString(ftNoTarget, "sshApproval", "bootstrapTicket");
+        assertThat(noTargetTicket).isNotBlank();
+
+        // 3. ui-upload-begin -> ui-upload-chunk (with Short/Byte/BigInteger) -> ui-upload-finish (PENDING op -> decisionTicket)
+        byte[] payload = "ui-upload-ok".getBytes(StandardCharsets.UTF_8);
+        String sha = DIGESTER.digest(payload).hex();
+        Map<Object, Object> transferNoTarget = new LinkedHashMap<>();
+        transferNoTarget.put("direction", "upload");
+        transferNoTarget.put("remotePath", "/tmp/no-target.txt");
+        transferNoTarget.put("elevate", true);
+        transferNoTarget.put("overwrite", true);
+        transferNoTarget.put(123, "non-string-key-ignored");
+
+        CallToolResult begun = invokeRaw(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", transferNoTarget,
+            "ticket", noTargetTicket,
+            "fileName", "upload.bin",
+            "size", BigInteger.valueOf(payload.length),
+            "sha256", sha
+        ));
+        assertThat(begun.isError()).isFalse();
+        String transferId = textJson(begun).path("transferId").asString();
+        String uploadTicket = metaString(begun, "sshApproval", "uploadTicket");
+
+        CallToolResult chunkOk = invokeRaw(f.uiSpecs, "ui-upload-chunk", Map.of(
+            "id", transferId, "ticket", uploadTicket, "sequence", (short) 0, "data", Base64.getEncoder().encodeToString(payload)
+        ));
+        assertThat(chunkOk.isError()).isFalse();
+
+        // Bad ticket on upload-chunk and upload-finish
+        assertUiRefused(f.uiSpecs, "ui-upload-chunk", Map.of(
+            "id", transferId, "ticket", "bad.ticket", "sequence", (byte) 0, "data", Base64.getEncoder().encodeToString(payload)
+        ), "REQUEST_REFUSED");
+        assertUiRefused(f.uiSpecs, "ui-upload-finish", Map.of(
+            "id", transferId, "ticket", "bad.ticket"
+        ), "REQUEST_REFUSED");
+
+        CallToolResult finished = invokeRaw(f.uiSpecs, "ui-upload-finish", Map.of(
+            "id", transferId, "ticket", uploadTicket
+        ));
+        assertThat(finished.isError()).isFalse();
+        String uploadOpId = textJson(finished).path("id").asString();
+        assertThat(textJson(finished).path("kind").asString()).isEqualTo("upload");
+        String uploadDecisionTicket = metaString(finished, "sshApproval", "decisionTicket");
+        assertThat(uploadDecisionTicket).isNotBlank();
+
+        // Approve the upload operation via ui-decide-request, then verify invalid action / non-pending / invalid ticket
+        CallToolResult approved = invokeRaw(f.uiSpecs, "ui-decide-request", Map.of(
+            "id", uploadOpId, "action", "approve", "ticket", uploadDecisionTicket
+        ));
+        assertThat(approved.isError()).isFalse();
+        // Calling again on non-pending operation refuses
+        assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
+            "id", uploadOpId, "action", "approve", "ticket", uploadDecisionTicket
+        ), "REQUEST_REFUSED");
+        // Show approval for completed/queued upload (ticketScopeForApproval returns null)
+        CallToolResult showQueuedUpload = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", uploadOpId));
+        assertThat(showQueuedUpload.isError()).isFalse();
+
+        Operation pending2 = f.seedPendingCommand(UI_OWNER, "ui-decide-err-000001");
+        String pending2Ticket = f.ticketSigner.signCardTicket("approval:decide", pending2.id().value(), Duration.ofMinutes(5));
+        assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
+            "id", pending2.id().value(), "action", "unknown", "ticket", pending2Ticket
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
+            "id", pending2.id().value(), "action", "approve", "ticket", "invalid.ticket"
+        ), "REQUEST_REFUSED");
+
+        // Invalid transfer type, bad transfer ticket, negative BigInteger/Long, empty/non-string required arg
+        assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", "not-a-map", "ticket", noTargetTicket
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", transferNoTarget, "ticket", "wrong.ticket", "fileName", "x.bin", "size", 1, "sha256", sha
+        ), "REQUEST_REFUSED");
+        assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", transferNoTarget, "ticket", noTargetTicket, "fileName", "x.bin", "size", BigInteger.valueOf(-1), "sha256", sha
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", transferNoTarget, "ticket", noTargetTicket, "fileName", "x.bin", "size", -5L, "sha256", sha
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "show-approval", Map.of("id", ""), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "show-approval", Map.of("id", 12345), "INVALID_OPERATION_INPUT");
+
+        // SourceInput and AgentCliInput presentation via show-approval
+        Operation sourceOp = f.seedSourceCommand(UI_OWNER, "ui-source-op-0000001");
+        CallToolResult showSource = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", sourceOp.id().value()));
+        assertThat(showSource.isError()).isFalse();
+        assertThat(textJson(showSource).path("kind").asString()).isEqualTo("command");
+
+        Operation agentCliOp = f.seedAgentCliOp(UI_OWNER, "ui-agent-cli-0000001");
+        CallToolResult showAgentCli = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", agentCliOp.id().value()));
+        assertThat(showAgentCli.isError()).isFalse();
+        assertThat(textJson(showAgentCli).path("command").asString()).isEmpty();
+
+        // ui-download-link with bad ticket & ui-read-command-output with bad ticket, json format, missing output, and Byte/Short optional ints
+        Operation dl = f.seedCompletedDownload(UI_OWNER, "ui-dl-edge-000000001", "bytes".getBytes(StandardCharsets.UTF_8));
+        assertUiRefused(f.uiSpecs, "ui-download-link", Map.of("id", dl.id().value(), "ticket", "bad.ticket"), "REQUEST_REFUSED");
+
+        SeededOutput out = f.seedCompletedCommandWithOutput(UI_OWNER, "ui-out-edge-00000001", "hello-json-output");
+        String outTicket = f.ticketSigner.signCardTicket("approval:output", out.operation().id().value(), Duration.ofMinutes(5));
+        assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", "bad.ticket"
+        ), "REQUEST_REFUSED");
+        CallToolResult readJsonFmt = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", outTicket,
+            "offsetBytes", (byte) 0, "maxBytes", (short) 32, "format", "json"
+        ));
+        assertThat(readJsonFmt.isError()).isFalse();
+        // Omitted offsetBytes/maxBytes uses defaults
+        CallToolResult readDefaults = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", outTicket
+        ));
+        assertThat(readDefaults.isError()).isFalse();
+        // Operation without output manifest -> presented.output() == null -> REQUEST_REFUSED
+        String noOutTicket = f.ticketSigner.signCardTicket("approval:output", sourceOp.id().value(), Duration.ofMinutes(5));
+        assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", sourceOp.id().value(), "outputId", "a".repeat(48), "ticket", noOutTicket
+        ), "REQUEST_REFUSED");
+
+        // Unauthenticated Authentication object & non-AdminPrincipal owner fallback
+        TestingAuthenticationToken unauth = new TestingAuthenticationToken("raw-user", null, BearerTokenAuthenticationProvider.ROLE_OWNER);
+        unauth.setAuthenticated(false);
+        SecurityContext unauthCtx = SecurityContextHolder.createEmptyContext();
+        unauthCtx.setAuthentication(unauth);
+        SecurityContextHolder.setContext(unauthCtx);
+        assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
+            "id", pending2.id().value(), "action", "approve", "ticket", pending2Ticket
+        ), "REQUEST_REFUSED");
+
+        // Non-AdminPrincipal authenticated ROLE_OWNER falls back to UI_OWNER
+        setRole(BearerTokenAuthenticationProvider.ROLE_OWNER, "plain-principal");
+        CallToolResult decidedFallback = invokeRaw(f.uiSpecs, "ui-decide-request", Map.of(
+            "id", pending2.id().value(), "action", "deny", "ticket", pending2Ticket
+        ));
+        assertThat(decidedFallback.isError()).isFalse();
+
+        // Fixture with null securitySettings / occupied maintenance / blank adminOrigin / multiple non-default targets
+        Fixture nullSecFixture = new Fixture(true, true, false, false, List.of());
+        CallToolResult nullSecProbe = invokeRaw(nullSecFixture.uiSpecs, "show-ui-probe", Map.of());
+        assertThat(nullSecProbe.isError()).isFalse();
+        assertThat(textJson(nullSecProbe).path("uiEnabled").asBoolean()).isFalse();
+
+        Fixture maintFixture = new Fixture(true, false, true, false, List.of());
+        CallToolResult maintProbe = invokeRaw(maintFixture.uiSpecs, "show-ui-probe", Map.of());
+        assertThat(textJson(maintProbe).path("uiEnabled").asBoolean()).isFalse();
+
+        Fixture blankOriginMulti = new Fixture(true, false, false, true, List.of("node-a", "node-b"));
+        Operation dlBlankOrigin = blankOriginMulti.seedCompletedDownload(UI_OWNER, "ui-dl-blank-origin-1", "dl".getBytes(StandardCharsets.UTF_8));
+        String dlBlankTicket = blankOriginMulti.ticketSigner.signCardTicket("approval:download", dlBlankOrigin.id().value(), Duration.ofMinutes(5));
+        CallToolResult dlBlankRes = invokeRaw(blankOriginMulti.uiSpecs, "ui-download-link", Map.of(
+            "id", dlBlankOrigin.id().value(), "ticket", dlBlankTicket
+        ));
+        assertThat(dlBlankRes.isError()).isFalse();
+        assertThat(String.valueOf(dlBlankRes.meta().get("sshApproval"))).contains("https://127.0.0.1:39125/downloads/");
+
+        // Multi-target without "default" rejects omitted target in ui-upload-begin with TARGET_UNAVAILABLE
+        String multiNoTargetTicket = blankOriginMulti.ticketSigner.signCardTicket("transfer", "upload::/tmp/x.bin:false:false", Duration.ofMinutes(5));
+        assertUiRefused(blankOriginMulti.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", Map.of("direction", "upload", "remotePath", "/tmp/x.bin"),
+            "ticket", multiNoTargetTicket, "fileName", "x.bin", "size", 2, "sha256", sha
+        ), "TARGET_UNAVAILABLE");
+
+        // Multi-target WITH "default" resolves "default" when target is omitted
+        Fixture multiWithDefault = new Fixture(true, false, false, false, List.of("node-a", "default"));
+        String multiDefTicket = multiWithDefault.ticketSigner.signCardTicket("transfer", "upload::/tmp/x.bin:false:false", Duration.ofMinutes(5));
+        CallToolResult multiDefRes = invokeRaw(multiWithDefault.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", Map.of("direction", "upload", "remotePath", "/tmp/x.bin"),
+            "ticket", multiDefTicket, "fileName", "x.bin", "size", 2, "sha256", sha
+        ));
+        assertThat(multiDefRes.isError()).isFalse();
+    }
+
     private static void setRole(String role, Object principal) {
         TestingAuthenticationToken auth = new TestingAuthenticationToken(principal, null, role);
         auth.setAuthenticated(true);
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
         ctx.setAuthentication(auth);
         SecurityContextHolder.setContext(ctx);
+    }
+
+    private static String metaString(CallToolResult result, String section, String key) {
+        Object sectionObj = result.meta() != null ? result.meta().get(section) : null;
+        if (sectionObj instanceof Map<?, ?> map && map.get(key) instanceof String s) {
+            return s;
+        }
+        return null;
     }
 
     private static CallToolResult invokeRaw(Map<String, SyncToolSpecification> specs, String name, Map<String, Object> args) {
@@ -458,25 +655,32 @@ class UiToolDefinitionsTest {
         final AtomicInteger outSeq = new AtomicInteger(100);
 
         Fixture(boolean uiEnabled) {
+            this(uiEnabled, false, false, false, List.of());
+        }
+
+        Fixture(boolean uiEnabled, boolean nullSettings, boolean maintenanceOccupied, boolean blankOrigin, List<String> extraTargets) {
             this.settings = new WebSecuritySettings(
                 AdminAuthMode.TOKEN,
                 SecretValue.of("mcp-test-token-123456"),
                 SecretValue.of("admin-test-token-1234"),
-                "https://admin.opermand.test",
+                blankOrigin ? "" : "https://admin.opermand.test",
                 "", "", null, "",
                 SecretValue.of("ui-ticket-secret-key-1234"),
                 "Bridge", "Alpha", false, uiEnabled, false
             );
             this.ticketSigner = new UiTicketSigner(settings, CLOCK);
             this.resolvedTarget = resolvedLinuxTarget();
-            ConfiguredTargets configuredTargets = () -> List.of(resolvedTarget.target());
+            List<Target> targetList = extraTargets.isEmpty()
+                ? List.of(resolvedTarget.target())
+                : extraTargets.stream().map(UiToolDefinitionsTest::linuxTargetNamed).toList();
+            ConfiguredTargets configuredTargets = () -> targetList;
             TargetSource targetSource = id -> id.equals(TARGET_ID) ? new TargetLookup.Found(resolvedTarget) : new TargetLookup.NotRegistered(id);
             CurrentTargets currentTargets = new CurrentTargets(targetSource);
             TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
             MaintenanceStore maintenanceStore = new MaintenanceStore() {
                 @Override
                 public boolean occupied() {
-                    return false;
+                    return maintenanceOccupied;
                 }
 
                 @Override
@@ -595,7 +799,7 @@ class UiToolDefinitionsTest {
                 currentTargets,
                 directTransfers,
                 ticketSigner,
-                fixedProvider(settings),
+                fixedProvider(nullSettings ? null : settings),
                 fixedProvider(maintenanceStore)
             );
             Map<String, SyncToolSpecification> map = new LinkedHashMap<>();
@@ -615,6 +819,51 @@ class UiToolDefinitionsTest {
             Operation created = Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, OperationKind.COMMAND, 0L));
             journal.put(created);
             return created;
+        }
+
+        Operation seedSourceCommand(OwnerId owner, String key) {
+            OperationId id = new OperationId(String.format("%048x", opSeq.incrementAndGet()));
+            Digest sha = DIGESTER.digestUtf8("print(1)");
+            NewOperation spec = NewOperation.of(
+                DIGESTER, new RequestKey(key), owner, TARGET_ID, resolvedTarget.revision(), resolvedTarget.target().writeProfile(),
+                new io.github.jaeseongs95.opermand.domain.operation.SourceInput(
+                    new CommandText("python3 -"), sha, sha, 8, new Utf8Text("[]"), new Utf8Text("/tmp"),
+                    Elevation.NONE, resolvedTarget.revision().value(), new Utf8Text(""), new Utf8Text("")
+                ),
+                new ConflictKey.None(), new Deadline.None()
+            );
+            Operation settled = Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, OperationKind.SOURCE, 0L))
+                .enqueue(new io.github.jaeseongs95.opermand.domain.operation.StartAuthority.Owner(), NOW)
+                .claim(NOW)
+                .markRunning(NOW)
+                .settle(ExecutionOutcome.exited(0, List.of()), NOW);
+            journal.put(settled);
+            return settled;
+        }
+
+        Operation seedAgentCliOp(OwnerId owner, String key) {
+            OperationId id = new OperationId(String.format("%048x", opSeq.incrementAndGet()));
+            Digest sha = DIGESTER.digestUtf8("agent-cli");
+            Operation op = Operation.restore(new io.github.jaeseongs95.opermand.domain.operation.OperationSnapshot(
+                id, new RequestKey(key), owner, TARGET_ID, resolvedTarget.revision(),
+                OperationKind.AGENT_CLI, new io.github.jaeseongs95.opermand.domain.operation.AgentCliInput(sha), sha,
+                NOW, new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW,
+                io.github.jaeseongs95.opermand.domain.operation.ApprovalMode.OWNER,
+                new io.github.jaeseongs95.opermand.domain.operation.DecisionRecord.NoDecision(),
+                new io.github.jaeseongs95.opermand.domain.operation.Settlement.Settled(
+                    new io.github.jaeseongs95.opermand.domain.operation.RecordedResult.NoResult(),
+                    io.github.jaeseongs95.opermand.domain.operation.OutcomeCertainty.EXITED,
+                    io.github.jaeseongs95.opermand.domain.operation.Reconciliation.NOT_REQUIRED,
+                    NOW
+                ),
+                io.github.jaeseongs95.opermand.domain.operation.RecoveryReason.NONE,
+                new io.github.jaeseongs95.opermand.domain.operation.CancellationRequest.NotRequested(),
+                resolvedTarget.target().writeProfile(),
+                io.github.jaeseongs95.opermand.domain.operation.AuditState.NONE,
+                null
+            ));
+            journal.put(op);
+            return op;
         }
 
         SeededOutput seedCompletedCommandWithOutput(OwnerId owner, String key, String text) {
@@ -702,12 +951,16 @@ class UiToolDefinitionsTest {
             Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_ONLY, TtyMode.NO_TTY);
         ConnectionProfile rw = new ConnectionProfile("127.0.0.1", 22, "ops", Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
             Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_WRITE, TtyMode.NO_TTY);
-        Target target = new Target(
-            TARGET_ID, new TargetDisplayName("Alpha"), new ProfileAlias("ro"), new ProfileAlias("rw"), new ProfileAlias("rev1"),
+        Target target = linuxTargetNamed(TARGET_ID.value());
+        return ResolvedTarget.of(target, ro, rw, DIGESTER);
+    }
+
+    private static Target linuxTargetNamed(String name) {
+        return new Target(
+            new TargetId(name), new TargetDisplayName(name), new ProfileAlias("ro"), new ProfileAlias("rw"), new ProfileAlias("rev1"),
             Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
             new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop()
         );
-        return ResolvedTarget.of(target, ro, rw, DIGESTER);
     }
 
     private static TargetPlatform platform(TargetOs os) {
