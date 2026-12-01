@@ -6,7 +6,9 @@ All notable changes to **Opermand** (formerly SSH Approval Portal) are documente
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 3.0.0
+## [Unreleased]
+
+## [3.0.0] - 2026-12-01
 
 > Detailed EN/KO release notes for `v3.0.0` are available in [docs/releases/v3.0.0.md](docs/releases/v3.0.0.md) ([한국어](docs/releases/v3.0.0.ko.md)).
 
@@ -122,7 +124,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...develop
+[3.0.0]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...v3.0.0
 [2.4.2]: https://github.com/jaeseongs95/Opermand/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/jaeseongs95/Opermand/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/jaeseongs95/Opermand/compare/v2.3.3...v2.4.0

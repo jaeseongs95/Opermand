@@ -6,7 +6,9 @@
 
 본 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) 및 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) 규격을 따릅니다.
 
-## [미발행] — 3.0.0
+## [미발행]
+
+## [3.0.0] - 2026-12-01
 
 > `v3.0.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.0.0.ko.md](docs/releases/v3.0.0.ko.md)([English](docs/releases/v3.0.0.md))에서 확인할 수 있습니다.
 
@@ -122,7 +124,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...develop
+[3.0.0]: https://github.com/jaeseongs95/Opermand/compare/v2.4.2...v3.0.0
 [2.4.2]: https://github.com/jaeseongs95/Opermand/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/jaeseongs95/Opermand/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/jaeseongs95/Opermand/compare/v2.3.3...v2.4.0
