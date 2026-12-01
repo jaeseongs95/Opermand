@@ -8,6 +8,24 @@
 
 ## [미발행]
 
+## [3.2.1] - 2026-12-02
+
+> `v3.2.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.2.1.ko.md](docs/releases/v3.2.1.ko.md)([English](docs/releases/v3.2.1.md))에서 확인할 수 있습니다.
+
+### 주요 변경 사항
+- **작업 대시보드 및 결과 불명 내비게이션 단순화**: 작업(`/`) 화면의 중복된 최근 요청 목록을 제거하고 승인 대기 카드를 전체 너비로 확장했으며, 정상 상태(`결과 불명` 0건)에서는 사이드바의 결과 불명 정리 메뉴를 숨기도록 개선했습니다.
+- **서버·정책 탭 전환 UI 및 기기 토큰 범위 안내 명확화**: `/servers`의 섹션 버튼을 WAI-ARIA 기반 실제 탭 인터페이스로 교체해 활성 패널만 전환 표시하고, `/devices` 상단에 기기 토큰(`pdt1.<id>.<secret>`)의 목적·허용/차단 범위·미발급 조건 안내를 추가했습니다.
+- **우아한 종료(Graceful Drain) 실행 안정성 개선**: 루트 애플리케이션 컨텍스트 종료 시 신규 큐 실행 claim을 즉시 중단하고 진행 중인 SSH 작업이 안전하게 완료될 때까지 대기한 뒤 전송 풀을 정리하도록 개선했습니다.
+
+### 변경됨
+- **작업(`/`) 화면 정비**: 승인 대기 검토, 요약 지표(0건 시 결과 불명 카드 숨김) 및 처리 이력 바로가기 링크 중심으로 재구성했습니다.
+- **서버 및 정책(`/servers`) 실제 탭 UI**: 키보드 방향키(`ArrowLeft`/`ArrowRight`/`Home`/`End`) 및 `tabindex` 이동을 지원하는 5종 탭 전환 UI로 개편했습니다.
+- **결과 불명 정리 메뉴 조건부 표시**: 확인되지 않은 작업이 0건인 정상 운영 중에는 사이드바에서 메뉴를 숨기고, 실제 미확인 작업이 발생한 경우에만 배지·배너와 함께 표시합니다.
+- **기기 토큰(`/devices`) 용도 안내 박스**: 로컬 클라이언트·훅 인증 목적과 관리자 API 차단 범위, 웹 승인만 사용 시 발급 불필요 여부를 명시했습니다.
+
+### 수정됨
+- **종료 중 조기 전송 풀 해제 방지**: 루트 컨텍스트 종료 시 실행 중인 작업이 최대 15초 동안 정상 정리될 때까지 대기해 정상 재시작 과정에서 작업이 결과 불명으로 남는 현상을 방지했습니다.
+
 ## [3.2.0] - 2026-12-01
 
 > `v3.2.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.2.0.ko.md](docs/releases/v3.2.0.ko.md)([English](docs/releases/v3.2.0.md))에서 확인할 수 있습니다.
@@ -190,7 +208,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...develop
+[3.2.1]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...v3.0.1

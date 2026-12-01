@@ -8,6 +8,24 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-02
+
+> Detailed EN/KO release notes for `v3.2.1` are available in [docs/releases/v3.2.1.md](docs/releases/v3.2.1.md) ([한국어](docs/releases/v3.2.1.ko.md)).
+
+### Highlights
+- **Focused Work & Reconciliation Navigation**: Removed the redundant Recent Requests list from the Work dashboard in favor of full-width Pending Approvals and a direct link to History, and kept the Reconciliation navigation item hidden during healthy operation unless unknown operations exist.
+- **Real Tabbed Servers & Policy View + Clear Device Token Scope**: Replaced static section links on `/servers` with an accessible WAI-ARIA tablist that switches cleanly between Targets, Command Policy, Capacity, Remote Desktop, and Agent CLI panels, and added an inline scope guide on `/devices` clarifying when Device Tokens (`pdt1.<id>.<secret>`) are needed and what they permit.
+- **Graceful Shutdown Drain Stability**: Added orderly in-flight execution draining when the server context closes, stopping new queue claims and allowing active SSH operations to finish settling before transport pool teardown.
+
+### Changed
+- **Work Dashboard Simplification (`/`)**: Dedicated `/` to pending owner approvals, summary metrics (hiding `Unknown` when 0), and a History shortcut.
+- **Servers & Policy Tabbed Interface (`/servers`)**: Converted section controls into keyboard-accessible tabs (`ArrowLeft`/`ArrowRight`/`Home`/`End`, roving `tabindex`) rendering one active panel at a time.
+- **Conditional Reconciliation Visibility**: Hid the Reconciliation sidebar entry whenever `unknownCount === 0`, surfacing it automatically alongside badges and warning banners only if unconfirmed operations remain.
+- **Device Tokens Purpose Guide (`/devices`)**: Documented allowed client actions, restricted administrative actions, and when browser-only administrators do not need device tokens.
+
+### Fixed
+- **Premature Transport Teardown During Shutdown**: Stopped queued dispatches and waited up to 15 seconds for running executions to settle on root context shutdown before closing transport sessions and database pools.
+
 ## [3.2.0] - 2026-12-01
 
 > Detailed EN/KO release notes for `v3.2.0` are available in [docs/releases/v3.2.0.md](docs/releases/v3.2.0.md) ([한국어](docs/releases/v3.2.0.ko.md)).
@@ -190,7 +208,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...develop
+[3.2.1]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jaeseongs95/Opermand/compare/v3.0.0...v3.0.1
