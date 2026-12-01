@@ -88,7 +88,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
     }
 
-    private static CommandOutput runProcess(List<String> command, long timeoutSeconds) throws IOException, InterruptedException {
+    static CommandOutput runProcess(List<String> command, long timeoutSeconds) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
         pb.redirectErrorStream(false);
         Process process = pb.start();
@@ -106,7 +106,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
     }
 
-    private static String readBoundedUtf8(InputStream in) throws IOException {
+    static String readBoundedUtf8(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];
         int remaining = MAX_STDOUT_BYTES;

@@ -27,7 +27,7 @@ class OutputModelValidationTest {
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
         assertThat(a).isNotEqualTo(diffKind);
         assertThat(a).isNotEqualTo(diffData);
-        assertThat(a).isNotEqualTo("not-a-frame");
+        assertThat(a.equals("not-a-frame")).isFalse();
         assertThat(a.toString()).isEqualTo("StreamFrame[kind=STDOUT, bytes=3]");
     }
 

@@ -71,7 +71,7 @@ class DesktopFailureClassifierTest {
         DesktopFrame frame = new DesktopFrame(10, 20, 1L, src);
         src[0] = 99;
         assertThat(frame.pngBytes()).containsExactly(1, 2, 3);
-        assertThat(frame).isNotEqualTo("not-a-frame");
+        assertThat(frame.equals("not-a-frame")).isFalse();
         assertThat(frame).isNotEqualTo(new DesktopFrame(11, 20, 1L, new byte[] {1, 2, 3}));
         assertThat(frame).isNotEqualTo(new DesktopFrame(10, 21, 1L, new byte[] {1, 2, 3}));
         assertThat(frame).isNotEqualTo(new DesktopFrame(10, 20, 2L, new byte[] {1, 2, 3}));

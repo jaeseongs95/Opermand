@@ -19,11 +19,22 @@ public class KeychainConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public KeychainCredentialProvider keychainCredentialProvider(Environment environment) {
-        WindowsCredReadKeychain windows = WindowsCredReadKeychain.tryCreate();
+        return selectProvider(
+            WindowsCredReadKeychain.tryCreate(),
+            FileSystems.getDefault().supportedFileAttributeViews().contains("posix"),
+            environment
+        );
+    }
+
+    static KeychainCredentialProvider selectProvider(
+        WindowsCredReadKeychain windows,
+        boolean posixSupported,
+        Environment environment
+    ) {
         if (windows != null) {
             return windows;
         }
-        if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+        if (posixSupported) {
             return new LinuxSecretToolKeychain(environment);
         }
         return KeychainCredentialProvider.UNAVAILABLE;

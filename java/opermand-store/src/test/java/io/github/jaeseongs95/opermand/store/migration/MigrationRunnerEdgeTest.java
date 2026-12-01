@@ -178,7 +178,8 @@ class MigrationRunnerEdgeTest {
         MigrationScript c = MigrationScript.of(2L, "V2__b.sql", "SELECT 2;".getBytes(StandardCharsets.UTF_8));
 
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
-        assertThat(a).isNotEqualTo(c).isNotEqualTo("other");
+        assertThat(a).isNotEqualTo(c);
+        assertThat(a.equals("other")).isFalse();
         assertThat(a.toString()).contains("V1__a.sql");
     }
 

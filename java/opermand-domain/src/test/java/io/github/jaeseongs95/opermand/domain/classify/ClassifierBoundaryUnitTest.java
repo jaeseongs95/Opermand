@@ -157,7 +157,7 @@ class ClassifierBoundaryUnitTest {
         assertThat(safe.forMultiline("ls\ndir")).isSameAs(safe);
 
         assertThat(ro).isEqualTo(new CommandClassification(CommandClass.READ_ONLY, "ls", "ls", null));
-        assertThat(ro).isNotEqualTo("other");
+        assertThat(ro.equals("other")).isFalse();
         assertThat(ro).isNotEqualTo(safe);
         assertThat(ro).isNotEqualTo(new CommandClassification(CommandClass.READ_ONLY, "cat", "ls", null));
         assertThat(ro).isNotEqualTo(new CommandClassification(CommandClass.READ_ONLY, "ls", "ls -l", null));

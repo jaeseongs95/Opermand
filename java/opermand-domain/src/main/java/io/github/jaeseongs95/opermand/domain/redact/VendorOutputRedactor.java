@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
  * match. The redactor then replaces more than the vendor does, never less.
  */
 @Component
-public final class VendorOutputRedactor implements OutputRedactor {
+public sealed class VendorOutputRedactor implements OutputRedactor permits VendorOutputRedactor.Configured {
 
     /** The threshold the 2.x call leaves to the vendor default (RD-10). */
     public static final double DEFAULT_ENTROPY_THRESHOLD = 4.5;
@@ -46,33 +46,50 @@ public final class VendorOutputRedactor implements OutputRedactor {
 
     /** The 2.x behavior: the secret patterns, then the entropy scan with the threshold 4.5. */
     public VendorOutputRedactor() {
-        this(true, DEFAULT_ENTROPY_THRESHOLD);
+        this.rules = buildRules(true, DEFAULT_ENTROPY_THRESHOLD);
     }
 
-    private VendorOutputRedactor(boolean entropyScan, double entropyThreshold) {
+    private static List<RedactionRule> buildRules(boolean entropyScan, double entropyThreshold) {
         List<RedactionRule> steps = new ArrayList<>(SECRET_PATTERNS);
         if (entropyScan) {
             steps.add(new EntropyRule(entropyThreshold));
         }
-        this.rules = List.copyOf(steps);
+        return List.copyOf(steps);
     }
 
     /** Only the secret patterns, without the entropy scan (the vendor call without {@code entropyScan}). */
     public static VendorOutputRedactor withoutEntropyScan() {
-        return new VendorOutputRedactor(false, DEFAULT_ENTROPY_THRESHOLD);
+        return new Configured(buildRules(false, DEFAULT_ENTROPY_THRESHOLD));
     }
 
     /** The secret patterns and the entropy scan with a threshold of one's own (the vendor option {@code entropyThreshold}). */
     public static VendorOutputRedactor withEntropyThreshold(double threshold) {
-        return new VendorOutputRedactor(true, threshold);
+        return new Configured(buildRules(true, threshold));
     }
 
     @Override
     public RedactedText redact(String raw) {
+        return applyRules(rules, raw);
+    }
+
+    static RedactedText applyRules(List<RedactionRule> activeRules, String raw) {
         String result = raw;
-        for (RedactionRule rule : rules) {
+        for (RedactionRule rule : activeRules) {
             result = rule.apply(result);
         }
         return new RedactedText(result);
+    }
+
+    static final class Configured extends VendorOutputRedactor {
+        private final List<RedactionRule> customRules;
+
+        private Configured(List<RedactionRule> customRules) {
+            this.customRules = customRules;
+        }
+
+        @Override
+        public RedactedText redact(String raw) {
+            return applyRules(customRules, raw);
+        }
     }
 }

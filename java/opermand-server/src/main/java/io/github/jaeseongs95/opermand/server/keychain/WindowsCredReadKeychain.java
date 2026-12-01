@@ -58,7 +58,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     private final MethodHandle credReadW;
     private final MethodHandle credFree;
 
-    private WindowsCredReadKeychain(MethodHandle credReadW, MethodHandle credFree) {
+    WindowsCredReadKeychain(MethodHandle credReadW, MethodHandle credFree) {
         this.credReadW = credReadW;
         this.credFree = credFree;
     }

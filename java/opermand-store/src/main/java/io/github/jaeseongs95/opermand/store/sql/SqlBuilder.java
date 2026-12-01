@@ -196,7 +196,7 @@ public class SqlBuilder {
     }
 
     private static final Pattern ALTER_ADD_COLUMN = Pattern.compile(
-            "^(\\s*ALTER\\s+TABLE\\s+[A-Za-z0-9_.\"`\\[\\]]+)\\s+ADD\\s+COLUMN\\s+(.+)$",
+            "^(ALTER\\s++TABLE\\s++[A-Za-z0-9_.\"`\\[\\]]++)\\s++ADD\\s++COLUMN\\s++(.+)$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     /**
