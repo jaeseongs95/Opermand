@@ -37,7 +37,8 @@ import io.github.jaeseongs95.opermand.server.health.StorageHealthIndicator;
     MessagesConfiguration.class,
     EnvironmentEditorConfiguration.class,
     StorageHealthIndicator.class,
-    AdmissionHealthIndicator.class
+    AdmissionHealthIndicator.class,
+    DesktopWebBridgeConfiguration.class
 })
 public class PortalParentConfiguration {
 }

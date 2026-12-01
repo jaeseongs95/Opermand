@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -33,6 +34,7 @@ import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.ImageContent;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -144,7 +146,17 @@ import io.github.jaeseongs95.opermand.domain.command.PolicySnapshot;
 import io.github.jaeseongs95.opermand.domain.command.RuleApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.command.SudoUse;
 import io.github.jaeseongs95.opermand.domain.command.TargetPolicy;
+import io.github.jaeseongs95.opermand.domain.contract.CloseData;
+import io.github.jaeseongs95.opermand.domain.contract.DesktopCapabilitiesData;
+import io.github.jaeseongs95.opermand.domain.contract.DesktopSessionStateWire;
+import io.github.jaeseongs95.opermand.domain.contract.FrameData;
+import io.github.jaeseongs95.opermand.domain.contract.GuiLifecycleWire;
+import io.github.jaeseongs95.opermand.domain.contract.InputReceipt;
+import io.github.jaeseongs95.opermand.domain.contract.SessionData;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.file.FileName;
@@ -201,6 +213,7 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
+import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
 import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
@@ -567,6 +580,222 @@ class PublicToolDefinitionsTest {
         assertThat(new McpServerConfiguration().mcpResources(card)).hasSize(1);
     }
 
+    @Test
+    @DisplayName("Delegates all five desktop MCP tools through DesktopMcpPort with PNG image content, input validation, and error propagation")
+    void delegatesDesktopToolsThroughDesktopMcpPort() {
+        ResolvedTarget linuxDefault = resolvedTarget("default", TargetOs.LINUX, true,
+            new DesktopSettings.AttachedRfb(Toggle.ON, 5901, DesktopGeometry.standard()));
+        String sessionUuid = "11111111-2222-4333-8444-555555555555";
+        String revHex = linuxDefault.revision().hex();
+        byte[] samplePng = new byte[] {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
+
+        AtomicReference<DesktopActions> receivedActions = new AtomicReference<>();
+        AtomicReference<RuntimeException> failNext = new AtomicReference<>();
+
+        SessionData sessionData = new SessionData(
+            sessionUuid, 1L, "default", revHex,
+            NOW.plusSeconds(900).toEpochMilli(), NOW.plusSeconds(120).toEpochMilli(),
+            SessionData.DESKTOP_KIND, null, new DesktopCapabilitiesData(true, true, true, true),
+            GuiLifecycleWire.ATTACHED, 1L, null
+        );
+        FrameData frameData = new FrameData(
+            sessionUuid, 1L, "default", revHex,
+            NOW.plusSeconds(900).toEpochMilli(), NOW.plusSeconds(120).toEpochMilli(),
+            SessionData.DESKTOP_KIND, null, new DesktopCapabilitiesData(true, true, true, true),
+            GuiLifecycleWire.ATTACHED, 1L, null,
+            sessionUuid + ":1", 800, 600, 1L,
+            FrameData.COORDINATE_SPACE, FrameData.MIME_TYPE, FrameData.IMAGE_CONTENT_INDEX
+        );
+
+        // ObservedFrame defensive copy and value semantics
+        byte[] mutablePng = samplePng.clone();
+        DesktopMcpPort.ObservedFrame f1 = new DesktopMcpPort.ObservedFrame(frameData, mutablePng);
+        mutablePng[0] = 0;
+        assertThat(f1.pngBytes()).containsExactly(samplePng);
+        assertThat(f1).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng));
+        assertThat(f1.hashCode()).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng).hashCode());
+        assertThat(f1.equals("other")).isFalse();
+        assertThat(f1).isNotEqualTo(new DesktopMcpPort.ObservedFrame(frameData, new byte[] {1, 2}));
+        FrameData otherFrame = new FrameData(
+            sessionUuid, 1L, "default", revHex,
+            NOW.plusSeconds(900).toEpochMilli(), NOW.plusSeconds(120).toEpochMilli(),
+            SessionData.DESKTOP_KIND, null, new DesktopCapabilitiesData(true, true, true, true),
+            GuiLifecycleWire.ATTACHED, 1L, null,
+            sessionUuid + ":2", 800, 600, 1L,
+            FrameData.COORDINATE_SPACE, FrameData.MIME_TYPE, FrameData.IMAGE_CONTENT_INDEX
+        );
+        assertThat(f1).isNotEqualTo(new DesktopMcpPort.ObservedFrame(otherFrame, samplePng));
+        assertThat(f1.toString()).contains("pngBytes=8");
+        assertThatThrownBy(() -> new DesktopMcpPort.ObservedFrame(frameData, new byte[0]))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        DesktopMcpPort port = new DesktopMcpPort() {
+            @Override
+            public SessionData open(OwnerId owner, TargetId targetId, TargetRevision expectedRevision, RequestKey operationKey) {
+                throwIfConfigured();
+                assertThat(owner.value()).isEqualTo("owner");
+                assertThat(targetId.value()).isEqualTo("default");
+                return sessionData;
+            }
+
+            @Override
+            public SessionData status(OwnerId owner, String sessionId, long epoch) {
+                throwIfConfigured();
+                assertThat(sessionId).isEqualTo(sessionUuid);
+                assertThat(epoch).isEqualTo(1L);
+                return sessionData;
+            }
+
+            @Override
+            public ObservedFrame observe(OwnerId owner, String sessionId, long epoch) {
+                throwIfConfigured();
+                assertThat(sessionId).isEqualTo(sessionUuid);
+                assertThat(epoch).isEqualTo(1L);
+                return new ObservedFrame(frameData, samplePng);
+            }
+
+            @Override
+            public InputReceipt input(
+                OwnerId owner, String sessionId, long epoch, String frameId,
+                long geometryRevision, long sequence, String requestKey, DesktopActions actions
+            ) {
+                throwIfConfigured();
+                receivedActions.set(actions);
+                return new InputReceipt(sessionId, sequence, requestKey, InputReceipt.SENT);
+            }
+
+            @Override
+            public CloseData close(OwnerId owner, String sessionId, long epoch) {
+                throwIfConfigured();
+                return new CloseData(sessionId, true, true, false, DesktopSessionStateWire.PRESERVED, null);
+            }
+
+            private void throwIfConfigured() {
+                RuntimeException ex = failNext.getAndSet(null);
+                if (ex != null) {
+                    throw ex;
+                }
+            }
+        };
+
+        Fixture f = new Fixture(List.of(linuxDefault), null, fixedProvider(port));
+
+        // 1. desktop-open
+        CallToolResult opened = invoke(f.specs, "desktop-open", Map.of(
+            "target", "default", "expectedTargetRevision", revHex, "operationKey", "op_desk_bridge_00001"
+        ));
+        assertThat(opened.isError()).isFalse();
+        assertThat(textJson(opened).path("data").path("sessionId").asString()).isEqualTo(sessionUuid);
+        assertThat(textJson(opened).path("data").path("lifecycle").asString()).isEqualTo("attached");
+
+        // 2. desktop-status
+        CallToolResult status = invoke(f.specs, "desktop-status", Map.of("sessionId", sessionUuid, "epoch", 1));
+        assertThat(status.isError()).isFalse();
+        assertThat(textJson(status).path("data").path("epoch").asLong()).isEqualTo(1L);
+
+        // 3. desktop-observe returns structured FrameData at content[0] and PNG ImageContent at content[1]
+        CallToolResult observed = invoke(f.specs, "desktop-observe", Map.of("sessionId", sessionUuid, "epoch", 1));
+        assertThat(observed.isError()).isFalse();
+        assertThat(observed.content()).hasSize(2);
+        JsonNode obsJson = textJson(observed);
+        assertThat(obsJson.path("data").path("frameId").asString()).isEqualTo(sessionUuid + ":1");
+        assertThat(obsJson.path("data").path("width").asInt()).isEqualTo(800);
+        assertThat(obsJson.path("data").path("height").asInt()).isEqualTo(600);
+        assertThat(obsJson.path("data").path("mimeType").asString()).isEqualTo("image/png");
+        assertThat(obsJson.path("data").path("imageContentIndex").asInt()).isEqualTo(1);
+        assertThat(observed.content().get(1)).isInstanceOf(ImageContent.class);
+        ImageContent img = (ImageContent) observed.content().get(1);
+        assertThat(img.mimeType()).isEqualTo("image/png");
+        assertThat(Base64.getDecoder().decode(img.data())).containsExactly(samplePng);
+
+        // 4. desktop-input parses key, pointer, and text actions cleanly
+        CallToolResult inputRes = invoke(f.specs, "desktop-input", Map.of(
+            "sessionId", sessionUuid,
+            "epoch", 1,
+            "frameId", sessionUuid + ":1",
+            "geometryRevision", 1,
+            "sequence", 1,
+            "requestKey", "rk-bridge-1",
+            "actions", List.of(
+                Map.of("type", "key", "keysym", 65, "down", true),
+                Map.of("type", "pointer", "x", 10, "y", 20, "buttons", 1),
+                Map.of("type", "text", "text", "hello")
+            )
+        ));
+        assertThat(inputRes.isError()).isFalse();
+        assertThat(textJson(inputRes).path("data").path("state").asString()).isEqualTo("sent");
+        assertThat(receivedActions.get().actions()).containsExactly(
+            new DesktopAction.KeyAction(65, true),
+            new DesktopAction.PointerAction(10, 20, 1),
+            new DesktopAction.TextAction("hello")
+        );
+
+        // 5. desktop-input validation errors
+        Map<String, Object> baseInput = new LinkedHashMap<>();
+        baseInput.put("sessionId", sessionUuid);
+        baseInput.put("epoch", 1);
+        baseInput.put("frameId", sessionUuid + ":1");
+        baseInput.put("geometryRevision", 1);
+        baseInput.put("sequence", 1);
+        baseInput.put("requestKey", "rk-err");
+
+        assertError(invoke(f.specs, "desktop-input", Map.of("sessionId", sessionUuid, "epoch", 1, "requestKey", "rk-1")), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", Map.of(
+            "sessionId", sessionUuid, "epoch", 1, "frameId", "f1", "requestKey", "rk-1"
+        )), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", Map.of(
+            "sessionId", sessionUuid, "epoch", 1, "frameId", "f1", "geometryRevision", 0, "sequence", 1, "requestKey", "rk-1", "actions", List.of()
+        )), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, "not-a-list")), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of())), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of("not-a-map"))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", 123)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "unknown")))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "key", "keysym", 65, "down", true, "extra", 1)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "key", "keysym", 65, "down", "yes")))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "key", "keysym", 0, "down", true)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "pointer", "x", 1, "y", 2, "buttons", 0, "extra", 1)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "pointer", "x", 1L << 40, "y", 2, "buttons", 0)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "pointer", "x", -(1L << 40), "y", 2, "buttons", 0)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "pointer", "x", -1, "y", 2, "buttons", 0)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "pointer", "y", 2, "buttons", 0, "z", 1)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "text", "text", "a", "extra", 1)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "text", "text", 123)))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "text", "text", "")))), "DESKTOP_INVALID_INPUT");
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, List.of(Map.of("type", "text", "text", "\uD800")))), "DESKTOP_INVALID_INPUT");
+
+        List<Map<String, Object>> tooMany = new ArrayList<>();
+        for (int i = 0; i < 129; i++) {
+            tooMany.add(Map.of("type", "key", "keysym", 65, "down", true));
+        }
+        assertError(invoke(f.specs, "desktop-input", withActions(baseInput, tooMany)), "DESKTOP_INVALID_INPUT");
+
+        // 6. desktop-close
+        CallToolResult closed = invoke(f.specs, "desktop-close", Map.of("sessionId", sessionUuid, "epoch", 1));
+        assertThat(closed.isError()).isFalse();
+        assertThat(textJson(closed).path("data").path("closed").asBoolean()).isTrue();
+        assertThat(textJson(closed).path("data").path("sessionState").asString()).isEqualTo("preserved");
+
+        // 7. Error propagation from DesktopMcpPort
+        failNext.set(new RequestRefusedException(DesktopErrorCode.DESKTOP_RESOURCE_BUSY));
+        assertError(invoke(f.specs, "desktop-open", Map.of(
+            "target", "default", "expectedTargetRevision", revHex, "operationKey", "op_desk_bridge_00002"
+        )), "DESKTOP_RESOURCE_BUSY");
+
+        failNext.set(new RequestRefusedException(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
+        assertError(invoke(f.specs, "desktop-observe", Map.of("sessionId", sessionUuid, "epoch", 1)), "DESKTOP_TRANSPORT_CLOSED");
+
+        // 8. 20-arg constructor handles null ObjectProvider cleanly
+        Fixture nullProviderFixture = new Fixture(List.of(linuxDefault), null, null);
+        assertThat(nullProviderFixture.specs).containsKey("desktop-open");
+    }
+
+    private static Map<String, Object> withActions(Map<String, Object> base, Object actions) {
+        Map<String, Object> copy = new LinkedHashMap<>(base);
+        copy.put("actions", actions);
+        return copy;
+    }
+
     private static CallToolResult invoke(Map<String, SyncToolSpecification> specs, String name, Map<String, Object> args) {
         return specs.get(name).callHandler().apply(null, CallToolRequest.builder(name).arguments(args).build());
     }
@@ -601,6 +830,19 @@ class PublicToolDefinitionsTest {
         final Map<String, SyncToolSpecification> specs;
 
         Fixture(List<ResolvedTarget> targets, DesktopLeaseBackend configuredBackend) {
+            this(targets, configuredBackend, null, false);
+        }
+
+        Fixture(List<ResolvedTarget> targets, DesktopLeaseBackend configuredBackend, ObjectProvider<DesktopMcpPort> desktopMcpPortProvider) {
+            this(targets, configuredBackend, desktopMcpPortProvider, true);
+        }
+
+        private Fixture(
+            List<ResolvedTarget> targets,
+            DesktopLeaseBackend configuredBackend,
+            ObjectProvider<DesktopMcpPort> desktopMcpPortProvider,
+            boolean useExtendedCtor
+        ) {
             Map<TargetId, ResolvedTarget> byId = new LinkedHashMap<>();
             for (ResolvedTarget rt : targets) {
                 byId.put(rt.target().id(), rt);
@@ -774,27 +1016,50 @@ class PublicToolDefinitionsTest {
                 artifactRegistry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK,
                 fixedProvider(null), fixedProvider(configuredBackend)
             );
-            PublicToolDefinitions defs = new PublicToolDefinitions(
-                new McpToolCatalog(json, new CardResource(), SourceOffer.resolve("", "3.0.1")),
-                new McpEnvelopeFormatter(json, new ResultPresenter(new HttpStatusTable())),
-                presenter,
-                new ArtifactChunkCodec(),
-                json,
-                configuredTargets,
-                currentTargets,
-                platforms,
-                intake,
-                operations,
-                journal,
-                reconciliation,
-                sourcePlans,
-                stagedFiles,
-                directTransfers,
-                desktopLeases,
-                idGen,
-                DIGESTER,
-                fixedProvider(configuredBackend)
-            );
+            PublicToolDefinitions defs = useExtendedCtor
+                ? new PublicToolDefinitions(
+                    new McpToolCatalog(json, new CardResource(), SourceOffer.resolve("", "3.0.1")),
+                    new McpEnvelopeFormatter(json, new ResultPresenter(new HttpStatusTable())),
+                    presenter,
+                    new ArtifactChunkCodec(),
+                    json,
+                    configuredTargets,
+                    currentTargets,
+                    platforms,
+                    intake,
+                    operations,
+                    journal,
+                    reconciliation,
+                    sourcePlans,
+                    stagedFiles,
+                    directTransfers,
+                    desktopLeases,
+                    idGen,
+                    DIGESTER,
+                    fixedProvider(configuredBackend),
+                    desktopMcpPortProvider
+                )
+                : new PublicToolDefinitions(
+                    new McpToolCatalog(json, new CardResource(), SourceOffer.resolve("", "3.0.1")),
+                    new McpEnvelopeFormatter(json, new ResultPresenter(new HttpStatusTable())),
+                    presenter,
+                    new ArtifactChunkCodec(),
+                    json,
+                    configuredTargets,
+                    currentTargets,
+                    platforms,
+                    intake,
+                    operations,
+                    journal,
+                    reconciliation,
+                    sourcePlans,
+                    stagedFiles,
+                    directTransfers,
+                    desktopLeases,
+                    idGen,
+                    DIGESTER,
+                    fixedProvider(configuredBackend)
+                );
             Map<String, SyncToolSpecification> map = new LinkedHashMap<>();
             for (SyncToolSpecification spec : defs.specifications(mcpJson)) {
                 map.put(spec.tool().name(), spec);

@@ -22,6 +22,8 @@ import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
 public final class X11PreflightCheck {
 
     private static final Logger LOG = LoggerFactory.getLogger(X11PreflightCheck.class);
+    private static final String TMP_DIR_LABEL = "/tmp";
+    private static final String X11_UNIX_DIR_LABEL = "/tmp/.X11-unix";
     private static final int STICKY_BIT = 0x200;
     private static final int MODE_1777 = 0x3FF;
     private static final int RWX_ALL = 0x1FF;
@@ -85,12 +87,12 @@ public final class X11PreflightCheck {
     public void verify() {
         if (!Files.exists(tmpDir) || !Files.isDirectory(tmpDir)) {
             throw new DesktopFailureException(
-                classifier.x11PreflightFailed("Directory " + tmpDir + " does not exist or is not a directory.")
+                classifier.x11PreflightFailed("Directory " + TMP_DIR_LABEL + " does not exist or is not a directory.")
             );
         }
         if (!accessProbe.isWritableAndExecutable(tmpDir)) {
             throw new DesktopFailureException(
-                classifier.x11PreflightFailed("Directory " + tmpDir + " is not writable.")
+                classifier.x11PreflightFailed("Directory " + TMP_DIR_LABEL + " is not writable.")
             );
         }
         verifyPosixMode(tmpDir, true);
@@ -99,12 +101,12 @@ public final class X11PreflightCheck {
         if (Files.exists(x11UnixDir, LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.isDirectory(x11UnixDir, LinkOption.NOFOLLOW_LINKS)) {
                 throw new DesktopFailureException(
-                    classifier.x11PreflightFailed(x11UnixDir + " exists but is not a directory.")
+                    classifier.x11PreflightFailed(X11_UNIX_DIR_LABEL + " exists but is not a directory.")
                 );
             }
             if (!accessProbe.isWritableAndExecutable(x11UnixDir)) {
                 throw new DesktopFailureException(
-                    classifier.x11PreflightFailed(x11UnixDir + " is not writable.")
+                    classifier.x11PreflightFailed(X11_UNIX_DIR_LABEL + " is not writable.")
                 );
             }
             verifyPosixMode(x11UnixDir, false);
@@ -118,13 +120,14 @@ public final class X11PreflightCheck {
     }
 
     private void verifyPosixMode(Path path, boolean isTmpRoot) {
+        String label = directoryLabel(isTmpRoot);
         ModeResult result;
         try {
             result = modeProbe.probe(path);
         } catch (IOException ex) {
-            LOG.warn("Failed to inspect directory mode for {}", path, ex);
+            LOG.warn("Failed to inspect directory mode for {}", label, ex);
             throw new DesktopFailureException(
-                classifier.x11PreflightFailed("Could not inspect permissions for " + path + "."),
+                classifier.x11PreflightFailed("Could not inspect permissions for " + label + "."),
                 ex
             );
         }
@@ -133,18 +136,22 @@ public final class X11PreflightCheck {
             if ((mode & STICKY_BIT) == 0) {
                 throw new DesktopFailureException(
                     classifier.x11PreflightFailed(
-                        (isTmpRoot ? "/tmp" : path.toString()) + " is missing sticky bit (mode " + formatOctal(mode) + ")."
+                        label + " is missing sticky bit (mode " + formatOctal(mode) + ")."
                     )
                 );
             }
             if ((mode & RWX_ALL) != RWX_ALL || mode != MODE_1777) {
                 throw new DesktopFailureException(
                     classifier.x11PreflightFailed(
-                        (isTmpRoot ? "/tmp" : path.toString()) + " has mode " + formatOctal(mode) + " instead of 1777."
+                        label + " has mode " + formatOctal(mode) + " instead of 1777."
                     )
                 );
             }
         }
+    }
+
+    private static String directoryLabel(boolean isTmpRoot) {
+        return isTmpRoot ? TMP_DIR_LABEL : X11_UNIX_DIR_LABEL;
     }
 
     private static ModeResult probeUnixMode(Path path) throws IOException {

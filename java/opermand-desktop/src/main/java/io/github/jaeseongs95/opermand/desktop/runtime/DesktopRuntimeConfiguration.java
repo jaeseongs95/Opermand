@@ -9,16 +9,20 @@ import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
 import io.github.jaeseongs95.opermand.app.remote.ForwardOpenResult;
+import io.github.jaeseongs95.opermand.app.remote.RemoteExecutor;
 import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
 import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
+import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
 import io.github.jaeseongs95.opermand.desktop.model.RfbClientFactory;
 import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
 import io.github.jaeseongs95.opermand.desktop.rfb.VernacularRfbClientFactory;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopRuntimeSettings;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
 import io.github.jaeseongs95.opermand.desktop.tunnel.OwnedForwardRegistry;
+import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 
 /**
@@ -59,6 +63,24 @@ public class DesktopRuntimeConfiguration {
         return new OwnedForwardRegistry(classifier, clock);
     }
 
+    @Bean
+    public DesktopSessionCoordinator.ManagedXvncEndpointResolver managedXvncEndpointResolver(
+        TargetSource targetSource,
+        ObjectProvider<RemoteExecutor> remoteExecutorProvider,
+        DesktopFailureClassifier classifier,
+        DesktopRuntimeSettings settings
+    ) {
+        RemoteExecutor remoteExecutor = remoteExecutorProvider.getIfAvailable();
+        if (remoteExecutor == null) {
+            return (target, sessionId, cancel) -> {
+                throw new DesktopFailureException(
+                    classifier.classify(DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                );
+            };
+        }
+        return new RemoteManagedXvncEndpointResolver(remoteExecutor, targetSource, classifier, settings);
+    }
+
     @Bean(destroyMethod = "closeAll")
     public DesktopSessionCoordinator desktopSessionCoordinator(
         DesktopLeaseService leaseService,
@@ -70,7 +92,8 @@ public class DesktopRuntimeConfiguration {
         DesktopFailureClassifier classifier,
         Digester digester,
         Clock clock,
-        DesktopRuntimeSettings settings
+        DesktopRuntimeSettings settings,
+        DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver
     ) {
         RemoteForwarder forwarder = remoteForwarderProvider.getIfAvailable(
             () -> (request, control) -> new ForwardOpenResult.Refused(TransferFailureCause.CONNECT_FAILED)
@@ -85,7 +108,8 @@ public class DesktopRuntimeConfiguration {
             classifier,
             digester,
             clock,
-            settings
+            settings,
+            xvncEndpointResolver
         );
     }
 

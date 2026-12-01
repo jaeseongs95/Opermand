@@ -240,4 +240,141 @@ class X11PreflightCheckTest {
         Files.setAttribute(x11Dir, "unix:mode", 01777, LinkOption.NOFOLLOW_LINKS);
         check.verify();
     }
+
+    @Test
+    @DisplayName("deeply nested >220-char local paths never leak into diagnostics and preserve core reasons under 200-char bounding")
+    void deeplyNestedPathsDoNotLeakAndPreserveDiagnosticReasons(@TempDir Path root) throws IOException {
+        Path cursor = root;
+        int segment = 0;
+        while (cursor.toString().length() <= 220) {
+            cursor = cursor.resolve("deep-nested-seg-" + (++segment) + "-padding-dir");
+        }
+        Path deepTmp = cursor;
+        Files.createDirectories(deepTmp);
+        assertThat(deepTmp.toString().length()).isGreaterThan(220);
+
+        Path missingDeep = deepTmp.resolve("absent");
+        assertThatThrownBy(() -> new X11PreflightCheck(missingDeep, classifier).verify())
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp")
+                    .contains("does not exist or is not a directory")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(deepTmp.toString());
+            });
+
+        X11PreflightCheck nonWritableDeepTmp = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(01777),
+            path -> false
+        );
+        assertThatThrownBy(nonWritableDeepTmp::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp")
+                    .contains("is not writable")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(deepTmp.toString());
+            });
+
+        Path x11File = Files.writeString(deepTmp.resolve(".X11-unix"), "not-a-dir");
+        X11PreflightCheck fileX11Check = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(01777)
+        );
+        assertThatThrownBy(fileX11Check::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("not a directory")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11File.toString());
+            });
+
+        Files.delete(x11File);
+        Path x11Dir = Files.createDirectory(deepTmp.resolve(".X11-unix"));
+
+        X11PreflightCheck nonWritableX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> new X11PreflightCheck.ModeResult.PosixMode(01777),
+            path -> !path.equals(x11Dir)
+        );
+        assertThatThrownBy(nonWritableX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("is not writable")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
+
+        X11PreflightCheck nonStickyX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> path.equals(x11Dir)
+                ? new X11PreflightCheck.ModeResult.PosixMode(0755)
+                : new X11PreflightCheck.ModeResult.PosixMode(01777)
+        );
+        assertThatThrownBy(nonStickyX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("sticky bit")
+                    .contains("0755")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
+
+        X11PreflightCheck restrictiveX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> path.equals(x11Dir)
+                ? new X11PreflightCheck.ModeResult.PosixMode(01755)
+                : new X11PreflightCheck.ModeResult.PosixMode(01777)
+        );
+        assertThatThrownBy(restrictiveX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("/tmp/.X11-unix")
+                    .contains("1755")
+                    .contains("instead of 1777")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
+
+        X11PreflightCheck ioFailX11 = new X11PreflightCheck(
+            deepTmp,
+            classifier,
+            path -> {
+                if (path.equals(x11Dir)) {
+                    throw new IOException("probe failed");
+                }
+                return new X11PreflightCheck.ModeResult.PosixMode(01777);
+            }
+        );
+        assertThatThrownBy(ioFailX11::verify)
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                String msg = ((DesktopFailureException) ex).diagnosticMessage();
+                assertThat(msg)
+                    .contains("Could not inspect permissions for /tmp/.X11-unix.")
+                    .doesNotContain("deep-nested-seg")
+                    .doesNotContain(x11Dir.toString());
+            });
+    }
 }
