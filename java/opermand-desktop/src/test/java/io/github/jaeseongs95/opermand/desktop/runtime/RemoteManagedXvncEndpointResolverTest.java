@@ -123,11 +123,19 @@ class RemoteManagedXvncEndpointResolverTest {
         };
 
         RemoteManagedXvncEndpointResolver resolver = new RemoteManagedXvncEndpointResolver(labeledExecutor, source, classifier, settings);
-        int port = resolver.resolveLoopbackRfbPort(xvncResolved.target(), "session-1", new CancelSource());
-        assertThat(port).isEqualTo(5910);
+        DesktopSessionCoordinator.ManagedXvncEndpoint endpoint =
+            resolver.resolveEndpoint(xvncResolved.target(), "session-1", new CancelSource());
+        assertThat(endpoint.rfbPort()).isEqualTo(5910);
         assertThat(captured.get().reply()).isEqualTo(ExecReply.AWAITED);
         assertThat(captured.get().target().access()).isEqualTo(AccessMode.READ_WRITE);
-        assertThat(captured.get().command().commandLine()).contains("-geometry 1280x720").contains("Xvnc");
+        assertThat(captured.get().command().commandLine())
+            .contains("-geometry 1280x720")
+            .contains("Xvnc")
+            .contains("-SecurityTypes VncAuth")
+            .contains("-rfbauth")
+            .doesNotContain("-SecurityTypes None");
+        assertThat(captured.get().command().stdin().length()).isGreaterThanOrEqualTo(9);
+        assertThat(endpoint.vncPassword()).isNotNull();
 
         // Plain integer port output
         RemoteManagedXvncEndpointResolver plainResolver = new RemoteManagedXvncEndpointResolver(
@@ -211,6 +219,12 @@ class RemoteManagedXvncEndpointResolverTest {
             (req, sink, ctrl) -> exitReport(127),
             DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
         assertThat(missingExe.diagnosticMessage()).contains("Xvnc executable is not installed");
+
+        // Exit 126 (vncpasswd missing) -> DESKTOP_XVNC_START_FAILED
+        DesktopFailureException missingPasswd = assertError(xvncResolved, source, settings,
+            (req, sink, ctrl) -> exitReport(126),
+            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+        assertThat(missingPasswd.diagnosticMessage()).contains("vncpasswd");
 
         // Non-zero exit with safe stderr detail
         DesktopFailureException stderrFailure = assertError(xvncResolved, source, settings,
@@ -346,6 +360,49 @@ class RemoteManagedXvncEndpointResolverTest {
                 assertThat(opened.state()).isEqualTo("open");
                 assertThat(forwardedPort.get()).isEqualTo(5921);
                 coordinator.closeAll();
+            });
+
+        // 1b. Managed Xvnc teardown releases tracked PID and ephemeral auth dir on close & failed open
+        List<String> executedCommands = new java.util.concurrent.CopyOnWriteArrayList<>();
+        RemoteExecutor trackingExecutor = (req, sink, ctrl) -> {
+            executedCommands.add(req.command().commandLine());
+            if (executedCommands.size() == 1) {
+                sink.accept(new StreamFrame(StreamKind.STDOUT,
+                    "RFB_PORT=5922\nXVNC_DISPLAY=22\nXVNC_PID=43210\nXVNC_AUTH_DIR=/tmp/.opermand-vnc-abc123\n".getBytes(StandardCharsets.UTF_8)));
+            }
+            return exitReport(0);
+        };
+        AtomicReference<io.github.jaeseongs95.opermand.desktop.model.RfbSessionOptions> seenRfbOpts = new AtomicReference<>();
+        RfbClientFactory capturingRfb = (h, p, o, c) -> {
+            seenRfbOpts.set(o);
+            return rfbFactory.open(h, p, o, c);
+        };
+        new ApplicationContextRunner()
+            .withUserConfiguration(DesktopRuntimeConfiguration.class)
+            .withBean(DesktopLeaseService.class, () -> new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock))
+            .withBean(TargetSource.class, () -> targetSource)
+            .withBean(RemoteExecutor.class, () -> trackingExecutor)
+            .withBean(RemoteForwarder.class, () -> forwarder)
+            .withBean(RfbClientFactory.class, () -> capturingRfb)
+            .withBean(X11PreflightCheck.class, () -> new X11PreflightCheck(
+                tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)))
+            .withBean(Digester.class, () -> digester)
+            .withBean(Clock.class, () -> clock)
+            .withBean(JsonMapper.class, () -> jsonMapper)
+            .withAllowBeanDefinitionOverriding(true)
+            .run(ctx -> {
+                DesktopSessionCoordinator coordinator = ctx.getBean(DesktopSessionCoordinator.class);
+                DesktopSessionSnapshot opened = coordinator.open(
+                    "owner", xvncResolved.target().id(), xvncResolved.revision(), new RequestKey("op-xvnc-teardown-0001")
+                );
+                assertThat(seenRfbOpts.get().allowNoneSecurity()).isFalse();
+                assertThat(seenRfbOpts.get().hasVncPassword()).isTrue();
+                coordinator.close("owner", opened.sessionId(), opened.epoch());
+                assertThat(executedCommands).hasSize(2);
+                assertThat(executedCommands.get(1))
+                    .contains("/proc/43210/cmdline")
+                    .contains("kill -TERM 43210")
+                    .contains("/tmp/.opermand-vnc-abc123");
             });
 
         // 2. Standalone context without RemoteExecutor boots cleanly and refuses Xvnc resolution

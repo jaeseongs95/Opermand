@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * Case S3-RO-05 of docs/migration/stage3-design.md (7.2), the real-server half of the session cases of the pool (S3-SS-01, S3-SS-04): what a real OpenSSH server does when a
+ * Case S3-RO-05 of migration notes, the real-server half of the session cases of the pool (S3-SS-01, S3-SS-04): what a real OpenSSH server does when a
  * session asks for more channels than the server's {@code MaxSessions} allows, and whether it answers the liveness probe {@code keepalive@openssh.com} that the session pool
  * sends before it reuses an idle session. They run only through the Gradle task {@code realOpenSshTest}; nothing here was run on the machine that wrote it.
  */
@@ -79,8 +79,8 @@ class OpenSshSessionPilotTest {
                 assertThat(session.isOpen()).as("a refused channel does not kill the session").isTrue();
                 // The commands end by themselves after COMMAND_SECONDS. The test waits for that, observing the CLOSED event of every channel with a time limit, and does not cut the
                 // connection while they run. Observed on Windows CI: after the channels were closed by the client the ten commands stayed running for two minutes (tracked as
-                // ), and in the same run S-D0038-01 did not see the server end its idle connection. The mechanism of that second observation is not confirmed
-                // (see S-D0038-02 in regression-cases.part-b.md, which also lists two observations that disagree with it).
+                //), and in the same run did not see the server end its idle connection. The mechanism of that second observation is not confirmed
+                //.
                 for (ChannelExec channel : channels) {
                     assertThat(channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), LIMIT)).as("the command of a channel ends by itself and the channel closes").contains(ClientChannelEvent.CLOSED);
                 }

@@ -20,14 +20,14 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 
 /**
  * Runs the operations of kind {@code DOWNLOAD}: it hands the stored input to {@link DownloadService}, which reads the file into a new artifact and answers the outcome the
- * operation settles from. A download only reads, so every failure is {@code FAILED} and never {@code UNKNOWN}, a lost connection included (decision D3-17);
+ * operation settles from. A download only reads, so every failure is {@code FAILED} and never {@code UNKNOWN}, a lost connection included;
  * that decision is written once, in {@code TransferOutcomes}, for what the adapter answers, and here for what it does not answer: an exception.
  *
  * <p>The exceptions are sorted here and nowhere else, so that none of them reaches the general handler of the dispatcher, which settles an exception as an unknown outcome
  * that has to be reconciled (right for a write, wrong for a read): a {@link DispatchRefusedException} (the guard refused, the target is gone) goes on as it is, a
  * {@link RequestRefusedException} becomes a refusal before dispatch, and any other runtime exception (the database, the artifact store, an error of the code, whether it came
  * before the service, inside it or from the adapter) is a failure of the portal that left the target as it was: a read-only local failure that needs no reconciliation, with its
- * cause in the log (audit F4; cases S-D0013-24 to S-D0013-26 and S-D0013-33).
+ * cause in the log.
  */
 @Component
 public class DownloadOperationRunner implements OperationRunner {

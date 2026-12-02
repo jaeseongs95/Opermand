@@ -78,8 +78,8 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
 
 /**
- * Cases S3-EX-01 .. S3-EX-14 of docs/migration/stage3-design.md (8.5), with the vendor cases they stand for (..) and the cases of defect
- * rewritten for decision D3-08 (..): the real {@link MinaRemoteExecutor}, session pool and MINA client against the MINA test server.
+ * Cases S3-EX-01.. S3-EX-14 of migration notes, with the vendor cases they stand for and the cases of defect
+ * rewritten for: the real {@link MinaRemoteExecutor}, session pool and MINA client against the MINA test server.
  */
 @Timeout(120)
 class MinaRemoteExecutorTest {
@@ -393,7 +393,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("S3-EX-10 (decision D3-08) a command that is running is not touched by a refused open on its session, and no special rule blocks the next command after it")
+    @DisplayName("S3-EX-10 a command that is running is not touched by a refused open on its session, and no special rule blocks the next command after it")
     void aRunningCommandSurvivesARefusedOpen() throws Exception {
         startAll(serverBuilder().script("work", ScriptedCommand.printsThenHangs("started")).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         CancelSource cancelWork = new CancelSource();
@@ -489,7 +489,7 @@ class MinaRemoteExecutorTest {
         WindowsTargetPlatform platform = new WindowsTargetPlatform(
             new WindowsCommandLineGrammar(),
             new WindowsCommandWrapper(scripts),
-            new PythonSourceReceiver(scripts, new io.github.jaeseongs95.opermand.domain.id.Sha256Digester()));
+            new PythonSourceReceiver(scripts, new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(), new tools.jackson.databind.json.JsonMapper()));
         PreparedCommand prepared = platform.prepareCommand(new CommandText("ping.exe -n 30 127.0.0.1"), new WorkingDirectory.Default(), "win-tag-1");
         RemoteStopPolicy.ProcessTreeKill stopPolicy = (RemoteStopPolicy.ProcessTreeKill) platform.stopPolicy(prepared, "win-tag-1");
 
@@ -530,7 +530,7 @@ class MinaRemoteExecutorTest {
         WindowsTargetPlatform platform = new WindowsTargetPlatform(
             new WindowsCommandLineGrammar(),
             new WindowsCommandWrapper(scripts),
-            new PythonSourceReceiver(scripts, new io.github.jaeseongs95.opermand.domain.id.Sha256Digester()));
+            new PythonSourceReceiver(scripts, new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(), new tools.jackson.databind.json.JsonMapper()));
         PreparedCommand prepared = platform.prepareCommand(new CommandText("ping.exe -n 30 127.0.0.1"), new WorkingDirectory.Default(), "win-fail-1");
         RemoteStopPolicy.ProcessTreeKill stopPolicy = (RemoteStopPolicy.ProcessTreeKill) platform.stopPolicy(prepared, "win-fail-1");
 

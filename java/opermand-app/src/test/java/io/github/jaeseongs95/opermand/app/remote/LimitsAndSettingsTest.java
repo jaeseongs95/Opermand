@@ -12,7 +12,7 @@ import org.springframework.util.unit.DataSize;
 
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 
-/** The invariants of the limit and settings values of the SSH ports (stage 3 design 2.2, 3.4, 3.5; decisions D3-06, D3-07). */
+/** The invariants of the limit and settings values of the SSH ports. */
 class LimitsAndSettingsTest {
 
     @Test
@@ -52,7 +52,7 @@ class LimitsAndSettingsTest {
     }
 
     @Test
-    @DisplayName("S3-SS-06 S3-SS-11 D3-07 the session defaults are the 2.x values: connect 20 s, heartbeat 15 s three times, probe after 10 s, exec reply 10 s, 8 channels, 3 refusals")
+    @DisplayName("S3-SS-06 S3-SS-11 the session defaults are the 2.x values: connect 20 s, heartbeat 15 s three times, probe after 10 s, exec reply 10 s, 8 channels, 3 refusals")
     void sshSettingsDefaultsAreTheTwoXValues() {
         Path knownHosts = Path.of("known-hosts-for-the-test");
         SshSettings settings = SshSettings.defaults(knownHosts);
@@ -63,7 +63,7 @@ class LimitsAndSettingsTest {
         assertThat(settings.execReplyTimeout()).isEqualTo(Duration.ofSeconds(10));
         assertThat(settings.channelPermits()).isEqualTo(8);
         assertThat(settings.consecutiveOpenRejections()).isEqualTo(3);
-        assertThat(settings.hostKeyMode()).isEqualTo(HostKeyMode.TOFU);
+        assertThat(settings.hostKeyMode()).isEqualTo(HostKeyMode.STRICT);
         assertThat(settings.knownHosts()).isEqualTo(knownHosts);
     }
 

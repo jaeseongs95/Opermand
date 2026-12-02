@@ -21,7 +21,7 @@ import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 
 /**
  * Standalone configuration registering {@link EnvironmentFileEditor} when {@code opermand.env.file} is configured.
- * Leaves {@code /api/environment*} disabled (404) when unconfigured ({@code S4-AD-05}).
+ * Leaves {@code /api/environment*} disabled (404) when unconfigured.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(EnvironmentEditorProperties.class)

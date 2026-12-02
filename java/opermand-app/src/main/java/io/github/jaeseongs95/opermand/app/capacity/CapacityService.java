@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.IntSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import io.github.jaeseongs95.opermand.app.config.AvailableCpus;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.domain.capacity.CapacityDefaults;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
@@ -40,21 +40,21 @@ public class CapacityService {
     private final RuntimeCapacityStore store;
     private final MaintenanceStore maintenance;
     private final ConfiguredTargets targets;
-    private final AvailableCpus cpus;
+    private final IntSupplier cpus;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
     @Autowired
-    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, AvailableCpus cpus,
+    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, IntSupplier availableCpus,
                            PlatformTransactionManager transactionManager) {
-        this(store, maintenance, targets, cpus, repeatableReadOnly(transactionManager), new TransactionTemplate(transactionManager));
+        this(store, maintenance, targets, availableCpus, repeatableReadOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
-    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, AvailableCpus cpus) {
-        this(store, maintenance, targets, cpus, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
+    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, IntSupplier availableCpus) {
+        this(store, maintenance, targets, availableCpus, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
-    private CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, AvailableCpus cpus,
+    private CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, IntSupplier cpus,
                             TransactionOperations readTx, TransactionOperations writeTx) {
         this.store = store;
         this.maintenance = maintenance;
@@ -133,7 +133,7 @@ public class CapacityService {
     }
 
     private CapacityState defaults() {
-        CapacityDefaults installation = new CapacityDefaults(cpus.count());
+        CapacityDefaults installation = new CapacityDefaults(cpus.getAsInt());
         List<CapacityState.TargetCapacity> own = targets.entries().stream().map(this::overrideOf).toList();
         return new CapacityState(INITIAL_VERSION, installation.queueCapacity(), installation.maxConcurrency(), own);
     }

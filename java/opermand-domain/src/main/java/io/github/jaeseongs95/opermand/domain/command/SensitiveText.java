@@ -37,6 +37,11 @@ public record SensitiveText(String value) {
         "/proc/self/environ", "/proc/1/environ", "/proc/self/cmdline", "/proc/1/cmdline");
     private static final List<String> SSH_SENSITIVE_FILES = List.of("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys");
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of("shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d");
+    private static final List<String> PROC_TOP_LEVEL_SENSITIVE = List.of("kcore", "keys", "key-users", "kallsyms");
+    private static final List<String> PROC_PROCESS_SENSITIVE = List.of(
+        "environ", "cmdline", "root", "cwd", "fd", "fdinfo", "mem", "maps", "map_files", "exe", "auxv"
+    );
+    private static final Set<String> PROC_PROCESS_SENSITIVE_SET = Set.copyOf(PROC_PROCESS_SENSITIVE);
     private static final Set<String> SENSITIVE_EXACT_NAMES = Set.of(
         ".netrc", ".npmrc", ".pypirc", ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys");
 
@@ -256,14 +261,39 @@ public record SensitiveText(String value) {
         if ("etc".equals(first) && ETC_SENSITIVE_ENTRIES.contains(second)) {
             return true;
         }
-        if ("proc".equals(first) && segments.size() >= 3 && isSensitiveProcEntry(segments.get(2))) {
+        if ("proc".equals(first) && isSensitiveProcPath(segments)) {
             return true;
         }
         return hasGlobWildcard(lower) && !isOnlyWildcardSegments(segments) && matchesAnyGlob(lower, SYSTEM_SENSITIVE_PATHS);
     }
 
+    private static boolean isSensitiveProcPath(List<String> segments) {
+        if (segments.size() < 2) {
+            return false;
+        }
+        String second = segments.get(1);
+        if (matchesSensitiveEntry(second, PROC_TOP_LEVEL_SENSITIVE)) {
+            return true;
+        }
+        if (segments.size() >= 3) {
+            String third = segments.get(2);
+            if (isSensitiveProcEntry(third)) {
+                return true;
+            }
+            if ("task".equals(third) && segments.size() >= 5 && isSensitiveProcEntry(segments.get(4))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean isSensitiveProcEntry(String entry) {
-        return "environ".equals(entry) || "cmdline".equals(entry);
+        return PROC_PROCESS_SENSITIVE_SET.contains(entry)
+            || (hasGlobWildcard(entry) && matchesAnyGlob(entry, PROC_PROCESS_SENSITIVE));
+    }
+
+    private static boolean matchesSensitiveEntry(String candidate, List<String> targets) {
+        return targets.contains(candidate) || (hasGlobWildcard(candidate) && matchesAnyGlob(candidate, targets));
     }
 
     private static boolean isOnlyWildcardSegments(List<String> segments) {

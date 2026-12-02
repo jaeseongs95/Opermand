@@ -31,7 +31,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
 
-/** The mapping of a transfer's answer to the outcome an operation settles from, without any I/O (decisions D3-03, D3-17). */
+/** The mapping of a transfer's answer to the outcome an operation settles from, without any I/O. */
 class TransferOutcomesTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(120);
@@ -62,7 +62,7 @@ class TransferOutcomesTest {
 
     @ParameterizedTest
     @EnumSource(TransferFailureCause.class)
-    @DisplayName("S3-SF-09 / D3-17: a download that did not get to its effect is NOT_DISPATCHED, needs no reconciliation and is FAILED (or CANCELLED when the owner asked), whatever the cause")
+    @DisplayName("S3-SF-09 / a download that did not get to its effect is NOT_DISPATCHED, needs no reconciliation and is FAILED (or CANCELLED when the owner asked), whatever the cause")
     void aFailedReadLeavesNothingToReconcile(TransferFailureCause cause) {
         ExecutionOutcome outcome = outcomes.download(new DownloadResult.Failed(cause), DEADLINE);
 
@@ -85,7 +85,7 @@ class TransferOutcomesTest {
     }
 
     @Test
-    @DisplayName("S-D0013-34 a failure of the portal's own storage or code has its own sentence, while a failure to write the local file keeps the file-write sentence")
+    @DisplayName("a failure of the portal's own storage or code has its own sentence, while a failure to write the local file keeps the file-write sentence")
     void portalFailureAndLocalFileFailureKeepTheirOwnSentences() {
         ExecutionOutcome internal = outcomes.portalFailure(new IllegalStateException("database error"));
         ExecutionOutcome storeRefusal = outcomes.portalFailure(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));

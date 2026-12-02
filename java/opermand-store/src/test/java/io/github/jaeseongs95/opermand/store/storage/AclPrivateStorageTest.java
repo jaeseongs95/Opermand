@@ -30,7 +30,7 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 
 /**
- * S-D0117-06 and S-D0117-01, what the rule makes on a file store with an access control list (an NTFS volume), and that it leaves what exists as it is. The tests change real
+ *, what the rule makes on a file store with an access control list (an NTFS volume), and that it leaves what exists as it is. The tests change real
  * ACLs of real folders and files, no mock: what Windows does with inherited entries, with the account names and with the entries that are added afterwards is what is
  * asserted. Java SE API: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html
  */
@@ -77,7 +77,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06: a folder made by the rule is private: its list allows the owner and the system account and nobody else")
+    @DisplayName("a folder made by the rule is private: its list allows the owner and the system account and nobody else")
     void aNewFolderIsOwnerOnly() throws IOException {
         Path folder = directory.resolve("private");
 
@@ -89,7 +89,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06: the missing parents of a folder are private too, even below a folder whose rights let others in")
+    @DisplayName("the missing parents of a folder are private too, even below a folder whose rights let others in")
     void newParentsAreOwnerOnlyBelowAnOpenFolder() throws IOException {
         Path open = Files.createDirectory(directory.resolve("open"));
         TestStorage.openUp(open);
@@ -107,7 +107,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: a folder that exists is left as it is by createFolder, whoever may use it")
+    @DisplayName("a folder that exists is left as it is by createFolder, whoever may use it")
     void anExistingFolderIsNotChanged() throws IOException {
         Path existing = Files.createDirectory(directory.resolve("existing"));
         TestStorage.openUp(existing);
@@ -119,7 +119,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06: a file made by the rule is private even in a folder whose rights let others in; its bytes are written and read by the owner")
+    @DisplayName("a file made by the rule is private even in a folder whose rights let others in; its bytes are written and read by the owner")
     void aNewFileIsOwnerOnlyEvenWhereTheFolderIsOpen() throws IOException {
         Path open = Files.createDirectory(directory.resolve("open"));
         TestStorage.openUp(open);
@@ -135,7 +135,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06: what is made in a folder of the rule inherits a private list (the inherited entries are the owner's)")
+    @DisplayName("what is made in a folder of the rule inherits a private list (the inherited entries are the owner's)")
     void whatIsMadeInAPrivateFolderInheritsItsList() throws IOException {
         Path folder = directory.resolve("inherits");
         rule.createFolder(folder);
@@ -157,7 +157,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: when the list of a new folder cannot be set, every folder that the call created is removed and the answer is UnsafeStorageException (a real denial of the right to change the list); the denial is not undone and the account still deletes the folder it made")
+    @DisplayName("when the list of a new folder cannot be set, every folder that the call created is removed and the answer is UnsafeStorageException (a real denial of the right to change the list); the denial is not undone and the account still deletes the folder it made")
     void aFolderWhoseListCannotBeSetIsRemoved() throws IOException {
         Path parent = folderThatForbidsChangingTheList();
         try {
@@ -172,7 +172,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: when the list of a new file cannot be set, the file is closed and removed and the answer is UnsafeStorageException (a real denial of the right to change the list)")
+    @DisplayName("when the list of a new file cannot be set, the file is closed and removed and the answer is UnsafeStorageException (a real denial of the right to change the list)")
     void aFileWhoseListCannotBeSetIsRemoved() throws IOException {
         Path parent = folderThatForbidsChangingTheList();
         try {
@@ -188,7 +188,7 @@ class AclPrivateStorageTest {
 
     @Test
     @Tag("fs-acl-delete-blocked")
-    @DisplayName("S-D0117-07: a folder and a file that cannot be removed again are named in the message and stay (nothing is claimed to be removed that was not); the owner gives the rights back and deletes them afterwards")
+    @DisplayName("a folder and a file that cannot be removed again are named in the message and stay (nothing is claimed to be removed that was not); the owner gives the rights back and deletes them afterwards")
     void whatCannotBeRemovedAgainIsNamed() throws IOException {
         Path parent = Files.createDirectory(directory.resolve("no-delete"));
         TestStorage.forbidDeletingWhatIsMadeIn(parent);
@@ -210,7 +210,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: the folder that forbids changing the list is never locked itself: with the denial still in place, the account deletes it with what was made below it (the proof for a test that dies before its cleanup)")
+    @DisplayName("the folder that forbids changing the list is never locked itself: with the denial still in place, the account deletes it with what was made below it (the proof for a test that dies before its cleanup)")
     void theAccountDeletesAFolderThatStillHasTheDenial() throws IOException {
         Path parent = folderThatForbidsChangingTheList();
         Path child = Files.createDirectory(parent.resolve("outer"));
@@ -223,7 +223,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: when the denial is undone the same call makes the folder private, and the folder and what is below it are deleted afterwards (the control of the denial tests)")
+    @DisplayName("when the denial is undone the same call makes the folder private, and the folder and what is below it are deleted afterwards (the control of the denial tests)")
     void theCallWorksWhenTheDenialIsUndone() throws IOException {
         Path parent = folderThatForbidsChangingTheList();
         TestStorage.undoTheDenial(parent);
@@ -239,7 +239,7 @@ class AclPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: an entry for Everyone (or Users) on an existing file is left as it is and the file is opened, written and read")
+    @DisplayName("an entry for Everyone (or Users) on an existing file is left as it is and the file is opened, written and read")
     void anExistingFileThatOthersCanUseIsOpenedAsItIs() throws IOException {
         Path folder = directory.resolve("folder");
         rule.createFolder(folder);

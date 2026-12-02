@@ -25,6 +25,9 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Creates a file that only its owner can use, with a way that works on both kinds of file system: permission bits ({@code rw-------} for files, {@code rwx------} for newly
  * created parent folders) where the file store offers the {@code posix} view, an access control list with one entry (full control for the owner) where it offers the
@@ -37,6 +40,7 @@ import java.util.Set;
  */
 public final class OwnerOnlyFile {
 
+    private static final Logger LOG = LoggerFactory.getLogger(OwnerOnlyFile.class);
     private static final Set<PosixFilePermission> OWNER_FILE = PosixFilePermissions.fromString("rw-------");
     private static final Set<PosixFilePermission> OWNER_DIR = PosixFilePermissions.fromString("rwx------");
 
@@ -83,15 +87,15 @@ public final class OwnerOnlyFile {
                 if (staging != null) {
                     try {
                         Files.deleteIfExists(staging);
-                    } catch (IOException ignored) {
-                        // Best-effort cleanup of staging file.
+                    } catch (IOException ex) {
+                        LOG.debug("Best-effort cleanup failed for staging file {}", staging, ex);
                     }
                 }
                 for (int i = createdFolders.size() - 1; i >= 0; i--) {
                     try {
                         Files.deleteIfExists(createdFolders.get(i));
-                    } catch (IOException ignored) {
-                        // Best-effort cleanup of newly created empty folders.
+                    } catch (IOException ex) {
+                        LOG.debug("Best-effort cleanup failed for newly created folder", ex);
                     }
                 }
             }
@@ -148,8 +152,8 @@ public final class OwnerOnlyFile {
             for (int i = created.size() - 1; i >= 0; i--) {
                 try {
                     Files.deleteIfExists(created.get(i));
-                } catch (IOException ignored) {
-                    // Best-effort rollback of newly created folders.
+                } catch (IOException ex) {
+                    LOG.debug("Best-effort rollback failed for newly created folder", ex);
                 }
             }
             throw e;

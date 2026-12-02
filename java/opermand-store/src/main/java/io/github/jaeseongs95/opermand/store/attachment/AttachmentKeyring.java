@@ -25,6 +25,8 @@ import java.util.Set;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -253,8 +255,8 @@ public class AttachmentKeyring {
             if (tmp != null) {
                 try {
                     Files.deleteIfExists(tmp);
-                } catch (IOException ignored) {
-                    // Best-effort temp cleanup.
+                } catch (IOException ex) {
+                    LoggerFactory.getLogger(AttachmentKeyring.class).debug("Best-effort temp keyring file cleanup failed: {}", tmp, ex);
                 }
             }
         }

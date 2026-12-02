@@ -790,6 +790,56 @@ class PublicToolDefinitionsTest {
         assertThat(nullProviderFixture.specs).containsKey("desktop-open");
     }
 
+    @Test
+    @DisplayName("isolates MCP agent callers across submit key collisions and observe/cancel operations")
+    void isolatesMcpAgentCallers() {
+        ResolvedTarget linuxDefault = resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop());
+        Fixture f = new Fixture(List.of(linuxDefault), null);
+        String revHex = linuxDefault.revision().hex();
+
+        try {
+            var claudeAuth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                new OwnerId("mcp:claude"), null, java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_MCP"))
+            );
+            var codexAuth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                new OwnerId("mcp:codex"), null, java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_MCP"))
+            );
+            var ctxClaude = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+            ctxClaude.setAuthentication(claudeAuth);
+            org.springframework.security.core.context.SecurityContextHolder.setContext(ctxClaude);
+
+            CallToolResult created = invoke(f.specs, "submit", Map.of(
+                "kind", "command",
+                "operationKey", "shared-agent-op-key-0001",
+                "target", "default",
+                "expectedTargetRevision", revHex,
+                "command", "uname -a"
+            ));
+            assertThat(created.isError()).isFalse();
+            String opId = textJson(created).path("data").path("id").asString();
+            assertThat(f.journal.find(new OperationId(opId)).orElseThrow().owner()).isEqualTo(new OwnerId("mcp:claude"));
+
+            var ctxCodex = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+            ctxCodex.setAuthentication(codexAuth);
+            org.springframework.security.core.context.SecurityContextHolder.setContext(ctxCodex);
+
+            // Different agent reusing the same operationKey receives OPERATION_KEY_CONFLICT
+            assertError(invoke(f.specs, "submit", Map.of(
+                "kind", "command",
+                "operationKey", "shared-agent-op-key-0001",
+                "target", "default",
+                "expectedTargetRevision", revHex,
+                "command", "uname -a"
+            )), "OPERATION_KEY_CONFLICT");
+
+            // Different agent observing or cancelling another agent's operation receives OPERATION_NOT_FOUND
+            assertError(invoke(f.specs, "observe", Map.of("id", opId)), "OPERATION_NOT_FOUND");
+            assertError(invoke(f.specs, "cancel", Map.of("id", opId)), "OPERATION_NOT_FOUND");
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
     private static Map<String, Object> withActions(Map<String, Object> base, Object actions) {
         Map<String, Object> copy = new LinkedHashMap<>(base);
         copy.put("actions", actions);

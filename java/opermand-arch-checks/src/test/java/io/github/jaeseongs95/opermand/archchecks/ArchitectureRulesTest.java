@@ -23,7 +23,7 @@ import org.junit.jupiter.api.TestInstance.Lifecycle;
 
 /**
  * The design rules over the product: every class of every product module (opermand-domain ... opermand-migrate), their Java sources and their build files.
- * Cases A-* of docs/migration/foundation-cases.md; RuleFixturesTest proves that each rule can fail.
+ * Cases A-* ; RuleFixturesTest proves that each rule can fail.
  */
 @TestInstance(Lifecycle.PER_CLASS)
 class ArchitectureRulesTest {
@@ -284,7 +284,7 @@ class ArchitectureRulesTest {
     }
 
     @Test
-    @DisplayName("S4-AS-02: audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, or TRUNCATE against audit_record")
+    @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, or TRUNCATE against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
         java.util.regex.Pattern mutation = java.util.regex.Pattern.compile("(?i)\\b(?:UPDATE\\s+audit_record|DELETE\\s+FROM\\s+audit_record|TRUNCATE\\s+(?:TABLE\\s+)?audit_record)\\b");
         List<String> violations = new ArrayList<>();

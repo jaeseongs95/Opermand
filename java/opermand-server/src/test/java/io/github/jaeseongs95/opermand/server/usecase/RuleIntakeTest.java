@@ -52,7 +52,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * The rule judgement at intake with the real journal (cases S-D0119-01 to -03, -05, -10 to -12): the first stored state is the judgement, a read-only
+ * The rule judgement at intake with the real journal: the first stored state is the judgement, a read-only
  * command runs by rule on the read profile only (and the deny list stops it there), a full queue stores nothing, and the owner's button works on a pending operation only.
  */
 @UseCaseTest
@@ -116,7 +116,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-01 S-D0119-10 a command on the allow list is stored once as queued, automatic, with its decision and one event, audited submitted then queued, and it runs without the owner")
+    @DisplayName("a command on the allow list is stored once as queued, automatic, with its decision and one event, audited submitted then queued, and it runs without the owner")
     void anAllowedCommandIsQueuedAtIntake() throws Exception {
         rule(List.of("touch"), List.of());
         long revision = policies.current().revision();
@@ -136,7 +136,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-02 a denied command is stored as denied, never runs, is audited submitted then denied, and the same key gives the same denied operation")
+    @DisplayName("a denied command is stored as denied, never runs, is audited submitted then denied, and the same key gives the same denied operation")
     void aDeniedCommandIsRefusedAtIntake() {
         rule(List.of(), List.of("rm"));
         NewOperation spec = kit.command("sudo /bin/rm /tmp/x");
@@ -155,7 +155,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-03 a command no rule covers, and a target without a rule, is stored as pending for the owner and audited submitted only")
+    @DisplayName("a command no rule covers, and a target without a rule, is stored as pending for the owner and audited submitted only")
     void aCommandNoRuleCoversWaitsForTheOwner() {
         Operation withoutRule = intake.submit(kit.command("touch no-rule"));
         rule(List.of("ls"), List.of());
@@ -172,7 +172,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-12 the owner's button works on a pending operation only: a queued operation is refused at REQUEST_STATE for approve and for deny, and stays as it is")
+    @DisplayName("the owner's button works on a pending operation only: a queued operation is refused at REQUEST_STATE for approve and for deny, and stays as it is")
     void theButtonIsForPendingOperationsOnly() throws Exception {
         rule(List.of("touch"), List.of());
         Operation queued = intake.submit(kit.command("touch automatic"));
@@ -191,7 +191,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-11 with the queue full an execute judgement stores nothing and fails with OPERATION_QUEUE_FULL; the same key is judged again once there is room")
+    @DisplayName("with the queue full an execute judgement stores nothing and fails with OPERATION_QUEUE_FULL; the same key is judged again once there is room")
     void aFullQueueStoresNothing() throws Exception {
         rule(List.of("touch"), List.of());
         CountDownLatch release = new CountDownLatch(1);
@@ -214,7 +214,7 @@ class RuleIntakeTest {
             assertThatThrownBy(() -> intake.submit(overflow)).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_QUEUE_FULL));
             assertThat(journal.findByRequestKey(overflow.requestKey())).as("nothing was stored, not even a failed row").isEmpty();
-            assertThat(intake.submit(firstQueued).id()).as("S-D0119-11 D4 the same key and contract is answered before the room in the queue is looked at").isEqualTo(held.get(2).id());
+            assertThat(intake.submit(firstQueued).id()).as("D4 the same key and contract is answered before the room in the queue is looked at").isEqualTo(held.get(2).id());
 
             release.countDown();
             for (Operation operation : held) {
@@ -230,7 +230,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-05 a read-only command runs by rule on the read profile only; on the write profile it waits for the owner like any other command")
+    @DisplayName("a read-only command runs by rule on the read profile only; on the write profile it waits for the owner like any other command")
     void aReadOnlyCommandRunsByRuleOnTheReadProfileOnly() throws Exception {
         Operation read = intake.submit(kit.command(kit.newKey(), "cat /tmp/a", FixedTargets.READ_PROFILE, new Deadline.None()));
         assertThat(read.approvalMode()).isEqualTo(ApprovalMode.AUTOMATIC);
@@ -245,7 +245,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-05 the deny list stops a read-only command on the read tool: READ_COMMAND_NOT_STARTED, the operation is stored as denied and nothing runs (the rule is found by the write profile)")
+    @DisplayName("the deny list stops a read-only command on the read tool: READ_COMMAND_NOT_STARTED, the operation is stored as denied and nothing runs (the rule is found by the write profile)")
     void theDenyListStopsTheReadTool() {
         rule(List.of(), List.of("cat"));
         RequestKey key = kit.newKey();
@@ -259,7 +259,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-16 the audit of a new operation is durable before its row exists: submitted and then execution-queued or denied are written while the journal does not yet hold it")
+    @DisplayName("the audit of a new operation is durable before its row exists: submitted and then execution-queued or denied are written while the journal does not yet hold it")
     void theAuditComesBeforeTheRow() throws Exception {
         rule(List.of("touch"), List.of("rm"));
         java.util.Map<AuditAction, Boolean> rowThere = new java.util.concurrent.ConcurrentHashMap<>();
@@ -286,7 +286,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-16 an audit that does not become durable stores nothing and refuses at DECISION_AUDIT, on every path: queued, denied and pending")
+    @DisplayName("an audit that does not become durable stores nothing and refuses at DECISION_AUDIT, on every path: queued, denied and pending")
     void anAuditThatFailsStoresNothing() {
         rule(List.of("touch"), List.of("rm"));
         record Case(AuditAction failing, String command) {
@@ -307,7 +307,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-16 an audit that was written for a row that could not be stored gets one more line that ends it: the room in the queue was gone at the moment of the insert")
+    @DisplayName("an audit that was written for a row that could not be stored gets one more line that ends it: the room in the queue was gone at the moment of the insert")
     void aRowThatIsNotStoredAfterItsAuditEndsItsLines() throws Exception {
         rule(List.of("touch"), List.of());
         CountDownLatch release = new CountDownLatch(1);
@@ -352,7 +352,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-17 a second audit line that fails is ended by a not-stored line and nothing is stored; when that line fails too, its failure is added to the refusal")
+    @DisplayName("a second audit line that fails is ended by a not-stored line and nothing is stored; when that line fails too, its failure is added to the refusal")
     void aFailedSecondLineIsEndedByANotStoredLine() {
         rule(List.of("touch"), List.of("rm"));
         assertThat(AuditAction.NOT_STORED.wire()).isEqualTo("not-stored");
@@ -397,7 +397,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-22 an approval whose queue room is gone at the write is refused with OPERATION_QUEUE_FULL, the operation stays pending and the lines end with not-stored: the check of the write is really connected")
+    @DisplayName("an approval whose queue room is gone at the write is refused with OPERATION_QUEUE_FULL, the operation stays pending and the lines end with not-stored: the check of the write is really connected")
     void anApprovalThatLosesTheRoomAtTheWriteStaysPending() throws Exception {
         rule(List.of("touch"), List.of());
         Operation waiting = intake.submit(kit.command("uname waits-for-the-owner"));
@@ -440,7 +440,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-01 S-D0121-02 editing another target's policy or adding another allowed command keeps queued automatic operations running, while revoking the command refuses with POLICY_CHANGED")
+    @DisplayName("editing another target's policy or adding another allowed command keeps queued automatic operations running, while revoking the command refuses with POLICY_CHANGED")
     void unrelatedPolicyEditsKeepQueuedAutomaticOperationsRunningWhileRevocationRefuses() throws Exception {
         rule(List.of("touch"), List.of());
         CountDownLatch firstHold = new CountDownLatch(1);
@@ -502,7 +502,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-03 a newly denied command is refused with POLICY_DENIED on owner approve and before dispatch across owner and read-only paths")
+    @DisplayName("a newly denied command is refused with POLICY_DENIED on owner approve and before dispatch across owner and read-only paths")
     void newlyDeniedCommandsAreRefusedOnApproveAndBeforeDispatch() throws Exception {
         Operation pendingOwner = intake.submit(kit.command("sudo id"));
         assertThat(pendingOwner.state()).isEqualTo(OperationState.PENDING);
@@ -546,7 +546,7 @@ class RuleIntakeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-04 S-D0121-05 renaming a target keeps its allow and deny lists active, while changing the SSH host invalidates the old rule")
+    @DisplayName("renaming a target keeps its allow and deny lists active, while changing the SSH host invalidates the old rule")
     void nonConnectionTargetChangePreservesRuleWhileHostChangeInvalidatesRule() throws Exception {
         rule(List.of("touch"), List.of("rm"));
         var originalRevision = targets.current().revision();

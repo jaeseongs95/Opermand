@@ -10,14 +10,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Verifies OS packaging deliverables (Debian, RPM, systemd, and Windows procrun installers)
+ * Verifies OS packaging deliverables (Debian, RPM, Linux installer, systemd, and Windows procrun installers)
  * for format integrity, non-root execution, strict permissions, and locale-independent Windows ACL SIDs.
  */
 class PackagingDeliverablesTest {
@@ -29,6 +32,7 @@ class PackagingDeliverablesTest {
         "packaging/debian/postrm",
         "packaging/debian/opermand.service",
         "packaging/debian/build-deb.sh",
+        "packaging/linux/install-server.sh",
         "packaging/rpm/opermand.spec",
         "packaging/rpm/build-rpm.sh",
         "packaging/windows/install-service.ps1",
@@ -36,7 +40,7 @@ class PackagingDeliverablesTest {
     );
 
     @Test
-    @DisplayName("all 10 OS packaging deliverables exist, are non-empty valid UTF-8 without BOM, and use LF line endings")
+    @DisplayName("all 11 OS packaging deliverables exist, are non-empty valid UTF-8 without BOM, and use LF line endings")
     void allDeliverablesExistWithUtf8AndLfLineEndings() throws IOException {
         Path repoRoot = findRepoRoot();
         for (String relativePath : REQUIRED_PACKAGING_FILES) {
@@ -88,7 +92,8 @@ class PackagingDeliverablesTest {
         assertThat(control).contains("Package: opermand");
         assertThat(control).contains("Architecture: all");
         assertThat(control).contains("openjdk-25-jre-headless");
-        assertThat(control).contains("java21-runtime-headless");
+        assertThat(control).contains("java25-runtime-headless");
+        assertThat(control).doesNotContain("java21");
         assertThat(control).contains("unprivileged systemd service");
 
         String postinst = readRepoFile("packaging/debian/postinst");
@@ -132,6 +137,8 @@ class PackagingDeliverablesTest {
         assertThat(spec).contains("Name:           opermand");
         assertThat(spec).contains("BuildArch:      noarch");
         assertThat(spec).contains("License:        AGPL-3.0-or-later");
+        assertThat(spec).contains("java-25-openjdk-headless");
+        assertThat(spec).doesNotContain("java-21");
         assertThat(spec).contains("useradd -r -g opermand -d /var/lib/opermand");
         assertThat(spec).contains("install -d -m 0700");
         assertThat(spec).contains("chmod 0600 %{buildroot}/etc/opermand/opermand.env");
@@ -154,7 +161,9 @@ class PackagingDeliverablesTest {
     void windowsInstallersUseProcrunSafePathsAndLocaleIndependentSidsOnly() throws IOException {
         String installPs1 = readRepoFile("packaging/windows/install-service.ps1");
         assertThat(installPs1).contains("prunsrv");
-        assertThat(installPs1).contains("--JvmOptions=\"--enable-native-access=ALL-UNNAMED\"");
+        assertThat(installPs1).contains("'--JvmOptions=--enable-native-access=ALL-UNNAMED'");
+        assertThat(installPs1).doesNotContain("--JvmOptions=\"");
+        assertThat(installPs1).doesNotContain("if (Test-Path -LiteralPath $current)");
         assertThat(installPs1).contains("//IS//");
         assertThat(installPs1).contains("ProgramData");
         assertThat(installPs1).contains("GetFullPath");
@@ -179,6 +188,91 @@ class PackagingDeliverablesTest {
         assertThat(uninstallPs1).contains("//DS//");
         assertThat(uninstallPs1).contains("GetFullPath");
         assertThat(uninstallPs1).contains("IsUnc");
+        assertThat(uninstallPs1).contains("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]");
+        assertThat(uninstallPs1).doesNotContain("if (Test-Path -LiteralPath $current)");
+
+        String installSh = readRepoFile("packaging/linux/install-server.sh");
+        assertThat(installSh).startsWith("#!/usr/bin/env bash\n");
+        assertThat(installSh).contains("umask 077");
+        assertThat(installSh).contains("SHA256_EXPECTED");
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("Windows service scripts pass PowerShell AST parsing and reject reserved device names, UNC paths, and dangling junctions")
+    void windowsScriptsPassAstParseAndRejectUnsafePaths(@TempDir Path tempDir) throws Exception {
+        Path repoRoot = findRepoRoot();
+        Path installScript = repoRoot.resolve("packaging/windows/install-service.ps1").toAbsolutePath();
+        Path uninstallScript = repoRoot.resolve("packaging/windows/uninstall-service.ps1").toAbsolutePath();
+
+        String astCheck = """
+            $ErrorActionPreference = 'Stop'
+            foreach ($p in @('%s', '%s')) {
+                $tokens = $null
+                $errors = $null
+                [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$tokens, [ref]$errors)
+                if ($errors.Count -gt 0) {
+                    throw "Parse errors in $($p): $($errors | ForEach-Object { $_.Message } | Out-String)"
+                }
+            }
+            """.formatted(psLiteral(installScript.toString()), psLiteral(uninstallScript.toString()));
+        CommandResult astResult = runPowershell(astCheck);
+        assertThat(astResult.exitCode()).as("PowerShell AST check output: %s", astResult.output()).isZero();
+
+        Path junctionTarget = Files.createDirectory(tempDir.resolve("target"));
+        Path danglingJunction = tempDir.resolve("dangling-junction");
+        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", danglingJunction.toString(), junctionTarget.toString())
+            .redirectErrorStream(true)
+            .start();
+        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(mklink.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(mklink.exitValue()).as("mklink output: %s", mklinkOut).isZero();
+        Files.delete(junctionTarget);
+
+        String dummyJar = Files.writeString(tempDir.resolve("app.jar"), "stub", StandardCharsets.UTF_8).toString();
+        String dummyPrunsrv = Files.writeString(tempDir.resolve("prunsrv.exe"), "stub", StandardCharsets.UTF_8).toString();
+        String junctionChild = danglingJunction.resolve("prunsrv.exe").toString();
+
+        CommandResult installReserved = runPowershell("& '%s' -PrunsrvPath 'C:\\temp\\CON\\prunsrv.exe' -JarPath '%s' -DataRoot '%s'"
+            .formatted(psLiteral(installScript.toString()), psLiteral(dummyJar), psLiteral(tempDir.resolve("data").toString())));
+        assertThat(installReserved.exitCode()).isNotZero();
+        assertThat(installReserved.output()).contains("reserved Windows device name");
+
+        CommandResult uninstallReserved = runPowershell("& '%s' -PrunsrvPath 'C:\\temp\\LPT1\\prunsrv.exe'"
+            .formatted(psLiteral(uninstallScript.toString())));
+        assertThat(uninstallReserved.exitCode()).isNotZero();
+        assertThat(uninstallReserved.output()).contains("reserved Windows device name");
+
+        CommandResult installJunction = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -DataRoot '%s'"
+            .formatted(psLiteral(installScript.toString()), psLiteral(junctionChild), psLiteral(dummyJar), psLiteral(tempDir.resolve("data2").toString())));
+        assertThat(installJunction.exitCode()).isNotZero();
+        assertThat(installJunction.output()).contains("Refusing reparse point");
+
+        CommandResult uninstallJunction = runPowershell("& '%s' -PrunsrvPath '%s'"
+            .formatted(psLiteral(uninstallScript.toString()), psLiteral(junctionChild)));
+        assertThat(uninstallJunction.exitCode()).isNotZero();
+        assertThat(uninstallJunction.output()).contains("Refusing reparse point");
+
+        CommandResult installEnsureDirJunction = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -DataRoot '%s'"
+            .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(dummyJar), psLiteral(danglingJunction.resolve("sub").toString())));
+        assertThat(installEnsureDirJunction.exitCode()).isNotZero();
+        assertThat(installEnsureDirJunction.output()).contains("Refusing reparse point");
+    }
+
+    private static String psLiteral(String value) {
+        return value.replace("'", "''");
+    }
+
+    private static CommandResult runPowershell(String script) throws Exception {
+        Process process = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+            .redirectErrorStream(true)
+            .start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
+        return new CommandResult(process.exitValue(), output);
+    }
+
+    private record CommandResult(int exitCode, String output) {
     }
 
     private static Path findRepoRoot() {

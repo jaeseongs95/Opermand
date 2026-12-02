@@ -22,7 +22,7 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- * S4-ER-01, S4-AD-08: verifies {@link AdminExceptionHandler} translates {@link RequestRefusedException},
+ * verifies {@link AdminExceptionHandler} translates {@link RequestRefusedException},
  * {@link ArtifactRefusedException}, and uncaught {@code DataAccessException} into RFC 9457 {@code application/problem+json}.
  */
 class AdminExceptionHandlerTest {
@@ -39,7 +39,7 @@ class AdminExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("S4-ER-01: RequestRefusedException renders RFC 9457 ProblemDetail with type, code, retryable, executionAttempted")
+    @DisplayName("RequestRefusedException renders RFC 9457 ProblemDetail with type, code, retryable, executionAttempted")
     void translatesRequestRefusedException() throws Exception {
         mockMvc.perform(get("/probe/refused"))
             .andExpect(status().isConflict())
@@ -51,7 +51,7 @@ class AdminExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("S4-ER-03: ArtifactRefusedException includes typed detail numbers in ProblemDetail")
+    @DisplayName("ArtifactRefusedException includes typed detail numbers in ProblemDetail")
     void translatesArtifactRefusedExceptionWithDetail() throws Exception {
         mockMvc.perform(get("/probe/quota"))
             .andExpect(status().isInsufficientStorage())

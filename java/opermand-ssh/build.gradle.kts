@@ -46,7 +46,7 @@ dependencies {
 //   portal.test.openssh.host         the host name or address of the server
 //   portal.test.openssh.port         its port
 //   portal.test.openssh.idle-port    a second port of the same server, with sshd_config "Match LocalPort <that port>" and "UnusedConnectionTimeout" of a few seconds: the
-//                                    server closes a connection to it that has no open channel (case S-D0038-01); the CI scripts set it up
+// server closes a connection to it that has no open channel; the CI scripts set it up
 //   portal.test.openssh.user         the account the tests log in as
 //   portal.test.openssh.key-file     the PATH of the private key file of that account
 //   portal.test.openssh.known-hosts  the PATH of the known_hosts file that holds the server's host key

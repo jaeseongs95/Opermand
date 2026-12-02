@@ -6,8 +6,6 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -16,6 +14,7 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 
 /**
  * Stages a local PC file to the Opermand B-2a endpoint over owner-authenticated HTTP without placing file bytes in MCP context.
@@ -89,21 +88,19 @@ public final class ClientUploadService {
     }
 
     private static FileSummary summarizeFile(Path file) {
-        MessageDigest digest = sha256();
+        StreamDigest digest = StreamDigest.sha256();
         byte[] buffer = new byte[DEFAULT_CHUNK_BYTES];
-        long total = 0L;
         try (InputStream in = Files.newInputStream(file)) {
             int read;
             while ((read = in.read(buffer)) != -1) {
                 if (read > 0) {
                     digest.update(buffer, 0, read);
-                    total += read;
                 }
             }
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed hashing upload file: " + file, ex);
         }
-        return new FileSummary(total, Digest.of(digest.digest()));
+        return new FileSummary(digest.count(), digest.finishSha256());
     }
 
     private static int readFully(InputStream in, byte[] buffer) throws IOException {
@@ -127,14 +124,6 @@ public final class ClientUploadService {
         }
         if (status.receivedBytes() != summary.size() || !summary.sha256().equals(status.sha256())) {
             throw new IllegalStateException("Uploaded artifact digest or byte count verification failed");
-        }
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 algorithm missing", ex);
         }
     }
 

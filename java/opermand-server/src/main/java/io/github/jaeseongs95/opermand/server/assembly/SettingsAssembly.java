@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server.assembly;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -79,7 +80,7 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
  * Product configuration assembly binding {@link BridgeProperties} ({@code BRIDGE_*}) to {@link PortalAssembly},
- * secret resolvers (U8), and process lifecycle management (U19) (stage 4 design A.1, S4-AS-01).
+ * secret resolvers (U8), and process lifecycle management (U19).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(BridgeProperties.class)
@@ -352,7 +353,11 @@ public class SettingsAssembly {
             properties.target().display().name(),
             multiTarget,
             properties.ui().enabled(),
-            trustProxy
+            trustProxy,
+            properties.viewer().token(),
+            properties.operator().token(),
+            Duration.ofSeconds(properties.step().up().window().seconds()),
+            properties.mcp().resolvedAgentTokens()
         );
     }
 

@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.domain.error;
 /**
  * Failures of the operation journal and the scheduler: capacity, version conflicts, impossible transitions, invalid records. {@link #OUTPUT_VERSION_CONFLICT} is the
  * optimistic-lock failure of an output record: another writer changed it first. It is raised while the output of an accepted operation is captured, so it is a
- * failure after acceptance (stage 3 design D3-13).
+ * failure after acceptance.
  */
 public enum OperationErrorCode implements ErrorCode {
     OPERATION_QUEUE_FULL, OPERATION_RECONCILIATION_CAPACITY, OPERATION_ADMISSION_CLOSED, INVALID_OPERATION_RECORD, INVALID_OPERATION_REQUEST_KEY,

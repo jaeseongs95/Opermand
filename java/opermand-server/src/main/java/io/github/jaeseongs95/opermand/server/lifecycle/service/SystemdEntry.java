@@ -9,7 +9,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
 
 /**
  * systemd integration helper: detects supervision via Spring {@link Environment} ({@code INVOCATION_ID}, obeying rule A-ENV)
- * and renders the canonical {@code opermand.service} unit file (stage 4 design A.10, S4-RS-04).
+ * and renders the canonical {@code opermand.service} unit file.
  */
 public class SystemdEntry {
 

@@ -10,7 +10,6 @@ import java.security.PublicKey;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.sshd.client.SshClient;
@@ -20,9 +19,16 @@ import org.apache.sshd.client.keyverifier.ServerKeyVerifier;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.keyprovider.FileKeyPairProvider;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
@@ -36,7 +42,7 @@ import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 
 /**
- * Host key checks against the real OpenSSH server that the CI job prepares (stage 3 design 7.2, decision D3-10; the connection is described by the Gradle properties
+ * Host key checks against the real OpenSSH server that the CI job prepares (,; the connection is described by the Gradle properties
  * {@code portal.test.openssh.*} of the task {@code realOpenSshTest}). What the embedded MINA server cannot show: the fingerprint of the key of a real {@code sshd} is the
  * one that {@code ssh-keyscan} wrote to the known_hosts file of the target, and the policy accepts that host in strict mode and by pin. A connection counts as accepted only
  * when the key exchange ran and the login with the key file of the target worked (see {@code connect}); a refusal counts only when the policy reported it. Nothing is skipped when the server is missing: the test fails
@@ -50,12 +56,31 @@ class RealHostKeyTest {
     Path root;
 
     private final List<SshClient> clients = new ArrayList<>();
-    /** What the policy refused, so that a failed connection is known to be a refused host key and not another failure (a login problem, a closed port). */
-    private final List<HostKeyRefusal> refusals = new CopyOnWriteArrayList<>();
+    private Logger policyLogger;
+    private ListAppender<ILoggingEvent> appender;
+
+    @BeforeEach
+    void startListening() {
+        policyLogger = (Logger) LoggerFactory.getLogger(ServerKeyPolicy.class);
+        appender = new ListAppender<>();
+        appender.start();
+        policyLogger.addAppender(appender);
+    }
 
     @AfterEach
     void stopTheClients() {
         clients.forEach(SshClient::stop);
+        if (policyLogger != null && appender != null) {
+            policyLogger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private List<String> warnMessages() {
+        return appender.list.stream()
+            .filter(event -> event.getLevel() == Level.WARN)
+            .map(ILoggingEvent::getFormattedMessage)
+            .toList();
     }
 
     private String property(String name) {
@@ -107,17 +132,7 @@ class RealHostKeyTest {
         SshSettings defaults = SshSettings.defaults(copy);
         SshSettings settings = new SshSettings(defaults.connectTimeout(), defaults.heartbeatInterval(), defaults.heartbeatNoReplyMax(), defaults.idleProbeAfter(),
             defaults.execReplyTimeout(), defaults.channelPermits(), defaults.consecutiveOpenRejections(), mode, copy);
-        return new ServerKeyPolicy(settings, guard, new HostKeyEvents() {
-            @Override
-            public void refused(HostKeyRefusal refusal) {
-                refusals.add(refusal);
-            }
-
-            @Override
-            public void insecureModeActive() {
-                // not used here: no test of this class builds the insecure mode
-            }
-        });
+        return new ServerKeyPolicy(settings, guard);
     }
 
     /** The key the server presents, as the MINA client receives it. */
@@ -140,23 +155,23 @@ class RealHostKeyTest {
     }
 
     @Test
-    @DisplayName("VR-447, D3-10 (real server): strict mode accepts the host that the known_hosts file holds")
+    @DisplayName("VR-447, (real server): strict mode accepts the host that the known_hosts file holds")
     void strictModeAcceptsTheRecordedServer() throws IOException {
         ServerKeyPolicy policy = policyOverACopyOfTheRecord(HostKeyMode.STRICT, true);
 
         connect(policy.verifierFor(profile(Setting.unset())));
 
-        assertThat(refusals).isEmpty();
+        assertThat(warnMessages()).isEmpty();
     }
 
     @Test
-    @DisplayName("VR-447, D3-10 (real server): strict mode refuses the host when nothing is recorded")
+    @DisplayName("VR-447, (real server): strict mode refuses the host when nothing is recorded")
     void strictModeRefusesAnUnrecordedServer() throws IOException {
         ServerKeyPolicy policy = policyOverACopyOfTheRecord(HostKeyMode.STRICT, false);
 
         assertThatThrownBy(() -> connect(policy.verifierFor(profile(Setting.unset())))).isInstanceOf(IOException.class);
 
-        assertThat(refusals).singleElement().satisfies(refusal -> assertThat(refusal.reason()).isEqualTo(HostKeyRefusal.Reason.UNKNOWN));
+        assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("HOST_KEY_UNKNOWN"));
     }
 
     @Test
@@ -168,9 +183,9 @@ class RealHostKeyTest {
         connect(policy.verifierFor(profile(Setting.given(pin))));
 
         String other = pin.substring(0, pin.length() - 1) + (pin.endsWith("A") ? "B" : "A");
-        assertThat(refusals).isEmpty();
+        assertThat(warnMessages()).isEmpty();
         assertThatThrownBy(() -> connect(policy.verifierFor(profile(Setting.given(other))))).isInstanceOf(IOException.class);
 
-        assertThat(refusals).singleElement().satisfies(refusal -> assertThat(refusal.reason()).isEqualTo(HostKeyRefusal.Reason.PIN_MISMATCH));
+        assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("HOST_KEY_PIN_MISMATCH"));
     }
 }

@@ -852,7 +852,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-10 a cancel that comes while the path is first looked at and ends the channel stays NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
+    @DisplayName("a cancel that comes while the path is first looked at and ends the channel stays NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
     void cancelDuringTheFirstLookKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, cancel::cancel));
@@ -866,7 +866,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-11 a cancel that comes while the channel is opened makes the watch close the new client at once: NotDispatched(CANCELLED), the session is kept")
+    @DisplayName("a cancel that comes while the channel is opened makes the watch close the new client at once: NotDispatched(CANCELLED), the session is kept")
     void cancelWhileTheChannelIsOpenedKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> {
@@ -883,7 +883,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-12 a channel that ends at the first look with nobody having stopped the upload is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
+    @DisplayName("a channel that ends at the first look with nobody having stopped the upload is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
     void lossAtTheFirstLookWithoutACauseIsTransportLost() throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         byte[] content = pattern(1024);
@@ -897,7 +897,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-31 a loss judged at the first look of an upload logs the cause at WARN with the throwable (no remote path in the message)")
+    @DisplayName("a loss judged at the first look of an upload logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAtTheFirstLookIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         byte[] content = pattern(1024);
@@ -910,7 +910,7 @@ class UploadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-32 a connection cut while the temporary file is written logs the cause at WARN with the throwable (no remote path in the message)")
+    @DisplayName("a connection cut while the temporary file is written logs the cause at WARN with the throwable (no remote path in the message)")
     void lossInTheMiddleIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
         TransferBed testBed = start(true);
         byte[] content = pattern(1024 * 1024);

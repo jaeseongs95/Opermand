@@ -32,7 +32,7 @@ SSH vendor 내부 import는 `src/adapters/ssh/vendor.mjs`에 모으고 `ssh-mcp`
 
 데스크톱 서비스가 조립되면 `desktop-open`, `desktop-status`, `desktop-observe`, `desktop-input`, `desktop-close` 5개를 추가 등록한다. 등록 여부와 별개로 대상 가용성은 capability·준비 상태·현재 정책으로 확인한다. `show-*` 3개는 모델과 앱에 보이는 카드 열기 도구이며 렌더링 resource가 있다. 소유자용 `ui-*` 6개만 app 전용이며 렌더링 resource 없이 비공개 metadata를 사용한다. 공개 스키마에 승인·다운로드 ticket이나 호스트 내부 객체를 넣지 않는다.
 
-명령·관측·데스크톱 같은 원격 MCP 호출에 별도 로컬 서버나 카드는 필요하지 않다. PC 파일은 배포본의 `scripts/portal-files.mjs`가 owner 인증 HTTP로 직접 전송하고 UUID만 돌려준다. 기존 원격 MCP의 `files`가 UUID를 처리하므로 두 번째 로컬 stdio 서버는 선택 사항이다. 원격 서버는 PC 경로를 직접 읽지 않는다. 이미 확보한 소량 바이트용 `artifact-*`는 유지하지만 큰 파일을 모델 인자로 다시 쓰는 경로로 권장하지 않는다. [파일 클라이언트 안내](client-files.ko.md)를 따른다. 관리자의 에이전트 CLI 설치·로그인·업데이트는 별도 사용 사례다.
+명령·관측·데스크톱 같은 원격 MCP 호출에 별도 로컬 서버나 카드는 필요하지 않다. PC 파일은 배포본의 Java 클라이언트(`opermand-client.jar`)가 owner 인증 HTTP로 직접 전송하고 UUID만 돌려준다. 기존 원격 MCP의 `files`가 UUID를 처리하므로 두 번째 로컬 stdio 서버는 선택 사항이다. 원격 서버는 PC 경로를 직접 읽지 않는다. 이미 확보한 소량 바이트용 `artifact-*`는 유지하지만 큰 파일을 모델 인자로 다시 쓰는 경로로 권장하지 않는다. [파일 클라이언트 안내](client-files.ko.md)를 따른다. 관리자의 에이전트 CLI 설치·로그인·업데이트는 별도 사용 사례다.
 
 서버 정책과 유효한 소유자 승인이 실행 권한을 결정한다. 요청 ID는 접수 증거이며 실행 성공 증거가 아니다. 같은 키와 같은 불변 입력은 같은 작업을 조회하고 충돌 입력은 거부한다. 관측의 대기 시간 만료나 연결 해제는 작업을 취소하지 않는다. 불명확한 결과를 새 키로 재제출하지 않는다. `terminating`은 실행 자원이 남은 상태이고 `unknown`은 확인이 필요한 결과다.
 

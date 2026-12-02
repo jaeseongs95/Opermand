@@ -82,7 +82,7 @@ import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
- * {@code S4-UI-01..06, S4-UI-08}: Real headless Chromium Playwright UI tests driven end-to-end
+ * {@code }: Real headless Chromium Playwright UI tests driven end-to-end
  * against a live {@link PortalServerApplication} behind an embedded TLS reverse proxy.
  */
 class AdminUiPlaywrightTest {
@@ -114,7 +114,7 @@ class AdminUiPlaywrightTest {
     private static final String TARGETS_JSON = "[{\"id\":\"alpha\",\"readProfile\":\"alpha_ro\",\"writeProfile\":\"alpha_rw\"}]";
 
     @Test
-    @DisplayName("S4-UI-01, 03..06, 08: exercises token login, pre-auth modules, device tokens, reconciliation banners & actions, and footer source URL in real Chromium")
+    @DisplayName("exercises token login, pre-auth modules, device tokens, reconciliation banners & actions, and footer source URL in real Chromium")
     void exercisesTokenModeAndAdminWorkflowsEndToEnd(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-token");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
@@ -143,9 +143,6 @@ class AdminUiPlaywrightTest {
             TransactionTemplate writeTx = new TransactionTemplate(portal.parent().getBean(PlatformTransactionManager.class));
 
             submitPendingCommand(intake, digester, resolved, "ui-pending-key-0001", "uname -a");
-            for (int i = 1; i <= 26; i++) {
-                seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "ui-unknown-key-" + String.format("%04d", i));
-            }
 
             try (Playwright playwright = Playwright.create();
                  Browser browser = launchChromium(playwright);
@@ -169,7 +166,7 @@ class AdminUiPlaywrightTest {
                     Files.createDirectories(screenshotDir);
                 }
 
-                // S4-UI-08: pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
+                // pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
                 Response errorRes = page.navigate(proxy.origin() + "/login?error=access_denied");
                 assertThat(errorRes.status()).isEqualTo(200);
                 Locator loginAlert = page.locator("#view-root [role='alert']");
@@ -186,15 +183,34 @@ class AdminUiPlaywrightTest {
                     page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("01-login-error.png")));
                 }
 
-                // S4-UI-06: Footer AGPL source link points to configured BRIDGE_SOURCE_URL
+                // Footer AGPL source link points to configured BRIDGE_SOURCE_URL
                 Locator footerLink = page.locator("#source-offer-link");
                 assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
                 assertThat(footerLink.getAttribute("href")).isEqualTo(CUSTOM_SOURCE_URL);
 
-                // S4-UI-01: Navigate to /, sign in with administrator token, inspect pending queue
+                // Sign in cleanly when unknownCount === 0: reconciliation link/banner hidden, /reconciliation restores link cleanly
                 page.navigate(proxy.origin() + "/");
                 page.locator("#login-token-input").fill(ADMIN_TOKEN);
                 page.locator("#token-login-submit").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+                assertThat(page.locator("#sidebar").isVisible()).isTrue();
+                assertThat(page.locator("#nav-reconciliation-link").isVisible()).isFalse();
+                assertThat(page.locator("#reconciliation-banner").isVisible()).isFalse();
+
+                page.navigate(proxy.origin() + "/reconciliation");
+                page.locator("h1", new Page.LocatorOptions().setHasText("Unknown Operations Reconciliation")).waitFor();
+                page.locator("#view-root", new Page.LocatorOptions().setHasText("Unknown operations: 0 / 32")).waitFor();
+                assertThat(page.locator("#nav-reconciliation-link").isVisible()).isTrue();
+                assertThat(page.locator("#nav-reconciliation-link").getAttribute("aria-current")).isEqualTo("page");
+                page.locator("nav a[href='/']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+                assertThat(page.locator("#nav-reconciliation-link").isVisible()).isFalse();
+
+                // Now seed 26 unknown operations and reload Work view
+                for (int i = 1; i <= 26; i++) {
+                    seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "ui-unknown-key-" + String.format("%04d", i));
+                }
+                page.reload();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
                 Locator pendingCommand = page.locator("#view-root pre.code-block", new Page.LocatorOptions().setHasText("uname -a"));
                 pendingCommand.waitFor();
@@ -207,7 +223,7 @@ class AdminUiPlaywrightTest {
                 }
 
                 // Verify Work inspector Escape-to-close if inspect/copy control is opened, or open via source if present
-                // S4-UI-04: 26/32 (81.25%) triggers warning banner linking to /reconciliation
+                // 26/32 (81.25%) triggers warning banner linking to /reconciliation
                 Locator recBanner = page.locator("#reconciliation-banner");
                 recBanner.waitFor();
                 assertThat(recBanner.isVisible()).isTrue();
@@ -221,7 +237,7 @@ class AdminUiPlaywrightTest {
                 recBanner.waitFor();
                 assertThat(recBanner.textContent()).contains("Blocked: 32/32");
 
-                // S4-UI-05: Follow banner link to /reconciliation, reconcile one item as completed after confirm dialog
+                // Follow banner link to /reconciliation, reconcile one item as completed after confirm dialog
                 page.locator("#reconciliation-banner a[href='/reconciliation']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Unknown Operations Reconciliation")).waitFor();
                 Locator recSummary = page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 32 / 32"));
@@ -239,7 +255,7 @@ class AdminUiPlaywrightTest {
                 page.locator("#reconciliation-banner-text", new Page.LocatorOptions().setHasText("Warning: 31/32")).waitFor();
                 assertThat(recBanner.textContent()).contains("Warning: 31/32");
 
-                // S4-UI-03: Issue device token (shown once with copy button), reload hides plaintext token, then revoke
+                // Issue device token (shown once with copy button), reload hides plaintext token, then revoke
                 page.locator("nav a[href='/devices']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Device Tokens")).waitFor();
                 Locator deviceGuide = page.locator("#view-root .info-guide");
@@ -297,9 +313,25 @@ class AdminUiPlaywrightTest {
 
                 page.locator("nav a[href='/servers']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Servers, Command Policy & Capacity")).waitFor();
+                page.locator("#servers-panel-targets .target-chip-grid").waitFor();
                 assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
                 assertThat(page.locator("#servers-panel-targets").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+
+                // Verify keyboard roving tabindex navigation across /servers tabs
+                page.locator("#servers-tab-targets").focus();
+                page.keyboard().press("ArrowRight");
+                assertThat(page.locator("#servers-tab-policy").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#servers-panel-policy").isVisible()).isTrue();
+                page.keyboard().press("End");
+                assertThat(page.locator("#servers-tab-agent-cli").getAttribute("aria-selected")).isEqualTo("true");
+                page.keyboard().press("ArrowRight");
+                assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
+                page.keyboard().press("ArrowLeft");
+                assertThat(page.locator("#servers-tab-agent-cli").getAttribute("aria-selected")).isEqualTo("true");
+                page.keyboard().press("Home");
+                assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.evaluate("document.activeElement?.id")).isEqualTo("servers-tab-targets");
 
                 page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Command Policy")).click();
                 assertThat(page.locator("#servers-tab-policy").getAttribute("aria-selected")).isEqualTo("true");
@@ -401,7 +433,7 @@ class AdminUiPlaywrightTest {
     }
 
     @Test
-    @DisplayName("S4-UI-02, S4-UI-06, S4-UI-08: renders OIDC login button without session cookies and falls back footer URL to version tag when BRIDGE_SOURCE_URL is blank")
+    @DisplayName("renders OIDC login button without session cookies and falls back footer URL to version tag when BRIDGE_SOURCE_URL is blank")
     void exercisesOidcLoginScreenAndDefaultFooterFallback(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-oidc");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
@@ -437,11 +469,11 @@ class AdminUiPlaywrightTest {
                         assertThat(oidcBtn.textContent()).isEqualTo("Sign in with OIDC");
                         assertThat(context.cookies(proxy.origin())).isEmpty();
 
-                        // S4-UI-06 fallback URL when BRIDGE_SOURCE_URL is blank
+                        // fallback URL when BRIDGE_SOURCE_URL is blank
                         Locator footerLink = page.locator("#source-offer-link");
                         assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
                         assertThat(footerLink.getAttribute("href")).contains("https://github.com/jaeseongs95/Opermand/tree/");
-                        assertThat(page.locator("#nav-reconciliation-link").isVisible()).isFalse();
+                        assertThat(page.locator("#sidebar").isVisible()).isFalse();
                         assertThat(pageErrors).isEmpty();
                     }
                     try (BrowserContext koContext = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("ko-KR"));

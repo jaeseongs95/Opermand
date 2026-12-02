@@ -165,7 +165,7 @@ final class StreamSession implements StreamHandle, SupervisedExecChannel.Events 
                 yield refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
             }
             case SILENT -> {
-                // No answer in time: as for an exec (decision D3-06), it is unknown whether the command started.
+                // No answer in time: as for an exec, it is unknown whether the command started.
                 beginRelease();
                 yield unconfirmed();
             }

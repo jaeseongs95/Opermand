@@ -24,7 +24,7 @@ class PrivateStoragesDanglingLinkTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0146-01 a link without a target where the private file should be is left as it is and then refused as 'not a regular file', not as NoSuchFileException")
+    @DisplayName("a link without a target where the private file should be is left as it is and then refused as 'not a regular file', not as NoSuchFileException")
     void aDanglingLinkIsNotARegularFile(@TempDir Path folder) {
         Path link = folder.resolve("known_hosts");
         boolean linked;

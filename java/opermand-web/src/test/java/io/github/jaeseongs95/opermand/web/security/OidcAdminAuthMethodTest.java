@@ -81,7 +81,7 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.web.ui.StaticPageConfiguration;
 
 /**
- * {@code S4-SE-04..06}, {@code S4-UI-08}: exercises every branch of
+ * {@code },: exercises every branch of
  * {@link OidcAdminAuthMethod} lines 101-187 ({@code ownerEnforcingUserService}, {@code onOidcSuccess},
  * {@code onOidcFailure} 403 + session invalidation + throttle streak, and {@code /login?error} redirect).
  */

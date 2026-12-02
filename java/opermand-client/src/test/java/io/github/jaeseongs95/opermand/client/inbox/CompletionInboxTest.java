@@ -1,0 +1,141 @@
+package io.github.jaeseongs95.opermand.client.inbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.json.JsonMapper;
+
+class CompletionInboxTest {
+
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T03:00:00Z"), ZoneOffset.UTC);
+
+    @Test
+    @DisplayName("Records completion notices, filters by host/session, and requires matching claim and session for ACK")
+    void recordFilterAndAckLifecycle(@TempDir Path tempDir) {
+        CompletionInbox inbox = new CompletionInbox(tempDir.resolve("state").resolve("inbox.jsonl"), new JsonMapper(), FIXED_CLOCK);
+
+        CompletionNotice n1 = new CompletionNotice(
+            "rcpt-1", "claim-1", "codex", "sess-a", "req-1", "key-1", "default", "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+        );
+        CompletionNotice n2 = new CompletionNotice(
+            "rcpt-2", "claim-2", "claude-code", "sess-b", "req-2", "key-2", "prod", "FAILED", 1, true, "2026-12-02T02:59:30Z", null
+        );
+        inbox.record(n1);
+        inbox.record(n2);
+
+        assertThat(inbox.listPending("codex", "sess-a")).containsExactly(n1);
+        assertThat(inbox.listPending("codex", "sess-other")).isEmpty();
+
+        assertThatThrownBy(() -> inbox.ack("codex", "sess-wrong", "rcpt-1", "claim-1"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("host or session");
+        assertThatThrownBy(() -> inbox.ack("codex", "sess-a", "rcpt-1", "stale-claim"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("claim");
+        assertThatThrownBy(() -> inbox.ack("codex", "sess-a", "missing", "claim-1"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("not found");
+
+        CompletionNotice acked = inbox.ack("codex", "sess-a", "rcpt-1", "claim-1");
+        assertThat(acked.ackedAt()).isEqualTo("2026-12-02T03:00:00Z");
+        assertThat(inbox.listPending("codex", "sess-a")).isEmpty();
+        assertThat(inbox.listPending("claude-code", "sess-b")).containsExactly(n2);
+    }
+
+    @Test
+    @DisplayName("waitForPending returns newly written notice when notified while waiting")
+    void waitForPendingObservesNewNotice(@TempDir Path tempDir) {
+        Path inboxFile = tempDir.resolve("watch-inbox.jsonl");
+        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), Clock.systemUTC());
+        CompletionInbox writerInbox = new CompletionInbox(inboxFile, new JsonMapper(), Clock.systemUTC());
+
+        CompletableFuture.runAsync(() -> writerInbox.record(new CompletionNotice(
+            "rcpt-async", "claim-async", "claude-code", "sess-wait", "req-wait", "", "", "COMPLETED", 0, true, "2026-12-02T03:00:00Z", null
+        )), CompletableFuture.delayedExecutor(80, TimeUnit.MILLISECONDS));
+
+        List<CompletionNotice> arrived = inbox.waitForPending("claude-code", "sess-wait", 3_000L);
+        assertThat(arrived).extracting(CompletionNotice::receipt).containsExactly("rcpt-async");
+    }
+
+    @Test
+    @DisplayName("validateSafePath rejects UNC paths, traversal segments, and reserved Windows device names")
+    void validatesPathSafety() {
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("\\\\server\\share\\inbox.jsonl"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("a/../b/inbox.jsonl")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("inbox/CON/state.jsonl")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("//server/share/inbox.jsonl"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("\\/server/share/inbox.jsonl"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("Handles idempotent ack, receipt upsert, blank lines, corrupt JSONL rejection, directory mismatches, and wait timeout")
+    void inboxEdgeCasesAndCorruptionRejection(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("edge.jsonl");
+        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+        assertThat(inbox.inboxFile()).isEqualTo(inboxFile);
+
+        // Upsert by same receipt replaces prior notice instead of duplicating
+        CompletionNotice initial = new CompletionNotice(
+            "r-dup", "c-1", "codex", "s-1", "req-1", null, null, "RUNNING", 0, false, "2026-12-02T03:00:00Z", null
+        );
+        CompletionNotice updated = new CompletionNotice(
+            "r-dup", "c-2", "codex", "s-1", "req-1", "k-1", "t-1", "COMPLETED", 0, true, "2026-12-02T03:00:01Z", null
+        );
+        inbox.record(initial);
+        inbox.record(updated);
+        assertThat(inbox.listPending("codex", "s-1")).containsExactly(updated);
+
+        // Blank lines in JSONL are skipped and ack is idempotent when already acknowledged
+        java.nio.file.Files.writeString(inboxFile, java.nio.file.Files.readString(inboxFile) + "\n   \n");
+        CompletionNotice firstAck = inbox.ack("codex", "s-1", "r-dup", "c-2");
+        CompletionNotice repeatAck = inbox.ack("codex", "s-1", "r-dup", "c-2");
+        assertThat(repeatAck).isEqualTo(firstAck);
+
+        // Blank ack parameters rejected
+        assertThatThrownBy(() -> inbox.ack("", "s-1", "r-dup", "c-2"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inbox.ack("codex", " ", "r-dup", "c-2"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // Corrupt JSONL raises IllegalStateException
+        java.nio.file.Files.writeString(inboxFile, "{broken-json\n");
+        assertThatThrownBy(() -> inbox.listPending("codex", "s-1"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Corrupted");
+
+        // Regular file as parent or directory as inboxFile rejected
+        Path dirAsInbox = tempDir.resolve("dir-inbox");
+        java.nio.file.Files.createDirectories(dirAsInbox);
+        CompletionInbox dirInbox = new CompletionInbox(dirAsInbox, new JsonMapper(), FIXED_CLOCK);
+        assertThatThrownBy(() -> dirInbox.listPending(null, null))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("not a regular file");
+
+        Path fileAsParent = tempDir.resolve("regular-parent");
+        java.nio.file.Files.writeString(fileAsParent, "x");
+        CompletionInbox badParentInbox = new CompletionInbox(fileAsParent.resolve("inbox.jsonl"), new JsonMapper(), FIXED_CLOCK);
+        assertThatThrownBy(() -> badParentInbox.record(updated))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("not a directory");
+
+        // waitForPending timeout returns empty list without hanging
+        CompletionInbox waitInbox = new CompletionInbox(tempDir.resolve("empty-wait.jsonl"), new JsonMapper(), Clock.systemUTC());
+        assertThat(waitInbox.waitForPending("codex", "s-none", 40L)).isEmpty();
+    }
+}

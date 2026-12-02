@@ -28,7 +28,7 @@ import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 
 /**
- * S4-DT-01, S4-DT-05, S4-DT-06, S4-DT-07: verifies {@link DeviceTokenService} token issuance, constant-time secret verification,
+ * verifies {@link DeviceTokenService} token issuance, constant-time secret verification,
  * idempotent revocation, audit emission, and secret redaction.
  */
 class DeviceTokenServiceTest {
@@ -51,7 +51,7 @@ class DeviceTokenServiceTest {
     }
 
     @Test
-    @DisplayName("S4-DT-01 / S4-DT-07: issues pdt1.<id>.<secret>, verifies valid token, rejects 1-char tampered secret")
+    @DisplayName("issues pdt1.<id>.<secret>, verifies valid token, rejects 1-char tampered secret")
     void issuesAndVerifiesWithConstantTimeDigestMatch() {
         DeviceTokenService svc = service();
         IssuedDeviceToken issued = svc.issue("my-desktop", "owner");
@@ -67,7 +67,7 @@ class DeviceTokenServiceTest {
 
         assertThat(svc.verify(issued.token())).isEqualTo(new DeviceTokenVerification.Valid(issued.id(), "my-desktop"));
 
-        // Flip a single character in the secret segment (S4-DT-07)
+        // Flip a single character in the secret segment
         String raw = issued.token();
         char last = raw.charAt(raw.length() - 1);
         char flipped = last == 'A' ? 'B' : 'A';
@@ -82,7 +82,7 @@ class DeviceTokenServiceTest {
     }
 
     @Test
-    @DisplayName("S4-DT-05 / S4-DT-06: double revoke is idempotent with one audit entry; revoked token is refused; malformed/unknown return typed failures")
+    @DisplayName("double revoke is idempotent with one audit entry; revoked token is refused; malformed/unknown return typed failures")
     void revokesIdempotentlyAndRejectsMalformedOrUnknown() {
         DeviceTokenService svc = service();
         IssuedDeviceToken issued = svc.issue("dev-pc", "owner");

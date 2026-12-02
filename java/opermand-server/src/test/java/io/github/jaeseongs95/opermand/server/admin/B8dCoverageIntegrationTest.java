@@ -804,8 +804,7 @@ class B8dCoverageIntegrationTest {
                 )).build()
             );
             assertThat(showFtDefault.isError()).isFalse();
-            @SuppressWarnings("unchecked")
-            Map<String, Object> ftMeta = (Map<String, Object>) showFtDefault.meta().get("sshApproval");
+            Map<?, ?> ftMeta = sshApprovalMeta(showFtDefault);
             assertThat(ftMeta.get("uiEnabled")).isEqualTo(true);
             String defaultFtTicket = String.valueOf(ftMeta.get("bootstrapTicket"));
 
@@ -828,8 +827,7 @@ class B8dCoverageIntegrationTest {
             );
             JsonNode defBeginJson = JSON.readTree(((TextContent) defBegin.content().getFirst()).text());
             String defTransferId = defBeginJson.path("transferId").asString();
-            @SuppressWarnings("unchecked")
-            String defUploadTicket = String.valueOf(((Map<String, Object>) defBegin.meta().get("sshApproval")).get("uploadTicket"));
+            String defUploadTicket = String.valueOf(sshApprovalMeta(defBegin).get("uploadTicket"));
 
             // ui-upload-chunk & finish with wrong ticket -> error, then valid finish & show-approval on upload op + ui-decide-request invalid action & approve
             assertThat(invokeTool(uiSpecs, "ui-upload-chunk", Map.of(
@@ -849,8 +847,7 @@ class B8dCoverageIntegrationTest {
                 CallToolRequest.builder("ui-upload-finish").arguments(Map.of("id", defTransferId, "ticket", defUploadTicket)).build()
             );
             String uploadOpId = JSON.readTree(((TextContent) defFinish.content().getFirst()).text()).path("id").asString();
-            @SuppressWarnings("unchecked")
-            String uploadDecideTicket = String.valueOf(((Map<String, Object>) defFinish.meta().get("sshApproval")).get("decisionTicket"));
+            String uploadDecideTicket = String.valueOf(sshApprovalMeta(defFinish).get("decisionTicket"));
             assertThat(invokeTool(uiSpecs, "ui-decide-request", Map.of(
                 "id", uploadOpId, "action", "unknown", "ticket", uploadDecideTicket
             )).path("ok").asBoolean()).isFalse();
@@ -868,8 +865,7 @@ class B8dCoverageIntegrationTest {
                 null,
                 CallToolRequest.builder("show-approval").arguments(Map.of("id", cmdWithOut.id().value())).build()
             );
-            @SuppressWarnings("unchecked")
-            String outTicket = String.valueOf(((Map<String, Object>) showCmd.meta().get("sshApproval")).get("outputTicket"));
+            String outTicket = String.valueOf(sshApprovalMeta(showCmd).get("outputTicket"));
             String realOutputId = outputManifests.findByOperation(cmdWithOut.id()).orElseThrow().id().value();
             CallToolResult readDefault = uiSpecs.get("ui-read-command-output").callHandler().apply(null, CallToolRequest.builder("ui-read-command-output")
                 .arguments(Map.of("id", cmdWithOut.id().value(), "outputId", realOutputId, "ticket", outTicket))
@@ -1333,8 +1329,7 @@ class B8dCoverageIntegrationTest {
                 CallToolResult ownerShowApp = uiSpecs.get("show-approval").callHandler().apply(
                     null, CallToolRequest.builder("show-approval").arguments(Map.of("id", opId)).build()
                 );
-                @SuppressWarnings("unchecked")
-                Map<String, Object> ownerMeta = (Map<String, Object>) ownerShowApp.meta().get("sshApproval");
+                Map<?, ?> ownerMeta = sshApprovalMeta(ownerShowApp);
                 assertThat(ownerMeta.get("uiEnabled")).isEqualTo(true);
                 validTicket = String.valueOf(ownerMeta.get("ticket"));
                 assertThat(validTicket).isNotBlank();
@@ -1401,10 +1396,9 @@ class B8dCoverageIntegrationTest {
                 CallToolResult ownerMaintShow = uiSpecs.get("show-approval").callHandler().apply(
                     null, CallToolRequest.builder("show-approval").arguments(Map.of("id", opId)).build()
                 );
-                @SuppressWarnings("unchecked")
-                Map<String, Object> maintMeta = (Map<String, Object>) ownerMaintShow.meta().get("sshApproval");
+                Map<?, ?> maintMeta = sshApprovalMeta(ownerMaintShow);
                 assertThat(maintMeta.get("uiEnabled")).isEqualTo(false);
-                assertThat(maintMeta).doesNotContainKey("ticket");
+                assertThat(maintMeta.containsKey("ticket")).isFalse();
                 assertThat(invokeTool(uiSpecs, "ui-decide-request", Map.of("id", opId, "action", "approve", "ticket", validTicket))
                     .path("code").asString()).isEqualTo("REQUEST_REFUSED");
             } finally {
@@ -1465,6 +1459,12 @@ class B8dCoverageIntegrationTest {
             registry.attachDownload(res.id(), op.id());
         });
         return journal.find(op.id()).orElseThrow();
+    }
+
+    private static Map<?, ?> sshApprovalMeta(CallToolResult result) {
+        Object section = result.meta() != null ? result.meta().get("sshApproval") : null;
+        assertThat(section).isInstanceOf(Map.class);
+        return (Map<?, ?>) section;
     }
 
     private static void assertRefusedUi(RestClient mcpHttp, String sessionId, String tool, Map<String, Object> args) {

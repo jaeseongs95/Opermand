@@ -27,7 +27,7 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 
 /**
- * Spike (b), cases Q-01 .. Q-05 of docs/migration/foundation-cases.md: one non-web parent context and two child web contexts, each child with its own embedded
+ * Spike (b), cases Q-01 .. Q-05 : one non-web parent context and two child web contexts, each child with its own embedded
  * web server on its own port (0 = a free port here; 39124 and 39125 in the product). The parent holds what both share: auto-configured infrastructure
  * (the DataSource of opermand-store) and a bean. Each child holds only its own web layer.
  */

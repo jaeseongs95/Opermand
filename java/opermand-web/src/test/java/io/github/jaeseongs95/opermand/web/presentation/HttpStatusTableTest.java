@@ -20,13 +20,13 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 
 /**
- * S4-ER-02: verifies {@link HttpStatusTable} maps every single {@link ErrorCode} constant across all 8 enums
+ * verifies {@link HttpStatusTable} maps every single {@link ErrorCode} constant across all 8 enums
  * (all 217 contract error codes) to an HTTP 4xx/5xx status with zero gaps.
  */
 class HttpStatusTableTest {
 
     @Test
-    @DisplayName("S4-ER-02: every ErrorCode constant across all 8 categories maps to an HTTP error status")
+    @DisplayName("every ErrorCode constant across all 8 categories maps to an HTTP error status")
     void everyErrorCodeConstantHasAnHttpStatus() {
         HttpStatusTable table = new HttpStatusTable();
         List<ErrorCode> all = new ArrayList<>();

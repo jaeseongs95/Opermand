@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.domain.error;
 /**
  * Request-level refusals: input the contract does not accept, a target or operation that is not there, a read command that cannot run, a maintenance window.
  * {@link #POLICY_REVISION_CONFLICT} (the stored command policy has another revision than the request expected) is added in stage 3.
- * held the maintenance reservation once asks for it again) are stored-state refusals that 2.x raised without a public code; 3.0 adds them (stage 3 design D3-13).
+ * held the maintenance reservation once asks for it again) are stored-state refusals that 2.x raised without a public code; 3.0 adds them.
  */
 public enum RequestErrorCode implements ErrorCode {
     OPERATION_INPUT_CONFLICT, OPERATION_INPUT_REQUIRED, OPERATION_NOT_FOUND, OPERATIONS_UNAVAILABLE, OPERATION_LOOKUP_REQUIRED, OPERATION_SELECTOR_REQUIRED,

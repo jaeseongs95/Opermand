@@ -68,7 +68,7 @@ public class SftpChannels {
     /**
      * Closes a channel or a stream of the file transfer when the close must not change the result: the result is already known (the bytes were read, the channel was closed
      * to stop the transfer, the channel only looked), so a {@code close} that fails is the channel's own business and is logged, never thrown (case
-     * S-D0013-01: an exception of a close that covered the result of a read). Nothing happens for {@code null}.
+     * an exception of a close that covered the result of a read). Nothing happens for {@code null}.
      *
      * <p>The JDK has no such method (principle 2.1, the official text checked on 2026-11-15). {@code Closeable} declares {@code close()} alone and {@code close()} "throws
      * IOException" ({@code java.io.Closeable}: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Closeable.html); {@code AutoCloseable} declares

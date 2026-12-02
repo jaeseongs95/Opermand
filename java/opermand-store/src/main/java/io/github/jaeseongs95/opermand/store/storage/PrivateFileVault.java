@@ -153,8 +153,8 @@ public final class PrivateFileVault {
             if (!moved) {
                 try {
                     Files.deleteIfExists(tmp);
-                } catch (IOException ignored) {
-                    // Best-effort temp cleanup.
+                } catch (IOException ex) {
+                    LOG.debug("Best-effort temp file cleanup failed: {}", tmp.getFileName(), ex);
                 }
             }
         }
@@ -192,8 +192,8 @@ public final class PrivateFileVault {
             try {
                 moveWithTransientRetry(() -> mover.move(source, candidate));
                 return candidate;
-            } catch (FileAlreadyExistsException ignored) {
-                // Keep previously quarantined payload intact; advance to the next unique numeric suffix.
+            } catch (FileAlreadyExistsException ex) {
+                LOG.debug("Quarantine target {} already occupied; trying next unique suffix", candidate.getFileName(), ex);
             }
         }
     }

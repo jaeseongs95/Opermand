@@ -23,7 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Each rule must be able to fail: it is run over classes (and files) that break it on purpose and has to name every one of them, and must not name the clean ones.
- * Without this a rule that matches nothing (a wrong owner name, a changed API) would pass the real product vacuously. Cases A-* of docs/migration/foundation-cases.md.
+ * Without this a rule that matches nothing (a wrong owner name, a changed API) would pass the real product vacuously. Cases A-*
  */
 @TestInstance(Lifecycle.PER_CLASS)
 class RuleFixturesTest {
@@ -309,8 +309,9 @@ class RuleFixturesTest {
         Files.writeString(source.resolve("Ok.java"), "package p;\nclass Ok { }\n");
         Files.writeString(source.resolve("Target.java"), "package p;\nclass Target { enum TargetOs { LINUX } TargetOs os; String n() { return os.name(); } }\n");
         Files.writeString(source.resolve("Swallow.java"), "package p;\nclass Swallow { void f() { try { Thread.yield(); } catch (RuntimeException e) { } } }\n");
+        Files.writeString(source.resolve("SwallowComment.java"), "package p;\nclass SwallowComment { void f() { try { Thread.yield(); } catch (RuntimeException e) { // ignored\n } } }\n");
         assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule)
-            .containsExactlyInAnyOrder("A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH");
+            .containsExactlyInAnyOrder("A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH", "A-SWALLOWED-CATCH");
     }
 
     private void assertFlags(List<ArchRule> rules, String... expected) {

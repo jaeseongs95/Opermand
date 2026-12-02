@@ -52,7 +52,7 @@ interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
 
     /**
      * What the rows charge now: a consumed row and an empty file charge one byte each (2.x {@code artifacts.mjs:18}). A row in {@code DELETING} or {@code CONSUMING} charges nothing: its bytes
-     * are being removed and no transfer uses them, so an artifact that cannot be deleted must not eat the application budget for good (S-D0012-11, S-D0012-18); the
+     * are being removed and no transfer uses them, so an artifact that cannot be deleted must not eat the application budget for good; the
      * disk check sees the space it still uses.
      */
     @Query("SELECT COALESCE(SUM(CASE WHEN state IN ('DELETING', 'CONSUMING') THEN 0 WHEN state = 'CONSUMED' THEN 1 WHEN size_bytes < 1 THEN 1 ELSE size_bytes END), 0) FROM artifact")

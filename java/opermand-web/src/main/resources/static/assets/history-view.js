@@ -36,7 +36,7 @@ function previewSummary(op) {
   return '—';
 }
 
-export async function renderHistoryView(root, { navigate, isStale = () => false } = {}) {
+export async function renderHistoryView(root, { navigate, registerCleanup, isStale = () => false } = {}) {
   const statusSlot = el('div', { 'aria-live': 'polite' });
   const metricsSlot = el('div', { className: 'metrics-row' });
   const resultsSlot = el('div', {}, createLoadingState());
@@ -67,6 +67,12 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
   let closeInspector = null;
   let cursorStack = [];
   let currentCursor = '';
+
+  registerCleanup?.(() => {
+    inspectSeq++;
+    closeInspector?.();
+    closeInspector = null;
+  });
 
   function resetPagination() {
     cursorStack = [];
@@ -128,6 +134,7 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
   async function inspectOperation(op, triggerEl) {
     const seq = ++inspectSeq;
     let dismissedByUser = false;
+    let replacingPanel = false;
     closeInspector?.();
     closeInspector = mountInspectorPanel(detailSlot, {
       title: t('historyDetailTitle', { id: op.id.slice(0, 12) }),
@@ -135,13 +142,18 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
       body: [createLoadingState()],
       triggerEl,
       onClose: () => {
-        dismissedByUser = true;
+        if (!replacingPanel) {
+          dismissedByUser = true;
+          closeInspector = null;
+        }
       },
     });
     try {
       const full = await apiRequest(`/api/${op.id}`);
       if (isStale() || dismissedByUser || seq !== inspectSeq) return;
       const outputSlot = el('div');
+      const downloadSlot = el('div');
+      let dlSeq = 0;
       const importBtn = full.kind === 'command' && full.command ? el('button', {
         type: 'button',
         className: 'btn secondary small',
@@ -159,6 +171,26 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
         },
       }) : null;
 
+      async function loadDownloadLink() {
+        const curDlSeq = ++dlSeq;
+        try {
+          const dl = await apiRequest(`/api/${full.id}/download`, { method: 'POST' });
+          if (isStale() || dismissedByUser || seq !== inspectSeq || curDlSeq !== dlSeq) return;
+          const label = full.fileName || dl.downloadUrl;
+          downloadSlot.replaceChildren(
+            el('div', { className: 'actions inline-controls' },
+              el('strong', { textContent: t('downloadCapabilityTitle') }),
+              el('a', { className: 'link', href: dl.downloadUrl, textContent: label }),
+              makeCopyButton(() => dl.downloadUrl, { ariaLabel: `${t('copyText')}: ${label}` })
+            )
+          );
+        } catch (err) {
+          if (!isStale() && !dismissedByUser && seq === inspectSeq && curDlSeq === dlSeq) {
+            downloadSlot.replaceChildren(alertBox('error', err.message));
+          }
+        }
+      }
+
       let format = 'text';
       let offset = 0;
       let text = '';
@@ -172,7 +204,7 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
         }
         try {
           const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`);
-          if (isStale() || seq !== inspectSeq || curOutSeq !== outSeq) return;
+          if (isStale() || dismissedByUser || seq !== inspectSeq || curOutSeq !== outSeq) return;
           text = reset ? (page.text || '') : (text + (page.text || ''));
           offset = Number(page.nextCursor ?? text.length);
           const fmtSelect = el('select', { 'aria-label': t('outputFormatLabel') },
@@ -202,11 +234,18 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
             el('pre', { className: 'code-block', textContent: text || t('outputEmpty') })
           );
         } catch (err) {
-          if (!isStale() && seq === inspectSeq && curOutSeq === outSeq) {
+          if (!isStale() && !dismissedByUser && seq === inspectSeq && curOutSeq === outSeq) {
             outputSlot.replaceChildren(alertBox('error', err.message));
           }
         }
       }
+
+      const downloadBtn = full.kind === 'download' && full.state === 'completed' ? el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('downloadLink'),
+        onClick: () => void runLocked(downloadBtn, () => loadDownloadLink()),
+      }) : null;
 
       const readOutBtn = full.output ? el('button', {
         type: 'button',
@@ -215,11 +254,14 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
         onClick: () => void runLocked(readOutBtn, () => loadOutput(true)),
       }) : null;
 
+      replacingPanel = true;
       closeInspector?.();
+      replacingPanel = false;
       closeInspector = mountInspectorPanel(detailSlot, {
         title: t('historyDetailTitle', { id: full.id.slice(0, 12) }),
         subtitle: `${full.targetId} · ${formatOpKind(full.kind)} · ${formatOpState(full.state)}`,
         actions: [
+          downloadBtn,
           readOutBtn,
           importBtn,
           full.command ? makeCopyButton(() => full.command, { ariaLabel: `${t('copyText')}: ${full.id}` }) : null,
@@ -231,12 +273,19 @@ export async function renderHistoryView(root, { navigate, isStale = () => false 
           }),
           full.command ? el('pre', { className: 'code-block', textContent: full.command }) : null,
           full.remotePath ? el('p', {}, el('code', { textContent: full.remotePath })) : null,
+          downloadSlot,
           outputSlot,
         ],
         triggerEl,
+        onClose: () => {
+          dismissedByUser = true;
+          closeInspector = null;
+        },
       });
     } catch (err) {
-      if (!isStale() && seq === inspectSeq) {
+      if (!isStale() && !dismissedByUser && seq === inspectSeq) {
+        closeInspector?.();
+        closeInspector = null;
         detailSlot.replaceChildren(alertBox('error', err.message));
       }
     }

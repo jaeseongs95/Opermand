@@ -2,7 +2,7 @@ package io.github.jaeseongs95.opermand.domain.error;
 
 /**
  * Failures of staged files, uploads, downloads and the artifact store. {@code ARTIFACT_STORAGE_FULL} is not in this list: it is {@link ExecutionErrorCode#ARTIFACT_STORAGE_FULL}
- * (stage 3 design, decision D3-03), next to {@code ARTIFACT_QUOTA}, so that one wire code has one enum.
+ *, next to {@code ARTIFACT_QUOTA}, so that one wire code has one enum.
  *
  * <p>{@code ARTIFACT_STORAGE_UNSAFE} means that the storage path cannot be used for this purpose: a regular file or a folder is not what is at the path, or the file store
  * cannot make a new path private to its owner. It is never given for who may use an existing path, who owns it or a link (decision); {@code retryable} is false, the

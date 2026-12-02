@@ -107,7 +107,7 @@ class EnvironmentCredentialSourceKeychainTest {
         Path config = Files.writeString(tempDir.resolve(alias + "-" + Math.abs(extraBody.hashCode()) + ".toml"),
             "[[profiles]]\nname = \"" + alias + "\"\nhost = \"127.0.0.1\"\nuser = \"op\"\n"
                 + "trustedHostKey = \"SHA256:test\"\n" + extraBody + "\n");
-        ProfileCatalog catalog = new TomlProfileLoader(VALIDATOR, new RecordingProfileEvents()).load(config);
+        ProfileCatalog catalog = new TomlProfileLoader(VALIDATOR).load(config);
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);

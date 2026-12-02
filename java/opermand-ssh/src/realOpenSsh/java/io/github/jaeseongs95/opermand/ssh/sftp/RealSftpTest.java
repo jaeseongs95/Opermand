@@ -283,7 +283,7 @@ class RealSftpTest {
     }
 
     @Test
-    @DisplayName("S3-RO-08 S-D0013-02 a file the account may not read is PERMISSION_DENIED, not a transport error (a POSIX server: chmod 000; a Windows server: a READ_DATA deny entry "
+    @DisplayName("S3-RO-08 a file the account may not read is PERMISSION_DENIED, not a transport error (a POSIX server: chmod 000; a Windows server: a READ_DATA deny entry "
         + "of the account in the file's ACL, set through AclFileAttributeView); a write that fails for lack of space is not read as a permission problem either (POSIX: /dev/full)")
     void statusCodesOfARealServer() throws IOException {
         byte[] content = "secret".getBytes(StandardCharsets.UTF_8);
@@ -297,7 +297,7 @@ class RealSftpTest {
             // the list (a Windows ACL is read in order); the owner has no READ_DATA of its own to fall back on. The ACL is put back before anything else, so that the cleanup of
             // the directory (made by the account) works.
             Path local = Path.of(server.sftpHome().substring(1), directoryName, "secret.bin");
-            assertThat(Files.exists(local)).as("S-D0013-02 the Windows server runs on the machine of the test, so the file is at %s", local).isTrue();
+            assertThat(Files.exists(local)).as("the Windows server runs on the machine of the test, so the file is at %s", local).isTrue();
             AclFileAttributeView view = Files.getFileAttributeView(local, AclFileAttributeView.class);
             assertThat(view).as("the file system of %s has ACLs", local).isNotNull();
             List<AclEntry> original = view.getAcl();
@@ -350,7 +350,7 @@ class RealSftpTest {
     void elevatedRoundTrip() throws IOException {
         RemoteScripts scripts = new RemoteScripts();
         io.github.jaeseongs95.opermand.app.remote.ElevationPlan plan = server.isWindows()
-            ? new WindowsTargetPlatform(new WindowsCommandLineGrammar(), new WindowsCommandWrapper(scripts), new PythonSourceReceiver(scripts, new Sha256Digester())).elevationPlan()
+            ? new WindowsTargetPlatform(new WindowsCommandLineGrammar(), new WindowsCommandWrapper(scripts), new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper())).elevationPlan()
             : new io.github.jaeseongs95.opermand.app.remote.ElevationPlan.SudoNonInteractive(new io.github.jaeseongs95.opermand.app.remote.FixedRemoteCommand("sudo-probe", "sudo -n true"));
         String probe = plan instanceof io.github.jaeseongs95.opermand.app.remote.ElevationPlan.WindowsAdministratorCheck check ? check.probe().commandLine() : "sudo -n true";
         boolean allowed = server.exec(probe).exitStatus() == 0;

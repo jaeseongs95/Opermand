@@ -180,7 +180,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("S-D0012-19: bytes that cannot be deleted at the start do not refuse the start: a WARN with the cause is logged for each, the DELETING and the CONSUMING row stay (charging nothing), and the next start with a working disk finishes both")
+    @DisplayName("bytes that cannot be deleted at the start do not refuse the start: a WARN with the cause is logged for each, the DELETING and the CONSUMING row stay (charging nothing), and the next start with a working disk finishes both")
     void aDeletionThatFailsAtTheStartDoesNotRefuseIt() {
         ArtifactId dying = reserve(fixtures.upload(8));
         appendBoth(dying, 0, 0, new byte[] {1, 2, 3, 4});
@@ -213,7 +213,7 @@ class ArtifactStartupCheckTest {
         assertThat(report.finishedConsumptions()).isEmpty();
         assertThat(registry.find(dying).orElseThrow().state()).isEqualTo(ArtifactState.DELETING);
         assertThat(registry.find(using).orElseThrow().state()).isEqualTo(ArtifactState.CONSUMING);
-        assertThat(registry.budget().chargedBytes()).as("neither row charges the budget (S-D0012-11, S-D0012-18)").isZero();
+        assertThat(registry.budget().chargedBytes()).as("neither row charges the budget").isZero();
         assertThat(appender.list).filteredOn(event -> event.getLevel() == Level.WARN && event.getThrowableProxy() != null).hasSize(2);
 
         ArtifactReconciliation next = startup.reconcile();
@@ -260,7 +260,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("S-D0012-06: the start-up check tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold, whether or not this run moved one")
+    @DisplayName("the start-up check tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold, whether or not this run moved one")
     void theStartupCheckLogsTheQuarantineFigures() {
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
@@ -330,7 +330,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @DisplayName("S-D0012-12 (S3-AR-09 replaced): a consumption that was begun and not completed is finished with the reason it began for: bytes deleted, tombstone, one byte charged; a bad chunk hash of the dying file does not refuse the start")
+    @DisplayName("(S3-AR-09 replaced): a consumption that was begun and not completed is finished with the reason it began for: bytes deleted, tombstone, one byte charged; a bad chunk hash of the dying file does not refuse the start")
     void anOpenConsumptionIsFinished() throws IOException {
         ArtifactId withFile = readyWithFile(fixtures.stagedFile(4), new byte[] {4, 4, 4, 4});
         registry.beginConsume(withFile, ConsumeReason.MOVED);
@@ -366,7 +366,7 @@ class ArtifactStartupCheckTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03: a symbolic link in place of a payload without metadata does not refuse the start: the link is moved to quarantine and the link's target is not touched (runs where the file store allows symbolic links)")
+    @DisplayName("a symbolic link in place of a payload without metadata does not refuse the start: the link is moved to quarantine and the link's target is not touched (runs where the file store allows symbolic links)")
     void aSymbolicLinkPayloadDoesNotRefuseTheStart() throws IOException {
         payloads.stored();
         Path target = Files.write(roots.artifacts().getParent().resolve("symlink-target.bin"), new byte[] {9, 9});

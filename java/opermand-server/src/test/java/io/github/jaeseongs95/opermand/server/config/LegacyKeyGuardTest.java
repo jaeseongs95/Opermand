@@ -33,7 +33,7 @@ class LegacyKeyGuardTest {
         "BRIDGE_JEV_KEY_REF",
         "JEV_API_KEY"
     })
-    @DisplayName("S4-ST-04: rejects every removed 2.x key with upgrade guide pointer and never echoes its value")
+    @DisplayName("rejects every removed 2.x key with upgrade guide pointer and never echoes its value")
     void rejectsEveryRemovedKeyWithoutLeakingValue(String removedKey) {
         String sensitiveValue = "super-secret-value-999";
         StandardEnvironment env = cleanEnvironment(Map.of(removedKey, sensitiveValue));
@@ -46,7 +46,7 @@ class LegacyKeyGuardTest {
     }
 
     @Test
-    @DisplayName("S4-ST-04: rejects unknown BRIDGE_* and bridge.* keys while accepting all allowed keys and non-bridge keys")
+    @DisplayName("rejects unknown BRIDGE_* and bridge.* keys while accepting all allowed keys and non-bridge keys")
     void rejectsUnknownBridgeKeysAndAllowsValidKeys() {
         StandardEnvironment invalid = cleanEnvironment(Map.of("bridge.unknown.option", "secret-val", "BRIDGE_FOO_BAR", "other-val"));
         assertThatThrownBy(() -> guard.validate(invalid))

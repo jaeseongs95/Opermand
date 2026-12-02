@@ -49,7 +49,7 @@ class SchemaMigrationTest {
     }
 
     @Test
-    @DisplayName("S2-DB-01 / D3-04 / B-2: the applied scripts are V1 to V14, each once as attempt 1, and a second migration runs nothing")
+    @DisplayName("S2-DB-01 / / B-2: the applied scripts are V1 to V14, each once as attempt 1, and a second migration runs nothing")
     void aSecondRunChangesNothing() {
         List<String> applied = jdbc.query("SELECT version, attempt, outcome FROM portal_meta.expand_history ORDER BY version, attempt",
             (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));

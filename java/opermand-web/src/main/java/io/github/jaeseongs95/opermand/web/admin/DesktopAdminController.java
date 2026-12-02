@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 
 /**
  * Optional {@code POST /api/desktop/(open|status|observe|input|authenticate|close)} endpoints ({@code auth30: owner}).
- * Registered ONLY when a {@link DesktopAdminPort} bean exists ({@code S4-AD-05}: 404 when absent).
+ * Registered ONLY when a {@link DesktopAdminPort} bean exists.
  */
 @RestController
 @ConditionalOnBean(DesktopAdminPort.class)

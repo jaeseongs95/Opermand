@@ -235,4 +235,134 @@ class GracefulShutdownDrainTest {
         pending.getFirst().run();
         verify(deferredScheduler, never()).select(any());
     }
+
+    @Test
+    @DisplayName("ExecutionDispatcher.closeAndDrain waits for an in-flight drain round finishing claim() and start() before returning")
+    void closeAndDrainWaitsForConcurrentClaimAndStartSettlement() throws Exception {
+        RunningExecutions running = new RunningExecutions();
+        OperationJournal journal = mock(OperationJournal.class);
+        when(journal.find(any())).thenReturn(java.util.Optional.empty());
+        OperationScheduler scheduler = mock(OperationScheduler.class);
+        when(scheduler.select(any()))
+            .thenReturn(new SchedulingDecision.Claim(OP_1, 0L))
+            .thenReturn(new SchedulingDecision.Idle());
+
+        CountDownLatch claimEntered = new CountDownLatch(1);
+        CountDownLatch allowClaimProceed = new CountDownLatch(1);
+        CountDownLatch runnerStarted = new CountDownLatch(1);
+        CountDownLatch allowExecFinish = new CountDownLatch(1);
+        io.github.jaeseongs95.opermand.domain.operation.Operation claimedOp = mock(io.github.jaeseongs95.opermand.domain.operation.Operation.class);
+        when(claimedOp.id()).thenReturn(OP_1);
+        when(claimedOp.kind()).thenReturn(io.github.jaeseongs95.opermand.domain.operation.OperationKind.COMMAND);
+
+        OperationRunner blockingRunner = new OperationRunner() {
+            @Override
+            public io.github.jaeseongs95.opermand.domain.operation.OperationKind kind() {
+                return io.github.jaeseongs95.opermand.domain.operation.OperationKind.COMMAND;
+            }
+
+            @Override
+            public io.github.jaeseongs95.opermand.app.remote.ExecutionReport run(
+                io.github.jaeseongs95.opermand.domain.operation.Operation operation,
+                io.github.jaeseongs95.opermand.app.remote.ExecutionControl control
+            ) {
+                runnerStarted.countDown();
+                try {
+                    if (!allowExecFinish.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("allowExecFinish timed out");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return new io.github.jaeseongs95.opermand.app.remote.ExecutionReport(
+                    io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome.exited(0, List.of()),
+                    io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline.empty()
+                );
+            }
+        };
+
+        ClaimStore blockingClaims = mock(ClaimStore.class);
+        when(blockingClaims.claim(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+            claimEntered.countDown();
+            if (!allowClaimProceed.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("allowClaimProceed latch timed out");
+            }
+            return new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed(claimedOp);
+        });
+
+        TaskExecutor asyncExecutor = task -> {
+            Thread t = new Thread(task);
+            t.setDaemon(true);
+            t.start();
+        };
+        DispatchChecks checks = mock(DispatchChecks.class);
+        when(checks.guardFor(any())).thenReturn(mock(StartGuard.class));
+        ExecutionDispatcher dispatcher = new ExecutionDispatcher(
+            journal,
+            mock(OperationQueueView.class),
+            blockingClaims,
+            scheduler,
+            ConcurrencyLimits.defaults(),
+            mock(OperationExpiry.class),
+            mock(OperationWrites.class),
+            mock(OutcomeAudit.class),
+            mock(OperationEvents.class),
+            running,
+            checks,
+            mock(ExecutionTimelineStore.class),
+            asyncExecutor,
+            Clock.fixed(Instant.parse("2026-12-01T12:00:00Z"), ZoneOffset.UTC),
+            List.of(blockingRunner)
+        );
+
+        dispatcher.open();
+        assertThat(claimEntered.await(5, TimeUnit.SECONDS)).isTrue();
+        // running.count() is still 0 because drain() is inside claims.claim(...).
+        assertThat(running.count()).isZero();
+
+        CountDownLatch closeReturned = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean closeResult = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Thread closer = new Thread(() -> {
+            closeResult.set(dispatcher.closeAndDrain(Duration.ofSeconds(5)));
+            closeReturned.countDown();
+        });
+        closer.start();
+
+        // Shutdown must NOT return early while drain() is mid-claim.
+        assertThat(closeReturned.await(120, TimeUnit.MILLISECONDS)).isFalse();
+
+        // Let claim finish and enter start() + execute(); shutdown must STILL wait for runner completion.
+        allowClaimProceed.countDown();
+        assertThat(runnerStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(closeReturned.await(120, TimeUnit.MILLISECONDS)).isFalse();
+
+        allowExecFinish.countDown();
+        assertThat(closeReturned.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(closeResult.get()).isTrue();
+        assertThat(running.count()).isZero();
+
+        // Also verify timeout while drain() stays blocked in claim() returns false cleanly.
+        CountDownLatch stuckClaimEntered = new CountDownLatch(1);
+        CountDownLatch releaseStuckClaim = new CountDownLatch(1);
+        ClaimStore stuckClaims = mock(ClaimStore.class);
+        when(stuckClaims.claim(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+            stuckClaimEntered.countDown();
+            releaseStuckClaim.await(5, TimeUnit.SECONDS);
+            return new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Contended();
+        });
+        OperationScheduler oneClaimScheduler = mock(OperationScheduler.class);
+        when(oneClaimScheduler.select(any()))
+            .thenReturn(new SchedulingDecision.Claim(OP_2, 0L))
+            .thenReturn(new SchedulingDecision.Idle());
+        ExecutionDispatcher stuckDispatcher = new ExecutionDispatcher(
+            journal, mock(OperationQueueView.class), stuckClaims, oneClaimScheduler, ConcurrencyLimits.defaults(),
+            mock(OperationExpiry.class), mock(OperationWrites.class), mock(OutcomeAudit.class),
+            mock(OperationEvents.class), running, checks, mock(ExecutionTimelineStore.class),
+            asyncExecutor, Clock.fixed(Instant.parse("2026-12-01T12:00:00Z"), ZoneOffset.UTC), List.of(blockingRunner)
+        );
+        stuckDispatcher.open();
+        assertThat(stuckClaimEntered.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(stuckDispatcher.closeAndDrain(Duration.ofMillis(80))).isFalse();
+        releaseStuckClaim.countDown();
+    }
 }

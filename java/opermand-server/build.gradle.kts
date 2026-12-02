@@ -1,5 +1,5 @@
 // Assembly: the executable jar. Two web servers (MCP 39124, admin 39125) run as two child contexts of one parent context; the arrangement is chosen by
-// the spike test PortsSpikeTest (docs/migration/foundation-cases.md, cases Q-*).
+// the spike test PortsSpikeTest.
 plugins {
     id("org.springframework.boot")
 }
@@ -50,7 +50,7 @@ val playwrightBrowsersDir: String? = System.getenv("PLAYWRIGHT_BROWSERS_PATH")?.
     ).map { file(it) }.firstOrNull { it.isDirectory }?.absolutePath
 
 val uiPlaywrightTest = tasks.register<Test>("uiPlaywrightTest") {
-    description = "Runs real headless Chromium Playwright UI tests (S4-UI-01..08) against an embedded TLS reverse proxy; not part of check."
+    description = "Runs real headless Chromium Playwright UI tests against an embedded TLS reverse proxy; not part of check."
     group = "verification"
     testClassesDirs = uiPlaywrightSourceSet.output.classesDirs
     classpath = uiPlaywrightSourceSet.runtimeClasspath
@@ -68,6 +68,10 @@ val uiPlaywrightTest = tasks.register<Test>("uiPlaywrightTest") {
     providers.gradleProperty("portal.test.ui.screenshotDir").orNull?.let {
         systemProperty("portal.test.ui.screenshotDir", it)
     }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.add("-Xlint:-restricted")
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {

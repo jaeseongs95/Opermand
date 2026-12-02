@@ -150,7 +150,7 @@ class JdbcOutputManifestStoreTest {
 
     @Test
     @Tag("zone")
-    @DisplayName("S-D0161-03: an output that was given up before the hour that daylight saving time repeats is listed as expired when its time is over, not an hour later")
+    @DisplayName("an output that was given up before the hour that daylight saving time repeats is listed as expired when its time is over, not an hour later")
     void anExpiryIsNotStretchedByTheRepeatedHour(@TempDir Path folder) {
         assertThat(ZoneId.systemDefault()).as("the zoneTest task starts this JVM in a zone with daylight saving time").isEqualTo(ZoneId.of("America/Los_Angeles"));
         OutputWorld w = factory.create(folder, OutputLimits.defaults());
@@ -164,7 +164,7 @@ class JdbcOutputManifestStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0162-01: the cleaner lists an output that was given up or is ready once its expiry has passed, and never one that is still being written")
+    @DisplayName("the cleaner lists an output that was given up or is ready once its expiry has passed, and never one that is still being written")
     void theCleanerSkipsAnOutputThatIsBeingWritten(@TempDir Path folder) {
         OutputWorld w = factory.create(folder, OutputLimits.defaults());
         OutputId writing = w.reserve(fixture.unbound(), 100, T0);
@@ -180,7 +180,7 @@ class JdbcOutputManifestStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0162-02: an output that becomes ready is readable for the retention time from that moment, not from its reservation")
+    @DisplayName("an output that becomes ready is readable for the retention time from that moment, not from its reservation")
     void aReadyOutputIsRetainedFromTheMomentItIsReady(@TempDir Path folder) {
         Instant ready = T0.plus(Duration.ofMinutes(50));
         OutputWorld w = factory.create(folder, OutputLimits.defaults(), Clock.fixed(ready, ZoneOffset.UTC));

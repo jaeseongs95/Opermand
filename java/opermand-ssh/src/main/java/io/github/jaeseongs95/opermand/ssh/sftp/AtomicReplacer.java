@@ -47,7 +47,7 @@ import org.springframework.stereotype.Component;
  *       {@code RolledBack} when the original is confirmed back, {@code Unconfirmed} when it is not. With the one-step replacement there is no backup, so a failure after
  *       it is {@code Unconfirmed} (the replacement stays, unconfirmed);</li>
  *   <li>the flush of the file ({@code fsync@openssh.com}) is tried only when the server offers it. A server that does not offer it leaves the result
- *       {@code Published}; a flush that is tried and fails is {@code Unconfirmed(DurabilityUnconfirmed)} (decision D3-15);</li>
+ * {@code Published}; a flush that is tried and fails is {@code Unconfirmed(DurabilityUnconfirmed)};</li>
  *   <li>a temporary or backup file that cannot be removed is {@code Unconfirmed(CleanupUnconfirmed)}, because the target's directory holds something that nobody asked
  *       for.</li>
  * </ul>

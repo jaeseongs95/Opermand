@@ -28,7 +28,7 @@ class StartupOrderTest {
     }
 
     @Test
-    @DisplayName("S-D0159-03 in the product the guard of the stores runs first, the reconciliation of the stores second, and the recovery of the journal, which opens the dispatcher, last")
+    @DisplayName("in the product the guard of the stores runs first, the reconciliation of the stores second, and the recovery of the journal, which opens the dispatcher, last")
     void theProductStartsTheStoresBeforeItOpensTheDispatcher() {
         assertThat(steps).containsExactly(StartupProtection.class, StorageStartup.class, StartupRecovery.class);
     }

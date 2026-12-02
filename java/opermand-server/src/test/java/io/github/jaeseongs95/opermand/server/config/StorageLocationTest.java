@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 class StorageLocationTest {
 
     @Test
-    @DisplayName("S4-AS-06: accepts local filesystem supporting POSIX or ACL views (including non-existent child directory)")
+    @DisplayName("accepts local filesystem supporting POSIX or ACL views (including non-existent child directory)")
     void acceptsLocalFilesystem(@TempDir Path dir) {
         StorageLocationValidator validator = new StorageLocationValidator();
         StorageLocationValidator.CheckResult result = validator.validate(dir.resolve("future-data-dir"));
@@ -27,7 +27,7 @@ class StorageLocationTest {
     }
 
     @Test
-    @DisplayName("S4-AS-06: refuses filesystem supporting neither posix nor acl with store name, type, missing views, and remediation")
+    @DisplayName("refuses filesystem supporting neither posix nor acl with store name, type, missing views, and remediation")
     void refusesUnsupportedFilesystem(@TempDir Path dir) {
         StorageLocationValidator validator = new StorageLocationValidator(p -> new SyntheticFileStore("usb-stick", "vfat", false, false));
 
@@ -41,7 +41,7 @@ class StorageLocationTest {
     }
 
     @Test
-    @DisplayName("S4-AS-06: flags network filesystems (NFS/CIFS) as networkFilesystem=true and wraps IOException in UnsafeStorageException")
+    @DisplayName("flags network filesystems (NFS/CIFS) as networkFilesystem=true and wraps IOException in UnsafeStorageException")
     void detectsNetworkFilesystemsAndWrapsIoFailure(@TempDir Path dir) {
         StorageLocationValidator nfsValidator = new StorageLocationValidator(p -> new SyntheticFileStore("nas:/data", "nfs4", true, false));
         StorageLocationValidator.CheckResult nfsResult = nfsValidator.validate(dir);

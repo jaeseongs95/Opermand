@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * Lowercase 64-hex SHA-256 digest of a device token secret (stage 4 design B-2, S4-DT-07, S4-DT-08).
+ * Lowercase 64-hex SHA-256 digest of a device token secret.
  * Comparisons use constant-time {@link MessageDigest#isEqual(byte[], byte[])}.
  */
 public record DeviceTokenSecretDigest(String hex) {
@@ -21,7 +21,7 @@ public record DeviceTokenSecretDigest(String hex) {
         }
     }
 
-    /** Constant-time digest comparison to prevent timing leaks (S4-DT-07). */
+    /** Constant-time digest comparison to prevent timing leaks. */
     public boolean matches(DeviceTokenSecretDigest candidate) {
         Objects.requireNonNull(candidate, "candidate");
         return MessageDigest.isEqual(hex.getBytes(StandardCharsets.US_ASCII), candidate.hex.getBytes(StandardCharsets.US_ASCII));

@@ -11,7 +11,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * Case S-D0111-06: the isolated home and temporary folders of an earlier test run are emptied before the next run starts (the root build.gradle.kts does it in the
+ * the isolated home and temporary folders of an earlier test run are emptied before the next run starts (the root build.gradle.kts does it in the
  * first action of every Test task). This class leaves a file in each folder when it ends and expects none when it starts, so a second run of the same Test task
  * (./gradlew :opermand-arch-checks:test --rerun) fails when the build does not empty the folders. A first run in a clean tree passes by itself.
  */

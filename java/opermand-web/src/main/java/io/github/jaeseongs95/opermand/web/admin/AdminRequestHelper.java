@@ -30,10 +30,20 @@ import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenVerification;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
+import io.github.jaeseongs95.opermand.domain.classify.CommandClassifier;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
+import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
+import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
+import io.github.jaeseongs95.opermand.domain.operation.Elevation;
+import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
+import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
+import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
@@ -124,6 +134,14 @@ public class AdminRequestHelper {
                 String token = extractBearerToken(request);
                 yield token != null && securitySettings.matchesAdminToken(token);
             }
+            case AdminPrincipal.OperatorToken ignored -> {
+                String token = extractBearerToken(request);
+                yield token != null && securitySettings.matchesOperatorToken(token);
+            }
+            case AdminPrincipal.ViewerToken ignored -> {
+                String token = extractBearerToken(request);
+                yield token != null && securitySettings.matchesViewerToken(token);
+            }
             case AdminPrincipal.Device device -> {
                 String token = extractBearerToken(request);
                 yield token != null
@@ -139,6 +157,40 @@ public class AdminRequestHelper {
             throw new AdminApiException(HttpStatus.UNAUTHORIZED, refusalCode);
         }
         return principal;
+    }
+
+    /** Enforces fresh step-up authentication for interactive browser sessions approving high-risk operations. */
+    public void requireStepUpIfHighRisk(
+        HttpServletRequest request,
+        Authentication authentication,
+        Operation operation,
+        CommandClassifier classifier
+    ) {
+        if (operation == null || authentication == null || !isHighRisk(operation, classifier)) {
+            return;
+        }
+        AdminPrincipal principal = requirePrincipal(authentication);
+        if (principal instanceof AdminPrincipal.OwnerSession) {
+            HttpSession session = request.getSession(false);
+            if (!sessionAdapter.isStepUpFresh(session, securitySettings.stepUpWindow())) {
+                throw new AdminApiException(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+            }
+        }
+    }
+
+    private static boolean isHighRisk(Operation operation, CommandClassifier classifier) {
+        return switch (operation.input()) {
+            case SourceInput ignored -> true;
+            case AgentCliInput ignored -> true;
+            case UploadInput upload -> upload.overwrite() == OverwriteMode.REPLACE || upload.elevation() == Elevation.SUDO;
+            case DownloadInput download -> download.elevation() == Elevation.SUDO;
+            case CommandInput command -> {
+                CommandClass effective = classifier.classify(command.command())
+                    .forMultiline(command.command())
+                    .commandClass();
+                yield effective.isAtLeast(CommandClass.DESTRUCTIVE);
+            }
+        };
     }
 
     /** Rejects any query string on routes that forbid query parameters. */

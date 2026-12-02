@@ -31,7 +31,7 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
 /**
- * Verifies B-10a {@code operation_reconciliation} round-trip on {@code NoResult} operations (S4-RC-02), V11 CHECK constraints (S4-RC-08),
+ * Verifies B-10a {@code operation_reconciliation} round-trip on {@code NoResult} operations, V11 CHECK constraints,
  * and append-only enforcement in {@link OperationStorage}.
  */
 @JournalTest
@@ -58,7 +58,7 @@ class JdbcOperationReconciliationAndAppendOnlyTest {
     }
 
     @Test
-    @DisplayName("S4-RC-02 / S4-RC-08: OwnerConfirmed reconciliation persists on a restart-recovered NoResult operation and V11 CHECK rejects out-of-range values")
+    @DisplayName("OwnerConfirmed reconciliation persists on a restart-recovered NoResult operation and V11 CHECK rejects out-of-range values")
     void ownerConfirmedPersistsOnNoResultOperation() {
         Operation queued = fx.queued(journal, fx.command("reconcile-no-result", "alpha", "echo x", new ConflictKey.None()));
         Operation starting = ((io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed)

@@ -28,7 +28,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 
 /**
- * S-D0109-27 and S-D0109-28: how a failed attempt is recorded. The first case fails the driver's call at the last statement of an attempt (the {@code UPDATE} that turns the claim to
+ * how a failed attempt is recorded. The first case fails the driver's call at the last statement of an attempt (the {@code UPDATE} that turns the claim to
  * SUCCEEDED) and at the {@code commit()} after it, through {@link InterceptingDataSource}, which injects the error of a lost connection and lets every other call reach the real H2
  * database. The second runs on the real H2 behaviour that a DDL statement commits the transaction before it, the claim row included.
  */
@@ -79,19 +79,19 @@ class MigrationFailureRecordTest {
     }
 
     @Test
-    @DisplayName("S-D0109-27: a SQLException at the last statement (the UPDATE of the claim) stops with MIGRATION_FAILED, rolls the script back and leaves the attempt as FAILED; the next start is attempt 2")
+    @DisplayName("a SQLException at the last statement (the UPDATE of the claim) stops with MIGRATION_FAILED, rolls the script back and leaves the attempt as FAILED; the next start is attempt 2")
     void aFailureOfTheLastStatementIsRecorded() {
         assertTheFailedAttemptIsRecordedAndTheNextSucceeds("prepareStatement");
     }
 
     @Test
-    @DisplayName("S-D0109-27: a SQLException at the commit of the attempt stops with MIGRATION_FAILED, rolls the script back and leaves the attempt as FAILED; the next start is attempt 2")
+    @DisplayName("a SQLException at the commit of the attempt stops with MIGRATION_FAILED, rolls the script back and leaves the attempt as FAILED; the next start is attempt 2")
     void aFailureOfTheCommitIsRecorded() {
         assertTheFailedAttemptIsRecordedAndTheNextSucceeds("commit");
     }
 
     @Test
-    @DisplayName("S-D0109-28: a non-transactional DDL failure compensates created objects in reverse order so the next attempt with a fixed script succeeds automatically")
+    @DisplayName("a non-transactional DDL failure compensates created objects in reverse order so the next attempt with a fixed script succeeds automatically")
     void aHalfAppliedDdlScriptIsCompensatedAutomatically() {
         String halfApplied = "CREATE TABLE half (n INTEGER NOT NULL); CREATE INDEX ix_half_n ON half (n); INSERT INTO no_such_table (n) VALUES (1)";
         ch.qos.logback.classic.Logger runnerLog = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(MigrationRunner.class);

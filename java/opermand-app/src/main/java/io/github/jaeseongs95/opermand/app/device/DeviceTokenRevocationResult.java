@@ -6,7 +6,7 @@ import java.util.Objects;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
 
 /**
- * Result of revoking a device token (stage 4 design B-2, S4-DT-05).
+ * Result of revoking a device token.
  */
 public sealed interface DeviceTokenRevocationResult permits
     DeviceTokenRevocationResult.Revoked,

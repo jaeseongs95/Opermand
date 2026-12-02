@@ -47,7 +47,7 @@ class JdbcRefusalStreakLogTest {
     }
 
     @Test
-    @DisplayName("S4-AS-05: 100 concurrent refusals from the same source aggregate into one OPEN streak with attempt_count=100")
+    @DisplayName("100 concurrent refusals from the same source aggregate into one OPEN streak with attempt_count=100")
     void concurrentRefusalsAggregateIntoSingleStreak() throws Exception {
         JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbcClient, timestamps);
         int threads = 100;
@@ -82,7 +82,7 @@ class JdbcRefusalStreakLogTest {
     }
 
     @Test
-    @DisplayName("S4-AS-05: 15-minute window expiry and closeOpen() mark prior streak DONE and open streak_no + 1")
+    @DisplayName("15-minute window expiry and closeOpen() mark prior streak DONE and open streak_no + 1")
     void windowExpiryAndCloseOpenStartNextStreak() {
         JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbcClient, timestamps);
 
@@ -106,7 +106,7 @@ class JdbcRefusalStreakLogTest {
     }
 
     @Test
-    @DisplayName("S4-AS-05: global 60/min new-row cap routes excess distinct sources into overflow source '*'")
+    @DisplayName("global 60/min new-row cap routes excess distinct sources into overflow source '*'")
     void globalRateCapRoutesExcessToOverflowSource() {
         JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbcClient, timestamps);
 

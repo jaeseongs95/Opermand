@@ -2,7 +2,7 @@ package io.github.jaeseongs95.opermand.domain.error;
 
 /**
  * The codes an execution failure diagnostic may carry (execution-failure.mjs:4). {@link #ARTIFACT_STORAGE_FULL} is the code of a disk that cannot take the bytes of a
- * reservation (stage 3 design, decision D3-03); it lives here and not in {@link ArtifactErrorCode} because a wire code belongs to exactly one category, and the
+ * reservation; it lives here and not in {@link ArtifactErrorCode} because a wire code belongs to exactly one category, and the
  * download of a file is an execution that has to name it, as it names {@link #ARTIFACT_QUOTA} for the byte budget.
  */
 public enum ExecutionErrorCode implements ErrorCode {

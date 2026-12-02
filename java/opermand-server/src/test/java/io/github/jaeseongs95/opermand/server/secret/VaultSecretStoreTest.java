@@ -46,7 +46,7 @@ class VaultSecretStoreTest {
     }
 
     @Test
-    @DisplayName("S4-RK-05: resolves KV v2 secrets over HTTP using X-Vault-Token loaded from LocalFileSecretStore")
+    @DisplayName("resolves KV v2 secrets over HTTP using X-Vault-Token loaded from LocalFileSecretStore")
     void resolvesKvV2SecretsOverHttp(@TempDir Path dir) throws Exception {
         Path secretDir = createPrivateSecretDir(dir);
         writePrivateFile(secretDir.resolve("vault-token"), "hvs.test-token-123\n");
@@ -92,7 +92,7 @@ class VaultSecretStoreTest {
     }
 
     @Test
-    @DisplayName("S4-RK-05: fails closed on HTTP errors, bad JSON, missing data, or bad config without fallback or token leakage")
+    @DisplayName("fails closed on HTTP errors, bad JSON, missing data, or bad config without fallback or token leakage")
     void failsClosedOnErrorsWithoutFallbackOrTokenLeak(@TempDir Path dir) throws Exception {
         String token = "hvs.do-not-leak-me";
         Path secretDir = createPrivateSecretDir(dir);

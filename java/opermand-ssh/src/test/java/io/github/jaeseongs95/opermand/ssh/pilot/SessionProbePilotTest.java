@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * Pilot P3-2 of docs/migration/stage3-design.md (3.5): an active "is this session alive" check before a pooled session is reused, with the global request
+ * Pilot P3-2 of migration notes: an active "is this session alive" check before a pooled session is reused, with the global request
  * {@code keepalive@openssh.com} and a reply wanted. The MINA 2.20.1 public API is {@code Session.request(String request, Buffer buffer, Duration timeout)}: the buffer is a
  * {@code SSH_MSG_GLOBAL_REQUEST} made with {@code Session.createBuffer}, the request name and the want-reply flag written by the caller. Per the source of
  * {@code AbstractSession.request}: it returns the reply buffer on SUCCESS, returns null on FAILURE (or SSH_MSG_UNIMPLEMENTED), throws {@code SocketTimeoutException} when

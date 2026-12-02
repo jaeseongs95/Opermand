@@ -27,7 +27,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * The bytecode rules. Each rule names the section of "Java·Spring 개발원칙" it enforces (Principles X.Y) and the case id of docs/migration/foundation-cases.md.
+ * The bytecode rules. Each rule names the section of "Java·Spring 개발원칙" it enforces (Principles X.Y) and the case id
  * A rule that finds nothing proves nothing, so RuleFixturesTest runs every rule over classes that break it on purpose.
  */
 final class PortalRules {
@@ -262,7 +262,7 @@ final class PortalRules {
     }
 
     /**
-     * A-AUDIT-BOUNDARY (S3-AB-10), decision D3-14 (b): {@code AuditFailedException} is an infrastructure exception; the use case turns it into
+     * A-AUDIT-BOUNDARY (S3-AB-10), (b): {@code AuditFailedException} is an infrastructure exception; the use case turns it into
      * {@code DispatchRefusedException(AUDIT_FAILED)} at its boundary. A public method of {@code app.execution} or {@code app.file} therefore does not declare it in
      * {@code throws}. The exception is unchecked, so an undeclared leak is not visible in bytecode; the S3-UC cases fix the conversion at run time.
      */
@@ -280,7 +280,7 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.methods().that().arePublic()
             .and().areDeclaredInClassesThat().resideInAnyPackage(app + ".execution..", app + ".file..")
             .should(noAuditThrows)
-            .as("A-AUDIT-BOUNDARY: a public method of app.execution or app.file does not let AuditFailedException out (decision D3-14)"));
+            .as("A-AUDIT-BOUNDARY: a public method of app.execution or app.file does not let AuditFailedException out"));
     }
 
     /** A-DIR, Principles 3.2: a module's classes depend only on the modules the table allows. */

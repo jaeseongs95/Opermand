@@ -43,7 +43,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
  * Optional agent CLI admin endpoints ({@code GET /api/agent-cli}, {@code GET /api/agent-cli/history},
  * {@code GET /api/agent-cli/lookup}, {@code GET /api/agent-cli/requests/{id}},
  * {@code POST /api/agent-cli/(preview|submit|start|reconcile|login-status)}).
- * Registered ONLY when {@link AgentCliService} is available ({@code S4-AD-05}).
+ * Registered ONLY when {@link AgentCliService} is available.
  */
 @RestController
 @ConditionalOnBean(AgentCliService.class)

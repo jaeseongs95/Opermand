@@ -188,7 +188,7 @@ class ProfileBoundaryTest {
         Path badUtf8 = tempDir.resolve("bad.toml");
         Files.write(badUtf8, new byte[] {(byte) 0xFF, (byte) 0xFE, 0x00});
         try (var factory = Validation.buildDefaultValidatorFactory()) {
-            TomlProfileLoader loader = new TomlProfileLoader(factory.getValidator(), new RecordingProfileEvents());
+            TomlProfileLoader loader = new TomlProfileLoader(factory.getValidator());
             assertThatThrownBy(() -> loader.load(badUtf8))
                 .isInstanceOf(ProfileConfigException.class)
                 .extracting(e -> ((ProfileConfigException) e).code())

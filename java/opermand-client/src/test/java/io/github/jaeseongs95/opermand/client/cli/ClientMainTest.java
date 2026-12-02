@@ -1,0 +1,296 @@
+package io.github.jaeseongs95.opermand.client.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Map;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.client.upload.UploadTransport;
+import io.github.jaeseongs95.opermand.domain.file.FileName;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
+import io.github.jaeseongs95.opermand.domain.id.Digest;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+
+class ClientMainTest {
+
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T03:15:00Z"), ZoneOffset.UTC);
+
+    @Test
+    @DisplayName("Supports hook record, poll, Claude asyncRewake exit 2, explicit ack, and watch subcommands")
+    void hookAndInboxLifecycle(@TempDir Path tempDir) {
+        Path inboxFile = tempDir.resolve("inbox.jsonl");
+        StandardEnvironment env = testEnv(Map.of());
+
+        // 1. Record a pending completion notice for Codex.
+        InvocationResult rec = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(),
+            "record", "--host", "codex", "--session", "codex-1", "--request-id", "req-01",
+            "--receipt", "r-01", "--claim", "c-01", "--outcome", "COMPLETED"
+        );
+        assertThat(rec.exitCode).isZero();
+        assertThat(rec.out).contains("\"recorded\":true", "\"receipt\":\"r-01\"");
+
+        // 2. Codex hook reads pending notice via stdin session_id without auto-acking.
+        byte[] hookStdin = "{\"session_id\":\"codex-1\",\"hook_event_name\":\"PostToolUse\"}".getBytes(StandardCharsets.UTF_8);
+        InvocationResult poll1 = invoke(env, new ByteArrayInputStream(hookStdin), new StubTransport(),
+            "--inbox", inboxFile.toString(), "--host", "codex"
+        );
+        assertThat(poll1.exitCode).isZero();
+        assertThat(poll1.out).contains("\"receipt\":\"r-01\"", "\"claim\":\"c-01\"");
+
+        // 3. Explicit ACK marks notice handled; subsequent hook poll is silent.
+        InvocationResult ack = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(),
+            "ack", "--host", "codex", "--session", "codex-1", "--receipt", "r-01", "--claim", "c-01"
+        );
+        assertThat(ack.exitCode).isZero();
+        assertThat(ack.out).contains("\"acked\":true");
+
+        InvocationResult poll2 = invoke(env, new ByteArrayInputStream(hookStdin), new StubTransport(),
+            "--inbox", inboxFile.toString(), "--host", "codex"
+        );
+        assertThat(poll2.exitCode).isZero();
+        assertThat(poll2.out).isBlank();
+
+        // 4. Watch records completion and Claude --wait returns exit 2 with asyncRewake stderr notice.
+        InvocationResult watch = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(),
+            "watch", "req-claude-9", "--notify-hook", "--host", "claude-code", "--session", "cc-9",
+            "--receipt", "r-cc-9", "--claim", "c-cc-9"
+        );
+        assertThat(watch.exitCode).isZero();
+        assertThat(watch.out).contains("\"pendingCount\":1");
+
+        InvocationResult wake = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(),
+            "--host", "claude-code", "--session", "cc-9", "--wait", "--wait-timeout-ms", "100"
+        );
+        assertThat(wake.exitCode).isEqualTo(2);
+        assertThat(wake.err).contains("[Opermand completion notice]", "\"receipt\":\"r-cc-9\"");
+    }
+
+    @Test
+    @DisplayName("doctor redacts tokens and upload/status delegate cleanly to UploadTransport")
+    void doctorUploadAndStatus(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("doc-inbox.jsonl");
+        Path sampleFile = tempDir.resolve("payload.bin");
+        byte[] content = "opermand-client-payload".getBytes(StandardCharsets.UTF_8);
+        Files.write(sampleFile, content);
+
+        StandardEnvironment env = testEnv(Map.of(
+            "BRIDGE_ORIGIN", "https://approve.example.test",
+            "BRIDGE_MCP_TOKEN", "super-secret-token-value"
+        ));
+        StubTransport transport = new StubTransport();
+        transport.expectedDigest = new Sha256Digester().digest(content);
+        transport.expectedSize = content.length;
+
+        InvocationResult doctor = invoke(env, InputStream.nullInputStream(), transport,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "doctor"
+        );
+        assertThat(doctor.exitCode).isZero();
+        assertThat(doctor.out).contains("\"ok\":true", "\"tokenConfigured\":true");
+        assertThat(doctor.out).doesNotContain("super-secret-token-value");
+
+        InvocationResult upload = invoke(env, InputStream.nullInputStream(), transport,
+            "upload", "--file", sampleFile.toString(), "--operation-key", "op-key-1234567890"
+        );
+        assertThat(upload.exitCode).isZero();
+        JsonNode uploadJson = JSON.readTree(upload.out);
+        assertThat(uploadJson.path("uuid").stringValue()).isEqualTo(transport.fixedUuid.text());
+
+        InvocationResult status = invoke(env, InputStream.nullInputStream(), transport,
+            "status", transport.fixedUuid.text()
+        );
+        assertThat(status.exitCode).isZero();
+        assertThat(status.out).contains("\"state\":\"READY\"", "\"receivedBytes\":" + content.length);
+    }
+
+    @Test
+    @DisplayName("Rejects unknown hosts, bad flags, and runs Spring non-web Boot CLI cleanly")
+    void validationAndBootRunner(@TempDir Path tempDir) {
+        StandardEnvironment env = testEnv(Map.of());
+        InvocationResult badHost = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", tempDir.resolve("i.jsonl").toString(), "--host", "unknown-host"
+        );
+        assertThat(badHost.exitCode).isEqualTo(1);
+        assertThat(badHost.err).contains("Unsupported hook host");
+
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        int bootCode = new ClientCliRunner(
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream()
+        ).run(new String[] {"--inbox", tempDir.resolve("boot.jsonl").toString(), "doctor"});
+        assertThat(bootCode).isZero();
+        assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"ok\":true");
+    }
+
+    @Test
+    @DisplayName("Supports --help, =value flags, env inbox fallback resolution, hook JSON stdin, and rejects invalid CLI flags/origins")
+    void cliFlagsEnvFallbackAndErrorBoundaries(@TempDir Path tempDir) throws Exception {
+        StandardEnvironment env = testEnv(Map.of(
+            "LOCALAPPDATA", tempDir.resolve("localappdata").toString()
+        ));
+
+        InvocationResult help = invoke(env, InputStream.nullInputStream(), new StubTransport(), "--help");
+        assertThat(help.exitCode).isZero();
+        assertThat(help.out).contains("Usage: opermand-client");
+
+        InvocationResult noArgs = invoke(env, InputStream.nullInputStream(), new StubTransport());
+        assertThat(noArgs.exitCode).isEqualTo(1);
+        assertThat(noArgs.out).contains("Usage: opermand-client");
+
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "bogus").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--unknown-flag").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--host").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "ftp://bad").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "https://user@host/path?q=1").exitCode).isEqualTo(1);
+
+        StandardEnvironment xdgEnv = testEnv(Map.of("XDG_STATE_HOME", tempDir.resolve("xdg").toString()));
+        InvocationResult xdgDoctor = invoke(xdgEnv, InputStream.nullInputStream(), new StubTransport(), "doctor");
+        assertThat(xdgDoctor.exitCode).isZero();
+        assertThat(xdgDoctor.out).contains("completion-inbox.jsonl");
+
+        StandardEnvironment homeEnv = testEnv(Map.of("HOME", tempDir.resolve("home").toString()));
+        assertThat(invoke(homeEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isZero();
+
+        StandardEnvironment emptyEnv = testEnv(Map.of());
+        assertThat(invoke(emptyEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isEqualTo(1);
+
+        Path inboxFile = tempDir.resolve("eq-inbox.jsonl");
+        InvocationResult recEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile,
+            "record", "--host=codex", "--session=s-eq", "--request-id=req-eq", "--target=prod",
+            "--receipt=rcpt-eq", "--claim=clm-eq", "--exit-code=1", "--terminal=true", "--wake-executable=ignored"
+        );
+        assertThat(recEq.exitCode).isZero();
+
+        InvocationResult waitCodex = invoke(env,
+            new ByteArrayInputStream("{\"sessionId\":\"s-eq\",\"event\":\"PostToolUse\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "--inbox=" + inboxFile, "--host=codex", "--wait", "--wait-timeout-ms=50"
+        );
+        assertThat(waitCodex.exitCode).isZero();
+        assertThat(waitCodex.out).contains("\"event\":\"PostToolUse\"", "\"receipt\":\"rcpt-eq\"");
+
+        InvocationResult recClaude = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "watch", "req-c", "--notify-hook", "--host=claude-code", "--session=sc", "--outcome=FAILED"
+        );
+        assertThat(recClaude.exitCode).isZero();
+        InvocationResult wakeClaude = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "--host=claude-code", "--event=Stop", "--session=sc", "--wait", "--wait-timeout-ms=50"
+        );
+        assertThat(wakeClaude.exitCode).isEqualTo(2);
+        assertThat(wakeClaude.err).contains("\"event\":\"Stop\"");
+
+        InvocationResult badStdin = invoke(env,
+            new ByteArrayInputStream("not-json".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "--inbox=" + inboxFile, "--host=antigravity", "--session=none"
+        );
+        assertThat(badStdin.exitCode).isZero();
+        assertThat(badStdin.out).isBlank();
+
+        InvocationResult statEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=https://approve.example.test", "--token=tok-1234567890123456",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(statEq.exitCode).isZero();
+
+        // Missing required option, null array elements in args, watch without --wait, and IOException from stdin
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "record", "--host=codex"
+        ).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            null, "--help"
+        ).exitCode).isZero();
+        InvocationResult watchNoWait = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "watch", "req-nowait", "--host=codex", "--session=s-eq"
+        );
+        assertThat(watchNoWait.exitCode).isZero();
+        InputStream failingIn = new InputStream() {
+            @Override public int available() throws java.io.IOException { throw new java.io.IOException("broken-pipe"); }
+            @Override public int read() { return -1; }
+        };
+        assertThat(invoke(env, failingIn, new StubTransport(),
+            "--inbox=" + inboxFile, "--host=codex"
+        ).exitCode).isZero();
+    }
+
+    private static StandardEnvironment testEnv(Map<String, Object> properties) {
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().addFirst(new MapPropertySource("test", properties));
+        return env;
+    }
+
+    private static InvocationResult invoke(Environment env, InputStream in, UploadTransport transport, String... args) {
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        ClientCommand cmd = new ClientCommand(
+            env,
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            in,
+            transport,
+            new Sha256Digester()
+        );
+        int code = cmd.run(args);
+        return new InvocationResult(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
+    }
+
+    private record InvocationResult(int exitCode, String out, String err) {
+    }
+
+    private static final class StubTransport implements UploadTransport {
+        final ArtifactUuid fixedUuid = ArtifactUuid.parse("12345678-1234-4234-8234-123456789abc");
+        Digest expectedDigest;
+        long expectedSize;
+
+        @Override
+        public ArtifactUuid begin(URI adminOrigin, String auth, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
+            return fixedUuid;
+        }
+
+        @Override
+        public ChunkAck putChunk(URI adminOrigin, String auth, ArtifactUuid uuid, int sequence, byte[] bytes, Digest chunkSha256) {
+            return new ChunkAck(uuid, 1, bytes.length);
+        }
+
+        @Override
+        public ArtifactUuid complete(URI adminOrigin, String auth, ArtifactUuid uuid) {
+            return uuid;
+        }
+
+        @Override
+        public StagedStatus stat(URI adminOrigin, String auth, ArtifactUuid uuid) {
+            return new StagedStatus(uuid, "READY", expectedSize, expectedSize, expectedDigest);
+        }
+    }
+}

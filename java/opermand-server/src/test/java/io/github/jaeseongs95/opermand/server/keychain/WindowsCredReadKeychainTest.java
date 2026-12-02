@@ -55,7 +55,6 @@ class WindowsCredReadKeychainTest {
     @Test
     @Tag("fs-acl")
     @DisplayName("Real Windows Credential Manager FFM roundtrip reads UTF-16LE secret and returns NotFound after delete")
-    @SuppressWarnings("restricted")
     void realWindowsCredentialManagerRoundtrip() throws Throwable {
         WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
         assertThat(keychain).as("Advapi32.dll available on Windows").isNotNull();
@@ -149,5 +148,15 @@ class WindowsCredReadKeychainTest {
     void decodesUtf16LeAndUtf8() {
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-16\0".getBytes(StandardCharsets.UTF_16LE))).isEqualTo("hello-16");
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-8".getBytes(StandardCharsets.UTF_8))).isEqualTo("hello-8");
+    }
+
+    @Test
+    @DisplayName("resolveGetLastErrorHandle returns null when GetLastError is absent (Linux/macOS captured state)")
+    void resolvesNullWhenGetLastErrorAbsent() {
+        StructLayout linuxLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("errno"));
+        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(linuxLayout)).isNull();
+
+        StructLayout winLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("GetLastError"));
+        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(winLayout)).isNotNull();
     }
 }

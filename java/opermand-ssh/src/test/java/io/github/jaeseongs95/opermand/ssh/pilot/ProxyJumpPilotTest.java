@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * Pilot P3-5 of docs/migration/stage3-design.md (3.6 ProxyJump, decision for the session code): two MINA test servers, a jump host and a target behind it, each with its own
+ * Pilot P3-5 of migration notes: two MINA test servers, a jump host and a target behind it, each with its own
  * credential and host key. Two ways to reach the target are tried:
  *
  * <ol>

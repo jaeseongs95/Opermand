@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentUnreadableException;
@@ -31,6 +33,7 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 @Component
 public class AttachmentFiles {
 
+    private static final Logger LOG = LoggerFactory.getLogger(AttachmentFiles.class);
     private static final String QUARANTINE_FOLDER = "quarantine";
     private static final Pattern BUCKET_NAME = Pattern.compile("[a-f0-9]{2}");
     private static final Pattern ID_NAME = Pattern.compile("[a-f0-9]{48}");
@@ -145,8 +148,8 @@ public class AttachmentFiles {
                 return;
             }
             vault.quarantineUnique(source, quarantineDir, id.value());
-        } catch (NoSuchFileException ignored) {
-            // Already removed or quarantined.
+        } catch (NoSuchFileException ex) {
+            LOG.debug("Orphan attachment {} already absent before quarantine move", id.value(), ex);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to quarantine orphan attachment " + id.value(), e);
         }

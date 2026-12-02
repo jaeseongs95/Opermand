@@ -18,7 +18,7 @@ import org.springframework.core.env.PropertySource;
 
 /**
  * {@link EnvironmentPostProcessor} that runs immediately after {@link SecretEnvFileLoader} and validates every {@code BRIDGE_*} / {@code bridge.*} key and every
- * key in {@code removedKeys} against {@code settings/settings-keys.json} before Spring Boot binds {@link BridgeProperties} (stage 4 design A.1, S4-ST-04).
+ * key in {@code removedKeys} against {@code settings/settings-keys.json} before Spring Boot binds {@link BridgeProperties}.
  *
  * <p>Never includes property values in error messages. Also applies the default H2 JDBC URL ({@code jdbc:h2:file:<dataDir>/portal}) when {@code BRIDGE_DATA_DIR}
  * is configured and {@code spring.datasource.url} is unset (stage 4 design A.1).

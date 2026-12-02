@@ -26,6 +26,7 @@ import io.github.jaeseongs95.opermand.app.remote.ForwardHandle;
 import io.github.jaeseongs95.opermand.app.remote.ForwardRequest;
 import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailure;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
@@ -92,15 +93,41 @@ public final class DesktopSessionCoordinator {
     private final Map<String, String> activeResources = new ConcurrentHashMap<>();
     private volatile boolean shuttingDown;
 
-    /** Optional resolver providing the target loopback RFB port for managed Xvnc sessions. */
+    /** Resolved managed Xvnc endpoint metadata used for authenticated connection and deterministic remote cleanup. */
+    public record ManagedXvncEndpoint(
+        int rfbPort,
+        int displayNumber,
+        long pid,
+        SecretValue vncPassword,
+        String authDir
+    ) {
+        public ManagedXvncEndpoint {
+            authDir = authDir == null ? "" : authDir;
+        }
+
+        public ManagedXvncEndpoint(int rfbPort) {
+            this(rfbPort, -1, -1L, null, "");
+        }
+    }
+
+    /** Optional resolver providing and cleaning up the target loopback RFB endpoint for managed Xvnc sessions. */
     @FunctionalInterface
     public interface ManagedXvncEndpointResolver {
         int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel);
+
+        default ManagedXvncEndpoint resolveEndpoint(Target target, String sessionId, CancelSource cancel) {
+            return new ManagedXvncEndpoint(resolveLoopbackRfbPort(target, sessionId, cancel));
+        }
+
+        default void releaseEndpoint(Target target, ManagedXvncEndpoint endpoint) {
+            // Default no-op for test doubles implementing only resolveLoopbackRfbPort.
+        }
     }
 
     private static final class LiveSession {
         private final String sessionId;
         private final String ownerId;
+        private final Target target;
         private final TargetId targetId;
         private final TargetRevision targetRevision;
         private final DesktopLeaseBackend backend;
@@ -110,6 +137,7 @@ public final class DesktopSessionCoordinator {
         private final CancelSource cancelSource;
         private final Object ioLock = new Object();
 
+        private ManagedXvncEndpoint managedEndpoint;
         private RfbClientPort client;
         private Instant idleExpiresAt;
         private DesktopReadiness readiness;
@@ -128,6 +156,7 @@ public final class DesktopSessionCoordinator {
         private LiveSession(
             String sessionId,
             String ownerId,
+            Target target,
             TargetId targetId,
             TargetRevision targetRevision,
             DesktopLeaseBackend backend,
@@ -140,6 +169,7 @@ public final class DesktopSessionCoordinator {
         ) {
             this.sessionId = sessionId;
             this.ownerId = ownerId;
+            this.target = target;
             this.targetId = targetId;
             this.targetRevision = targetRevision;
             this.backend = backend;
@@ -254,6 +284,7 @@ public final class DesktopSessionCoordinator {
         LiveSession fresh = new LiveSession(
             lease.sessionId(),
             ownerId,
+            target,
             targetId,
             expectedRevision,
             backend,
@@ -268,7 +299,9 @@ public final class DesktopSessionCoordinator {
         reserveLiveSlot(fresh);
         boolean completed = false;
         try {
-            int remotePort = resolveRemotePort(target, lease.sessionId(), cancelSource);
+            ManagedXvncEndpoint endpoint = resolveEndpoint(target, lease.sessionId(), cancelSource);
+            fresh.managedEndpoint = endpoint;
+            int remotePort = endpoint.rfbPort();
             ExecutionLimits forwardLimits = new ExecutionLimits(
                 settings.connectTimeout(),
                 settings.stopGrace(),
@@ -287,10 +320,11 @@ public final class DesktopSessionCoordinator {
             );
 
             RfbSessionOptions rfbOptions = new RfbSessionOptions(
-                settings.allowAttachedRfbNoneSecurity(),
+                endpoint.vncPassword() == null && settings.allowAttachedRfbNoneSecurity(),
                 settings.maxPixels(),
                 settings.connectTimeout(),
-                settings.observeTimeout()
+                settings.observeTimeout(),
+                endpoint.vncPassword()
             );
             RfbClientPort client = rfbClientFactory.open(LOOPBACK_HOST, forward.localPort(), rfbOptions, cancelSource);
             synchronized (fresh.ioLock) {
@@ -685,6 +719,13 @@ public final class DesktopSessionCoordinator {
         }
         closeQuietly(session.client);
         TeardownReceipt receipt = forwardRegistry.teardownSession(session.sessionId, releaseSent);
+        if (session.managedEndpoint != null && session.backend == DesktopLeaseBackend.XVNC) {
+            try {
+                xvncEndpointResolver.releaseEndpoint(session.target, session.managedEndpoint);
+            } catch (RuntimeException ex) {
+                LOG.warn("Failed to tear down managed Xvnc process for session {}", session.sessionId, ex);
+            }
+        }
         session.teardownReceipt = receipt;
         synchronized (admissionLock) {
             sessions.remove(session.sessionId, session);
@@ -849,10 +890,10 @@ public final class DesktopSessionCoordinator {
         };
     }
 
-    private int resolveRemotePort(Target target, String sessionId, CancelSource cancelSource) {
+    private ManagedXvncEndpoint resolveEndpoint(Target target, String sessionId, CancelSource cancelSource) {
         return switch (target.desktop()) {
-            case DesktopSettings.AttachedRfb rfb -> rfb.port();
-            case DesktopSettings.ManagedXvnc ignored -> xvncEndpointResolver.resolveLoopbackRfbPort(target, sessionId, cancelSource);
+            case DesktopSettings.AttachedRfb rfb -> new ManagedXvncEndpoint(rfb.port());
+            case DesktopSettings.ManagedXvnc ignored -> xvncEndpointResolver.resolveEndpoint(target, sessionId, cancelSource);
             case DesktopSettings.NoDesktop ignored -> throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_NOT_CONFIGURED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );

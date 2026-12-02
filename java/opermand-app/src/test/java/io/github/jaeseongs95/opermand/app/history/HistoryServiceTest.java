@@ -167,7 +167,7 @@ class HistoryServiceTest {
     }
 
     @Test
-    @DisplayName("S-D0160-01 more than 10,000 rows that are not listed before a listed one never end the history; the cursor goes on after the last row read, and the walk reaches the old entry")
+    @DisplayName("more than 10,000 rows that are not listed before a listed one never end the history; the cursor goes on after the last row read, and the walk reaches the old entry")
     void aLongRunOfUnlistedRowsIsNotTheEndOfTheHistory() {
         TargetId gone = new TargetId("gone-1");
         List<Operation> history = new ArrayList<>();

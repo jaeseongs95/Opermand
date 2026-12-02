@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * {@link AdminAuthMethod} for {@link AdminAuthMode#TOKEN}: mounts {@link TokenLoginFilter} at {@code POST /login/token}
- * without registering any OAuth2 client endpoints (stage 4 design A.3, S4-SE-03).
+ * without registering any OAuth2 client endpoints.
  */
 @Component
 public class TokenAdminAuthMethod implements AdminAuthMethod {

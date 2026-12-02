@@ -72,7 +72,6 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     }
 
     /** Attempts to bind {@code Advapi32.dll} via FFM; returns {@code null} when running on a non-Windows host. */
-    @SuppressWarnings("restricted")
     public static WindowsCredReadKeychain tryCreate() {
         if (resolveGetLastErrorHandle(CAPTURED_STATE_LAYOUT) == null) {
             return null;
@@ -117,7 +116,6 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         return first;
     }
 
-    @SuppressWarnings("restricted")
     private KeychainLookupResult readTarget(String targetName) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment targetWide = allocateWideString(arena, targetName);

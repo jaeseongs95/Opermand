@@ -13,7 +13,7 @@ class AuditEventTest {
     private static final OperationId OP = new OperationId("a".repeat(48));
 
     @Test
-    @DisplayName("S4-AS-04: operation, device, and none subjects enforce their invariants and match AuditAction subjectKind")
+    @DisplayName("operation, device, and none subjects enforce their invariants and match AuditAction subjectKind")
     void subjectsEnforceInvariantsAndMatchActions() {
         AuditEvent opEvent = new AuditEvent(AuditAction.SUBMITTED, OP, "submitted ok");
         assertThat(opEvent.action()).isEqualTo(AuditAction.SUBMITTED);
@@ -49,7 +49,7 @@ class AuditEventTest {
     }
 
     @Test
-    @DisplayName("S4-AS-04: mismatched action/subjectKind, oversized notes/correlation keys, and invalid device ids are rejected")
+    @DisplayName("mismatched action/subjectKind, oversized notes/correlation keys, and invalid device ids are rejected")
     void rejectsInvalidSubjectAndBounds() {
         assertThatThrownBy(() -> new AuditEvent(AuditAction.SUBMITTED, new AuditSubject.NoSubject(), AuditActorKind.OWNER, null, "bad"))
             .isInstanceOf(IllegalArgumentException.class)

@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Case P-10 of docs/migration/foundation-cases.md: how null properties of a record reach the wire in {@code structuredContent}. A tool returns a record that has a null
+ * Case P-10 : how null properties of a record reach the wire in {@code structuredContent}. A tool returns a record that has a null
  * property and no @JsonInclude; the same value is also written as text by Boot's JsonMapper. Its own package, so that the scan of the contract spike does not pick it up.
  */
 @SpringBootTest(classes = NullInclusionSpikeTest.App.class, webEnvironment = WebEnvironment.RANDOM_PORT)

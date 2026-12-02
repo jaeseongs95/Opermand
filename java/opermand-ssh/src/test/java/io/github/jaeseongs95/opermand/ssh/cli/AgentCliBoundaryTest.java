@@ -109,7 +109,7 @@ class AgentCliBoundaryTest {
             throw new IllegalStateException("not used");
         },
         new PosixCommandLineGrammar(),
-        new PythonSourceReceiver(scripts, new Sha256Digester()));
+        new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper()));
 
     private static String sha512Integrity(byte[] bytes) {
         try {

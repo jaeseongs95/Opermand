@@ -11,7 +11,7 @@ import java.util.Objects;
 import java.util.function.LongPredicate;
 
 /**
- * Ensures the client watcher process is running residually in the background without duplicating already-live instances (S4-IN-06).
+ * Ensures the client watcher process is running residually in the background without duplicating already-live instances.
  */
 public final class HookLauncher {
 

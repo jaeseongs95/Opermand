@@ -32,3 +32,23 @@ test('PowerShell 5.1 parser extracts module cmdlets, exe, and absolute scripts w
   assert.equal(windowsPolicyName('C:\\safe\\app.exe'), 'c:\\safe\\app.exe');
   assert.equal(windowsPolicyName('C:\\bad\\..\\app.exe'), null);
 });
+
+test('POSIX sh -c short-flag parser resists ReDoS on 32KiB adversarial input and handles flag variants', () => {
+  const start = performance.now();
+  const adversarial = 'sh -' + 'a'.repeat(32760) + '!';
+  const res = parseCommandImport(adversarial, 'linux');
+  const elapsedMs = performance.now() - start;
+  assert.equal(res.complete, false);
+  assert.ok(elapsedMs < 150, `Expected linear runtime, took ${elapsedMs}ms`);
+
+  const ec = parseCommandImport("sh -ec 'uptime'", 'linux');
+  assert.equal(ec.complete, true);
+  assert.deepEqual(ec.names.sort(), ['sh', 'uptime'].sort());
+
+  const plusThenMinus = parseCommandImport("sh +e -c 'uptime'", 'linux');
+  assert.equal(plusThenMinus.complete, true);
+  assert.deepEqual(plusThenMinus.names.sort(), ['sh', 'uptime'].sort());
+
+  assert.equal(parseCommandImport("sh +c 'uptime'", 'linux').complete, false);
+  assert.equal(parseCommandImport("sh -ecc 'uptime'", 'linux').complete, false);
+});

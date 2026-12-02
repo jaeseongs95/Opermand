@@ -152,7 +152,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04: a plain file where the root folder should be is refused and its content is kept")
+    @DisplayName("a plain file where the root folder should be is refused and its content is kept")
     void aPlainFileAsRootIsRefused(@TempDir Path dir) throws IOException {
         Path root = dir.resolve("artifacts");
         Files.writeString(root, "keep", StandardCharsets.UTF_8);
@@ -166,7 +166,7 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03: a symbolic link as the root folder is followed and stays a link (runs where the file store allows symbolic links)")
+    @DisplayName("a symbolic link as the root folder is followed and stays a link (runs where the file store allows symbolic links)")
     void aSymbolicLinkAsRootIsFollowed(@TempDir Path dir) throws IOException {
         Path real = Files.createDirectory(dir.resolve("real"));
         Path root = dir.resolve("artifacts");
@@ -185,7 +185,7 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03: a symbolic link in place of a payload is followed by every operation, the target is the payload, and deleting removes the link only (runs where the file store allows symbolic links)")
+    @DisplayName("a symbolic link in place of a payload is followed by every operation, the target is the payload, and deleting removes the link only (runs where the file store allows symbolic links)")
     void aSymbolicLinkPayloadIsFollowed(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -210,7 +210,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0117-03: a payload with a second hard link is used as it is; deleting it removes the name only")
+    @DisplayName("a payload with a second hard link is used as it is; deleting it removes the name only")
     void aHardLinkedPayloadIsUsed(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         byte[] evidence = fixtures.bytes(48, 'c');
@@ -233,7 +233,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04: a folder in place of a payload and a symbolic link whose target is missing are refused by every operation with ARTIFACT_STORAGE_UNSAFE and are left as they are")
+    @DisplayName("a folder in place of a payload and a symbolic link whose target is missing are refused by every operation with ARTIFACT_STORAGE_UNSAFE and are left as they are")
     void whatIsNotARegularFileIsRefused(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         store.stored();
@@ -251,7 +251,7 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-04: a symbolic link whose target is missing is not a regular file: it is refused with ARTIFACT_STORAGE_UNSAFE and stays a link (runs where the file store allows symbolic links)")
+    @DisplayName("a symbolic link whose target is missing is not a regular file: it is refused with ARTIFACT_STORAGE_UNSAFE and stays a link (runs where the file store allows symbolic links)")
     void aDanglingLinkIsRefused(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         store.stored();
@@ -266,7 +266,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: a payload and a root folder that others can use are used as they are, and no right is changed")
+    @DisplayName("a payload and a root folder that others can use are used as they are, and no right is changed")
     void widePayloadsAreUsed(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -428,7 +428,7 @@ class FileArtifactPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0139-01: first chunks of the same artifact that arrive together give one winner, and every other one is told BUSY or CHUNK_CONFLICT, never a storage failure")
+    @DisplayName("first chunks of the same artifact that arrive together give one winner, and every other one is told BUSY or CHUNK_CONFLICT, never a storage failure")
     void firstChunksThatArriveTogetherAreNeverAStorageFailure(@TempDir Path dir) throws Exception {
         FileArtifactPayloadStore store = storeIn(dir);
         int writers = 8;

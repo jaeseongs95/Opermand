@@ -9,6 +9,7 @@ import io.github.jaeseongs95.opermand.app.remote.UploadResult;
 import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
@@ -31,7 +32,7 @@ import org.springframework.stereotype.Component;
  *       the mode {@code 0600} (a path in Windows syntax has no mode: its SFTP server does not support {@code chmod});</li>
  *   <li>the bytes flow from the {@link PayloadSource} to the server in blocks, and the SHA-256 and the size are counted on the way: a stream that is not the announced
  *       file ends the upload ({@code FILE_CHANGED}), the temporary file is removed;</li>
- *   <li>the temporary file is read back and hashed again (decision D3-11, on by default: the files are at most 64 MiB), so a byte changed on the way or on the
+ * <li>the temporary file is read back and hashed again, so a byte changed on the way or on the
  *       server's disk is found before the file is put in place;</li>
  *   <li>the {@link AtomicReplacer} puts it in place and reads it back.</li>
  * </ol>
@@ -106,7 +107,7 @@ public class SftpUploader {
             case PathInspection.Lost lost -> watch.fired().<UploadResult>map(UploadResult.NotDispatched::new).orElseGet(() -> {
                 // Nothing was written yet. A time limit or a cancel that fires while the channel is opened or the path is first looked at closes the channel, and the look
                 // then fails as a lost connection: the cause stays what stopped the upload and the live session is kept. Only a loss that nobody caused is a lost connection
-                // (cases S-D0013-10 and S-D0013-11).
+                //.
                 LOG.warn("An upload was judged a lost connection before anything was written (TRANSPORT_LOST); the session is discarded", lost.cause());
                 lease.discard();
                 return new UploadResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);

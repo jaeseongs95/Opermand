@@ -100,7 +100,7 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * What a download answers when something goes wrong that is not a result of the SFTP adapter (cases S-D0013-24 to S-D0013-26 and S-D0013-33 rework R1 and
+ * What a download answers when something goes wrong that is not a result of the SFTP adapter (rework R1 and
  * audit F4): a download only reads, so a failure of the portal's own store or code is a read-only failure and never an unknown outcome with a reconciliation, wherever it
  * happens on the way from the dispatcher to the adapter. The runner is the one place that sorts the exceptions. The registry and the payload store are JDK proxies that
  * record their calls, the target source and the remote transfer are plain classes (there is no mocking library in this project).
@@ -133,7 +133,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     @Test
-    @DisplayName("S-D0013-24 a store failure that is no refusal (a runtime exception of the database) while the artifact is reserved is a read-only failure, not an exception that settles as UNKNOWN")
+    @DisplayName("a store failure that is no refusal (a runtime exception of the database) while the artifact is reserved is a read-only failure, not an exception that settles as UNKNOWN")
     void aStoreFailureAtTheReservationIsAReadOnlyFailure() {
         IllegalStateException storeFailure = new IllegalStateException("injected: the artifact table cannot be read");
         DownloadOperationRunner runner = runner(found(), () -> {
@@ -148,7 +148,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     @Test
-    @DisplayName("S-D0013-25 an unexpected runtime exception of the adapter is a read-only failure; the reserved artifact is discarded and the cause is logged")
+    @DisplayName("an unexpected runtime exception of the adapter is a read-only failure; the reserved artifact is discarded and the cause is logged")
     void anAdapterRuntimeExceptionIsAReadOnlyFailure() {
         IllegalStateException adapterFailure = new IllegalStateException("injected: a state error inside the adapter");
         DownloadOperationRunner runner = runner(found(), () -> new ArtifactReservation.Reserved(RESERVED), linux(), () -> {
@@ -164,7 +164,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     @Test
-    @DisplayName("S-D0013-26 a DispatchRefusedException of the adapter leaves the runner as it is, a RequestRefusedException becomes a refusal before dispatch, and the artifact is discarded in both cases")
+    @DisplayName("a DispatchRefusedException of the adapter leaves the runner as it is, a RequestRefusedException becomes a refusal before dispatch, and the artifact is discarded in both cases")
     void theRefusalsPassThrough() {
         DispatchRefusedException dispatch = new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
         RequestRefusedException request = new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
@@ -189,7 +189,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     @Test
-    @DisplayName("S-D0013-33 an exception before the transfer (the target lookup, the platform's path policy) is a read-only failure too; a target that is gone is still a refusal before dispatch")
+    @DisplayName("an exception before the transfer (the target lookup, the platform's path policy) is a read-only failure too; a target that is gone is still a refusal before dispatch")
     void anExceptionBeforeTheTransferIsAReadOnlyFailure() {
         IllegalStateException lookupFailure = new IllegalStateException("injected: the target source failed");
         DownloadOperationRunner lookup = runner(id -> {

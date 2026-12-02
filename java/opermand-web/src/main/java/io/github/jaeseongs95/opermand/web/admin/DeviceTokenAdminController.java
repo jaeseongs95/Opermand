@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
  * {@code GET /api/devices}, {@code POST /api/devices}, and {@code POST /api/devices/{id}/revoke}
- * ({@code auth30: owner}, stage 4 design B-2, {@code S4-DT-01..05}).
+ *.
  * Raw secrets appear only once in the {@code 201 Created} issuance response; listings never expose secrets or digests.
  */
 @RestController

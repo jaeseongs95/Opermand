@@ -127,7 +127,7 @@ public final class LinuxTargetPlatform implements TargetPlatform {
 
     @Override
     public PathPolicyBinding pathPolicy(Target target) {
-        return new PathPolicyBinding.NoRootPolicy();
+        return new PathPolicyBinding.RootPolicy(PathSyntax.POSIX);
     }
 
     @Override

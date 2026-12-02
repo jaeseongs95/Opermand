@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Bounds unauthenticated pre-authentication sessions (created during OIDC authorization starts) to protect memory
- * (stage 4 design B-4a, S4-SE-16). Caps concurrent pre-auth sessions at 256, shortens their max inactive interval
+ *. Caps concurrent pre-auth sessions at 256, shortens their max inactive interval
  * to 5 minutes, and promotes them to 30 minutes upon successful login.
  */
 @Component

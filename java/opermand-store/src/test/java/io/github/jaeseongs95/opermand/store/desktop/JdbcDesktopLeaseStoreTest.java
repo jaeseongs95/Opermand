@@ -38,7 +38,7 @@ class JdbcDesktopLeaseStoreTest {
     }
 
     @Test
-    @DisplayName("S4-MC-06 / S4-MC-07 / S4-MC-11 / S4-MC-12: desktop_lease enforces key idempotency, input conflict, closed/expired non-reopen, and startup expiration")
+    @DisplayName("desktop_lease enforces key idempotency, input conflict, closed/expired non-reopen, and startup expiration")
     void desktopLeaseLifecycleAcrossRestart() {
         AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-11-30T00:00:00Z"));
         Clock clock = new Clock() {

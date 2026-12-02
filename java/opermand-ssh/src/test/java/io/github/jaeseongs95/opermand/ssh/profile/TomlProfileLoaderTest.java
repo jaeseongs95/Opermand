@@ -39,8 +39,7 @@ class TomlProfileLoaderTest {
     @TempDir
     Path directory;
 
-    private final RecordingProfileEvents events = new RecordingProfileEvents();
-    private final TomlProfileLoader loader = new TomlProfileLoader(VALIDATOR, events);
+    private final TomlProfileLoader loader = new TomlProfileLoader(VALIDATOR);
 
     private Path write(String toml) throws IOException {
         return Files.writeString(directory.resolve("config.toml"), toml);
@@ -97,28 +96,16 @@ class TomlProfileLoaderTest {
         assertThat(catalog.entries().get(2).connection().auth()).isEqualTo(AuthMethod.KEYCHAIN);
         assertThat(catalog.defaults().transferRoot()).isEqualTo(Setting.given("/srv/transfer"));
         assertThat(catalog.defaults().approval()).isEqualTo(ProfileApproval.ASK_ALL);
-        assertThat(events.policyReports()).as("the file has a [policy] table").isEqualTo(1);
     }
 
     @Test
-    @DisplayName("[policy] (decision of the lead): a file with a [policy] table loads and says once that the table is not enforced; a file without one says nothing")
-    void thePolicyTableIsAcceptedWithAWarning() throws IOException {
-        load(document(null, "") + "\n[policy]\ndenylist = [\"rm -rf /\"]\n");
-        assertThat(events.policyReports()).isEqualTo(1);
-
-        load(document(null, ""));
-        assertThat(events.policyReports()).as("no second report for a file without the table").isEqualTo(1);
+    @DisplayName("Legacy [policy] table is rejected cleanly as an unrecognized configuration key")
+    void thePolicyTableIsRejectedAsUnknownKey() throws IOException {
+        assertValidationError(document(null, "") + "\n[policy]\ndenylist = [\"rm -rf /\"]\n", "policy");
     }
 
     @Test
-    @DisplayName("[policy] (decision of the lead): a [policy] table that breaks the schema is refused, not warned about")
-    void aBrokenPolicyTableIsRefused() throws IOException {
-        assertValidationError(document(null, "") + "\n[policy]\nfoo = 1\n", "policy.foo");
-        assertThat(events.policyReports()).isZero();
-    }
-
-    @Test
-    @DisplayName("S-D0117-01 (replaces VR-319, VR-325 to VR-329): a file and a folder that other accounts may read and change load, nothing is refused and nothing is reported for the rights")
+    @DisplayName("(replaces VR-319, VR-325 to VR-329): a file and a folder that other accounts may read and change load, nothing is refused and nothing is reported for the rights")
     void aFileThatOthersMayUseLoads() throws IOException {
         Path path = write(document(null, ""));
         TestFiles.openUp(path);
@@ -127,12 +114,11 @@ class TomlProfileLoaderTest {
         ProfileCatalog catalog = loader.load(path);
 
         assertThat(catalog.entries()).extracting(entry -> entry.alias().value()).containsExactly("a");
-        assertThat(events.policyReports()).isZero();
     }
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03: a profile path that is a symbolic link to the profile file is followed and the profiles load (runs where symbolic links can be made)")
+    @DisplayName("a profile path that is a symbolic link to the profile file is followed and the profiles load (runs where symbolic links can be made)")
     void aProfileFileReachedByALinkLoads() throws IOException {
         Path real = write(document(null, ""));
         Path link = directory.resolve("profiles-link.toml");
@@ -143,7 +129,7 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04: a folder in place of the profile file is UNREADABLE and a file that is not TOML is reported for its text, never for its rights")
+    @DisplayName("a folder in place of the profile file is UNREADABLE and a file that is not TOML is reported for its text, never for its rights")
     void aFolderInPlaceOfTheFileIsUnreadable() throws IOException {
         Path folder = Files.createDirectory(directory.resolve("profiles.toml"));
         Path notToml = write("this is = = not toml [[[");
@@ -155,7 +141,7 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("S-D0117-05: an empty profile file is refused for what it is (UNREADABLE, the file is empty), not reported as a missing profile; a file with a comment only is not empty")
+    @DisplayName("an empty profile file is refused for what it is (UNREADABLE, the file is empty), not reported as a missing profile; a file with a comment only is not empty")
     void anEmptyProfileFileIsRefused() throws IOException {
         Path empty = Files.writeString(directory.resolve("empty.toml"), "");
 
@@ -167,7 +153,7 @@ class TomlProfileLoaderTest {
 
     @Test
     @Tag("fs-posix")
-    @DisplayName("S-D0117-05: a FIFO in place of the profile file is refused before any read starts (it would block); runs where permission bits exist, the FIFO made by mkfifo")
+    @DisplayName("a FIFO in place of the profile file is refused before any read starts (it would block); runs where permission bits exist, the FIFO made by mkfifo")
     void aFifoInPlaceOfTheFileIsRefusedBeforeReading() throws Exception {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
@@ -199,7 +185,7 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("VR-324 (S-D0117-05, 2.x와 다름: the loader refuses a path that is not a regular file before it reads, so there is no read error and no cause): a path that is a folder is refused, and it is not a not-found error")
+    @DisplayName("VR-324: a path that is a folder is refused, and it is not a not-found error")
     void aFolderCannotBeRead() {
         assertThatThrownBy(() -> loader.load(directory)).isNotInstanceOf(ConfigNotFoundException.class).isInstanceOf(ProfileConfigException.class)
             .hasMessageStartingWith("Config file " + directory).hasMessageEndingWith("is not a regular file");
@@ -232,9 +218,9 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("VR-334: an unknown key in [policy] is refused")
+    @DisplayName("An unknown key in a legacy [policy] section is refused")
     void anUnknownPolicyKeyIsRefused() throws IOException {
-        assertValidationError(document(null, "") + "\n[policy]\nfoo = 1\n", "policy.foo");
+        assertValidationError(document(null, "") + "\n[policy]\nfoo = 1\n", "policy");
     }
 
     @Test
@@ -396,24 +382,6 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("VR-354: a role named __proto__ is refused with the reserved-name sentence")
-    void aReservedRoleNameIsRefused() throws IOException {
-        assertValidationError(document(null, "") + "\n[policy.roleBindings.__proto__]\nprod = [\"read-only\"]\n", "Reserved name (__proto__, constructor, prototype). Rename the role or tier.");
-    }
-
-    @Test
-    @DisplayName("VR-355: an empty role name is refused")
-    void anEmptyRoleNameIsRefused() throws IOException {
-        assertRefused(document(null, "") + "\n[policy.roleBindings.\"\"]\nprod = [\"read-only\"]\n", "Role and tier names cannot be empty.");
-    }
-
-    @Test
-    @DisplayName("VR-356: a tier that is not read-only, safe, destructive or privileged is refused")
-    void anUnknownCommandClassIsRefused() throws IOException {
-        assertValidationError(document(null, "") + "\n[policy.roleBindings.operator]\nprod = [\"priviledged\"]\n", "policy.roleBindings.operator.prod");
-    }
-
-    @Test
     @DisplayName("VR-357, VR-358: the command timeout of a profile that has none is the default, and one that has its own keeps it")
     void theTimeoutIsMerged() throws IOException {
         assertThat(optionsOfFirst(load(document("commandTimeoutMs = 45000", ""))).commandTimeout()).isEqualTo(Duration.ofMillis(45_000));
@@ -476,7 +444,7 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("EV-01, D3-09 (2.x와 다름: 2.x let a-b and a_b read each other's SSH_MCP_ variables; refused at load so no credential is read by the wrong profile): two profile names that give one credential prefix are refused when the file is loaded")
+    @DisplayName("EV-01, (2.x와 다름: 2.x let a-b and a_b read each other's SSH_MCP_ variables; refused at load so no credential is read by the wrong profile): two profile names that give one credential prefix are refused when the file is loaded")
     void namesWithOneCredentialPrefixAreRefused() throws IOException {
         assertRefused("[[profiles]]\nname = \"a-b\"\nhost = \"h\"\nuser = \"u\"\n[[profiles]]\nname = \"a_b\"\nhost = \"h\"\nuser = \"u\"\n", "SSH_MCP_A_B", "a-b", "a_b");
     }

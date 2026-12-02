@@ -224,7 +224,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0013-37 a download whose adapter throws a runtime exception after the guard settles as FAILED and NOT_DISPATCHED, with nothing to reconcile and never UNKNOWN")
+    @DisplayName("a download whose adapter throws a runtime exception after the guard settles as FAILED and NOT_DISPATCHED, with nothing to reconcile and never UNKNOWN")
     void aDownloadWhoseAdapterThrowsARuntimeExceptionSettlesAsFailed() throws Exception {
         transfer.onDownload((request, sink) -> {
             throw new IllegalStateException("injected: an unexpected error inside the adapter");
@@ -247,7 +247,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0013-38 a runtime exception thrown inside the dispatch guard (START_AUDIT) settles the download as FAILED directly from STARTING without entering RUNNING")
+    @DisplayName("a runtime exception thrown inside the dispatch guard (START_AUDIT) settles the download as FAILED directly from STARTING without entering RUNNING")
     void aDownloadWhoseDispatchGuardThrowsARuntimeExceptionSettlesFromStarting() throws Exception {
         audit.whenWritten(event -> {
             if (event.action() == AuditAction.APPROVED) {
@@ -305,7 +305,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0149-01 a Windows download runs the link probe and then the SFTP read under one start check: completed once, one RUNNING event, one start audit")
+    @DisplayName("a Windows download runs the link probe and then the SFTP read under one start check: completed once, one RUNNING event, one start audit")
     void aWindowsDownloadPassesBothGuardCallsAndCompletes() throws Exception {
         byte[] content = "windows-download-bytes".getBytes(StandardCharsets.UTF_8);
         transfer.onDownload(transfer.fetches(content));
@@ -329,7 +329,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0149-02 an elevated Windows upload runs the link probe, the administrator probe and the SFTP write under one start check: completed once, one RUNNING event, one start audit")
+    @DisplayName("an elevated Windows upload runs the link probe, the administrator probe and the SFTP write under one start check: completed once, one RUNNING event, one start audit")
     void anElevatedWindowsUploadPassesAllThreeGuardCallsAndCompletes() throws Exception {
         byte[] content = "windows-elevated-upload".getBytes(StandardCharsets.UTF_8);
         OperationId id = placeWindows(content, "C:\\srv\\app\\elevated.bin", Elevation.SUDO);
@@ -349,7 +349,7 @@ class FileOperationsTest {
     }
 
     @Test
-    @DisplayName("S-D0149-04 a cancel after the first step entered RUNNING moves the operation to TERMINATING and the second step's guard passes so the adapter settles from the cancel token")
+    @DisplayName("a cancel after the first step entered RUNNING moves the operation to TERMINATING and the second step's guard passes so the adapter settles from the cancel token")
     void aCancelBetweenTwoStepsDoesNotThrowRequestStateAtTheSecondGuard() throws Exception {
         CountDownLatch probeStarted = new CountDownLatch(1);
         CountDownLatch cancelDone = new CountDownLatch(1);

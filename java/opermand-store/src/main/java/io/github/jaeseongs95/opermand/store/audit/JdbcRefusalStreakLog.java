@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 
 /**
- * JDBC implementation of {@link RefusalStreakLog} over {@code audit_refusal_streak} (stage 4 design B-4a, B-12, S4-AS-05).
+ * JDBC implementation of {@link RefusalStreakLog} over {@code audit_refusal_streak}.
  * Declares no transactions (Principles 4.4), never deletes rows, and never throws on storage failures so refusal paths stay fail-closed without turning into 500 errors.
  */
 @Repository

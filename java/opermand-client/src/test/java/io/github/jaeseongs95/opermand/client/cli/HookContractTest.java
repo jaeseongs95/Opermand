@@ -1,0 +1,84 @@
+package io.github.jaeseongs95.opermand.client.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class HookContractTest {
+
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final List<String> HOOK_FILES = List.of(
+        "claude-code.json",
+        "codex.json",
+        "antigravity.json",
+        "claude-plugin.json",
+        "codex-plugin.json"
+    );
+
+    @Test
+    @DisplayName("Shipped 3.3.0 hook and plugin manifests use Java opermand-client.jar, preserve Contract 3.0 fields, and stay synced")
+    void shippedHooksPreserveContractAndEliminateNodeScripts() throws IOException {
+        Path contractHookDir = findRepoRoot().resolve("java/opermand-web/src/test/resources/contract/hooks");
+
+        for (String name : HOOK_FILES) {
+            String shipped = readResource("/hooks/" + name);
+            assertThat(shipped)
+                .as("hook %s must not reference legacy Node scripts or 2.4.2", name)
+                .doesNotContain("portal-files.mjs")
+                .doesNotContain("2.4.2");
+
+            String contractCopy = Files.readString(contractHookDir.resolve(name), StandardCharsets.UTF_8);
+            assertThat(JSON.readTree(shipped)).isEqualTo(JSON.readTree(contractCopy));
+        }
+
+        JsonNode claude = JSON.readTree(readResource("/hooks/claude-code.json"));
+        JsonNode claudeHooks = claude.path("hooks");
+        assertThat(claudeHooks.path("SessionStart").get(0).path("hooks")).hasSize(2);
+        JsonNode waitHook = claudeHooks.path("SessionStart").get(0).path("hooks").get(1);
+        assertThat(waitHook.path("command").stringValue()).isEqualTo("java");
+        assertThat(waitHook.path("async").booleanValue()).isTrue();
+        assertThat(waitHook.path("asyncRewake").booleanValue()).isTrue();
+        assertThat(waitHook.path("timeout").intValue()).isEqualTo(86400);
+        assertThat(claudeHooks.path("Stop").get(0).path("hooks").get(0).path("asyncRewake").booleanValue()).isTrue();
+
+        JsonNode codex = JSON.readTree(readResource("/hooks/codex.json"));
+        assertThat(codex.path("hooks").path("SessionStart").get(0).path("hooks").get(0).path("command").stringValue())
+            .contains("opermand-client.jar", "--host codex");
+
+        JsonNode agy = JSON.readTree(readResource("/hooks/antigravity.json")).path("ssh-completion-inbox");
+        assertThat(agy.path("enabled").booleanValue()).isTrue();
+        assertThat(agy.path("PreInvocation").get(0).path("command").stringValue())
+            .contains("opermand-client.jar", "--host antigravity --event PreInvocation");
+
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("3.3.0");
+        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("3.3.0");
+    }
+
+    private static String readResource(String path) throws IOException {
+        try (InputStream in = HookContractTest.class.getResourceAsStream(path)) {
+            assertThat(in).as("resource exists: %s", path).isNotNull();
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static Path findRepoRoot() {
+        Path current = Path.of("").toAbsolutePath().normalize();
+        while (current != null) {
+            if (Files.isRegularFile(current.resolve("packaging/debian/control"))) {
+                return current;
+            }
+            current = current.getParent();
+        }
+        throw new IllegalStateException("Repo root not found from " + Path.of("").toAbsolutePath().normalize());
+    }
+}

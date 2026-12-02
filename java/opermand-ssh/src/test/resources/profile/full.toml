@@ -53,9 +53,3 @@ user = "ops"
 auth = "keychain"
 keychainEntry = "ssh-mcp/db"
 via = "jump"
-
-[policy]
-denylist = ["rm -rf /"]
-
-[policy.roleBindings.operator]
-prod = ["read-only", "safe"]

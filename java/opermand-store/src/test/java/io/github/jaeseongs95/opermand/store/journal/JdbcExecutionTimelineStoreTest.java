@@ -44,8 +44,8 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
 /**
- * The execution timeline of an operation (migration V7, decision D3-04) and the failure code that V7 lets the result store
- * ({@code ARTIFACT_STORAGE_FULL}, decision D3-03). The table is the real one of the migrated H2 database.
+ * The execution timeline of an operation and the failure code that V7 lets the result store
+ *. The table is the real one of the migrated H2 database.
  */
 @JournalTest
 @Import(JdbcExecutionTimelineStore.class)
@@ -67,7 +67,7 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-04: the instants of connected, request sent and closed are stored with the result and read back in order; the other phases are not stored")
+    @DisplayName("the instants of connected, request sent and closed are stored with the result and read back in order; the other phases are not stored")
     void theThreeInstantsAreStoredAndReadBack() {
         Operation settled = settledAfterRunning("timeline", ExecutionOutcome.exited(0, List.of("ok")));
         ExecutionTimeline all = ExecutionTimeline.empty().marked(ExecutionPhase.CONNECT_STARTED, T.plusSeconds(10)).marked(ExecutionPhase.CONNECTED, T.plusSeconds(11))
@@ -85,7 +85,7 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-04: execution timeline is append-only: unreached phases stay empty, missing phases append idempotently, conflicting timestamps are refused, and operation_result is never updated")
+    @DisplayName("execution timeline is append-only: unreached phases stay empty, missing phases append idempotently, conflicting timestamps are refused, and operation_result is never updated")
     void anUnreachedStepHasNoInstantAndTimelineIsAppendOnly() {
         Operation settled = settledAfterRunning("partial", ExecutionOutcome.exited(0, List.of("ok")));
 
@@ -108,7 +108,7 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-04: an operation without a result keeps no timeline: asking gives an empty one, recording is refused as INVALID_OPERATION_RECORD, an unknown id reads empty")
+    @DisplayName("an operation without a result keeps no timeline: asking gives an empty one, recording is refused as INVALID_OPERATION_RECORD, an unknown id reads empty")
     void anOperationWithoutAResultHasNowhereToKeepATimeline() {
         Operation queued = fx.queued(journal, fx.command("noresult", "alpha", "echo none", new ConflictKey.None()));
         ExecutionTimeline one = ExecutionTimeline.empty().marked(ExecutionPhase.CONNECTED, T.plusSeconds(11));
@@ -120,7 +120,7 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-04: a result that is stored again, here by the reconciliation of an unknown outcome, keeps the timeline of its execution")
+    @DisplayName("a result that is stored again, here by the reconciliation of an unknown outcome, keeps the timeline of its execution")
     void aResultStoredAgainKeepsItsTimeline() {
         ExecutionFailure failure = new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION, ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.UNKNOWN);
         Operation unknown = settledAfterRunning("again", ExecutionOutcome.transportLost(failure, List.of("lost")));
@@ -133,7 +133,7 @@ class JdbcExecutionTimelineStoreTest {
     }
 
     @Test
-    @DisplayName("D3-03 / V7: the failure code ARTIFACT_STORAGE_FULL of a download that the disk could not take is stored and read back (V1 allowed seven codes only)")
+    @DisplayName("/ V7: the failure code ARTIFACT_STORAGE_FULL of a download that the disk could not take is stored and read back (V1 allowed seven codes only)")
     void theStorageFullFailureCodeIsStored() {
         ExecutionFailure failure = new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_STORAGE_FULL, RemoteOutcome.NOT_STARTED);
         ExecutionOutcome notStarted = new ExecutionOutcome(ExecutionReason.INPUT_FAILED, RemoteState.NOT_DISPATCHED, new ExitStatus.NoExit(), SignalDelivery.NOT_SENT,

@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.store.TestStorage;
 
 /**
  * What the rule makes on a file store with permission bits (a Linux or macOS volume), that it leaves what exists as it is, and what it does when the file store ignores the
- * modes (case S-D0117-07: the file store is a real one, and the read-back that it answers with is the value of the test, because a CI runner cannot mount a file system that
+ * modes (the file store is a real one, and the read-back that it answers with is the value of the test, because a CI runner cannot mount a file system that
  * ignores modes; the limit is written in the case).
  */
 @Tag("fs-posix")
@@ -46,7 +46,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06: a folder made by the rule is rwx------ with its new parents, and a file made by it is rw")
+    @DisplayName("a folder made by the rule is rwx------ with its new parents, and a file made by it is rw")
     void newPathsAreOwnerOnly() throws IOException {
         Path folder = directory.resolve("outer").resolve("private");
         rule.createFolder(folder);
@@ -62,7 +62,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: a folder or a file that the group or others can use is left as it is by the rule: createFolder and open change no mode and refuse nothing")
+    @DisplayName("a folder or a file that the group or others can use is left as it is by the rule: createFolder and open change no mode and refuse nothing")
     void existingPathsAreNotChangedOrJudged() throws IOException {
         Path folder = Files.createDirectory(directory.resolve("shared"));
         Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwxrwxr-x"));
@@ -80,7 +80,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: a file store that ignores the mode of a new folder: every folder that the call created is removed and the answer is UnsafeStorageException")
+    @DisplayName("a file store that ignores the mode of a new folder: every folder that the call created is removed and the answer is UnsafeStorageException")
     void aNewFolderWithWideRightsIsRemoved() {
         PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> WIDE);
         Path folder = directory.resolve("outer").resolve("inner");
@@ -92,7 +92,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: when only the second folder that the call created has wide rights, the first one is removed too (nothing of this call is left behind)")
+    @DisplayName("when only the second folder that the call created has wide rights, the first one is removed too (nothing of this call is left behind)")
     void aWideFolderTakesTheEarlierOnesOfTheCallWithIt() {
         PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> path.getFileName().toString().equals("inner") ? WIDE : PosixFilePermissions.fromString("rwx------"));
         Path folder = directory.resolve("outer").resolve("inner");
@@ -103,7 +103,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: a file store that ignores the mode of a new file: the file is closed and removed, and the answer is UnsafeStorageException")
+    @DisplayName("a file store that ignores the mode of a new file: the file is closed and removed, and the answer is UnsafeStorageException")
     void aNewFileWithWideRightsIsRemoved() {
         PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> WIDE);
         Path file = directory.resolve("payload.part");
@@ -115,7 +115,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: a folder with wide rights that cannot be removed again (its parent is not writable) is named in the message and stays; nothing is claimed to be removed that was not")
+    @DisplayName("a folder with wide rights that cannot be removed again (its parent is not writable) is named in the message and stays; nothing is claimed to be removed that was not")
     void aWideFolderThatCannotBeRemovedIsNamed() throws IOException {
         Path parent = Files.createDirectory(directory.resolve("parent"));
         Path child = parent.resolve("child");
@@ -135,7 +135,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: a mode that cannot be read back is not shown to be private: what the call created is removed and the cause is kept")
+    @DisplayName("a mode that cannot be read back is not shown to be private: what the call created is removed and the cause is kept")
     void aModeThatCannotBeReadIsRefused() {
         PosixPrivateStorage unreadable = new PosixPrivateStorage(path -> {
             throw new IOException("no permissions to read");
@@ -148,7 +148,7 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07, S-D0117-01: the read-back is of the new path only: a folder and a file that exist are not read at all, whatever their rights")
+    @DisplayName("the read-back is of the new path only: a folder and a file that exist are not read at all, whatever their rights")
     void existingPathsAreNeverReadBack() throws IOException {
         List<Path> asked = new ArrayList<>();
         PosixPrivateStorage recording = new PosixPrivateStorage(path -> {

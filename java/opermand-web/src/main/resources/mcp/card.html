@@ -498,8 +498,9 @@
       }
 
       window.addEventListener('message', event => {
+        if (window.parent === window || event.source !== window.parent) return;
         const msg = event.data;
-        if (!msg || typeof msg !== 'object') return;
+        if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') return;
         if (msg.id !== undefined && pendingRpc.has(msg.id)) {
           const entry = pendingRpc.get(msg.id);
           pendingRpc.delete(msg.id);
@@ -895,7 +896,7 @@
       render();
       if (window.parent !== window) {
         rpcRequest('ui/initialize', {
-          appInfo: { name: 'Opermand Card', version: '3.2.2' },
+          appInfo: { name: 'Opermand Card', version: '3.3.0' },
           appCapabilities: {},
           protocolVersion: '2026-01-26',
         }).then(init => {

@@ -35,11 +35,13 @@ function Assert-NoReparsePointChain {
     param([Parameter(Mandatory = $true)][string]$FullPath)
     $current = $FullPath
     while (-not [string]::IsNullOrEmpty($current)) {
-        if (Test-Path -LiteralPath $current) {
+        try {
             $attrs = [System.IO.File]::GetAttributes($current)
             if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
                 throw "Refusing reparse point / symbolic link / junction in path: $current"
             }
+        } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+            # Path segment does not exist yet.
         }
         $parent = [System.IO.Path]::GetDirectoryName($current)
         if ($parent -eq $current) {
@@ -91,11 +93,17 @@ function Resolve-SafeLocalPath {
 function Ensure-SafeDirectory {
     param([Parameter(Mandatory = $true)][string]$DirectoryPath)
     Assert-NoReparsePointChain -FullPath $DirectoryPath
-    if (-not (Test-Path -LiteralPath $DirectoryPath -PathType Container)) {
-        if (Test-Path -LiteralPath $DirectoryPath) {
-            throw "Expected directory path is occupied by a non-directory item: $DirectoryPath"
-        }
+    $exists = $true
+    $attrs = $null
+    try {
+        $attrs = [System.IO.File]::GetAttributes($DirectoryPath)
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+        $exists = $false
+    }
+    if (-not $exists) {
         [void](New-Item -ItemType Directory -Path $DirectoryPath -Force)
+    } elseif (($attrs -band [System.IO.FileAttributes]::Directory) -eq 0) {
+        throw "Expected directory path is occupied by a non-directory item: $DirectoryPath"
     }
     Assert-NoReparsePointChain -FullPath $DirectoryPath
 }
@@ -220,7 +228,7 @@ $prunsrvArgs = @(
     "--LogPath=$logDir",
     '--StdOutput=auto',
     '--StdError=auto',
-    '--JvmOptions="--enable-native-access=ALL-UNNAMED"',
+    '--JvmOptions=--enable-native-access=ALL-UNNAMED',
     "--Environment=$procrunEnv"
 )
 

@@ -1,4 +1,4 @@
--- Append-only execution timeline table (defect SSH_PORTAL-D-0098).
+-- Append-only execution timeline table.
 -- Replaces in-place updates on operation_result timeline columns with write-once phase rows.
 -- ANSI types only; CASE checks avoid H2 2.4.240 IN(...) session-retention bugs.
 

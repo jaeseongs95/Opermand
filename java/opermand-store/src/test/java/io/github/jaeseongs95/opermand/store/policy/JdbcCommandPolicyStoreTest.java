@@ -104,7 +104,7 @@ class JdbcCommandPolicyStoreTest {
     }
 
     @Test
-    @DisplayName("S-D0121-06: targetPolicy reads a single target with monotonic rule_revision (preserved on unchanged, incremented on add/change/re-add)")
+    @DisplayName("targetPolicy reads a single target with monotonic rule_revision (preserved on unchanged, incremented on add/change/re-add)")
     void targetPolicyTracksMonotonicPerTargetRuleRevision() {
         TargetId alphaId = new TargetId("alpha");
         TargetId betaId = new TargetId("beta");

@@ -103,6 +103,11 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
   }
 
   function renderVisualForm() {
+    const pendingImport = consumeImportDraft();
+    if (pendingImport?.targetId) {
+      ensureTargetRuleForImport(pendingImport.targetId);
+    }
+
     const rules = draftDoc.targets;
     const ruleSelect = el('select', { 'aria-label': t('policyTargetRuleLabel') },
       ...rules.map((r, i) => el('option', { value: String(i), textContent: `${r.targetId} (${r.os || 'linux'})` }))
@@ -135,11 +140,6 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
         renderVisualForm();
       },
     }));
-
-    const pendingImport = consumeImportDraft();
-    if (pendingImport?.targetId && ensureTargetRuleForImport(pendingImport.targetId)) {
-      // Re-render once on the target rule matching pendingImport.targetId
-    }
 
     if (selectedIdx < 0 || !rules[selectedIdx]) {
       formHost.replaceChildren(
@@ -345,7 +345,7 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
         } finally {
           syncSaveAvailability();
         }
-      });
+      }, { syncDisabled: syncSaveAvailability });
     },
   },
   revisionMeta,

@@ -8,6 +8,22 @@
 
 ## [미발행]
 
+## [3.3.0] - 2026-12-02
+
+> `v3.3.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.3.0.ko.md](docs/releases/v3.3.0.ko.md)([English](docs/releases/v3.3.0.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **SSH 호스트 키 기본 검증 모드 `strict` 전환**: `BRIDGE_HOST_KEY_MODE` 기본값을 `tofu`에서 `strict`로 변경하고 `insecure` 모드를 기동 시 거부하도록 강화했습니다. 사전 등록된 `known_hosts` 또는 명시적 `tofu` 설정이 필요합니다.
+- **에이전트별 MCP 범위 토큰 및 주체 권한 분리**: 기존 `BRIDGE_MCP_TOKEN` 호환성을 유지하면서 `VIEWER`, `OPERATOR`, `OWNER` 역할을 지원하는 `BRIDGE_MCP_AGENT_TOKENS` 구성을 추가하고, 민감한 관리자 작업의 단계적 재인증과 소유 주체 검증을 강화했습니다.
+- **Linux 대상 전송 경로 격리 및 설치 스크립트 강화**: Linux 대상 `allowedRoot` 경로 제한 검증을 추가하고 Windows 패키징 설치·제거 스크립트의 심볼릭 링크·재분석 지점 및 예약 장치명 방어를 강화했습니다.
+
+### 신규 기능
+- **`opermand-client.jar` 실행 패키지 및 훅 매니페스트**: `opermand-client` 실행용 Boot JAR 및 완료 수신함·3.3.0 클라이언트 훅/플러그인 매니페스트를 추가했습니다.
+- **SHA 고정·최소 권한 CI/릴리즈 워크플로**: 커밋 SHA 고정과 최소 권한을 적용한 패키징 스모크 및 릴리즈 워크플로를 추가하고 Debian/RPM 패키지를 Java 25 런타임 요구사항에 맞게 정렬했습니다.
+
+### 변경됨
+- **공통 유틸리티 통합 및 배선 단순화**: 스트리밍 SHA-256 계산을 `opermand-domain`으로 통합하고, 원격 SSH Python 소스 수신기에 Jackson `JsonMapper`를 적용했으며, 이벤트·프로필·어셈블리 배선 단순화, ArchUnit 예외 삼킴 차단, 주석 정리 시 기존 expand 마이그레이션 체크섬 호환 처리를 반영했습니다.
+
 ## [3.2.2] - 2026-12-02
 
 > `v3.2.2` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.2.2.ko.md](docs/releases/v3.2.2.ko.md)([English](docs/releases/v3.2.2.md))에서 확인할 수 있습니다.

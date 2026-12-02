@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * The classifier of ssh-mcp 2.18.0 ({@code classifyCommand}, policy/classifier.js:2074-2201) ported to Java, with the same classes for the same command lines
- * except where the notes of the rule classes name an intended change. Rules CL-A01 to CL-A08 of docs/migration/vendor-ssh-mcp-rules.md are in this class; the
+ * except where the notes of the rule classes name an intended change. Rules CL-A01 to CL-A08 are in this class; the
  * rest are in the rule objects it is assembled from, none of which has state, so one instance serves every thread.
  * <p>
  * A command is read in the POSIX dialect; one with a backslash is read in the Windows dialect as well and the higher class wins. In one dialect the first rule that

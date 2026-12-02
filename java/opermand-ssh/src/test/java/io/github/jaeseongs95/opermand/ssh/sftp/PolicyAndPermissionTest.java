@@ -286,7 +286,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("S-D0013-07 a cancel that comes while the path is first looked at and ends the channel is NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
+    @DisplayName("a cancel that comes while the path is first looked at and ends the channel is NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
     void cancelDuringTheFirstLookKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWithFault(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, cancel::cancel));
@@ -302,7 +302,7 @@ class PolicyAndPermissionTest {
     }
 
     @Test
-    @DisplayName("S-D0013-09 a channel that ends at the first look with nobody having stopped the request is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
+    @DisplayName("a channel that ends at the first look with nobody having stopped the request is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
     void lossAtTheFirstLookWithoutACauseIsTransportLost() throws IOException {
         TransferBed testBed = startWithFault(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         Files.write(root.resolve("a.bin"), CONTENT);

@@ -1,4 +1,4 @@
-// Shared build of the 3.0.0 Java product (docs/migration/foundation-cases.md). Module-specific dependencies live in each module's build.gradle.kts;
+// Shared build of the Java product. Module-specific dependencies live in each module's build.gradle.kts;
 // versions come from the Spring Boot BOM and the Spring AI BOM, and a build file names a version only for a library that neither BOM manages.
 
 plugins {
@@ -36,7 +36,7 @@ sonar {
 // setting dedicated to that work) only; they are not set globally in a setting or folder that several sessions or projects share." A computer states them for itself, on
 // the command line or in the gradle.properties of the Gradle user home it dedicates to this project: -Pportal.test.cpus=<n> (-XX:ActiveProcessorCount), -Pportal.test.heap=<size>
 // (maxHeapSize, for example 512m or 1g) and -Pportal.test.forks=<n> (maxParallelForks). Without them the JVM and Gradle defaults apply. A value that is not a positive
-// whole number (or, for the heap, a whole number with an optional k, m or g) stops the build while it is configured (cases S-D0111-01 to -05). The modules that must not
+// whole number (or, for the heap, a whole number with an optional k, m or g) stops the build while it is configured. The modules that must not
 // run their tests in parallel (the tasks realOpenSshTest of opermand-ssh and externalDbmsTest of opermand-store: a shared account on one server, a shared schema) say so in their own
 // build file. A count (cpus, forks) that the pattern accepts but that is larger than an int is refused here too, with the property name and the value; the smallest heap is
 // the JVM's to refuse, with its own message.
@@ -50,7 +50,7 @@ val testCpus: String? = statedTestSize("cpus", Regex("[1-9][0-9]*"), "a positive
 val testHeap: String? = statedTestSize("heap", Regex("[1-9][0-9]*[kKmMgG]?"), "a positive whole number with an optional k, m or g, such as 512m (the heap of a test JVM)")
 val testForks: String? = statedTestSize("forks", Regex("[1-9][0-9]*"), "a positive whole number that fits an int (the test JVMs Gradle runs at the same time)", isCount = true)
 
-// The file-system abilities a run requires of its machine (case S-D0117-09): -Pportal.test.require=posix,links says that the run must be able to make permission bits (posix) and
+// The file-system abilities a run requires of its machine: -Pportal.test.require=posix,links says that the run must be able to make permission bits (posix) and
 // symbolic links (links), and -Pportal.test.require=acl that it must have access control lists. A test that needs such an ability and does not find it is skipped on a machine
 // without the property (a Windows user token cannot make a symbolic link, an NTFS volume has no permission bits); with the property the same test fails, so a CI step that states what its
 // runner offers can never pass by skipping. The build only checks the names and hands the list to the test JVM as the system property portal.test.require, which the test code reads.
@@ -139,11 +139,12 @@ val excludedFsTags: Set<String> = run {
     if (!supportsAcl && "acl" !in requiredAbilities) tags.add("fs-acl")
     if (!supportsLinks && "links" !in requiredAbilities) tags.add("fs-links")
     if (!supportsAclDeleteBlocked) tags.add("fs-acl-delete-blocked")
+    if (!System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("win")) tags.add("windows-only")
     tags.toSet()
 }
 
-/** The variables the host agents set in their session (a test must not see them): the agent hosts' own, the governance suite's, and this product's BRIDGE_* / PORTAL_* / OPERMAND_* / legacy JEV_* settings. */
-val hostSessionVariable = Regex("(AGENT_GOVERNANCE|AGS_|CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_|JEV_).*", RegexOption.IGNORE_CASE)
+/** The variables the host agents set in their session (a test must not see them): agent host variables and this product's BRIDGE_* / PORTAL_* / OPERMAND_* / legacy JEV_* settings. */
+val hostSessionVariable = Regex("(CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_|JEV_).*", RegexOption.IGNORE_CASE)
 
 subprojects {
     apply(plugin = "java-library")
@@ -179,7 +180,7 @@ subprojects {
     fun <T> T.isolateFromHost() where T : Task, T : JavaForkOptions {
         environment.keys.removeIf { hostSessionVariable.matches(it) }
         // The JVM reads these two on its own start and puts what they hold (-Xmx, -XX:ActiveProcessorCount ...) next to the test JVM's arguments; a host value must not size a test
-        // JVM behind the run's back (case S-D0111-09). Case-insensitive like the other removals: Windows names are.
+        // JVM behind the run's back. Case-insensitive like the other removals: Windows names are.
         environment.keys.removeIf { it.equals("JAVA_TOOL_OPTIONS", ignoreCase = true) || it.equals("JDK_JAVA_OPTIONS", ignoreCase = true) }
         val home = isolatedFolders.get().dir("$name/home").asFile
         val temporary = isolatedFolders.get().dir("$name/tmp").asFile
@@ -233,7 +234,7 @@ subprojects {
         testCpus?.let { jvmArgs("-XX:ActiveProcessorCount=$it") }
         testHeap?.let { maxHeapSize = it }
         testForks?.let { maxParallelForks = it.toInt() }
-        // What the run stated, handed to the tests that check the JVM they run in (TestJvmSizeTest: cases S-D0111-01 to -03; the fork count is read from the run's log, S-D0111-04); left out when not stated.
+        // What the run stated, handed to the tests that check the JVM they run in; left out when not stated.
         testCpus?.let { systemProperty("portal.test.stated.cpus", it) }
         testHeap?.let { systemProperty("portal.test.stated.heap", it) }
         testForks?.let { systemProperty("portal.test.stated.forks", it) }

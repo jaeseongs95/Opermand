@@ -90,7 +90,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config",
         "-D", "--dump-header", "-c", "--cookie-jar", "--trace", "--trace-ascii",
-        "--stderr", "--output-dir", "-w", "--write-out", "--next", "--url", "--etag-save", "--libcurl", "--trace-config"
+        "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config"
     );
     private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
         "--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command"
@@ -401,9 +401,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 }
                 for (int k = 1; k < arg.length(); k++) {
                     char flag = arg.charAt(k);
-                    if (!Character.isLetterOrDigit(flag)) {
-                        break;
-                    }
                     if (flags.contains("-" + flag)) {
                         return true;
                     }

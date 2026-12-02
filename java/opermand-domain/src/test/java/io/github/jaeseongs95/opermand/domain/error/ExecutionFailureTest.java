@@ -58,7 +58,7 @@ class ExecutionFailureTest {
     }
 
     @Test
-    @DisplayName("S3-AR-03 D3-03 a disk that cannot take a reservation is ARTIFACT_STORAGE_FULL at the reservation or the operation stage, and at no other stage")
+    @DisplayName("S3-AR-03 a disk that cannot take a reservation is ARTIFACT_STORAGE_FULL at the reservation or the operation stage, and at no other stage")
     void storageFullBelongsToTheReservationAndOperationStages() {
         for (ExecutionStage stage : ExecutionStage.values()) {
             boolean allowed = stage == ExecutionStage.OUTPUT_RESERVATION || stage == ExecutionStage.OPERATION;

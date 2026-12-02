@@ -28,6 +28,8 @@ import java.util.Set;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -50,13 +52,17 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
  * {@link EnvironmentEditorPort} implementation editing {@code SettingsKeys.allowedKeys()} (excluding terminal-only
  * and removed keys) with owner-only backups via {@link PrivateStorages}, SHA-256 optimistic concurrency control,
  * atomic file replacement, {@link StartupFailureGuard} rollback markers, and {@link RestartRequester} integration
- * (stage 4 design A.8, B-11, {@code S4-RL-03..07}).
+ *.
  */
 public class EnvironmentFileEditor implements EnvironmentEditorPort {
 
+    private static final Logger LOG = LoggerFactory.getLogger(EnvironmentFileEditor.class);
     static final Set<String> SECRET_KEYS = Set.of(
         "BRIDGE_MCP_TOKEN",
+        "BRIDGE_MCP_AGENT_TOKENS",
         "BRIDGE_ADMIN_TOKEN",
+        "BRIDGE_VIEWER_TOKEN",
+        "BRIDGE_OPERATOR_TOKEN",
         "BRIDGE_UI_TICKET_KEY",
         "BRIDGE_OIDC_CLIENT_SECRET"
     );
@@ -67,6 +73,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         "BRIDGE_UI_ENABLED",
         "BRIDGE_UI_TOOL_PREFIX",
         "BRIDGE_HOST_KEY_MODE",
+        "BRIDGE_STEP_UP_WINDOW_SECONDS",
         "BRIDGE_TRANSFER_MAX_BYTES",
         "BRIDGE_TRANSFER_BUDGET_BYTES",
         "BRIDGE_REQUEST_CAPACITY",
@@ -81,7 +88,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     private static final int MAX_VALUE_BYTES = 8192;
     private static final JsonFactory JSON = new JsonFactory();
 
-    /** Atomic file replacement seam for deterministic write-failure testing ({@code S4-RL-06}). */
+    /** Atomic file replacement seam for deterministic write-failure testing. */
     @FunctionalInterface
     interface FileReplacer {
         void replace(Path sourceTemp, Path target) throws IOException;
@@ -283,13 +290,25 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             }
             case "BRIDGE_HOST_KEY_MODE" -> {
                 String lower = value.toLowerCase(Locale.ROOT);
-                if (!"tofu".equals(lower) && !"strict".equals(lower) && !"insecure".equals(lower)) {
+                if (!"strict".equals(lower) && !"tofu".equals(lower)) {
                     throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
                 }
             }
             case "BRIDGE_REQUEST_CAPACITY", "BRIDGE_QUEUE_CAPACITY", "BRIDGE_MAX_CONCURRENCY" -> {
                 if (!value.isEmpty()) {
                     parsePositiveLong(value);
+                }
+            }
+            case "BRIDGE_STEP_UP_WINDOW_SECONDS" -> {
+                if (!value.isEmpty()) {
+                    try {
+                        long seconds = Long.parseLong(value);
+                        if (seconds < 0 || seconds > 86_400L) {
+                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                        }
+                    } catch (NumberFormatException ex) {
+                        throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                    }
                 }
             }
             case "BRIDGE_TRANSFER_MAX_BYTES", "BRIDGE_TRANSFER_BUDGET_BYTES" -> parsePositiveLong(value);
@@ -411,8 +430,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             if (!moved) {
                 try {
                     Files.deleteIfExists(tempFile);
-                } catch (IOException ignored) {
-                    // Best-effort cleanup of failed temp write
+                } catch (IOException ex) {
+                    LOG.debug("Best-effort temp file cleanup failed: {}", tempFile.getFileName(), ex);
                 }
             }
         }

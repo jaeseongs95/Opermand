@@ -41,7 +41,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
  * retention for automatic operations).
  *
  * <p>When every check passes it writes the start audit ({@code approved}, or {@code policy-execution-started} for an automatic start; fail-closed, so an audit that
- * does not become durable stops the operation with {@code AUDIT_FAILED} at {@code START_AUDIT}, decision D3-14), and then stores {@code RUNNING}, so the journal says the
+ * does not become durable stops the operation with {@code AUDIT_FAILED} at {@code START_AUDIT},), and then stores {@code RUNNING}, so the journal says the
  * effect has begun before the first byte is sent; a failure to store it stops the operation with {@code PERSISTENCE_FAILED} at the start. Nothing has been sent when
  * this throws.
  */

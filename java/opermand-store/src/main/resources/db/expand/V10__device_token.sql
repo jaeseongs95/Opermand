@@ -1,5 +1,5 @@
 -- Stage 4 U4 (B-2): append-only scoped device token table and revocation table.
--- Stores only the 64-hex SHA-256 digest of the token secret; raw secrets are never persisted (S4-DT-08).
+-- Stores only the 64-hex SHA-256 digest of the token secret; raw secrets are never persisted.
 -- ANSI SQL only; uses CASE ... WHEN in CHECK constraints (NoInListInChecksTest).
 
 CREATE TABLE device_token (

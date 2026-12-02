@@ -171,7 +171,7 @@ class TargetTest {
     }
 
     @Test
-    @DisplayName("S-D0121-04 S-D0121-05 TargetConnection stays equal across non-connection target edits and changes when any of the seven connection fields changes")
+    @DisplayName("TargetConnection stays equal across non-connection target edits and changes when any of the seven connection fields changes")
     void targetConnectionTracksOnlyTheSevenConnectionFields() {
         Sha256Digester digester = new Sha256Digester();
         Target base = TargetFixtures.linux("alpha");

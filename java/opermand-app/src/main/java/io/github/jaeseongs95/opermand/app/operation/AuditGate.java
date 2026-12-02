@@ -13,7 +13,7 @@ import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
 
 /**
- * The one place that turns an audit failure into the answer of a use case (stage 3 design 11.1, decision D3-14). {@link AuditFailedException} is an infrastructure
+ * The one place that turns an audit failure into the answer of a use case. {@link AuditFailedException} is an infrastructure
  * exception of the audit port; it does not leave a use case. An audit that has to be written <em>before</em> something starts is fail-closed: a failure stops the
  * operation with {@code DispatchRefusedException(StepFailed(stage, AUDIT_FAILED))} and keeps the cause. An audit of an outcome that is already durable cannot undo
  * it: a failure is logged and reported to the caller, who marks the operation so that nothing retries it automatically.

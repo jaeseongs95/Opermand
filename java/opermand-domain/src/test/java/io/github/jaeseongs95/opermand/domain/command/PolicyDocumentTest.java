@@ -80,7 +80,7 @@ class PolicyDocumentTest {
     }
 
     @Test
-    @DisplayName("S-D0121-04 S-D0121-05 a rule applies to its own target, connection identity, write profile and OS; any mismatch returns NoRule")
+    @DisplayName("a rule applies to its own target, connection identity, write profile and OS; any mismatch returns NoRule")
     void ruleLookup() {
         TargetRule rule = RuleFixture.rule().build();
         CommandPolicyDocument document = new CommandPolicyDocument(List.of(rule));

@@ -17,7 +17,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * The cases VR-001 to VR-273 (VR-013, VR-014, VR-133, VR-134, VR-192, VR-204 are in {@link VendorClassifierRulesTest}), VR-488, VR-514 and VR-515 of
- * docs/migration/vendor-ssh-mcp-rules.md, read from {@code vendor/classifier-cases.tsv}. The expected values were traced from the vendor source by hand, not run
+ * prior architecture notes, read from {@code vendor/classifier-cases.tsv}. The expected values were traced from the vendor source by hand, not run
  * (the document, section 9, U-01): this test is the first run. A row marked CHANGED expects a stricter class than the vendor gives (stage 2 design 13.4).
  */
 @TestInstance(Lifecycle.PER_CLASS)

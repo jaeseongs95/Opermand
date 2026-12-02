@@ -11,7 +11,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /**
  * Registers all U6 Admin HTTP API controllers, helper beans, and default extension fallbacks inside the admin child context
- * (stage 4 design A.4, B-2, B-10, {@code S4-AD-01..11}).
+ *.
  */
 @Configuration(proxyBeanMethods = false)
 @Import({
@@ -33,7 +33,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 })
 public class AdminApiConfiguration {
 
-    public static final String CURRENT_VERSION = "3.2.2";
+    public static final String CURRENT_VERSION = "3.3.0";
 
     /** Baseline unavailable fallback for {@code GET /api/version} until U9 registers a live release checker. */
     @Bean

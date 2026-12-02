@@ -275,7 +275,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("S-D0154-01 a command whose two streams are both at the cap and whose bytes are the worst for the renderings (control characters, invalid UTF-8) is kept: its output is ready and not a capture failure")
+    @DisplayName("a command whose two streams are both at the cap and whose bytes are the worst for the renderings (control characters, invalid UTF-8) is kept: its output is ready and not a capture failure")
     void anOutputAtTheCapOnBothStreamsFitsItsReservation() throws Exception {
         int cap = (int) ExecutionLimits.defaults().outputPerStream().toBytes();
         byte[] controls = new byte[cap];
@@ -300,7 +300,7 @@ class ExecutionDispatcherTest {
     }
 
     @Test
-    @DisplayName("S-D0154-02 both streams made of control characters, the worst case of the JSON rendering, are kept as well")
+    @DisplayName("both streams made of control characters, the worst case of the JSON rendering, are kept as well")
     void anOutputOfControlCharactersOnBothStreamsFitsItsReservation() throws Exception {
         int cap = (int) ExecutionLimits.defaults().outputPerStream().toBytes();
         byte[] controls = new byte[cap];

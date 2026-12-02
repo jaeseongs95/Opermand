@@ -1,5 +1,5 @@
 -- Stage 4 U2 (B-12): append-only audit_record table and aggregated pre-auth refusal streak table.
--- Replaces the 2.x JSONL audit file (SSH_PORTAL-D-0115, D-0120). No foreign keys, no LOB columns, ANSI SQL only.
+-- Audit record table (replaces JSONL audit log). No foreign keys, no LOB columns, ANSI SQL only.
 -- Uses CASE ... WHEN (never IN (...)) to avoid H2 2.4.240's closed-connection CHECK evaluation bug (NoInListInChecksTest).
 
 CREATE TABLE audit_record (

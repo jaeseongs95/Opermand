@@ -10,7 +10,7 @@ import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 
 /**
  * Actuator {@link HealthIndicator} reporting {@code DOWN} while a maintenance reservation window is active
- * (stage 4 design A.2, B-5, S4-HE-01, S4-HE-02).
+ *.
  */
 @Component
 public class AdmissionHealthIndicator implements HealthIndicator {

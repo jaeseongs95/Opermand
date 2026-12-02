@@ -201,6 +201,14 @@ class ServerConfigCoverageTest {
         assertThatThrownBy(() -> converter.convert("[{\"id\":\"lin-bad2\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"linux\",\"windows\":{\"python\":\"py\"}}]"))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Windows targets");
+        ConfiguredTargetList confinedLin = converter.convert(
+            "[{\"id\":\"lin-conf\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"linux\",\"allowedRoot\":\"/srv/app\"}]");
+        assertThat(confinedLin.targets().getFirst().allowedRoot().isGiven()).isTrue();
+        assertThat(confinedLin.targets().getFirst().allowedRoot().orElse(null).value()).isEqualTo("/srv/app");
+        assertThatThrownBy(() -> converter.convert(
+            "[{\"id\":\"win-bad-root\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"windows\",\"allowedRoot\":\"/srv/app\"}]"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Linux targets");
     }
 
     @Test
@@ -224,9 +232,11 @@ class ServerConfigCoverageTest {
             .hasMessageContaining("distinct");
 
         assertThat(new BridgeProperties.Admin.Auth("   ").mode()).isEqualTo("token");
-        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("   ")).resolvedMode()).isEqualTo(HostKeyMode.TOFU);
+        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("   ")).resolvedMode()).isEqualTo(HostKeyMode.STRICT);
         assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("STRICT")).resolvedMode()).isEqualTo(HostKeyMode.STRICT);
-        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("insecure")).resolvedMode()).isEqualTo(HostKeyMode.INSECURE);
+        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("tofu")).resolvedMode()).isEqualTo(HostKeyMode.TOFU);
+        assertThatThrownBy(() -> new BridgeProperties.Host.Key("insecure"))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThat(new BridgeProperties.Vault("", null, null).mount()).isEqualTo("secret");
         assertThat(new BridgeProperties.Vault("", "///", null).mount()).isEqualTo("secret");
 
@@ -344,10 +354,10 @@ class ServerConfigCoverageTest {
         String rev1 = editor.get().revision();
         String save1 = "{\"expectedRevision\":\"" + rev1 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"true\",\"BRIDGE_HOST_KEY_MODE\":\"strict\",\"BRIDGE_REQUEST_CAPACITY\":\"50\",\"BRIDGE_SOURCE_URL\":\"https://example.test/src.tgz\"}}";
         String rev2 = editor.save(save1).revision();
-        String save2 = "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"false\",\"BRIDGE_HOST_KEY_MODE\":\"insecure\",\"BRIDGE_REQUEST_CAPACITY\":\"\",\"BRIDGE_SOURCE_URL\":\"\",\"BRIDGE_DISPLAY_NAME\":\"ops\\tportal\"}}";
+        String save2 = "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"false\",\"BRIDGE_HOST_KEY_MODE\":\"tofu\",\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"300\",\"BRIDGE_REQUEST_CAPACITY\":\"\",\"BRIDGE_SOURCE_URL\":\"\",\"BRIDGE_DISPLAY_NAME\":\"ops\\tportal\"}}";
         String rev3 = editor.save(save2).revision();
         assertThat(rev3).isNotEqualTo(rev2);
-        String save3 = "{\"expectedRevision\":\"" + rev3 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"tofu\",\"BRIDGE_DISPLAY_NAME\":\"\"}}";
+        String save3 = "{\"expectedRevision\":\"" + rev3 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"strict\",\"BRIDGE_DISPLAY_NAME\":\"\"}}";
         String rev4 = editor.save(save3).revision();
         assertThat(editor.get().entries()).anySatisfy(e -> {
             assertThat(e.key()).isEqualTo("BRIDGE_DISPLAY_NAME");

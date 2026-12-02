@@ -301,7 +301,7 @@ class SessionBoundaryTest {
                 new io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage(),
                 new io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage())));
         io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy hostKeys = new io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy(
-            settings, privateFiles, new io.github.jaeseongs95.opermand.ssh.hostkey.LoggingHostKeyEvents());
+            settings, privateFiles);
 
         SessionConnector failingResolveConnector = new SessionConnector(
             new ProxyJumpResolver(a -> { throw new RuntimeException("boom"); }, (a, p) -> { throw new AssertionError(); }),

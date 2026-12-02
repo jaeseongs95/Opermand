@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.domain.contract;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import java.util.Objects;
 
@@ -16,7 +17,7 @@ import java.util.Objects;
 @JsonInclude(JsonInclude.Include.ALWAYS)
 public record OperationData(String id, String operationKey, OperationKindWire kind, OperationState state, String targetId, String targetRevision,
                             ApprovalModeWire approvalMode, long createdAt, Long expiresAt, Long finishedAt, Boolean failed, boolean auditFailure, String failureCode,
-                            RemoteOutcomeWire remoteOutcome, String allowedRoot, Diagnostic diagnostic, RemoteCleanupWire remoteCleanup, ExecutionData execution,
+                            RemoteOutcome remoteOutcome, String allowedRoot, Diagnostic diagnostic, RemoteCleanupWire remoteCleanup, ExecutionData execution,
                             OutputReference output, ArtifactSummary artifact, OutputPage outputPage, Void streamPage, boolean waitTimedOut) {
 
     public OperationData {

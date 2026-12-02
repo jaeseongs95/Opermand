@@ -14,7 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Renders the six {@link WebLayerErrorCode} security refusals as RFC 9457 {@code application/problem+json} responses
- * before any MVC controller executes (stage 4 design A.3, B-7, S4-CB-24).
+ * before any MVC controller executes.
  */
 @Component
 public class SecurityRefusal {

@@ -10,7 +10,7 @@ import io.github.jaeseongs95.opermand.domain.contract.OutputReference;
 
 /**
  * Strongly-typed admin HTTP operation view record (satisfies {@code A-WEB} no-Map controller return rule
- * while carrying all Contract 3.0 operation fields plus {@code reconciliation} for {@code S4-RC-02}).
+ * while carrying all Contract 3.0 operation fields plus {@code reconciliation} for).
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AdminOperationView(
@@ -42,7 +42,7 @@ public record AdminOperationView(
     String fileName,
     ReconciliationView reconciliation
 ) {
-    /** Reconciliation summary attached to operations settled via {@code OwnerReconciliationService} ({@code S4-RC-02}). */
+    /** Reconciliation summary attached to operations settled via {@code OwnerReconciliationService}. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ReconciliationView(
         long reconciledAt,

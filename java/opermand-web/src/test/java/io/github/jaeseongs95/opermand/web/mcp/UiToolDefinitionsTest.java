@@ -248,10 +248,12 @@ class UiToolDefinitionsTest {
             for (Operation op : List.of(pending, out.operation(), dl)) {
                 CallToolResult showApp = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", op.id().value()));
                 assertThat(showApp.isError()).isFalse();
-                @SuppressWarnings("unchecked")
-                Map<String, Object> sshApproval = (Map<String, Object>) showApp.meta().get("sshApproval");
+                Map<?, ?> sshApproval = sshApprovalMeta(showApp);
                 assertThat(sshApproval.get("uiEnabled")).isEqualTo(false);
-                assertThat(sshApproval).doesNotContainKeys("ticket", "decisionTicket", "downloadTicket", "outputTicket");
+                assertThat(sshApproval.containsKey("ticket")).isFalse();
+                assertThat(sshApproval.containsKey("decisionTicket")).isFalse();
+                assertThat(sshApproval.containsKey("downloadTicket")).isFalse();
+                assertThat(sshApproval.containsKey("outputTicket")).isFalse();
             }
 
             CallToolResult showFt = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
@@ -259,10 +261,10 @@ class UiToolDefinitionsTest {
             ));
             assertThat(showFt.isError()).isFalse();
             assertThat(textJson(showFt).path("uiEnabled").asBoolean()).isFalse();
-            @SuppressWarnings("unchecked")
-            Map<String, Object> ftMeta = (Map<String, Object>) showFt.meta().get("sshApproval");
+            Map<?, ?> ftMeta = sshApprovalMeta(showFt);
             assertThat(ftMeta.get("uiEnabled")).isEqualTo(false);
-            assertThat(ftMeta).doesNotContainKeys("ticket", "bootstrapTicket");
+            assertThat(ftMeta.containsKey("ticket")).isFalse();
+            assertThat(ftMeta.containsKey("bootstrapTicket")).isFalse();
 
             assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
                 "id", pending.id().value(), "action", "approve", "ticket", pendingTicket
@@ -307,10 +309,9 @@ class UiToolDefinitionsTest {
         // 1. UI_OWNER succeeds on show-approval -> ui-decide-request, ui-read-command-output, ui-download-link
         CallToolResult showPending = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", ownerPending.id().value()));
         assertThat(showPending.isError()).isFalse();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> pendingMeta = (Map<String, Object>) showPending.meta().get("sshApproval");
+        Map<?, ?> pendingMeta = sshApprovalMeta(showPending);
         assertThat(pendingMeta.get("uiEnabled")).isEqualTo(true);
-        String decideTicket = (String) pendingMeta.get("decisionTicket");
+        String decideTicket = metaString(showPending, "sshApproval", "decisionTicket");
         assertThat(decideTicket).isNotBlank();
 
         CallToolResult decided = invokeRaw(f.uiSpecs, "ui-decide-request", Map.of(
@@ -321,8 +322,7 @@ class UiToolDefinitionsTest {
 
         CallToolResult showOut = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", ownerOut.operation().id().value()));
         assertThat(showOut.isError()).isFalse();
-        @SuppressWarnings("unchecked")
-        String outputTicket = (String) ((Map<String, Object>) showOut.meta().get("sshApproval")).get("outputTicket");
+        String outputTicket = metaString(showOut, "sshApproval", "outputTicket");
         assertThat(outputTicket).isNotBlank();
 
         CallToolResult readOut = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
@@ -333,8 +333,7 @@ class UiToolDefinitionsTest {
 
         CallToolResult showDl = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", ownerDl.id().value()));
         assertThat(showDl.isError()).isFalse();
-        @SuppressWarnings("unchecked")
-        String downloadTicket = (String) ((Map<String, Object>) showDl.meta().get("sshApproval")).get("downloadTicket");
+        String downloadTicket = metaString(showDl, "sshApproval", "downloadTicket");
         assertThat(downloadTicket).isNotBlank();
 
         CallToolResult dlLink = invokeRaw(f.uiSpecs, "ui-download-link", Map.of(
@@ -370,8 +369,7 @@ class UiToolDefinitionsTest {
         CallToolResult showFt = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
             "direction", "upload", "remotePath", "/tmp/ui-num.txt", "target", "default", "elevate", false, "overwrite", false
         ));
-        @SuppressWarnings("unchecked")
-        String ftTicket = (String) ((Map<String, Object>) showFt.meta().get("sshApproval")).get("bootstrapTicket");
+        String ftTicket = metaString(showFt, "sshApproval", "bootstrapTicket");
         byte[] upBytes = "num-check".getBytes(StandardCharsets.UTF_8);
         String upSha = DIGESTER.digest(upBytes).hex();
         Map<String, Object> transferMap = Map.of(
@@ -390,8 +388,7 @@ class UiToolDefinitionsTest {
         ));
         assertThat(begun.isError()).isFalse();
         String transferId = textJson(begun).path("transferId").asString();
-        @SuppressWarnings("unchecked")
-        String uploadTicket = (String) ((Map<String, Object>) begun.meta().get("sshApproval")).get("uploadTicket");
+        String uploadTicket = metaString(begun, "sshApproval", "uploadTicket");
         String chunkB64 = Base64.getEncoder().encodeToString(upBytes);
 
         assertUiRefused(f.uiSpecs, "ui-upload-chunk", Map.of(
@@ -611,6 +608,12 @@ class UiToolDefinitionsTest {
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
         ctx.setAuthentication(auth);
         SecurityContextHolder.setContext(ctx);
+    }
+
+    private static Map<?, ?> sshApprovalMeta(CallToolResult result) {
+        Object sectionObj = result.meta() != null ? result.meta().get("sshApproval") : null;
+        assertThat(sectionObj).isInstanceOf(Map.class);
+        return (Map<?, ?>) sectionObj;
     }
 
     private static String metaString(CallToolResult result, String section, String key) {

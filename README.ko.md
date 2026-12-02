@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.2.2 .
+docker build -f docker/Dockerfile.java -t opermand:3.3.0 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.2.2
+  opermand:3.3.0
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,25 +105,26 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 3.2.2이 지원하는 핵심 환경변수입니다:
+Opermand 3.3.0이 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
-| `BRIDGE_MCP_TOKEN` | 예 | — | MCP 클라이언트용 Bearer 토큰(최소 16자, `BRIDGE_ADMIN_TOKEN`과 달라야 함) |
+| `BRIDGE_MCP_TOKEN` | 예 | — | 기본 MCP 클라이언트 Bearer 토큰(최소 16자, `BRIDGE_ADMIN_TOKEN`과 달라야 함) |
+| `BRIDGE_MCP_AGENT_TOKENS` | 아니오 | `""` | 에이전트별 권한 범위(`VIEWER`, `OPERATOR`, `OWNER`) Bearer 토큰 설정 |
 | `BRIDGE_ADMIN_TOKEN` | token 모드 | — | `BRIDGE_ADMIN_AUTH_MODE=token`일 때 사용하는 관리자 토큰(최소 16자) |
 | `BRIDGE_ADMIN_AUTH_MODE` | 아니오 | `token` | 관리자 인증 방식(`token` 또는 `oidc`) |
 | `BRIDGE_ADMIN_ORIGIN` | 아니오 | `""` | 관리자 포털의 공개 `https://` origin |
 | `BRIDGE_MCP_PORT` | 아니오 | `39124` | MCP 엔드포인트 로컬 수신 포트 |
 | `BRIDGE_ADMIN_PORT` | 아니오 | `39125` | 관리자 웹 포털 및 API 로컬 수신 포트 |
 | `BRIDGE_DATA_DIR` | 아니오 | OS 기본값 | DB, 임시 파일 저장소, 감사 로그를 보관하는 영속 디렉터리 |
-| `BRIDGE_HOST_KEY_MODE` | 아니오 | `tofu` | SSH 호스트 키 검증 모드(`tofu` 또는 `strict`) |
+| `BRIDGE_HOST_KEY_MODE` | 아니오 | `strict` | SSH 호스트 키 검증 모드(`strict` 또는 `tofu`; 미등록 호스트 자동 신뢰가 필요하면 `known_hosts`를 사전 등록하거나 `tofu` 지정) |
 | `BRIDGE_UI_ENABLED` | 아니오 | `false` | 선택형 MCP Apps UI 도구 활성화 여부(접두사 `BRIDGE_UI_TOOL_PREFIX`, 기본 `opermand_`) |
 | `BRIDGE_TRANSFER_MAX_BYTES` | 아니오 | `67108864` | 파일당 최대 전송 크기(기본 64 MiB) |
 | `BRIDGE_TRANSFER_BUDGET_BYTES` | 아니오 | `536870912` | 대상 간 공유 임시 저장 예산(기본 512 MiB) |
 | `BRIDGE_VAULT_URL` | 아니오 | `""` | 비밀 참조용 `https://` HashiCorp Vault 주소(`BRIDGE_VAULT_MOUNT` 기본값 `secret`) |
 | `BRIDGE_SOURCE_URL` | 아니오 | `""` | 관리자 UI 푸터와 MCP 안내에 표시할 대응 소스 `https://` URL |
 
-> **2.x에서 업그레이드 시**: Opermand 3.x(최신 릴리즈 `3.2.2`)는 MCP 3.0 계약을 도입하며 기존 Cloudflare Access 헤더 모드(`BRIDGE_ACCESS_*`)와 모델 보조 명령 평가(`BRIDGE_JEV_*`)를 제거했습니다. 업그레이드 전 [v3.2.2 릴리즈 노트](docs/releases/v3.2.2.ko.md), [v3.2.1 릴리즈 노트](docs/releases/v3.2.1.ko.md), [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md), [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md), [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md), [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md), [CHANGELOG.ko.md](CHANGELOG.ko.md)를 확인하세요.
+> **2.x 또는 이전 3.x에서 업그레이드 시**: Opermand `3.3.0`부터 `BRIDGE_HOST_KEY_MODE` 기본값이 `strict`로 변경되었으며(`insecure` 모드는 기동 시 차단), MCP 3.0 계약과 함께 기존 Cloudflare Access 헤더 모드(`BRIDGE_ACCESS_*`) 및 모델 보조 명령 평가(`BRIDGE_JEV_*`)는 제거되었습니다. 업그레이드 전 [v3.3.0 릴리즈 노트](docs/releases/v3.3.0.ko.md), [v3.2.2 릴리즈 노트](docs/releases/v3.2.2.ko.md), [v3.2.1 릴리즈 노트](docs/releases/v3.2.1.ko.md), [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md), [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md), [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md), [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md), [CHANGELOG.ko.md](CHANGELOG.ko.md)를 확인하세요.
 
 ## 보안 모델
 - **엄격한 인증 경계 분리**: MCP 연결 인증, 관리자 인증(`token` 또는 `oidc`), 대상 SSH 계정의 실제 OS 권한, 선택형 원격 데스크톱 자격증명을 독립된 경계로 강제합니다.
@@ -136,7 +137,8 @@ Opermand 3.2.2이 지원하는 핵심 환경변수입니다:
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v3.2.2 릴리즈 노트](docs/releases/v3.2.2.ko.md) | 최신 3.2.2 OIDC 관리자 세션의 상세 조회·기기 토큰·데스크톱·파일 전송 인증 수정 ([English](docs/releases/v3.2.2.md)) |
+| [v3.3.0 릴리즈 노트](docs/releases/v3.3.0.ko.md) | 최신 3.3.0 보안 강화, 기본 호스트 키 strict 전환, 에이전트별 범위 토큰 및 클라이언트 패키징 ([English](docs/releases/v3.3.0.md)) |
+| [v3.2.2 릴리즈 노트](docs/releases/v3.2.2.ko.md) | 3.2.2 OIDC 관리자 세션의 상세 조회·기기 토큰·데스크톱·파일 전송 인증 수정 ([English](docs/releases/v3.2.2.md)) |
 | [v3.2.1 릴리즈 노트](docs/releases/v3.2.1.ko.md) | 3.2.1 관리자 콘솔 탭 UI, 작업 화면 단순화, 기기 토큰 안내 및 종료 안정성 개선 ([English](docs/releases/v3.2.1.md)) |
 | [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md) | 3.2.0 관리자 콘솔 UI/UX 개편, 접근성 및 모바일 내비게이션 ([English](docs/releases/v3.2.0.md)) |
 | [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md) | 3.1.0 OS 키체인, 관리자 콘솔 기능, 데스크톱 MCP 연결, 패키징 및 보안 강화 ([English](docs/releases/v3.1.0.md)) |

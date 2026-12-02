@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 
 /**
- * Validates the filesystem backing {@code BRIDGE_DATA_DIR} at startup (stage 4 design A.1, S4-AS-06):
+ * Validates the filesystem backing {@code BRIDGE_DATA_DIR} at startup:
  * <ul>
  *   <li>Requires POSIX permission bits ({@code posix}) or Windows/NFSv4 ACLs ({@code acl}) so private directories and files cannot be created with wide permissions.
  *   <li>Logs a clear warning when the backing store appears to be a network filesystem (e.g. NFS, CIFS/SMB) where embedded H2 file locking is unreliable.

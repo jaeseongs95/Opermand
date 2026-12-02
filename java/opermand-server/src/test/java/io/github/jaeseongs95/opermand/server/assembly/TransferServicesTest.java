@@ -79,7 +79,7 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * The upload and the download use cases on the real artifact store (H2 and real files) with the SSH boundary faked: cases of (no completed operation without
- * the evidence) and decision D3-17 (a read-only download never leaves the target in doubt) (the reservation refusal and its numbers), and design 4.6 (permission
+ * the evidence) and (a read-only download never leaves the target in doubt) (the reservation refusal and its numbers), and design 4.6 (permission
  * bits are never set on a target that cannot set them, and never ignored silently).
  */
 @AssemblyTest
@@ -154,7 +154,7 @@ class TransferServicesTest {
             CleanupState.INCOMPLETE), OperationState.UNKNOWN));
         cases.put("transport lost after the first write", new Case(new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE),
             OperationState.UNKNOWN));
-        cases.put("replacement confirmed, durability not (D3-15)", new Case(new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), CleanupState.COMPLETE),
+        cases.put("replacement confirmed, durability not", new Case(new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), CleanupState.COMPLETE),
             OperationState.UNKNOWN));
         cases.put("restore not confirmed", new Case(new UploadResult.Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(".opermand-bak-1"), CleanupState.INCOMPLETE),
             OperationState.UNKNOWN));
@@ -227,7 +227,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("G4 / S-D0054-01 an artifact that is no longer what was approved is refused as a file guard with the reason authority before any byte is sent: another digest, a file that is not ready, and a missing one")
+    @DisplayName("G4 / an artifact that is no longer what was approved is refused as a file guard with the reason authority before any byte is sent: another digest, a file that is not ready, and a missing one")
     void anArtifactThatChangedIsRefusedBeforeDispatch() {
         byte[] bytes = bytes(100, 4);
         ArtifactId id = readyUpload(bytes);
@@ -280,7 +280,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("S3-SF-08 / S3-SF-09 / D3-17: every failure of a download is NOT_DISPATCHED, needs no reconciliation and is FAILED, and gives the reserved bytes back; a refusal, a too large file and a lost connection alike")
+    @DisplayName("S3-SF-08 / S3-SF-09 / every failure of a download is NOT_DISPATCHED, needs no reconciliation and is FAILED, and gives the reserved bytes back; a refusal, a too large file and a lost connection alike")
     void aFailedDownloadLeavesNothingToReconcile() {
         Map<String, io.github.jaeseongs95.opermand.app.remote.DownloadResult> answers = new LinkedHashMap<>();
         answers.put("permission denied", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3)));
@@ -304,7 +304,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("S-D0012-14 (S3-AR-02 replaced): a small file is downloaded although less than a whole file (10,000) of the budget is left: the target is asked for the size first and the budget judges that size")
+    @DisplayName("(S3-AR-02 replaced): a small file is downloaded although less than a whole file (10,000) of the budget is left: the target is asked for the size first and the budget judges that size")
     void aSmallDownloadFitsWhereTheLargestFileWouldNot() {
         // Ten uploads leave 5,000 of the budget of 100,000, less than the whole file (10,000) that the old reservation held for every download; nine left 14,500 and
         // passed with the old reservation as well.
@@ -320,7 +320,7 @@ class TransferServicesTest {
     }
 
     @Test
-    @DisplayName("S-D0012-15 (S3-AR-02 replaced): a download whose announced size the budget refuses is FAILED with ARTIFACT_QUOTA (retryable) at the operation stage, NOT_STARTED, the numbers in the text; no row and no charge is left")
+    @DisplayName("(S3-AR-02 replaced): a download whose announced size the budget refuses is FAILED with ARTIFACT_QUOTA (retryable) at the operation stage, NOT_STARTED, the numbers in the text; no row and no charge is left")
     void anAnnouncedSizeTheBudgetRefusesIsAClassifiedFailure() {
         for (int i = 0; i < 10; i++) {
             reserveUpload(bytes(9_500, i));
@@ -334,8 +334,8 @@ class TransferServicesTest {
         assertThat(outcome.failure()).isEqualTo(new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_QUOTA, RemoteOutcome.NOT_STARTED));
         assertThat(outcome.texts().get(0)).contains("requestedBytes=6000", "liveBytes=95000", "budgetBytes=100000");
         assertThat(outcome.verdict()).isEqualTo(OperationState.FAILED);
-        assertThat(ExecutionErrorCode.ARTIFACT_QUOTA.retryableByDefault()).as("S-D0012-17: the budget is released by other transfers and the reaper").isTrue();
-        assertThat(ExecutionErrorCode.ARTIFACT_STORAGE_FULL.retryableByDefault()).as("S-D0012-17: the owner has to free the disk").isFalse();
+        assertThat(ExecutionErrorCode.ARTIFACT_QUOTA.retryableByDefault()).as("the budget is released by other transfers and the reaper").isTrue();
+        assertThat(ExecutionErrorCode.ARTIFACT_STORAGE_FULL.retryableByDefault()).as("the owner has to free the disk").isFalse();
         assertThat(registry.holding()).as("only the ten uploads").hasSize(10);
         assertThat(registry.budget().chargedBytes()).isEqualTo(95_000L);
     }

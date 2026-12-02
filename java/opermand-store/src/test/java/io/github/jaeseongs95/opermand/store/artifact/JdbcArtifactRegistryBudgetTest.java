@@ -65,7 +65,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("S-D0012-11 (store half): a row in DELETING charges nothing, so a file that cannot be deleted does not refuse new transfers; the same reservation is refused while the row is live")
+    @DisplayName("(store half): a row in DELETING charges nothing, so a file that cannot be deleted does not refuse new transfers; the same reservation is refused while the row is live")
     void aRowBeingDeletedChargesNothing() {
         ArtifactId dying = fixtures.reservedId(reserve(fixtures.upload(64)));
         fixtures.reservedId(reserve(fixtures.upload(32)));
@@ -79,7 +79,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("S-D0012-18 (store half): a row in CONSUMING charges nothing (its bytes are being moved out or removed), the tombstone after it charges one byte")
+    @DisplayName("(store half): a row in CONSUMING charges nothing (its bytes are being moved out or removed), the tombstone after it charges one byte")
     void aRowInUseChargesNothing() {
         ArtifactId file = fixtures.readyArtifact(registry, fixtures.stagedFile(64), fixtures.bytes(64, 1));
         assertThat(registry.budget().chargedBytes()).isEqualTo(64);
@@ -93,7 +93,7 @@ class JdbcArtifactRegistryBudgetTest {
     }
 
     @Test
-    @DisplayName("S-D0012-14 (store half): the announced size of a download is judged by the budget without the download's own charge: a 1 KB-like small file fits where the largest file would not, a size that does not fit is BudgetExceeded and changes nothing")
+    @DisplayName("(store half): the announced size of a download is judged by the budget without the download's own charge: a 1 KB-like small file fits where the largest file would not, a size that does not fit is BudgetExceeded and changes nothing")
     void anAnnouncedSizeIsJudgedByTheBudget() {
         ArtifactId download = fixtures.reservedId(reserve(fixtures.download(0)));
         fixtures.reservedId(reserve(fixtures.upload(60)));

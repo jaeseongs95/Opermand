@@ -51,7 +51,7 @@ class PythonSourceReceiverTest {
     private static final String PYTHON = "C:\\Program Files\\Python\\python.exe";
 
     private final RemoteScripts scripts = new RemoteScripts();
-    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester());
+    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper());
 
     // ================================================================= POSIX target
 

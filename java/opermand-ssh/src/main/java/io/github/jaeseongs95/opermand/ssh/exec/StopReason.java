@@ -9,6 +9,6 @@ enum StopReason {
     DEADLINE,
     /** Writing the standard input failed. */
     INPUT_FAILED,
-    /** The reply to the exec request was awaited and did not come (decision D3-06: unknown, as if the transport were lost). */
+    /** The reply to the exec request was awaited and did not come. */
     REPLY_TIMEOUT
 }

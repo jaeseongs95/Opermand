@@ -5,7 +5,7 @@ import java.util.Objects;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
 
 /**
- * Sealed outcome of verifying a presented Bearer string as a {@code pdt1.<id>.<secret>} device token (stage 4 design B-2, S4-DT-04..07).
+ * Sealed outcome of verifying a presented Bearer string as a {@code pdt1.<id>.<secret>} device token.
  */
 public sealed interface DeviceTokenVerification permits
     DeviceTokenVerification.Valid,

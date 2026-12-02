@@ -60,7 +60,7 @@ import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 
 /**
- * S4-MC-01..13, S4-CB-03: end-to-end Streamable HTTP verification of the 24 MCP tools
+ * end-to-end Streamable HTTP verification of the 24 MCP tools
  * and MCP Apps card resource running inside the real two-port {@link PortalServerApplication}.
  */
 class McpToolsBehaviorTest {
@@ -80,7 +80,7 @@ class McpToolsBehaviorTest {
     }
 
     @Test
-    @DisplayName("S4-MC-01..11, S4-MC-13: exercises live MCP tools, idempotency, strict schemas, and card resource over HTTP")
+    @DisplayName("exercises live MCP tools, idempotency, strict schemas, and card resource over HTTP")
     void fullMcpToolLifecycleAndContracts(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """
@@ -157,7 +157,7 @@ class McpToolsBehaviorTest {
                 .startsWith("Contract 3.0. ")
                 .endsWith("Corresponding source (AGPL-3.0-or-later): https://example.org/opermand/tree/v3.0.0");
 
-            // S4-MC-01: all 24 tools listed
+            // all 24 tools listed
             JsonNode tools = session.call("tools/list", Map.of()).path("result").path("tools");
             assertThat(tools).hasSize(24);
             assertThat(findTool(tools, "submit").path("description").asString()).contains("sudo inside command");
@@ -184,7 +184,7 @@ class McpToolsBehaviorTest {
             assertThat(alphaTarget.path("isDefault").asBoolean()).isTrue();
             assertThat(alphaTarget.path("gui")).isNotNull();
 
-            // & S4-MC-08: command + elevate=true -> OPERATION_INPUT_CONFLICT + 3-field error + matching text
+            // & command + elevate=true -> OPERATION_INPUT_CONFLICT + 3-field error + matching text
             JsonNode elevateErr = session.toolFailure("submit", Map.of(
                 "kind", "command",
                 "operationKey", "cmd-elevate-err-0001",
@@ -216,7 +216,7 @@ class McpToolsBehaviorTest {
             assertThat(session.toolSuccess("cancel", Map.of("id", opId)).path("data").path("state").asString())
                 .isEqualTo("cancelled");
 
-            // & S4-MC-05..07, S4-MC-11: desktop-open schema, idempotency, conflict, closed non-reopen
+            // & desktop-open schema, idempotency, conflict, closed non-reopen
             JsonNode rawReqKey = session.call("tools/call", Map.of("name", "desktop-open", "arguments", Map.of(
                 "target", "default", "expectedTargetRevision", alphaRev, "requestKey", "legacy-req-key-00001", "operationKey", "desktop-open-op-0001"
             )));
@@ -245,7 +245,7 @@ class McpToolsBehaviorTest {
                 "target", "default", "expectedTargetRevision", alphaRev, "operationKey", "desktop-open-op-0001"
             )).path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
 
-            // & S4-MC-02..04, S4-MC-13: files required operationKey, copy/stat/remove idempotency & cross-action conflict
+            // & files required operationKey, copy/stat/remove idempotency & cross-action conflict
             StagedFileService stagedFiles = portal.parent().getBean(StagedFileService.class);
             Digester digester = portal.parent().getBean(Digester.class);
             byte[] fileBytes = "staged payload".getBytes(StandardCharsets.UTF_8);
@@ -317,7 +317,7 @@ class McpToolsBehaviorTest {
             assertThat(session.toolSuccess("artifact-finish", Map.of("id", txId)).path("data").path("kind").asString())
                 .isEqualTo("upload");
 
-            // S4-MC-10: unknown budget saturated -> submit refuses with OPERATION_RECONCILIATION_CAPACITY (retryable=true, executionAttempted=false)
+            // unknown budget saturated -> submit refuses with OPERATION_RECONCILIATION_CAPACITY (retryable=true, executionAttempted=false)
             OperationJournal opJournal = portal.parent().getBean(OperationJournal.class);
             ResolvedTarget alphaResolved = portal.parent().getBean(CurrentTargets.class).require(new TargetId("default"));
             ConcurrencyLimits limits = portal.parent().getBean(ConcurrencyLimits.class);

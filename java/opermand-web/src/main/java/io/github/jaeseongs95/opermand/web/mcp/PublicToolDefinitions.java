@@ -18,6 +18,8 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -97,6 +99,7 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 
 /**
  * Registers the 15 public Contract 3.0 MCP tools ({@code targets}, {@code submit}, {@code observe}, {@code cancel},
@@ -356,13 +359,14 @@ public class PublicToolDefinitions {
                 throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
             }
 
-            NewOperation newOp = NewOperation.of(digester, opKey, MCP_OWNER, target.target().id(), target.revision(),
+            OwnerId callerOwner = resolveCallerOwner();
+            NewOperation newOp = NewOperation.of(digester, opKey, callerOwner, target.target().id(), target.revision(),
                 target.target().writeProfile(), input, new ConflictKey.None(), new Deadline.None());
 
             Optional<Operation> existing = journal.findByRequestKey(opKey);
             if (existing.isPresent()) {
                 Operation foundExisting = existing.orElseThrow();
-                if (!foundExisting.hasContract(newOp.contractDigest())) {
+                if (!foundExisting.owner().equals(callerOwner) || !foundExisting.hasContract(newOp.contractDigest())) {
                     throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
                 }
                 return presenter.presentOperation(foundExisting, false, null);
@@ -454,6 +458,7 @@ public class PublicToolDefinitions {
             }
             long waitMs = optLong(args, "waitMs", 0L);
 
+            OwnerId callerOwner = resolveCallerOwner();
             Operation targetOp;
             if (hasId) {
                 targetOp = journal.find(parseOpId(requireString(args, "id", RequestErrorCode.OPERATION_LOOKUP_REQUIRED)))
@@ -462,10 +467,13 @@ public class PublicToolDefinitions {
                 targetOp = journal.findByRequestKey(parseKey(requireString(args, "operationKey", RequestErrorCode.OPERATION_LOOKUP_REQUIRED), OperationErrorCode.INVALID_OPERATION_REQUEST_KEY))
                     .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
             }
+            if (!targetOp.owner().equals(callerOwner)) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+            }
 
             Observation observation;
             try {
-                observation = operations.observe(targetOp.id(), Duration.ofMillis(waitMs), new CancelSource(), MCP_OWNER).toCompletableFuture().join();
+                observation = operations.observe(targetOp.id(), Duration.ofMillis(waitMs), new CancelSource(), callerOwner).toCompletableFuture().join();
             } catch (CompletionException ce) {
                 if (ce.getCause() instanceof RuntimeException re) {
                     throw re;
@@ -479,15 +487,17 @@ public class PublicToolDefinitions {
 
     private CallToolResult handleCancel(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             OperationId id = parseOpId(requireString(args, "id", RequestErrorCode.OPERATION_LOOKUP_REQUIRED));
-            Operation cancelled = operations.cancel(id, MCP_OWNER);
+            Operation cancelled = operations.cancel(id, callerOwner);
             return presenter.presentOperation(cancelled, false, null);
         });
     }
 
     private CallToolResult handleFiles(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             String action = requireString(args, "action", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED);
             ArtifactUuid uuid = parseUuid(requireString(args, "uuid", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
@@ -501,11 +511,11 @@ public class PublicToolDefinitions {
                     }
                 }
                 if ("stat".equals(action)) {
-                    StagedFileView view = stagedFiles.stat(MCP_OWNER, uuid, opKeyRaw);
+                    StagedFileView view = stagedFiles.stat(callerOwner, uuid, opKeyRaw);
                     return presenter.presentFilesData(FilesActionWire.STAT, uuid.text(), view, null);
                 }
-                stagedFiles.remove(MCP_OWNER, uuid, opKeyRaw);
-                StagedFileView after = stagedFiles.stat(MCP_OWNER, uuid);
+                stagedFiles.remove(callerOwner, uuid, opKeyRaw);
+                StagedFileView after = stagedFiles.stat(callerOwner, uuid);
                 return presenter.presentFilesData(FilesActionWire.REMOVE, uuid.text(), after, null);
             }
             if (!"copy".equals(action) && !"move".equals(action)) {
@@ -529,12 +539,12 @@ public class PublicToolDefinitions {
             FilesActionWire wireAction = "move".equals(action) ? FilesActionWire.MOVE : FilesActionWire.COPY;
 
             StagedPlacement placement = stagedFiles.place(new StagedPlacementRequest(
-                MCP_OWNER, uuid, kind, opKeyRaw, resolved, expectedRev, remotePath, overwrite, elevation));
+                callerOwner, uuid, kind, opKeyRaw, resolved, expectedRev, remotePath, overwrite, elevation));
             if (placement instanceof StagedPlacement.Refused refused) {
                 throw new ArtifactRefusedException(refused.refusal());
             }
             StagedPlacement.Placed placed = (StagedPlacement.Placed) placement;
-            StagedFileView view = stagedFiles.stat(MCP_OWNER, uuid);
+            StagedFileView view = stagedFiles.stat(callerOwner, uuid);
             Operation op = journal.find(placed.operation()).orElse(null);
             return presenter.presentFilesData(wireAction, uuid.text(), view, op);
         });
@@ -542,6 +552,7 @@ public class PublicToolDefinitions {
 
     private CallToolResult handleArtifactBegin(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             RequestKey opKey = parseKey(requireString(args, "operationKey", ArtifactErrorCode.INVALID_OPERATION_KEY), ArtifactErrorCode.INVALID_OPERATION_KEY);
             TargetId targetId = parseTargetId(requireString(args, "target", RequestErrorCode.INVALID_OPERATION_INPUT));
@@ -558,7 +569,7 @@ public class PublicToolDefinitions {
             Elevation elevation = optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
 
             DirectTransferService.DirectBegin begun = directTransfers.beginUpload(
-                MCP_OWNER, opKey, targetId, expectedRev, remotePath, fileName, size, sha256, overwrite, elevation, UploadProtocol.MCP_JSON_V1);
+                callerOwner, opKey, targetId, expectedRev, remotePath, fileName, size, sha256, overwrite, elevation, UploadProtocol.MCP_JSON_V1);
             if (begun instanceof DirectTransferService.DirectBegin.Refused refused) {
                 throw new ArtifactRefusedException(refused.refusal());
             }
@@ -569,45 +580,50 @@ public class PublicToolDefinitions {
 
     private CallToolResult handleArtifactChunk(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = parseArtifactId(requireString(args, "id", ArtifactErrorCode.ARTIFACT_NOT_FOUND));
             int sequence = optIntInRange(args, "sequence", -1, 0, Integer.MAX_VALUE, ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
             String data = requireString(args, "data", ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
             byte[] decoded = chunkCodec.decodeCanonicalChunk(data);
-            ArtifactRecord updated = directTransfers.appendChunk(id, sequence, decoded, null, UploadProtocol.MCP_JSON_V1, MCP_OWNER);
+            ArtifactRecord updated = directTransfers.appendChunk(id, sequence, decoded, null, UploadProtocol.MCP_JSON_V1, callerOwner);
             return new ChunkData(sequence, updated.receivedBytes());
         });
     }
 
     private CallToolResult handleArtifactStatus(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = parseArtifactId(requireString(args, "id", ArtifactErrorCode.ARTIFACT_NOT_FOUND));
-            return presenter.presentTransferStatus(directTransfers.status(id, MCP_OWNER));
+            return presenter.presentTransferStatus(directTransfers.status(id, callerOwner));
         });
     }
 
     private CallToolResult handleArtifactFinish(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             ArtifactId id = parseArtifactId(requireString(args, "id", ArtifactErrorCode.ARTIFACT_NOT_FOUND));
-            Operation op = directTransfers.finishUpload(id, MCP_OWNER, true);
+            Operation op = directTransfers.finishUpload(id, callerOwner, true);
             return presenter.presentOperation(op, false, null);
         });
     }
 
     private CallToolResult handleArtifactRead(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             OperationId id = parseOpId(requireString(args, "id", RequestErrorCode.OPERATION_LOOKUP_REQUIRED));
             long offsetBytes = optLong(args, "offsetBytes", 0L);
             int maxBytes = optIntInRange(args, "maxBytes", 65536, 1, ChunkDigest.MAX_CHUNK_BYTES, ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
-            return directTransfers.readDownloadPage(id, offsetBytes, maxBytes, MCP_OWNER);
+            return directTransfers.readDownloadPage(id, offsetBytes, maxBytes, callerOwner);
         });
     }
 
     private CallToolResult handleDesktopOpen(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             if (args.containsKey("requestKey")) {
                 throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
@@ -617,38 +633,40 @@ public class PublicToolDefinitions {
             RequestKey opKey = parseKey(requireString(args, "operationKey", ArtifactErrorCode.INVALID_OPERATION_KEY), OperationErrorCode.INVALID_OPERATION_REQUEST_KEY);
 
             if (desktopMcpPort != null) {
-                return desktopMcpPort.open(MCP_OWNER, targetId, expectedRev, opKey);
+                return desktopMcpPort.open(callerOwner, targetId, expectedRev, opKey);
             }
             ResolvedTarget resolved = currentTargets.requireAt(targetId, expectedRev);
             DesktopLeaseBackend backend = resolveDesktopBackend(resolved.target());
-            DesktopLeaseRecord lease = desktopLeases.open(opKey, MCP_OWNER, targetId, expectedRev, backend);
+            DesktopLeaseRecord lease = desktopLeases.open(opKey, callerOwner, targetId, expectedRev, backend);
             return presenter.presentDesktopSession(lease);
         });
     }
 
     private CallToolResult handleDesktopStatus(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
             if (desktopMcpPort != null) {
-                return desktopMcpPort.status(MCP_OWNER, sessionId, epoch);
+                return desktopMcpPort.status(callerOwner, sessionId, epoch);
             }
-            DesktopLeaseRecord lease = requireActiveFallbackLease(sessionId, epoch);
+            DesktopLeaseRecord lease = requireActiveFallbackLease(sessionId, epoch, callerOwner);
             return presenter.presentDesktopSession(lease);
         });
     }
 
     private CallToolResult handleDesktopObserve(CallToolRequest request) {
         try {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
             if (desktopMcpPort != null) {
-                DesktopMcpPort.ObservedFrame observed = desktopMcpPort.observe(MCP_OWNER, sessionId, epoch);
+                DesktopMcpPort.ObservedFrame observed = desktopMcpPort.observe(callerOwner, sessionId, epoch);
                 return formatter.formatWithPngImage(Envelope.success(observed.frame()), observed.pngBytes());
             }
-            requireActiveFallbackLease(sessionId, epoch);
+            requireActiveFallbackLease(sessionId, epoch, callerOwner);
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_CAPTURE_UNAVAILABLE);
         } catch (RuntimeException ex) {
             return formatter.formatFailure(ex);
@@ -657,6 +675,7 @@ public class PublicToolDefinitions {
 
     private CallToolResult handleDesktopInput(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
@@ -666,28 +685,43 @@ public class PublicToolDefinitions {
                 long geometryRevision = requirePositiveLong(args, "geometryRevision", DesktopErrorCode.DESKTOP_INVALID_INPUT);
                 long sequence = requirePositiveLong(args, "sequence", DesktopErrorCode.DESKTOP_INVALID_INPUT);
                 DesktopActions actions = parseDesktopActions(args.get("actions"));
-                return desktopMcpPort.input(MCP_OWNER, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions);
+                return desktopMcpPort.input(callerOwner, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions);
             }
-            requireActiveFallbackLease(sessionId, epoch);
+            requireActiveFallbackLease(sessionId, epoch, callerOwner);
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INPUT_UNSUPPORTED);
         });
     }
 
     private CallToolResult handleDesktopClose(CallToolRequest request) {
         return formatter.executePublic(() -> {
+            OwnerId callerOwner = resolveCallerOwner();
             Map<String, Object> args = safeArgs(request);
             String sessionId = requireString(args, "sessionId", DesktopErrorCode.DESKTOP_NOT_FOUND);
             long epoch = optLong(args, "epoch", -1L);
             if (desktopMcpPort != null) {
-                return desktopMcpPort.close(MCP_OWNER, sessionId, epoch);
+                return desktopMcpPort.close(callerOwner, sessionId, epoch);
             }
-            DesktopLeaseRecord closed = desktopLeases.close(sessionId, epoch, MCP_OWNER);
+            DesktopLeaseRecord closed = desktopLeases.close(sessionId, epoch, callerOwner);
             return presenter.presentDesktopClose(closed);
         });
     }
 
-    private DesktopLeaseRecord requireActiveFallbackLease(String sessionId, long epoch) {
-        DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, MCP_OWNER)
+    private static OwnerId resolveCallerOwner() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated()) {
+            Object principal = auth.getPrincipal();
+            if (principal instanceof OwnerId ownerId) {
+                return ownerId;
+            }
+            if (principal instanceof AdminPrincipal adminPrincipal) {
+                return new OwnerId(adminPrincipal.ownerIdentity());
+            }
+        }
+        return MCP_OWNER;
+    }
+
+    private DesktopLeaseRecord requireActiveFallbackLease(String sessionId, long epoch, OwnerId callerOwner) {
+        DesktopLeaseRecord lease = desktopLeases.findOwned(sessionId, callerOwner)
             .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND));
         if (epoch != lease.epoch() || lease.state() == DesktopLeaseState.CLOSED) {
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_STALE_LEASE);

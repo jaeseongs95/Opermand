@@ -40,7 +40,7 @@ import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
-import io.github.jaeseongs95.opermand.app.storage.RunningDigest;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
 import io.github.jaeseongs95.opermand.domain.contract.ArtifactPage;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
@@ -487,9 +487,9 @@ public class DirectTransferService {
     }
 
     private Digest hashStoredBytes(ArtifactRecord record) {
-        RunningDigest whole = new RunningDigest();
+        StreamDigest whole = StreamDigest.sha256();
         if (record.spec().sizeBytes() == 0) {
-            return whole.finish();
+            return whole.finishSha256();
         }
         try (PayloadRead read = payloads.open(record.id())) {
             ByteBuffer buffer = ByteBuffer.allocate(ChunkDigest.MAX_CHUNK_BYTES);
@@ -504,7 +504,7 @@ public class DirectTransferService {
         } catch (IOException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
         }
-        return whole.finish();
+        return whole.finishSha256();
     }
 
     private byte[] readRange(ArtifactId id, long offsetBytes, int length, long totalBytes) {

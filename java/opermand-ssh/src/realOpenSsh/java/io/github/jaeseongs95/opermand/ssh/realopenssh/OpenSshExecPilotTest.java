@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * Cases S3-RO-01 .. S3-RO-03 of docs/migration/stage3-design.md (7.2), the real-server counterparts of pilots P3-1 and P3-3 that the MINA test server cannot answer:
+ * Cases S3-RO-01.. S3-RO-03 of migration notes, the real-server counterparts of pilots P3-1 and P3-3 that the MINA test server cannot answer:
  * does a real OpenSSH server (Linux sshd, Win32-OpenSSH) reply to an exec request that asked for a reply, and what does it do with a {@code signal} channel request?
  * They run only through the Gradle task {@code realOpenSshTest}; the outcome on a real server is known only after that run (nothing here was run on the machine that wrote it).
  */
@@ -139,8 +139,8 @@ class OpenSshExecPilotTest {
                     case WINDOWS -> {
                         // Whether Win32-OpenSSH acts on the signal is not recorded or asserted here (neither the exit status nor the exit signal is read); the test asserts only that
                         // the channel closes within the time limit, which on a command of COMMAND_SECONDS happens after the signal or after the command ended by itself. The test waits for that with a time limit and does not close the channel while the command runs: a channel
-                        // closed by the client did not end the command on Win32-OpenSSH, and a command left running was followed by a failure of S-D0038-01 in the
-                        // same run (observed; the mechanism is not confirmed, see S-D0038-02 in regression-cases.part-b.md).
+                        // closed by the client did not end the command on Win32-OpenSSH, and a command left running was followed by a failure of in the
+                        // same run.
                         Set<ClientChannelEvent> events = channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), LIMIT);
                         assertThat(events).contains(ClientChannelEvent.CLOSED);
                         assertThat(channel.isOpen()).isFalse();

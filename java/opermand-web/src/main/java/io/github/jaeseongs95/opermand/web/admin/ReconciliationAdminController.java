@@ -31,7 +31,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /**
  * {@code GET /api/operations/reconciliation} and {@code POST /api/operations/{id}/reconcile}
- * ({@code auth30: owner}, stage 4 design B-10, {@code S4-RC-01..07}).
+ *.
  */
 @RestController
 public class ReconciliationAdminController {

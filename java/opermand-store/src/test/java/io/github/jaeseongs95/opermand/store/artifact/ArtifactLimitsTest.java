@@ -35,7 +35,7 @@ class ArtifactLimitsTest {
     }
 
     @Test
-    @DisplayName("S-D0012-20: a budget below the largest file is refused (no file of that size could ever be let in, as OutputLimits refuses a budget below one output); equal is accepted")
+    @DisplayName("a budget below the largest file is refused (no file of that size could ever be let in, as OutputLimits refuses a budget below one output); equal is accepted")
     void aBudgetBelowOneFileIsRefused() {
         Duration ttl = ArtifactLimits.UPLOAD_TTL;
 

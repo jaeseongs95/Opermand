@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 /**
- * Spring Boot property converter binding secret configuration strings into {@link SecretValue} so values never leak through {@code toString()} or logs (S4-ST-05).
+ * Spring Boot property converter binding secret configuration strings into {@link SecretValue} so values never leak through {@code toString()} or logs.
  */
 @Component
 @ConfigurationPropertiesBinding

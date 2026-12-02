@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * Optional extension port for {@code GET /api/environment}, {@code POST /api/environment}, and
  * {@code POST /api/environment/restart} (U9). When absent, {@link EnvironmentAdminController} is not registered
- * and requests to {@code /api/environment*} answer 404 ({@code S4-AD-05}).
+ * and requests to {@code /api/environment*} answer 404.
  */
 public interface EnvironmentEditorPort {
 

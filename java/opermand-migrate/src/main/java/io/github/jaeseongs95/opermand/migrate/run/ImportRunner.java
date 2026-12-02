@@ -7,6 +7,8 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,6 +30,8 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
  * committed by that run) and cleans up any newly written encrypted attachment files from this rolled-back run.
  */
 public final class ImportRunner implements ApplicationRunner {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ImportRunner.class);
 
     private final MigrationInput input;
     private final TargetSchema schema;
@@ -96,8 +100,8 @@ public final class ImportRunner implements ApplicationRunner {
         Set<Path> files = new HashSet<>();
         try (Stream<Path> walk = Files.walk(attachments)) {
             walk.filter(Files::isRegularFile).forEach(files::add);
-        } catch (IOException ignored) {
-            // Best-effort snapshot for rollback cleanup.
+        } catch (IOException ex) {
+            LOG.debug("Unable to snapshot attachment files under {}", attachments, ex);
         }
         return files;
     }
@@ -113,8 +117,8 @@ public final class ImportRunner implements ApplicationRunner {
                     Files.deleteIfExists(candidate);
                 }
             }
-        } catch (IOException ignored) {
-            // Best-effort rollback cleanup; orphan reaper quarantines anything left behind.
+        } catch (IOException ex) {
+            LOG.warn("Best-effort rollback attachment cleanup failed under {}", attachments, ex);
         }
     }
 

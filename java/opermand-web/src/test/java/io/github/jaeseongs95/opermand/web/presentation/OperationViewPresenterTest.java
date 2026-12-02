@@ -89,7 +89,6 @@ import io.github.jaeseongs95.opermand.domain.contract.GuiStatusWire;
 import io.github.jaeseongs95.opermand.domain.contract.OperationData;
 import io.github.jaeseongs95.opermand.domain.contract.OutputPage;
 import io.github.jaeseongs95.opermand.domain.contract.OutputReferenceStateWire;
-import io.github.jaeseongs95.opermand.domain.contract.PlatformWire;
 import io.github.jaeseongs95.opermand.domain.contract.RemoteCleanupWire;
 import io.github.jaeseongs95.opermand.domain.contract.SessionData;
 import io.github.jaeseongs95.opermand.domain.contract.StagedFile;
@@ -169,6 +168,7 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
@@ -242,7 +242,7 @@ class OperationViewPresenterTest {
         assertThat(data.targets().get(1).gui().status()).isEqualTo(GuiStatusWire.DISABLED);
         assertThat(data.targets().get(1).filePolicy().mode()).isEqualTo(FileAccessModeWire.TEST_SERVER_BYPASS);
         assertThat(data.targets().get(2).gui().status()).isEqualTo(GuiStatusWire.DISABLED);
-        assertThat(data.targets().get(3).platform()).isEqualTo(PlatformWire.WINDOWS);
+        assertThat(data.targets().get(3).platform()).isEqualTo(TargetOs.WINDOWS);
         assertThat(data.targets().get(3).gui().backend()).isEqualTo(GuiBackendWire.RDP);
         assertThat(data.targets().get(4).gui().status()).isEqualTo(GuiStatusWire.DISABLED);
 

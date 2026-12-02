@@ -4,8 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
+import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
+import io.github.jaeseongs95.opermand.domain.target.CommandShell;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -20,7 +25,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Cases S2-CO-02 and S2-CO-03 of docs/migration/stage2-design.md (5.1, 5.2, 5.4): the contract records, written by Jackson 3, have the structure the 2.x baseline
+ * Cases S2-CO-02 and S2-CO-03 of migration notes: the contract records, written by Jackson 3, have the structure the 2.x baseline
  * (contract/mcp/tools/*.json {@code outputSchema} and contract/mcp/envelope.schema.json) pins: the key set, the required keys, {@code additionalProperties: false},
  * the enum vocabularies, the string patterns and the integer ranges; null fields are written. The baseline files are read from the test class path.
  *
@@ -46,12 +51,12 @@ class ContractRecordsStructureTest {
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
     @Test
-    @DisplayName("S2-CO-02 S4-CB-11 targets: TargetsData has the baseline keys, required keys and vocabularies; an absent gui is left out and gui has no openRequest")
+    @DisplayName("S2-CO-02 targets: TargetsData has the baseline keys, required keys and vocabularies; an absent gui is left out and gui has no openRequest")
     void targetsDataMatchesTheBaseline() {
         assertToolConforms("targets", fullTargets(), true);
 
-        TargetsData minimal = new TargetsData(List.of(new TargetData(TARGET, "Linux one", false, false, null, PlatformWire.WINDOWS,
-            new TargetCapabilitiesData(CommandShellWire.WINDOWS_POWERSHELL_5_1, false, false, false, false, false, false), null, null)), null,
+        TargetsData minimal = new TargetsData(List.of(new TargetData(TARGET, "Linux one", false, false, null, TargetOs.WINDOWS,
+            new TargetCapabilitiesData(CommandShell.WINDOWS_POWERSHELL_5_1, false, false, false, false, false, false), null, null)), null,
             new LimitsData(1L, 2L, 3L, 4L, 5L, 6L), ApprovalData.of("https://portal.example.test/"));
         assertToolConforms("targets", minimal, false);
         JsonNode target = wire(minimal).path("targets").get(0);
@@ -96,7 +101,7 @@ class ContractRecordsStructureTest {
         for (JsonNode value : allNull.values()) {
             assertThat(value.isNull()).isTrue();
         }
-        JsonNode exitedByNegative = wire(new ExecutionData(ExecutionPhaseWire.SETTLED, ExecutionReasonWire.DEADLINE, RemoteStateWire.UNKNOWN, -1L, null, Boolean.FALSE,
+        JsonNode exitedByNegative = wire(new ExecutionData(ExecutionPhaseWire.SETTLED, ExecutionReason.DEADLINE, RemoteState.UNKNOWN, -1L, null, Boolean.FALSE,
             null, 60_000L, null, null, null, null, null, null));
         assertThat(exitedByNegative.path("exitCode").longValue()).isEqualTo(-1L);
         assertThat(exitedByNegative.path("automaticReplay").booleanValue()).isFalse();
@@ -196,17 +201,17 @@ class ContractRecordsStructureTest {
         assertVocabulary("cancel", OperationState.class, "operationData", "state");
         assertVocabulary("artifact-finish", OperationState.class, "operationData", "state");
         assertVocabulary("submit", ApprovalModeWire.class, "operationData", "approvalMode");
-        assertVocabulary("submit", RemoteOutcomeWire.class, "operationData", "remoteOutcome");
+        assertVocabulary("submit", RemoteOutcome.class, "operationData", "remoteOutcome");
         assertVocabulary("submit", RemoteCleanupWire.class, "operationData", "remoteCleanup");
         assertVocabulary("submit", DiagnosticOriginWire.class, "operationData", "diagnostic", "origin");
         assertVocabulary("submit", OutputReferenceStateWire.class, "operationData", "output", "state");
         assertVocabulary("submit", ExecutionPhaseWire.class, "executionData", "phase");
-        assertVocabulary("submit", ExecutionReasonWire.class, "executionData", "reason");
-        assertVocabulary("submit", RemoteStateWire.class, "executionData", "remoteState");
+        assertVocabulary("submit", ExecutionReason.class, "executionData", "reason");
+        assertVocabulary("submit", RemoteState.class, "executionData", "remoteState");
         assertVocabulary("submit", SignalDeliveryWire.class, "executionData", "signalDelivery");
         assertVocabulary("submit", OutputStateWire.class, "executionData", "outputState");
-        assertVocabulary("targets", PlatformWire.class, "targetData", "targets", "[]", "platform");
-        assertVocabulary("targets", CommandShellWire.class, "targetData", "targets", "[]", "capabilities", "commandShell");
+        assertVocabulary("targets", TargetOs.class, "targetData", "targets", "[]", "platform");
+        assertVocabulary("targets", CommandShell.class, "targetData", "targets", "[]", "capabilities", "commandShell");
         assertVocabulary("targets", FileAccessModeWire.class, "targetData", "targets", "[]", "filePolicy", "mode");
         assertVocabulary("targets", GuiBackendWire.class, "targetData", "targets", "[]", "gui", "backend");
         assertVocabulary("targets", GuiLifecycleWire.class, "targetData", "targets", "[]", "gui", "lifecycle");
@@ -335,7 +340,7 @@ class ContractRecordsStructureTest {
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
     @Test
-    @DisplayName("S2-CO-03 S4-CB-10 Envelope.success writes contractVersion, ok, data and error, with error null written")
+    @DisplayName("S2-CO-03 Envelope.success writes contractVersion, ok, data and error, with error null written")
     void successEnvelopeWritesFourFields() {
         JsonNode wire = wire(Envelope.success(new ChunkData(0L, 5L)));
         assertThat(wire.propertyNames()).containsExactlyInAnyOrder("contractVersion", "ok", "data", "error");
@@ -349,7 +354,7 @@ class ContractRecordsStructureTest {
     }
 
     @Test
-    @DisplayName("S2-CO-03 S4-CB-10 Envelope.failure writes contractVersion, ok, data and error, with data null written, for every ExecutionAttempt")
+    @DisplayName("S2-CO-03 Envelope.failure writes contractVersion, ok, data and error, with data null written, for every ExecutionAttempt")
     void failureEnvelopeWritesFourFields() {
         JsonNode envelope = readResource("contract/mcp/envelope.schema.json");
         for (ExecutionAttempt attempt : ExecutionAttempt.values()) {
@@ -401,19 +406,19 @@ class ContractRecordsStructureTest {
     private TargetsData fullTargets() {
         GuiDescriptor gui = new GuiDescriptor(true, GuiBackendWire.RDP, GuiLifecycleWire.MANAGED, GuiStatusWire.CONFIGURED, "ready",
             List.of(GuiActionWire.OBSERVE, GuiActionWire.POINTER, GuiActionWire.KEY, GuiActionWire.TEXT), false);
-        TargetData linux = new TargetData(TARGET, "Linux one", true, true, DIGEST, PlatformWire.LINUX,
-            new TargetCapabilitiesData(CommandShellWire.POSIX, true, true, true, true, true, true), gui,
+        TargetData linux = new TargetData(TARGET, "Linux one", true, true, DIGEST, TargetOs.LINUX,
+            new TargetCapabilitiesData(CommandShell.POSIX, true, true, true, true, true, true), gui,
             FilePolicyData.of(false, false, FileAccessModeWire.CONFIGURED_ROOT, "/srv/app", NOW));
         return new TargetsData(List.of(linux), TARGET, new LimitsData(32_768L, 16_384L, 67_108_864L, 262_144L, 16_384L, 60_000L),
             ApprovalData.of("https://portal.example.test/"));
     }
 
     private OperationData fullOperation() {
-        ExecutionData execution = new ExecutionData(ExecutionPhaseWire.SETTLED, ExecutionReasonWire.EXIT, RemoteStateWire.EXITED, 0L, "SIGTERM", Boolean.FALSE,
+        ExecutionData execution = new ExecutionData(ExecutionPhaseWire.SETTLED, ExecutionReason.EXIT, RemoteState.EXITED, 0L, "SIGTERM", Boolean.FALSE,
             SignalDeliveryWire.REQUESTED, 60_000L, Boolean.TRUE, Boolean.FALSE, OutputStateWire.COMPLETE, Boolean.FALSE, new StreamMetadata(10L, 10L, 10L, false),
             new StreamMetadata(0L, 0L, 0L, false));
         return new OperationData(ID, KEY, OperationKindWire.COMMAND, OperationState.COMPLETED, TARGET, DIGEST, ApprovalModeWire.OWNER, NOW, NOW + 600_000L, NOW + 100_000L,
-            Boolean.FALSE, false, "SSH_EXECUTION_FAILED", RemoteOutcomeWire.COMPLETED, "/srv/app", new Diagnostic(DiagnosticOriginWire.POLICY, "path_outside_root", "open", 13L),
+            Boolean.FALSE, false, "SSH_EXECUTION_FAILED", RemoteOutcome.COMPLETED, "/srv/app", new Diagnostic(DiagnosticOriginWire.POLICY, "path_outside_root", "open", 13L),
             RemoteCleanupWire.CONFIRMED, execution, OutputReference.of(ID, OutputReferenceStateWire.READY, 20L, 20L, DIGEST, NOW + 900_000L),
             new ArtifactSummary("out.txt", 20L, DIGEST), new OutputPage("hello\n", 0L, 6L, 6L, 6L, DIGEST, true, NOW + 900_000L), null, false);
     }

@@ -30,7 +30,7 @@ import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
 
 /**
- * {@code S4-AD-01..03}, {@code S4-AD-05}, {@code S4-CB-04}, {@code S4-CB-21}, {@code S4-SE-13}:
+ * {@code },,,,:
  * verifies the live Admin child context route table, exact 14-route device scope, absence of legacy
  * {@code /api/session/start|logout}, 404 on unconfigured optional services ({@code /api/desktop/*}, {@code /api/environment*}),
  * and strictly read-only {@code GET} semantics against {@code contract/http/admin-routes.json}.
@@ -78,13 +78,13 @@ class AdminRoutesContractTest {
     }
 
     @Test
-    @DisplayName("S4-AD-01..03, S4-AD-05, S4-CB-04, S4-CB-21, S4-SE-13: verifies admin route registration, 14-route device scope, absent optional routes, and read-only GETs")
+    @DisplayName("verifies admin route registration, 14-route device scope, absent optional routes, and read-only GETs")
     void verifiesAdminRoutesContractAndDeviceScope(@TempDir Path root) throws Exception {
         Path baselineFile = Path.of("..", "opermand-web", "src", "test", "resources", "contract", "http", "admin-routes.json").normalize();
         assertThat(baselineFile).exists();
         JsonNode routes = MAPPER.readTree(Files.readString(baselineFile, StandardCharsets.UTF_8));
 
-        // S4-CB-21 baseline parity check: exact 14 owner-or-device routes, approve/deny owner-only, 2 download-capability routes
+        // baseline parity check: exact 14 owner-or-device routes, approve/deny owner-only, 2 download-capability routes
         Set<String> baselineDeviceOpen = new TreeSet<>();
         Set<String> baselineCapability = new TreeSet<>();
         for (JsonNode route : routes) {
@@ -122,7 +122,7 @@ class AdminRoutesContractTest {
                 registeredPaths.addAll(info.getPatternValues());
             }
 
-            // S4-AD-01 / S4-CB-04: core U6 admin paths are registered in the live admin child context
+            // core U6 admin paths are registered in the live admin child context
             assertThat(registeredPaths).contains(
                 "/api/session",
                 "/api/targets",
@@ -163,10 +163,10 @@ class AdminRoutesContractTest {
                 "/api/automation-metrics"
             );
 
-            // S4-AD-03: legacy 2.x session routes are absent
+            // legacy 2.x session routes are absent
             assertThat(registeredPaths).doesNotContain("/api/session/start", "/api/session/logout");
 
-            // S4-AD-05: absent optional services (DesktopAdminPort, EnvironmentEditorPort) are NOT registered
+            // absent optional services (DesktopAdminPort, EnvironmentEditorPort) are NOT registered
             assertThat(registeredPaths).noneMatch(p -> p.startsWith("/api/desktop") || p.startsWith("/api/environment"));
 
             RestClient adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
@@ -175,7 +175,7 @@ class AdminRoutesContractTest {
             String deviceAuth = "Bearer " + issued.token();
             String ownerAuth = "Bearer " + ADMIN_TOKEN;
 
-            // S4-AD-03 & S4-AD-05 live HTTP 404 verification
+            // & live HTTP 404 verification
             assertThat(send(adminHttp, "POST", "/api/session/start", ownerAuth, "{}").status()).isEqualTo(404);
             assertThat(send(adminHttp, "POST", "/api/session/logout", ownerAuth, "{}").status()).isEqualTo(404);
             assertThat(send(adminHttp, "POST", "/api/desktop/open", ownerAuth, "{}").status()).isEqualTo(404);
@@ -183,7 +183,7 @@ class AdminRoutesContractTest {
             assertThat(send(adminHttp, "POST", "/api/environment", ownerAuth, "{}").status()).isEqualTo(404);
             assertThat(send(adminHttp, "POST", "/api/environment/restart", ownerAuth, "{}").status()).isEqualTo(404);
 
-            // S4-AD-02 / S4-CB-21: all 14 owner-or-device routes pass security with device token (status is NOT 401/403)
+            // all 14 owner-or-device routes pass security with device token (status is NOT 401/403)
             String[][] deviceAllowedCalls = {
                 {"GET", "/api/targets", null},
                 {"POST", "/api/files/uploads", "{}"},
@@ -239,7 +239,7 @@ class AdminRoutesContractTest {
                 assertThat(r.status()).as("Device token on %s must be 401", path).isEqualTo(401);
             }
 
-            // S4-SE-13: GET endpoints never mutate audit_record or operation rows
+            // GET endpoints never mutate audit_record or operation rows
             JdbcTemplate jdbc = portal.parent().getBean(JdbcTemplate.class);
             long auditBefore = jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class);
             long opsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class);

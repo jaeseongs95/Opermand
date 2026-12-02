@@ -171,7 +171,7 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * The per-execution start guard of {@link ExecutionDispatcher} and {@link DispatchChecks} across multi-step operations and post-start refusals (
- * cases S-D0149-03, S-D0149-05 and S-D0149-06).
+ *).
  */
 class DispatchStartGuardTest {
 
@@ -215,7 +215,7 @@ class DispatchStartGuardTest {
     }
 
     @Test
-    @DisplayName("S-D0149-03a an upload with explicit permission bits passes both guard calls (upload and applyPermissions), audits start once, marks RUNNING once and settles COMPLETED")
+    @DisplayName("a an upload with explicit permission bits passes both guard calls (upload and applyPermissions), audits start once, marks RUNNING once and settles COMPLETED")
     void anExplicitPermissionUploadPassesBothGuardCallsAndCompletesOnce() {
         byte[] payload = "explicit-mode-upload".getBytes(StandardCharsets.UTF_8);
         Digest digest = DIGESTER.digest(payload);
@@ -295,7 +295,7 @@ class DispatchStartGuardTest {
     }
 
     @Test
-    @DisplayName("S-D0149-03b a first-step guard refusal settles as refused before dispatch, never enters RUNNING, and repeats the exact refusal when called again on the same guard")
+    @DisplayName("b a first-step guard refusal settles as refused before dispatch, never enters RUNNING, and repeats the exact refusal when called again on the same guard")
     void aFirstStepRefusalLeavesTheTargetUntouchedAndRepeatsOnTheSameGuard() {
         OperationId id = journal.enqueueOwnerApproved(spec(WRITE_PROFILE, new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text(""))));
         activeTarget.set(resolvedTarget("changed-host.example"));
@@ -339,7 +339,7 @@ class DispatchStartGuardTest {
     }
 
     @Test
-    @DisplayName("S-D0149-05 a DispatchRefusedException thrown after the start guard passed settles a write operation as UNKNOWN both in RUNNING and after cancel moved it to TERMINATING")
+    @DisplayName("a DispatchRefusedException thrown after the start guard passed settles a write operation as UNKNOWN both in RUNNING and after cancel moved it to TERMINATING")
     void aPostRunningDispatchRefusalInAWriteRunnerSettlesAsUnknownInsteadOfStayingRunningOrCancelled() {
         for (boolean cancelAfterStart : List.of(false, true)) {
             audits.clear();
@@ -379,7 +379,7 @@ class DispatchStartGuardTest {
     }
 
     @Test
-    @DisplayName("S-D0149-06 a DispatchRefusedException or RequestRefusedException thrown after a download started settles as a read-only local failure, discards the artifact and never becomes UNKNOWN or CANCELLED")
+    @DisplayName("a DispatchRefusedException or RequestRefusedException thrown after a download started settles as a read-only local failure, discards the artifact and never becomes UNKNOWN or CANCELLED")
     void aPostRunningRefusalInDownloadOperationRunnerSettlesAsReadOnlyLocalFailure() {
         DispatchRefusedException dispatchRefusal = new DispatchRefusedException(DispatchFailure.refused(DispatchReason.REQUEST_STATE, DispatchStage.REQUEST_STATE));
         RequestRefusedException requestRefusal = new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
@@ -467,7 +467,7 @@ class DispatchStartGuardTest {
     }
 
     @Test
-    @DisplayName("S-D0051-01 a refusal before dispatch makes a single write attempt (Principles 4.4 no whole-TX retry): a version conflict is logged as OPERATION_DISPATCH_PERSISTENCE_FAILED and leaves the operation for recovery")
+    @DisplayName("a refusal before dispatch makes a single write attempt (Principles 4.4 no whole-TX retry): a version conflict is logged as OPERATION_DISPATCH_PERSISTENCE_FAILED and leaves the operation for recovery")
     void aRefusalThatLosesTheRaceEveryTimeIsNotDroppedInSilence() {
         OperationId won = journal.enqueueOwnerApproved(spec(WRITE_PROFILE, new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text(""))));
         journal.conflictOnFailedSaves(0);

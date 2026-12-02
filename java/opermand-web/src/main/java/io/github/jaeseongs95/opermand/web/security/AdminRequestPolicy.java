@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 /**
  * Enforces {@code Origin == BRIDGE_ADMIN_ORIGIN} rules for browser mutations, token login, and Bearer requests carrying an {@code Origin} header,
  * and applies standard admin response headers ({@code Cache-Control: no-store}, {@code X-Content-Type-Options: nosniff})
- * (stage 4 design A.3, B-4, S4-WS-05, S4-SE-08).
+ *.
  */
 @Component
 public class AdminRequestPolicy {
@@ -49,7 +49,7 @@ public class AdminRequestPolicy {
         return !configured.isEmpty() && configured.equals(origin);
     }
 
-    /** Applies standard non-cacheable, no-sniff headers to every response (S4-WS-05). */
+    /** Applies standard non-cacheable, no-sniff headers to every response. */
     public void applyStandardHeaders(HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");

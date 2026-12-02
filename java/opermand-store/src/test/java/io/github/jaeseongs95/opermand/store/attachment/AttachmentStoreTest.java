@@ -51,7 +51,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 
 /**
- * S4-AT-01 through S4-AT-07: encrypted single-blob PAT1 attachment storage, schema invariants (no old body columns, no foreign keys on/to attachment, column bounds),
+ * through encrypted single-blob PAT1 attachment storage, schema invariants (no old body columns, no foreign keys on/to attachment, column bounds),
  * key rotation with permanent retired-key retention, tamper/missing detection, rollback orphan cleanup, and AttachmentReaper safety.
  */
 @StoreTest
@@ -120,7 +120,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-01: all six AttachmentRole values round-trip encrypted on disk as PAT1, owner-only, and remain decryptable after key rotation (RETIRED key retained)")
+    @DisplayName("all six AttachmentRole values round-trip encrypted on disk as PAT1, owner-only, and remain decryptable after key rotation (RETIRED key retained)")
     void allSixRolesRoundTripAndSurviveKeyRotation() throws IOException {
         List<String> payloads = List.of(
             "echo 한글 명령 && printf 'ok\\n'",
@@ -164,7 +164,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-01: explicit AttachmentKeyLocation override stores and loads keys outside the default keyring folder")
+    @DisplayName("explicit AttachmentKeyLocation override stores and loads keys outside the default keyring folder")
     void explicitKeyLocationOverrideWorks(@TempDir Path customDir) throws IOException {
         Path overrideFile = customDir.resolve("custom").resolve("override.keys");
         AttachmentKeyring customKeyring = new AttachmentKeyring(overrideFile, TestStorage.rules(), new SecureRandom(), Clock.fixed(T0, ZoneOffset.UTC));
@@ -178,7 +178,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-02: after V1..V8 none of the 10 old long-text columns exist, all 10 *_attachment_id CHAR(48) NOT NULL exist, and attachment has no path column")
+    @DisplayName("after V1..V8 none of the 10 old long-text columns exist, all 10 *_attachment_id CHAR(48) NOT NULL exist, and attachment has no path column")
     void schemaMatchesAttachmentContract() {
         List<String> oldColumns = List.of(
             "operation_command.command_text", "operation_command.caller_context", "operation_command.display_context",
@@ -211,7 +211,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-03: attachment table has zero outgoing foreign keys and zero incoming foreign keys from any other table")
+    @DisplayName("attachment table has zero outgoing foreign keys and zero incoming foreign keys from any other table")
     void attachmentHasZeroForeignKeys() {
         Long outgoing = jdbc.queryForObject(
             "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS "
@@ -225,7 +225,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-04: mid-write DB failure rolls back metadata leaving only an orphan file on disk until quarantined after grace window")
+    @DisplayName("mid-write DB failure rolls back metadata leaving only an orphan file on disk until quarantined after grace window")
     void midWriteFailureLeavesNoMetadataAndOrphanIsQuarantinedAfterGrace() throws IOException {
         PreparedAttachment prepared = store.prepare(AttachmentRole.COMMAND_TEXT, "orphan body".getBytes(StandardCharsets.UTF_8));
         AttachmentId orphanId = prepared.metadata().id();
@@ -247,7 +247,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-05: tampered ciphertext, swapped file (AAD mismatch), wrong role, wrong metadata sha256, missing file, and unknown key all throw AttachmentUnreadableException")
+    @DisplayName("tampered ciphertext, swapped file (AAD mismatch), wrong role, wrong metadata sha256, missing file, and unknown key all throw AttachmentUnreadableException")
     void unreadableAndTamperedAttachmentsFailClosed() throws IOException {
         PreparedAttachment first = store.prepare(AttachmentRole.COMMAND_TEXT, "alpha command".getBytes(StandardCharsets.UTF_8));
         PreparedAttachment second = store.prepare(AttachmentRole.CALLER_CONTEXT, "beta context".getBytes(StandardCharsets.UTF_8));
@@ -294,7 +294,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-06: AttachmentStore rejects bodies exceeding AttachmentLimits.maxBytes without writing a file")
+    @DisplayName("AttachmentStore rejects bodies exceeding AttachmentLimits.maxBytes without writing a file")
     void bodyExceedingMaxBytesIsRefused() {
         byte[] oversized = new byte[(int) AttachmentLimits.DEFAULT_MAX_BYTES + 1];
         assertThatThrownBy(() -> store.prepare(AttachmentRole.COMMAND_TEXT, oversized))
@@ -304,7 +304,7 @@ class AttachmentStoreTest {
     }
 
     @Test
-    @DisplayName("S4-AT-07: AttachmentReaper never deletes or quarantines files that have a row in attachment, protects <1h orphans, and quarantines >1h orphans")
+    @DisplayName("AttachmentReaper never deletes or quarantines files that have a row in attachment, protects <1h orphans, and quarantines >1h orphans")
     void reaperNeverTouchesReferencedAttachmentsAndProtectsGraceWindow() throws IOException {
         PreparedAttachment referenced = store.prepare(AttachmentRole.COMMAND_TEXT, "keep forever".getBytes(StandardCharsets.UTF_8));
         tx.executeWithoutResult(status -> store.recordMetadata(referenced.metadata()));

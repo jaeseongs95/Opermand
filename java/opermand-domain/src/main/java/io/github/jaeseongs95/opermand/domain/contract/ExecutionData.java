@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.domain.contract;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
+import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
 
 /**
  * How an execution ended (public-contract.mjs:24-33, {@code executionData}). Every component may be null: a null component is the wire null (null = wire null) and
@@ -11,7 +13,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * {@code exitCode} may be negative, {@code timeoutMs} is positive.
  */
 @JsonInclude(JsonInclude.Include.ALWAYS)
-public record ExecutionData(ExecutionPhaseWire phase, ExecutionReasonWire reason, RemoteStateWire remoteState, Long exitCode, String signal, Boolean automaticReplay,
+public record ExecutionData(ExecutionPhaseWire phase, ExecutionReason reason, RemoteState remoteState, Long exitCode, String signal, Boolean automaticReplay,
                             SignalDeliveryWire signalDelivery, Long timeoutMs, Boolean cleanupComplete, Boolean requiresReconciliation, OutputStateWire outputState,
                             Boolean captureFailed, StreamMetadata stdout, StreamMetadata stderr) {
 

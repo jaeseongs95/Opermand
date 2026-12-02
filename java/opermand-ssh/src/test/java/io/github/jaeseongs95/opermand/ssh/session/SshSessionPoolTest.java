@@ -49,7 +49,7 @@ import org.springframework.util.unit.DataSize;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 
 /**
- * Cases S3-SS-01 .. S3-SS-11 of docs/migration/stage3-design.md (8.5, 3.5 and 3.6): the session pool, the connector, the jump chain and the host key pins
+ * Cases S3-SS-01.. S3-SS-11 of migration notes: the session pool, the connector, the jump chain and the host key pins
  * of the adapter, with the real MINA client against the MINA test server. The tests that need to know whether the executor sent anything count the exec requests the
  * server received.
  */
@@ -245,7 +245,7 @@ class SshSessionPoolTest {
     }
 
     @Test
-    @DisplayName("S3-SS-04 / D3-08 three refused opens in a row close a session that has no channel in use; the request after that gets a new connection")
+    @DisplayName("S3-SS-04 / three refused opens in a row close a session that has no channel in use; the request after that gets a new connection")
     void threeRefusalsInARowCloseTheSession() throws Exception {
         startAll(AdapterFixture.defaultSettings());
         ClientSession before;

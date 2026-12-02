@@ -10,7 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * S-D0119-01 to S-D0119-09: the rule judgement at intake, decided from values only. The order of a command line is the lead's decision Q2: deny list, read-only, allow
+ * the rule judgement at intake, decided from values only. The order of a command line is the lead's decision Q2: deny list, read-only, allow
  * list, anything else is the owner's.
  */
 class RuleApprovalPolicyTest {
@@ -18,7 +18,7 @@ class RuleApprovalPolicyTest {
     private final RuleApprovalPolicy policy = new RuleApprovalPolicy();
 
     @Test
-    @DisplayName("S-D0119-01 a command whose names are all on the allow list is executed by rule; one unlisted name, or an unsure line, is the owner's")
+    @DisplayName("a command whose names are all on the allow list is executed by rule; one unlisted name, or an unsure line, is the owner's")
     void allowListRunsTheCommand() {
         TargetRule rule = RuleFixture.rule().commands("ls").build();
         assertThat(command(rule, "ls /tmp", complete("ls"), false)).isEqualTo(DecisionReason.COMMAND_SET);
@@ -27,7 +27,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-02 a denied name is refused, also inside sudo /bin/rm; the deny list wins over the allow list")
+    @DisplayName("a denied name is refused, also inside sudo /bin/rm; the deny list wins over the allow list")
     void deniedIsRefused() {
         TargetRule rule = RuleFixture.rule().commands("sudo", "rm").denied("rm").sudo().build();
         assertThat(command(rule, "sudo /bin/rm /tmp/x", sudoNames("sudo", "rm"), false)).isEqualTo(DecisionReason.POLICY_DENIED);
@@ -35,7 +35,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-03 a command no rule covers, and a target without a rule, is the owner's: nothing is pre-approved and nothing is refused")
+    @DisplayName("a command no rule covers, and a target without a rule, is the owner's: nothing is pre-approved and nothing is refused")
     void noRuleIsReview() {
         assertThat(command(RuleFixture.rule().commands("ls").build(), "uname -a", complete("uname"), false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         assertThat(decide(new RuleLookup.NoRule(), shell("uname -a", complete("uname")), false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
@@ -43,7 +43,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-04 sudo is the owner's unless the automaticSudo switch is on and the other names are listed")
+    @DisplayName("sudo is the owner's unless the automaticSudo switch is on and the other names are listed")
     void sudoNeedsItsSwitch() {
         CommandLineAnalysis analysis = sudoNames("sudo", "systemctl");
         assertThat(command(RuleFixture.rule().commands("systemctl").build(), "sudo systemctl status x", analysis, false)).isEqualTo(DecisionReason.SUDO_NOT_ENABLED);
@@ -52,7 +52,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-05 the order is deny list, read-only, allow list, the owner's: a read-only command runs without a rule, the deny list also stops a read-only command")
+    @DisplayName("the order is deny list, read-only, allow list, the owner's: a read-only command runs without a rule, the deny list also stops a read-only command")
     void readOnlyComesAfterTheDenyList() {
         assertThat(decide(new RuleLookup.NoRule(), shell("cat /etc/os-release", complete("cat")), true)).isEqualTo(DecisionReason.READ_ONLY);
         assertThat(command(RuleFixture.rule().denied("cat").build(), "cat /etc/os-release", complete("cat"), true)).isEqualTo(DecisionReason.POLICY_DENIED);
@@ -62,7 +62,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-06 the test server switch lifts the deny list and the sudo screening, for commands and for files")
+    @DisplayName("the test server switch lifts the deny list and the sudo screening, for commands and for files")
     void testServerBypass() {
         TargetRule rule = RuleFixture.rule().denied("rm").testServer().build();
         assertThat(command(rule, "rm -rf /tmp/x", complete("rm"), false)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
@@ -73,7 +73,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-07 submitted source never runs by rule alone: the owner's with a reason for each unmet condition, refused for a denied word, run on the test server")
+    @DisplayName("submitted source never runs by rule alone: the owner's with a reason for each unmet condition, refused for a denied word, run on the test server")
     void submittedSource() {
         ApprovalSubject source = new ApprovalSubject.SubmittedSource(new CommandText("python3 -I -"), complete("python3"), "python3 -I -\nprint(1)\n[]",
             ApprovalSubject.EvidenceSize.WITHIN_LIMIT);
@@ -89,7 +89,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-08 an upload runs by rule only under its switch without overwriting or elevation; it is never refused")
+    @DisplayName("an upload runs by rule only under its switch without overwriting or elevation; it is never refused")
     void uploads() {
         RuleLookup on = new RuleLookup.Rule(RuleFixture.rule().uploads().build());
         assertThat(policy.decideUpload(on, false, false)).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
@@ -101,7 +101,7 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-09 a download runs by rule under its switch; elevation also needs the sudo switch")
+    @DisplayName("a download runs by rule under its switch; elevation also needs the sudo switch")
     void downloads() {
         RuleLookup on = new RuleLookup.Rule(RuleFixture.rule().downloads().build());
         assertThat(policy.decideDownload(on, false)).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);

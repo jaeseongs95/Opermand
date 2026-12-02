@@ -16,7 +16,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 
 /**
- * Exhaustive HTTP status table for every {@link ErrorCode} constant across all 8 sealed categories (stage 4 design B-7, S4-ER-02).
+ * Exhaustive HTTP status table for every {@link ErrorCode} constant across all 8 sealed categories.
  * Uses complete {@code switch} expressions so adding any new enum constant without an explicit status fails compilation.
  */
 @Component

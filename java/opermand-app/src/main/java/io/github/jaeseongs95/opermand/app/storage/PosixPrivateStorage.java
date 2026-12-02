@@ -56,7 +56,7 @@ public final class PosixPrivateStorage implements PrivateStorage {
     }
 
     /**
-     * A rule whose read-back is the given reader. Tests use it to stand in for a file store that ignores modes (case S-D0117-07)
+     * A rule whose read-back is the given reader. Tests use it to stand in for a file store that ignores modes
      * or to exercise POSIX private-key verification cleanly on non-POSIX hosts.
      */
     public PosixPrivateStorage(PermissionReader reader) {

@@ -4,10 +4,16 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 
 /**
  * Immutable security and session metadata settings provided by the server assembly to {@code opermand-web} (preserves A-DIR).
@@ -27,10 +33,15 @@ public record WebSecuritySettings(
     String targetDisplayName,
     boolean multiTarget,
     boolean uiEnabled,
-    boolean trustProxy
+    boolean trustProxy,
+    SecretValue viewerToken,
+    SecretValue operatorToken,
+    Duration stepUpWindow,
+    Map<String, SecretValue> mcpAgentTokens
 ) {
 
     public static final int MIN_TOKEN_LENGTH = 16;
+    public static final Duration DEFAULT_STEP_UP_WINDOW = Duration.ofMinutes(15);
 
     public WebSecuritySettings(
         AdminAuthMode authMode,
@@ -47,20 +58,9 @@ public record WebSecuritySettings(
         boolean multiTarget
     ) {
         this(
-            authMode,
-            mcpToken,
-            adminToken,
-            adminOrigin,
-            oidcIssuer,
-            oidcClientId,
-            oidcClientSecret,
-            oidcOwnerSubject,
-            uiTicketKey,
-            bridgeDisplayName,
-            targetDisplayName,
-            multiTarget,
-            false,
-            false
+            authMode, mcpToken, adminToken, adminOrigin, oidcIssuer, oidcClientId,
+            oidcClientSecret, oidcOwnerSubject, uiTicketKey, bridgeDisplayName, targetDisplayName,
+            multiTarget, false, false, null, null, DEFAULT_STEP_UP_WINDOW, Map.of()
         );
     }
 
@@ -80,40 +80,94 @@ public record WebSecuritySettings(
         boolean uiEnabled
     ) {
         this(
-            authMode,
-            mcpToken,
-            adminToken,
-            adminOrigin,
-            oidcIssuer,
-            oidcClientId,
-            oidcClientSecret,
-            oidcOwnerSubject,
-            uiTicketKey,
-            bridgeDisplayName,
-            targetDisplayName,
-            multiTarget,
-            uiEnabled,
-            false
+            authMode, mcpToken, adminToken, adminOrigin, oidcIssuer, oidcClientId,
+            oidcClientSecret, oidcOwnerSubject, uiTicketKey, bridgeDisplayName, targetDisplayName,
+            multiTarget, uiEnabled, false, null, null, DEFAULT_STEP_UP_WINDOW, Map.of()
+        );
+    }
+
+    public WebSecuritySettings(
+        AdminAuthMode authMode,
+        SecretValue mcpToken,
+        SecretValue adminToken,
+        String adminOrigin,
+        String oidcIssuer,
+        String oidcClientId,
+        SecretValue oidcClientSecret,
+        String oidcOwnerSubject,
+        SecretValue uiTicketKey,
+        String bridgeDisplayName,
+        String targetDisplayName,
+        boolean multiTarget,
+        boolean uiEnabled,
+        boolean trustProxy
+    ) {
+        this(
+            authMode, mcpToken, adminToken, adminOrigin, oidcIssuer, oidcClientId,
+            oidcClientSecret, oidcOwnerSubject, uiTicketKey, bridgeDisplayName, targetDisplayName,
+            multiTarget, uiEnabled, trustProxy, null, null, DEFAULT_STEP_UP_WINDOW, Map.of()
         );
     }
 
     public WebSecuritySettings {
         Objects.requireNonNull(authMode, "authMode");
-        if (mcpToken != null && mcpToken.length() < MIN_TOKEN_LENGTH) {
-            throw new IllegalArgumentException("BRIDGE_MCP_TOKEN must be at least " + MIN_TOKEN_LENGTH + " characters");
+        validateTokenLength("BRIDGE_MCP_TOKEN", mcpToken);
+        validateTokenLength("BRIDGE_ADMIN_TOKEN", adminToken);
+        validateTokenLength("BRIDGE_VIEWER_TOKEN", viewerToken);
+        validateTokenLength("BRIDGE_OPERATOR_TOKEN", operatorToken);
+        stepUpWindow = stepUpWindow == null ? DEFAULT_STEP_UP_WINDOW : stepUpWindow;
+        if (stepUpWindow.isNegative()) {
+            throw new IllegalArgumentException("stepUpWindow must not be negative");
         }
-        if (adminToken != null && adminToken.length() < MIN_TOKEN_LENGTH) {
-            throw new IllegalArgumentException("BRIDGE_ADMIN_TOKEN must be at least " + MIN_TOKEN_LENGTH + " characters");
+        mcpAgentTokens = mcpAgentTokens == null ? Map.of() : Map.copyOf(mcpAgentTokens);
+        for (Map.Entry<String, SecretValue> entry : mcpAgentTokens.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isBlank() || "owner".equalsIgnoreCase(entry.getKey())) {
+                throw new IllegalArgumentException("Invalid MCP agent id");
+            }
+            validateTokenLength("BRIDGE_MCP_AGENT_TOKENS", entry.getValue());
         }
-        if (mcpToken != null && adminToken != null && constantTimeEquals(mcpToken, adminToken)) {
-            throw new IllegalArgumentException("BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN must be distinct");
-        }
+        validateDistinctTokens(mcpToken, adminToken, viewerToken, operatorToken, mcpAgentTokens);
         adminOrigin = adminOrigin == null ? "" : adminOrigin.trim();
         oidcIssuer = oidcIssuer == null ? "" : oidcIssuer.trim();
         oidcClientId = oidcClientId == null ? "" : oidcClientId.trim();
         oidcOwnerSubject = oidcOwnerSubject == null ? "" : oidcOwnerSubject.trim();
         bridgeDisplayName = bridgeDisplayName == null ? "" : bridgeDisplayName;
         targetDisplayName = targetDisplayName == null ? "" : targetDisplayName;
+    }
+
+    private static void validateTokenLength(String name, SecretValue token) {
+        if (token != null && token.length() < MIN_TOKEN_LENGTH) {
+            throw new IllegalArgumentException(name + " must be at least " + MIN_TOKEN_LENGTH + " characters");
+        }
+    }
+
+    private static void validateDistinctTokens(
+        SecretValue mcpToken,
+        SecretValue adminToken,
+        SecretValue viewerToken,
+        SecretValue operatorToken,
+        Map<String, SecretValue> agentTokens
+    ) {
+        List<SecretValue> seen = new ArrayList<>();
+        recordToken(seen, mcpToken);
+        recordToken(seen, adminToken);
+        recordToken(seen, viewerToken);
+        recordToken(seen, operatorToken);
+        for (SecretValue token : agentTokens.values()) {
+            recordToken(seen, token);
+        }
+    }
+
+    private static void recordToken(List<SecretValue> seen, SecretValue candidate) {
+        if (candidate == null) {
+            return;
+        }
+        for (SecretValue existing : seen) {
+            if (constantTimeEquals(existing, candidate)) {
+                throw new IllegalArgumentException("Configured bearer tokens must be distinct");
+            }
+        }
+        seen.add(candidate);
     }
 
     private static boolean constantTimeEquals(SecretValue first, SecretValue second) {
@@ -151,9 +205,35 @@ public record WebSecuritySettings(
         return constantTimeEquals(mcpToken, presented);
     }
 
+    /** Resolves an MCP bearer token against the legacy owner token or {@code BRIDGE_MCP_AGENT_TOKENS}. */
+    public Optional<OwnerId> authenticateMcpCaller(String presented) {
+        if (presented == null || presented.isEmpty()) {
+            return Optional.empty();
+        }
+        if (constantTimeEquals(mcpToken, presented)) {
+            return Optional.of(new OwnerId("owner"));
+        }
+        for (Map.Entry<String, SecretValue> entry : mcpAgentTokens.entrySet()) {
+            if (constantTimeEquals(entry.getValue(), presented)) {
+                return Optional.of(new OwnerId("mcp:" + entry.getKey()));
+            }
+        }
+        return Optional.empty();
+    }
+
     /** Constant-time comparison against {@code BRIDGE_ADMIN_TOKEN}. */
     public boolean matchesAdminToken(String presented) {
         return constantTimeEquals(adminToken, presented);
+    }
+
+    /** Constant-time comparison against {@code BRIDGE_VIEWER_TOKEN}. */
+    public boolean matchesViewerToken(String presented) {
+        return constantTimeEquals(viewerToken, presented);
+    }
+
+    /** Constant-time comparison against {@code BRIDGE_OPERATOR_TOKEN}. */
+    public boolean matchesOperatorToken(String presented) {
+        return constantTimeEquals(operatorToken, presented);
     }
 
     private static boolean constantTimeEquals(SecretValue expected, String presented) {

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 class HookLauncherTest {
 
     @Test
-    @DisplayName("S4-IN-06: HookLauncher spawns detached resident when PID missing/dead/corrupt and reuses live PID")
+    @DisplayName("HookLauncher spawns detached resident when PID missing/dead/corrupt and reuses live PID")
     void ensureResidentStartsOnceAndReusesLiveInstance(@TempDir Path tempDir) throws Exception {
         Path pidFile = tempDir.resolve("run/watcher.pid");
         Path exe = tempDir.resolve("bin/node").toAbsolutePath();

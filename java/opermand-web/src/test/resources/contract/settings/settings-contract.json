@@ -3,7 +3,7 @@
   "defaults": {
     "BRIDGE_UI_ENABLED": "false",
     "BRIDGE_UI_TOOL_PREFIX": "opermand_",
-    "BRIDGE_HOST_KEY_MODE": "tofu",
+    "BRIDGE_HOST_KEY_MODE": "strict",
     "BRIDGE_TRANSFER_MAX_BYTES": "67108864",
     "BRIDGE_TRANSFER_BUDGET_BYTES": "536870912",
     "BRIDGE_REQUEST_CAPACITY": "100",
@@ -20,10 +20,11 @@
     "BRIDGE_VAULT_URL": "",
     "BRIDGE_VAULT_MOUNT": "secret",
     "BRIDGE_VAULT_TOKEN_REF": "",
-    "BRIDGE_SOURCE_URL": ""
+    "BRIDGE_SOURCE_URL": "",
+    "BRIDGE_STEP_UP_WINDOW_SECONDS": "900"
   },
   "allowedKeys": [
-    "BRIDGE_MCP_TOKEN", "BRIDGE_ADMIN_TOKEN", "BRIDGE_UI_TICKET_KEY", "BRIDGE_ADMIN_ORIGIN",
+    "BRIDGE_MCP_TOKEN", "BRIDGE_MCP_AGENT_TOKENS", "BRIDGE_ADMIN_TOKEN", "BRIDGE_VIEWER_TOKEN", "BRIDGE_OPERATOR_TOKEN", "BRIDGE_STEP_UP_WINDOW_SECONDS", "BRIDGE_UI_TICKET_KEY", "BRIDGE_ADMIN_ORIGIN",
     "BRIDGE_UI_ENABLED", "BRIDGE_UI_TOOL_PREFIX", "BRIDGE_HOST_KEY_MODE", "BRIDGE_TRANSFER_MAX_BYTES",
     "BRIDGE_TRANSFER_BUDGET_BYTES", "BRIDGE_REQUEST_CAPACITY", "BRIDGE_QUEUE_CAPACITY", "BRIDGE_MAX_CONCURRENCY", "BRIDGE_CONFIG_PATH", "BRIDGE_DATA_DIR",
     "BRIDGE_MCP_PORT", "BRIDGE_ADMIN_PORT", "BRIDGE_ADMIN_AUTH_MODE", "BRIDGE_UPLOAD_SOURCE_HOSTS",
@@ -34,7 +35,7 @@
   ],
   "adminAuthModes": ["token", "oidc"],
   "keyPrefix": "BRIDGE_",
-  "unknownKeyPolicy": "Startup fails when the environment or an environment file holds a key with the prefix BRIDGE_ that is neither in allowedKeys nor in removedKeys, and fails with the reason below when any key in removedKeys is present. The check is a LegacyKeyGuard run before binding (stage4-design.md B-1.6a); it is not left to ConfigurationProperties ignoreUnknownFields, which does not apply to environment variables.",
+  "unknownKeyPolicy": "Startup fails when the environment or an environment file holds a key with the prefix BRIDGE_ that is neither in allowedKeys nor in removedKeys, and fails with the reason below when any key in removedKeys is present. The check is a LegacyKeyGuard run before binding; it is not left to ConfigurationProperties ignoreUnknownFields, which does not apply to environment variables.",
   "removedKeys": [
     {"key": "BRIDGE_ACCESS_TEAM_DOMAIN", "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"},
     {"key": "BRIDGE_ACCESS_AUD", "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"},

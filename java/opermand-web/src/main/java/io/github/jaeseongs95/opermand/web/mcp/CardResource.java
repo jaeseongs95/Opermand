@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * MCP Apps card resource ({@code ui://opermand/card-<sha256>.html}, {@code text/html;profile=mcp-app})
- * serving the interactive approval/file-transfer card HTML with CSP metadata from {@code server.json} (stage 4 design B-9, S4-CB-03, S4-UI-07).
+ * serving the interactive approval/file-transfer card HTML with CSP metadata from {@code server.json}.
  */
 @Component
 public class CardResource {

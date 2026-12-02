@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * Pilot P3-1 of docs/migration/stage3-design.md (3.2, decision D3-06): what the MINA 2.20.1 client reports when the exec request asks for a reply
+ * Pilot P3-1 of migration notes: what the MINA 2.20.1 client reports when the exec request asks for a reply
  * ({@code CoreModuleProperties.REQUEST_EXEC_REPLY}, default false) and the server refuses or accepts it. Against the MINA test server only; OpenSSH and Win32-OpenSSH
  * are the business of the S3-RO tests.
  *

@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.domain.target;
 
 import io.github.jaeseongs95.opermand.domain.id.CanonicalForm;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -23,17 +24,25 @@ import java.util.regex.Pattern;
  * @param queueCapacity a queue capacity of this target's own, or the default
  * @param maxConcurrency a concurrency of this target's own, or the default
  * @param desktop how the remote desktop is reached
+ * @param allowedRoot the optional allowed root directory on a Linux target
  */
 public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias readProfile, ProfileAlias writeProfile, ProfileAlias credentialRevision, Toggle enabled,
                      TargetOs os, WindowsRuntime windows, Setting<PosixPythonExecutable> posixPython, CapacityOverride queueCapacity, CapacityOverride maxConcurrency,
-                     DesktopSettings desktop) {
+                     DesktopSettings desktop, Setting<PosixRemotePath> allowedRoot) {
 
     private static final Pattern ALIAS = Pattern.compile("[a-z][a-z0-9_-]{0,31}");
 
-    /** Convenience constructor for targets without an explicit POSIX Python override. */
+    /** Convenience constructor for targets without an explicit POSIX Python override or Linux allowedRoot. */
     public Target(TargetId id, TargetDisplayName displayName, ProfileAlias readProfile, ProfileAlias writeProfile, ProfileAlias credentialRevision, Toggle enabled,
                   TargetOs os, WindowsRuntime windows, CapacityOverride queueCapacity, CapacityOverride maxConcurrency, DesktopSettings desktop) {
-        this(id, displayName, readProfile, writeProfile, credentialRevision, enabled, os, windows, Setting.unset(), queueCapacity, maxConcurrency, desktop);
+        this(id, displayName, readProfile, writeProfile, credentialRevision, enabled, os, windows, Setting.unset(), queueCapacity, maxConcurrency, desktop, Setting.unset());
+    }
+
+    /** Convenience constructor for targets without an explicit Linux allowedRoot. */
+    public Target(TargetId id, TargetDisplayName displayName, ProfileAlias readProfile, ProfileAlias writeProfile, ProfileAlias credentialRevision, Toggle enabled,
+                  TargetOs os, WindowsRuntime windows, Setting<PosixPythonExecutable> posixPython, CapacityOverride queueCapacity, CapacityOverride maxConcurrency,
+                  DesktopSettings desktop) {
+        this(id, displayName, readProfile, writeProfile, credentialRevision, enabled, os, windows, posixPython, queueCapacity, maxConcurrency, desktop, Setting.unset());
     }
 
     public Target {
@@ -49,6 +58,7 @@ public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias re
         Objects.requireNonNull(queueCapacity, "queueCapacity");
         Objects.requireNonNull(maxConcurrency, "maxConcurrency");
         Objects.requireNonNull(desktop, "desktop");
+        Objects.requireNonNull(allowedRoot, "allowedRoot");
         if (!ALIAS.matcher(readProfile.value()).matches() || !ALIAS.matcher(writeProfile.value()).matches() || !ALIAS.matcher(credentialRevision.value()).matches()
             || readProfile.equals(writeProfile)) {
             throw new IllegalArgumentException("Invalid or duplicate target configuration");
@@ -58,6 +68,9 @@ public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias re
         }
         if (os != TargetOs.LINUX && posixPython.isGiven()) {
             throw new IllegalArgumentException("POSIX Python executable requires a Linux target");
+        }
+        if (os != TargetOs.LINUX && allowedRoot.isGiven()) {
+            throw new IllegalArgumentException("POSIX allowedRoot requires a Linux target");
         }
         if (!desktop.fits(os)) {
             throw new IllegalArgumentException("Invalid desktop backend for target platform");
@@ -93,6 +106,9 @@ public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias re
             .field("target.os", os.name());
         windows.describeTo(form);
         posixPython.describeTo(form, "posix.python", PosixPythonExecutable::value);
+        if (allowedRoot instanceof Setting.Given<PosixRemotePath> givenRoot) {
+            form.field("posix.allowedRoot", givenRoot.value().value());
+        }
         queueCapacity.describeTo(form, "target.queueCapacity");
         maxConcurrency.describeTo(form, "target.maxConcurrency");
         return desktop.describeTo(form);

@@ -19,7 +19,7 @@ import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
-/** An audit failure does not leave a use case as itself (stage 3 design 11.1, decision D3-14; S3-UC-02, cases A-145, A-468, A-470, A-471). */
+/** An audit failure does not leave a use case as itself. */
 class AuditGateTest {
 
     private static final AuditEvent EVENT = new AuditEvent(AuditAction.EXECUTION_QUEUED, new OperationId("c".repeat(48)), "authority owner");

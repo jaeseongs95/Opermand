@@ -12,7 +12,7 @@ class TerminalOperationStatesTest {
     private final TerminalOperationStates states = new TerminalOperationStates();
 
     @Test
-    @DisplayName("S-D0046-02: UNKNOWN and the five settled states are terminal; non-terminal states stay watchable")
+    @DisplayName("UNKNOWN and the five settled states are terminal; non-terminal states stay watchable")
     void matchesDomainOperationStateTerminality() {
         for (OperationState state : OperationState.values()) {
             assertThat(states.isTerminal(state)).isEqualTo(state.isTerminal());

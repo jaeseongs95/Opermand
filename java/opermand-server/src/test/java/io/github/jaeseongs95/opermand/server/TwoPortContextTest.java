@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 
 /**
- * S4-WS-01..06, S4-HE-01..04: verifies the real two-port {@link PortalServerApplication}
+ * verifies the real two-port {@link PortalServerApplication}
  * parent + isolated MCP/admin child contexts, strict bean isolation, standard response headers, Actuator {@code /health}
  * on MCP port only (zero detail disclosure, parent indicator propagation), and clean parent-driven shutdown.
  */
@@ -42,7 +42,7 @@ class TwoPortContextTest {
     }
 
     @Test
-    @DisplayName("S4-WS-01..06 & S4-HE-01..04: isolates MCP and admin child contexts, exposes minimal /health on MCP port only, and shuts down cleanly")
+    @DisplayName("& isolates MCP and admin child contexts, exposes minimal /health on MCP port only, and shuts down cleanly")
     void isolatesChildContextsExposesHealthOnMcpPortOnlyAndClosesCleanly(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """
@@ -78,12 +78,12 @@ class TwoPortContextTest {
             assertThat(portal.adminPort()).isPositive();
             assertThat(portal.mcpPort()).isNotEqualTo(portal.adminPort());
 
-            // S4-WS-02: shared parent beans
+            // shared parent beans
             DataSource parentDs = portal.parent().getBean(DataSource.class);
             assertThat(portal.mcp().getBean(DataSource.class)).isSameAs(parentDs);
             assertThat(portal.admin().getBean(DataSource.class)).isSameAs(parentDs);
 
-            // S4-WS-06: strict child context bean isolation (review N14)
+            // strict child context bean isolation (review N14)
             assertThat(portal.mcp().getBeansOfType(McpSyncServer.class)).isNotEmpty();
             assertThat(portal.admin().getBeansOfType(McpSyncServer.class)).isEmpty();
             assertThat(portal.mcp().getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
@@ -92,7 +92,7 @@ class TwoPortContextTest {
             mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
             adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
 
-            // S4-HE-01: unauthenticated GET /health on MCP port returns {"status":"UP"} with zero extra keys
+            // unauthenticated GET /health on MCP port returns {"status":"UP"} with zero extra keys
             Reply healthUp = get(mcpHttp, "/health", null);
             assertThat(healthUp.status()).isEqualTo(200);
             JsonNode healthJson = MAPPER.readTree(healthUp.body());
@@ -101,7 +101,7 @@ class TwoPortContextTest {
             assertThat(healthUp.headers().getFirst(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
             assertThat(healthUp.headers().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
 
-            // S4-HE-02: parent AdmissionHealthIndicator turning DOWN propagates to MCP child /health -> 503 {"status":"DOWN"}
+            // parent AdmissionHealthIndicator turning DOWN propagates to MCP child /health -> 503 {"status":"DOWN"}
             MaintenanceStore maintenance = portal.parent().getBean(MaintenanceStore.class);
             maintenance.reserve(Instant.parse("2026-11-30T00:00:00Z"));
             try {
@@ -114,11 +114,11 @@ class TwoPortContextTest {
                 maintenance.release();
             }
 
-            // S4-HE-03: admin port has NO Actuator /health (404 when authenticated as owner)
+            // admin port has NO Actuator /health (404 when authenticated as owner)
             Reply adminHealth = get(adminHttp, "/health", "Bearer " + ADMIN_TOKEN);
             assertThat(adminHealth.status()).isEqualTo(404);
 
-            // S4-WS-01 & S4-WS-06: cross-port route isolation
+            // & cross-port route isolation
             Reply mcpInit = postJson(mcpHttp, "/mcp", "Bearer " + MCP_TOKEN,
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}");
             assertThat(mcpInit.status()).isEqualTo(200);
@@ -130,14 +130,14 @@ class TwoPortContextTest {
             assertThat(postJson(mcpHttp, "/logout", "Bearer " + MCP_TOKEN, "{}").status()).isEqualTo(404);
             assertThat(postJson(adminHttp, "/mcp", "Bearer " + ADMIN_TOKEN, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}").status()).isEqualTo(404);
 
-            // S4-WS-05: admin standard headers
+            // admin standard headers
             Reply sessionProbe = get(adminHttp, "/api/session", null);
             assertThat(sessionProbe.status()).isEqualTo(200);
             assertThat(sessionProbe.headers().getFirst(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
             assertThat(sessionProbe.headers().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
         }
 
-        // S4-WS-04: closing parent closes both ports
+        // closing parent closes both ports
         assertThatThrownBy(() -> get(mcpHttp, "/health", null)).isInstanceOf(ResourceAccessException.class);
         assertThatThrownBy(() -> get(adminHttp, "/api/session", null)).isInstanceOf(ResourceAccessException.class);
     }
@@ -145,9 +145,9 @@ class TwoPortContextTest {
     @Test
     @DisplayName("resolveVersion falls back to current version when manifest metadata is absent or blank and trims explicit values")
     void resolveVersionHandlesMissingBlankAndExplicitMetadata() {
-        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("3.2.2");
-        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("3.2.2");
-        assertThat(PortalServerApplication.resolveVersion(" 3.2.2 ")).isEqualTo("3.2.2");
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("3.3.0");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("3.3.0");
+        assertThat(PortalServerApplication.resolveVersion(" 3.3.0 ")).isEqualTo("3.3.0");
     }
 
     private static Reply get(RestClient client, String path, String authorization) {

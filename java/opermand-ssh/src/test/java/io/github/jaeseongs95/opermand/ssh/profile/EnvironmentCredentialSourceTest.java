@@ -49,7 +49,7 @@ class EnvironmentCredentialSourceTest {
     @TempDir
     Path directory;
 
-    private final TomlProfileLoader loader = new TomlProfileLoader(VALIDATOR, new RecordingProfileEvents());
+    private final TomlProfileLoader loader = new TomlProfileLoader(VALIDATOR);
 
     private StandardEnvironment environment(Map<String, String> values) {
         StandardEnvironment environment = new StandardEnvironment();
@@ -258,7 +258,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("VR-389, S-D0117-05 (2.x와 다름: 2.x threw the read error; the port answers with a result, not an exception): a key path that is a folder is not skipped and not read: the lookup is a miss that says it is not a regular file")
+    @DisplayName("VR-389, (2.x와 다름: 2.x threw the read error; the port answers with a result, not an exception): a key path that is a folder is not skipped and not read: the lookup is a miss that says it is not a regular file")
     void aKeyPathThatIsAFolderIsNotSkipped() throws IOException {
         Path folder = Files.createDirectory(directory.resolve("a-folder"));
 
@@ -268,7 +268,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0117-05: an empty key file is a miss that says it is empty")
+    @DisplayName("an empty key file is a miss that says it is empty")
     void anEmptyKeyFileIsAMiss() throws IOException {
         Path empty = file("keys/empty", "");
 
@@ -307,7 +307,7 @@ class EnvironmentCredentialSourceTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0117-03: a key path that is a symbolic link to an owner-only key file is followed and the key is used (runs where symbolic links can be made)")
+    @DisplayName("a key path that is a symbolic link to an owner-only key file is followed and the key is used (runs where symbolic links can be made)")
     void aKeyReachedByALinkIsUsed() throws IOException {
         Path real = file("keys/real", "key by link\n");
         Path link = directory.resolve("keys").resolve("link");
@@ -376,7 +376,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0117-05: an empty certificate file is a miss that says it is empty, like an empty key file (it is not used as no certificate)")
+    @DisplayName("an empty certificate file is a miss that says it is empty, like an empty key file (it is not used as no certificate)")
     void anEmptyCertificateFileIsAMiss() throws IOException {
         Path key = file("keys/id", "the key\n");
         Path certificate = file("keys/id-cert.pub", "");
@@ -408,7 +408,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("VR-396, VR-397 (2.x와 다름: 2.x asked the system keychain; 3.0 has no keychain access, decision D3-09, and says so with Unsupported instead of falling back to another source): a keychain profile is unsupported, whatever its entry says")
+    @DisplayName("VR-396, VR-397: a keychain profile is unsupported, whatever its entry says")
     void aKeychainProfileIsUnsupported() throws IOException {
         assertThat(resolve("aws-local", "auth = \"keychain\"\nkeychainEntry = \"svc/acct\"\nkeyRef = " + literal(file("keys/id", "k\n")), Map.of("SSH_MCP_PASSWORD", "p")))
             .isEqualTo(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN));
@@ -442,7 +442,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-01: a profile without auth (the agent method) with SSH_MCP_<PROFILE>_KEY gets the key, as in 2.x (EV-10)")
+    @DisplayName("a profile without auth (the agent method) with SSH_MCP_<PROFILE>_KEY gets the key, as in 2.x (EV-10)")
     void aProfileWithoutAuthGetsTheKey() throws IOException {
         Path key = file("keys/id", "the key\n");
 
@@ -452,13 +452,13 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-02: a profile without auth with only SSH_MCP_PASSWORD gets the password")
+    @DisplayName("a profile without auth with only SSH_MCP_PASSWORD gets the password")
     void aProfileWithoutAuthGetsThePassword() throws IOException {
         assertThat(revealed(passwordOf(resolve("aws-local", "", Map.of("SSH_MCP_PASSWORD", "p"))).password())).isEqualTo("p");
     }
 
     @Test
-    @DisplayName("S-D0137-03: an agent profile with both a key and a password returns KeyAndPassword so MINA tries the key first and falls back to the password")
+    @DisplayName("an agent profile with both a key and a password returns KeyAndPassword so MINA tries the key first and falls back to the password")
     void theKeyComesBeforeThePassword() throws IOException {
         Path a = file("keys/a", "key a\n");
         Path b = file("keys/b", "key b\n");
@@ -480,14 +480,14 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-04: an agent profile with only SSH_AUTH_SOCK still gets the agent, and a password takes its place when there is one")
+    @DisplayName("an agent profile with only SSH_AUTH_SOCK still gets the agent, and a password takes its place when there is one")
     void theSocketIsTheLastResort() throws IOException {
         assertThat(resolve("aws-local", "", Map.of("SSH_AUTH_SOCK", "/run/agent.sock"))).isEqualTo(new CredentialLookup.Resolved(new SshCredential.Agent()));
         assertThat(revealed(passwordOf(resolve("aws-local", "", Map.of("SSH_AUTH_SOCK", "/run/agent.sock", "SSH_MCP_PASSWORD", "p"))).password())).isEqualTo("p");
     }
 
     @Test
-    @DisplayName("S-D0137-05 (2.x와 다름: 2.x skipped a named key file that did not exist and went on; a named key that is not there is a miss that names the source of the key, never a quiet fallback to the password): an agent profile whose named key file does not exist gets a miss that names the source of the key, not the path")
+    @DisplayName("(2.x와 다름: 2.x skipped a named key file that did not exist and went on; a named key that is not there is a miss that names the source of the key, never a quiet fallback to the password): an agent profile whose named key file does not exist gets a miss that names the source of the key, not the path")
     void aNamedKeyFileThatIsMissingIsAMiss() throws IOException {
         Path missing = directory.resolve("no-such-key");
 
@@ -497,7 +497,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-06: a profile with auth = \"password\" and only a key variable gets a miss for the password variables (an explicit method is not widened)")
+    @DisplayName("a profile with auth = \"password\" and only a key variable gets a miss for the password variables (an explicit method is not widened)")
     void anExplicitPasswordProfileIgnoresTheKey() throws IOException {
         Path key = file("keys/id", "the key\n");
 
@@ -506,7 +506,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-08: an agent profile whose key file is empty gets a miss that says so, and does not fall back to the password")
+    @DisplayName("an agent profile whose key file is empty gets a miss that says so, and does not fall back to the password")
     void anEmptyKeyFileOfAnAgentProfileIsAMiss() throws IOException {
         Path empty = file("keys/empty", "");
 
@@ -516,7 +516,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-09: an agent profile whose key path is not a valid path (a NUL character, invalid on every system) gets a miss, and does not fall back to the password")
+    @DisplayName("an agent profile whose key path is not a valid path (a NUL character, invalid on every system) gets a miss, and does not fall back to the password")
     void anInvalidKeyPathOfAnAgentProfileIsAMiss() throws IOException {
         CredentialLookup lookup = resolve("aws-local", "", Map.of("SSH_MCP_KEY", "bad\0key", "SSH_MCP_PASSWORD", "p"));
 
@@ -524,7 +524,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-10: an agent profile with cert = true and a certificate file next to the key gets the certificate with the key")
+    @DisplayName("an agent profile with cert = true and a certificate file next to the key gets the certificate with the key")
     void anAgentProfileGetsTheCertificate() throws IOException {
         Path key = file("keys/id", "the key\n");
         file("keys/id-cert.pub", "the certificate\n");
@@ -536,7 +536,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-11: a key text put in a key variable instead of a path is not in the miss, whatever the profile's method")
+    @DisplayName("a key text put in a key variable instead of a path is not in the miss, whatever the profile's method")
     void aKeyTextInAKeyVariableIsNeverInAMessage() throws IOException {
         String pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETBODY\n-----END OPENSSH PRIVATE KEY-----\n";
 
@@ -550,7 +550,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-12, S-D0117-05: a certificate path that is not a regular file (a folder) is a miss that names where it was set, for a variable and for the file next to the key")
+    @DisplayName("a certificate path that is not a regular file (a folder) is a miss that names where it was set, for a variable and for the file next to the key")
     void anUnreadableCertificateNamesItsSource() throws IOException {
         Path key = file("keys/id", "the key\n");
         Files.createDirectories(directory.resolve("keys/id-cert.pub"));
@@ -568,7 +568,7 @@ class EnvironmentCredentialSourceTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S-D0137-14: a broken symbolic link at the certificate or key path is refused as not a regular file, never silently treated as absent")
+    @DisplayName("a broken symbolic link at the certificate or key path is refused as not a regular file, never silently treated as absent")
     void aBrokenSymlinkCertificateIsRefused() throws IOException {
         Path key = file("keys/id", "the key\n");
         Path missingTarget = directory.resolve("keys/no-such-cert");
@@ -592,7 +592,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-13: the warning for a key path that is not valid names the source and never holds the value, in the message or in its arguments")
+    @DisplayName("the warning for a key path that is not valid names the source and never holds the value, in the message or in its arguments")
     void theLogNeverHoldsTheKeyValue() throws IOException {
         Logger logger = (Logger) LoggerFactory.getLogger(EnvironmentCredentialSource.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -612,7 +612,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("S-D0137-07: a profile without auth and with a key variable goes through the jump resolver as Resolved with the key (not AGENT_UNSUPPORTED or CREDENTIAL_MISSING)")
+    @DisplayName("a profile without auth and with a key variable goes through the jump resolver as Resolved with the key (not AGENT_UNSUPPORTED or CREDENTIAL_MISSING)")
     void aProfileWithoutAuthIsResolvedByTheJumpResolver() throws IOException {
         Path key = file("keys/id", "the key\n");
         Path config = Files.writeString(directory.resolve("config-jump.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\n");
@@ -670,7 +670,7 @@ class EnvironmentCredentialSourceTest {
     }
 
     @Test
-    @DisplayName("EV-02, D3-09: no secret is in the text of a credential, of a lookup or of a miss")
+    @DisplayName("EV-02, no secret is in the text of a credential, of a lookup or of a miss")
     void noSecretIsInAnyText() throws IOException {
         Path key = file("keys/id", "TOP SECRET KEY TEXT\n");
 

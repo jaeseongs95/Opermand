@@ -6,6 +6,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.function.IntSupplier;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,15 +39,15 @@ class DomainBeansTest {
             assertThat(context).hasSingleBean(OperationIdGenerator.class);
             assertThat(context).hasSingleBean(ArtifactIdGenerator.class);
             assertThat(context).hasSingleBean(ArtifactUuidGenerator.class);
-            assertThat(context).hasSingleBean(AvailableCpus.class);
+            assertThat(context).hasSingleBean(IntSupplier.class);
             assertThat(context.getBean(Clock.class).getZone()).isEqualTo(ZoneOffset.UTC);
         });
     }
 
     @Test
-    @DisplayName("S2-AP-01: the AvailableCpus bean answers at least one processor")
+    @DisplayName("S2-AP-01: the availableCpus bean answers at least one processor")
     void availableCpusIsPositive() {
-        runner.run(context -> assertThat(context.getBean(AvailableCpus.class).count()).isGreaterThanOrEqualTo(1));
+        runner.run(context -> assertThat(context.getBean("availableCpus", IntSupplier.class).getAsInt()).isGreaterThanOrEqualTo(1));
     }
 
     @Test

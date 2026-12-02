@@ -118,7 +118,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0012-01 (adapter half): the size the target announced is told to the sink once, before the first block; a file that is too large announces nothing; a sink that cannot take the size ends the read before a byte")
+    @DisplayName("(adapter half): the size the target announced is told to the sink once, before the first block; a file that is too large announces nothing; a sink that cannot take the size ends the read before a byte")
     void announcesTheSizeBeforeTheFirstBlock() throws IOException {
         TransferBed testBed = start();
         Files.write(root.resolve("small.bin"), pattern(850));
@@ -234,7 +234,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-01 a file read to its last byte, with its size and SHA-256 right, is Fetched when closing the read stream then fails: a close error does not turn a verified read into TRANSPORT_LOST")
+    @DisplayName("a file read to its last byte, with its size and SHA-256 right, is Fetched when closing the read stream then fails: a close error does not turn a verified read into TRANSPORT_LOST")
     void closeFailureAfterACompleteReadKeepsTheFetchedResult() throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseWhenReading(client, ".bin"));
         byte[] content = pattern(850);
@@ -253,7 +253,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-03 a close failure that comes with the end of the channel after the last byte is still Failed(TRANSPORT_LOST): the session is discarded and the read is not tried again")
+    @DisplayName("a close failure that comes with the end of the channel after the last byte is still Failed(TRANSPORT_LOST): the session is discarded and the read is not tried again")
     void closeFailureWithAChannelThatEndedIsTransportLost() throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", true, () -> { }));
         Files.write(root.resolve("small.bin"), pattern(850));
@@ -266,7 +266,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-04 a stop, a file that changed and a sink that failed keep their own result when closing the read stream fails as well")
+    @DisplayName("a stop, a file that changed and a sink that failed keep their own result when closing the read stream fails as well")
     void closeFailureDoesNotReplaceTheResultOfAnEarlyEnd() throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseWhenReading(client, ".bin"));
         Path moving = root.resolve("moving.bin");
@@ -287,7 +287,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-05 a cancel that comes after the last byte and ends the channel before the look at the file stays Failed(CANCELLED), not TRANSPORT_LOST")
+    @DisplayName("a cancel that comes after the last byte and ends the channel before the look at the file stays Failed(CANCELLED), not TRANSPORT_LOST")
     void cancelAfterTheLastByteKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", false, cancel::cancel));
@@ -304,7 +304,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-06 a cancel that comes while the path is first looked at and ends the channel stays Failed(CANCELLED), not TRANSPORT_LOST: the live session is kept")
+    @DisplayName("a cancel that comes while the path is first looked at and ends the channel stays Failed(CANCELLED), not TRANSPORT_LOST: the live session is kept")
     void cancelDuringTheFirstLookKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, cancel::cancel));
@@ -319,7 +319,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-08 a channel that ends at the first look with nobody having stopped the transfer is still Failed(TRANSPORT_LOST) and the session is discarded")
+    @DisplayName("a channel that ends at the first look with nobody having stopped the transfer is still Failed(TRANSPORT_LOST) and the session is discarded")
     void lossAtTheFirstLookWithoutACauseIsTransportLost() throws IOException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         Files.write(root.resolve("small.bin"), pattern(850));
@@ -332,7 +332,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-27 a loss judged at the first look logs the cause at WARN with the throwable (no remote path in the message)")
+    @DisplayName("a loss judged at the first look logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAtTheFirstLookIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, () -> { }));
         Files.write(root.resolve("small.bin"), pattern(850));
@@ -345,7 +345,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-28 a connection cut while the file is read logs the cause at WARN with the throwable (no remote path in the message)")
+    @DisplayName("a connection cut while the file is read logs the cause at WARN with the throwable (no remote path in the message)")
     void lossWhileReadingIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
         TransferBed testBed = start();
         Files.write(root.resolve("small.bin"), pattern(1024 * 1024));
@@ -359,7 +359,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-29 a loss judged at the look after the last byte logs the cause at WARN with the throwable (no remote path in the message)")
+    @DisplayName("a loss judged at the look after the last byte logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAfterTheLastByteIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", false, () -> { }));
         Files.write(root.resolve("small.bin"), pattern(850));
@@ -372,7 +372,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-30 (a) a cancel that ends the channel at the first look is CANCELLED and logs no lost connection")
+    @DisplayName("(a) a cancel that ends the channel at the first look is CANCELLED and logs no lost connection")
     void aCancelAtTheFirstLookIsNotLoggedAsALoss() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAtTheFirstLook(client, cancel::cancel));
@@ -386,7 +386,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-30 (b) a cancel that ends the channel after the last byte is CANCELLED and logs no lost connection")
+    @DisplayName("(b) a cancel that ends the channel after the last byte is CANCELLED and logs no lost connection")
     void aCancelAfterTheLastByteIsNotLoggedAsALoss() throws IOException {
         CancelSource cancel = new CancelSource();
         TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", false, cancel::cancel));
@@ -418,7 +418,7 @@ class DownloadTest {
     }
 
     @Test
-    @DisplayName("S-D0013-35 a dead session while the plain SFTP channel is opened logs the cause at WARN with the throwable, while a live-session channel refusal or a cancel logs no WARN")
+    @DisplayName("a dead session while the plain SFTP channel is opened logs the cause at WARN with the throwable, while a live-session channel refusal or a cancel logs no WARN")
     void channelOpeningLogsTransportLossOnly() throws IOException {
         bed = TransferBed.start(root, true, new SftpChannels() {
             @Override

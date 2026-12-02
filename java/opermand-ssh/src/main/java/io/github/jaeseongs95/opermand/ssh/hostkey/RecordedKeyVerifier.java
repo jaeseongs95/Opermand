@@ -18,13 +18,11 @@ final class RecordedKeyVerifier implements ServerKeyVerifier {
 
     private final HostKeyMode mode;
     private final ServerKeyVerifier knownHosts;
-    private final HostKeyEvents events;
 
     /** @param knownHosts the verifier that holds the record; not asked in {@code insecure} mode */
-    RecordedKeyVerifier(HostKeyMode mode, ServerKeyVerifier knownHosts, HostKeyEvents events) {
+    RecordedKeyVerifier(HostKeyMode mode, ServerKeyVerifier knownHosts) {
         this.mode = mode;
         this.knownHosts = knownHosts;
-        this.events = events;
     }
 
     @Override
@@ -36,7 +34,7 @@ final class RecordedKeyVerifier implements ServerKeyVerifier {
         if (!accepted) {
             HostKeyRefusal.Reason reason = session.getAttribute(ObservingKnownHosts.REASON);
             HostKeyFingerprint recorded = session.getAttribute(ObservingKnownHosts.RECORDED);
-            events.refused(HostKeyRefusal.at(reason != null ? reason : HostKeyRefusal.Reason.UNKNOWN, remoteAddress, HostKeyFingerprint.of(serverKey),
+            ServerKeyPolicy.logRefusal(HostKeyRefusal.at(reason != null ? reason : HostKeyRefusal.Reason.UNKNOWN, remoteAddress, HostKeyFingerprint.of(serverKey),
                 recorded != null ? Setting.given(recorded.text()) : Setting.unset()));
         }
         return accepted;

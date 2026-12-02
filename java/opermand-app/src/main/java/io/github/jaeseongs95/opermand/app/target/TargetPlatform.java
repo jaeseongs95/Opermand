@@ -105,7 +105,7 @@ public interface TargetPlatform {
     AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release);
 
     /**
-     * Whether the server of this kind of target answers the {@code exec} request (decision D3-06). A platform whose server does not answer returns
+     * Whether the server of this kind of target answers the {@code exec} request. A platform whose server does not answer returns
      * {@link ExecReply#NOT_AWAITED}, so a failure after the request is never mistaken for a refusal.
      */
     ExecReply execReply();

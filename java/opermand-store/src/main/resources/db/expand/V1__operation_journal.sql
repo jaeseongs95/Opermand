@@ -1,4 +1,4 @@
--- Operation journal (2.x operations, operation_events and the body fields of the command journal), design 8.2, 13.2 and stage 4 design B-15 (D-0092).
+-- Operation journal (operations, operation_events, and the body fields of the command journal).
 -- Common to every DBMS: ANSI types only (CHAR, VARCHAR, INTEGER, BIGINT, DOUBLE PRECISION, TIMESTAMP(6)), no IDENTITY, no CLOB/BLOB/BYTEA/long text, no function, no trigger.
 -- Operation body texts (command_text, caller_context, display_context, launcher_command, argv_json, result_texts) are stored as encrypted attachment files under
 -- <attachments>/<id[0..2]>/<id> and referenced only by their CHAR(48) primary key in the attachment metadata table (no foreign keys to or from attachment, no path column).
@@ -66,7 +66,7 @@ CREATE TABLE operation_event (
     CONSTRAINT ck_operation_event_state CHECK (CASE WHEN state = 'PENDING' THEN 1 WHEN state = 'QUEUED' THEN 1 WHEN state = 'STARTING' THEN 1 WHEN state = 'RUNNING' THEN 1 WHEN state = 'TERMINATING' THEN 1 WHEN state = 'COMPLETED' THEN 1 WHEN state = 'FAILED' THEN 1 WHEN state = 'CANCELLED' THEN 1 WHEN state = 'DENIED' THEN 1 WHEN state = 'EXPIRED' THEN 1 WHEN state = 'UNKNOWN' THEN 1 ELSE 0 END = 1)
 );
 
--- Encrypted body attachment metadata (D-0092, stage 4 design B-15 / S4-AT-02 / S4-AT-03).
+-- Encrypted body attachment metadata.
 -- No foreign keys on this table and no foreign keys from operation_* to this table; no path column (file path is derived solely from id).
 CREATE TABLE attachment (
     id          CHAR(48)     NOT NULL,
@@ -140,7 +140,7 @@ CREATE TABLE operation_download (
     CONSTRAINT ck_operation_download_binding CHECK ((file_target_id IS NULL AND file_target_revision IS NULL) OR (file_target_id IS NOT NULL AND file_target_revision IS NOT NULL))
 );
 
--- Rule-based approval decision recorded at intake (defect D-0119, D-0122).
+-- Rule-based approval decision recorded at intake.
 CREATE TABLE operation_decision (
     operation_id     CHAR(48)    NOT NULL,
     decision         VARCHAR(7)  NOT NULL,

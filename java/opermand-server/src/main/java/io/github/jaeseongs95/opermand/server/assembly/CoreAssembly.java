@@ -13,7 +13,7 @@ import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
 import io.github.jaeseongs95.opermand.store.StoreConfiguration;
 
 /**
- * The part of the assembly that has no remote side and no execution side (decision D3-12): the storage adapters, the helper beans of the domain, and the use cases of the
+ * The part of the assembly that has no remote side and no execution side: the storage adapters, the helper beans of the domain, and the use cases of the
  * file, artifact, output, storage, agent CLI, history, capacity and lifecycle packages of opermand-app. A test that fakes the SSH boundary and the intake of uploads builds on
  * this class alone; {@link PortalAssembly} is this class with the execution side and the SSH adapter added.
  *

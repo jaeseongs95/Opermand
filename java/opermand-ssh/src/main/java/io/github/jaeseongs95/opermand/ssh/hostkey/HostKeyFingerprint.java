@@ -1,12 +1,12 @@
 package io.github.jaeseongs95.opermand.ssh.hostkey;
 
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.util.Base64;
 import java.util.Objects;
 
 import org.apache.sshd.common.util.buffer.ByteArrayBuffer;
+
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 
 /**
  * The fingerprint of a host key in the form of OpenSSH's {@code ssh-keygen -l} and of 2.x (CR-18, vendor ssh/host-key.js:10-15): {@code SHA256:} and the Base64 of the
@@ -26,12 +26,8 @@ public record HostKeyFingerprint(String text) {
     /** The fingerprint of key bytes in the SSH wire format: the blob that a {@code known_hosts} line holds in its Base64 field. */
     public static HostKeyFingerprint ofBlob(byte[] blob) {
         Objects.requireNonNull(blob, "blob");
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(blob);
-            return new HostKeyFingerprint(PREFIX + Base64.getEncoder().withoutPadding().encodeToString(digest));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("The Java runtime has no SHA-256", e);
-        }
+        byte[] digest = StreamDigest.sha256().update(blob).finish();
+        return new HostKeyFingerprint(PREFIX + Base64.getEncoder().withoutPadding().encodeToString(digest));
     }
 
     /** The fingerprint of a public key as the server presented it: MINA writes the key in its wire format and the digest is made of that. */

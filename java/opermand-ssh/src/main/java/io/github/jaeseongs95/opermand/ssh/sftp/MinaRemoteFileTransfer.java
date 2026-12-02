@@ -51,14 +51,14 @@ import org.springframework.stereotype.Component;
  *       {@code RolledBack} where a replacement was undone and the original is confirmed back, {@code Unconfirmed} otherwise, and {@code NotDispatched} when nothing was
  *       written;</li>
  *   <li>a download only reads: it is {@code Fetched}, {@code Refused} with the code the server's answer gives (permission denied is {@code PERMISSION_DENIED} and
- *       nothing else), {@code TooLarge}, or {@code Failed} (a lost connection is {@code Failed(TRANSPORT_LOST)}, never an unknown outcome: decision D3-17
+ * nothing else), {@code TooLarge}, or {@code Failed} (a lost connection is {@code Failed(TRANSPORT_LOST)}, never an unknown outcome:
  * ); </li>
  *   <li>permission bits: a target that cannot set them ({@code PermissionSupport.Unsupported}, a Windows target) is answered without calling SFTP.</li>
  * </ul>
  * An elevated request ({@link FileAccess.Elevated}) is served by the {@link ElevationPlan} it carries, and in both cases by the same adapter code as a plain one: a POSIX
  * target by the SFTP server of the target started with {@code sudo -n} ({@link SudoSftpChannels}; no server program or a {@code sudo} that needs a password refuses the
  * request before anything is written), a Windows target by the administrator probe and then the plain SFTP channel (its login either is the administrator's or is not).
- * What the 2.x Windows helper checked about owners and DACLs is not done here (decision D3-02): the {@code UNTRUSTED_OWNER}, {@code MISSING_DACL},
+ * What the 2.x Windows helper checked about owners and DACLs is not done here: the {@code UNTRUSTED_OWNER}, {@code MISSING_DACL},
  * {@code UNSAFE_ANCESTOR}, {@code UNTRUSTED_WRITER}, {@code UNSUPPORTED_ACE} and {@code SECURITY_DESCRIPTOR_TOO_LARGE} codes stay in the contract and are never produced,
  * because the SYSTEM-owned staging root they guarded does not exist in 3.0, SFTP runs with the rights of the login account (the operating system's check is the first
  * control), and the same check refused files wrongly.
@@ -269,7 +269,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         switch (inspection) {
             case PathInspection.Lost lost -> {
                 // Nothing was sent yet. A time limit or a cancel that fires during the look closes the channel and the look then fails: the cause stays what stopped the
-                // request and the live session is kept; only a loss that nobody caused is a lost connection (case S-D0013-07).
+                // request and the live session is kept; only a loss that nobody caused is a lost connection.
                 if (watch.fired().isPresent()) {
                     return new PermissionResult.NotDispatched(watch.fired().orElseThrow());
                 }
@@ -466,7 +466,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
                     yield new Attempt.Refused(denied.code());
                 }
                 // The session lives and there is no elevated channel without a refusal of the request (the server refused a channel, the program did not answer in time, the
-                // wait was interrupted): the same cause as the plain path gives, the session is kept; a stop that fired meanwhile is the cause (S-D0013-13, 14, 18 to 21).
+                // wait was interrupted): the same cause as the plain path gives, the session is kept; a stop that fired meanwhile is the cause.
                 case SudoSftpChannels.Opening.ChannelFailed failed -> {
                     if (failed.openRejected() && watch.fired().isEmpty()) {
                         lease.openRejected();
@@ -494,7 +494,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
 
     /**
      * A connection that died while the SFTP channel was opened: the session is discarded, and when no time limit or cancel caused the close, the exception is logged at WARN
-     * with its throwable (no remote path in the message), because {@code TRANSPORT_LOST} carries no cause of its own (audit F1; cases S-D0013-35 and S-D0013-36).
+     * with its throwable (no remote path in the message), because {@code TRANSPORT_LOST} carries no cause of its own.
      */
     private Attempt.Unreachable lostBeforeWork(SessionLease lease, TransferWatch watch, IOException cause) {
         lease.discard();

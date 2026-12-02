@@ -1,7 +1,7 @@
 package io.github.jaeseongs95.opermand.app.attachment;
 
 /**
- * Size limits for encrypted operation-body attachments (stage 4 design B-15, S4-AT-06).
+ * Size limits for encrypted operation-body attachments.
  *
  * @param maxBytes maximum plaintext size in UTF-8 bytes accepted for a single attachment body
  */

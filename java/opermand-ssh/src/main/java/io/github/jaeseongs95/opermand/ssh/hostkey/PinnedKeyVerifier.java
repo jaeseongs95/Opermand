@@ -17,18 +17,16 @@ final class PinnedKeyVerifier implements ServerKeyVerifier {
 
     private final PinnedFingerprintVerifier pin;
     private final RecordedKeyVerifier recorded;
-    private final HostKeyEvents events;
 
-    PinnedKeyVerifier(PinnedFingerprintVerifier pin, RecordedKeyVerifier recorded, HostKeyEvents events) {
+    PinnedKeyVerifier(PinnedFingerprintVerifier pin, RecordedKeyVerifier recorded) {
         this.pin = pin;
         this.recorded = recorded;
-        this.events = events;
     }
 
     @Override
     public boolean verifyServerKey(ClientSession session, SocketAddress remoteAddress, PublicKey serverKey) {
         if (!pin.matches(serverKey)) {
-            events.refused(HostKeyRefusal.at(HostKeyRefusal.Reason.PIN_MISMATCH, remoteAddress, HostKeyFingerprint.of(serverKey), Setting.given(pin.pin())));
+            ServerKeyPolicy.logRefusal(HostKeyRefusal.at(HostKeyRefusal.Reason.PIN_MISMATCH, remoteAddress, HostKeyFingerprint.of(serverKey), Setting.given(pin.pin())));
             return false;
         }
         recorded.recordFirstUse(session, remoteAddress, serverKey);

@@ -18,11 +18,11 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 
-/** The guard of the file stores as the use cases ask it (S3-UC-06, S-D0117): a folder is created private, one that exists is used, one that cannot be is the answer "unprotected". */
+/** The guard of the file stores as the use cases ask it: a folder is created private, one that exists is used, one that cannot be is the answer "unprotected". */
 class PrivateStorageProtectionTest {
 
     @Test
-    @DisplayName("S3-UC-06, S-D0117-06: folders that do not exist yet are created private to their owner and are accepted; a second check accepts them too")
+    @DisplayName("S3-UC-06, folders that do not exist yet are created private to their owner and are accepted; a second check accepts them too")
     void missingFoldersAreCreatedPrivate(@TempDir Path base) throws IOException {
         PrivateStorageProtection protection = new PrivateStorageProtection(new StorageRoots(base.resolve("artifacts"), base.resolve("outputs")), TestStorage.rules());
 
@@ -39,7 +39,7 @@ class PrivateStorageProtectionTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: folders that others can use are accepted as they are, so the start and the reapers are not held back by their rights")
+    @DisplayName("folders that others can use are accepted as they are, so the start and the reapers are not held back by their rights")
     void anOpenFolderIsProtected(@TempDir Path base) throws IOException {
         Path artifacts = Files.createDirectory(base.resolve("artifacts"));
         Path outputs = Files.createDirectory(base.resolve("outputs"));
@@ -55,7 +55,7 @@ class PrivateStorageProtectionTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04: a plain file where a folder should be is the answer unprotected, named by its area, with the cause kept; the answer is a value and nothing is thrown")
+    @DisplayName("a plain file where a folder should be is the answer unprotected, named by its area, with the cause kept; the answer is a value and nothing is thrown")
     void aFileInPlaceOfAFolderIsUnprotected(@TempDir Path base) throws IOException {
         Path outputs = Files.writeString(base.resolve("outputs"), "keep");
         PrivateStorageProtection protection = new PrivateStorageProtection(new StorageRoots(base.resolve("artifacts"), outputs), TestStorage.rules());
@@ -70,7 +70,7 @@ class PrivateStorageProtectionTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: a file store that cannot make a folder private is the answer unprotected and the folders are not created")
+    @DisplayName("a file store that cannot make a folder private is the answer unprotected and the folders are not created")
     void aFileStoreWithoutARuleIsUnprotected(@TempDir Path base) {
         PrivateStorageProtection protection = new PrivateStorageProtection(new StorageRoots(base.resolve("artifacts"), base.resolve("outputs")), new PrivateStorages(List.of()));
 

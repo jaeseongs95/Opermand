@@ -52,6 +52,25 @@ class SensitiveTextTest {
         "cat /proc/1234/environ",
         "cat /proc/1234/cmdline",
         "cat /proc/self/cmdline",
+        "cat /proc/self/root/etc/shadow",
+        "cat /proc/1/root/etc/sudoers",
+        "cat /proc/self/cwd/.env",
+        "cat /proc/self/cwd/secret",
+        "cat /proc/self/fd/3",
+        "cat /proc/self/fdinfo/4",
+        "cat /proc/self/mem",
+        "cat /proc/self/maps",
+        "cat /proc/self/map_files/0-1000",
+        "cat /proc/self/exe",
+        "cat /proc/self/auxv",
+        "cat /proc/self/task/1/environ",
+        "cat /proc/self/task/1/cmdline",
+        "cat /proc/self/task/1/root/etc/shadow",
+        "cat /proc/*/root/*",
+        "cat /proc/kcore",
+        "cat /proc/keys",
+        "cat /proc/key-users",
+        "cat /proc/kallsyms",
         "cat /proc/*/environ",
         "cat /proc/*/cmdline",
         "cat /proc/[0-9]*/environ",
@@ -176,6 +195,10 @@ class SensitiveTextTest {
         }
         assertThat(classifier.classify(new CommandText("printenv")).commandClass()).isEqualTo(CommandClass.SAFE);
         assertThat(classifier.classify(new CommandText("printenv AWS_SECRET_ACCESS_KEY")).commandClass()).isEqualTo(CommandClass.SAFE);
+        assertThat(classifier.classify(new CommandText("docker inspect mycontainer")).commandClass()).isEqualTo(CommandClass.SAFE);
+        assertThat(classifier.classify(new CommandText("ps auxe")).commandClass()).isEqualTo(CommandClass.SAFE);
+        assertThat(classifier.classify(new CommandText("ps e")).commandClass()).isEqualTo(CommandClass.SAFE);
+        assertThat(new SensitiveText("cat /proc/self/root/etc/shadow").isSensitive()).isTrue();
     }
 
     @Test

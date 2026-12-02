@@ -35,7 +35,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 
 /**
- * S-D0109-06 and S-D0109-07: two runners that apply the same number at the same time (common format, 3 and 6). The overlap is not assumed from a start barrier: a
+ * two runners that apply the same number at the same time (common format, 3 and 6). The overlap is not assumed from a start barrier: a
  * <em>holder</em> connection of the test keeps the claim row of the number uncommitted, so both runners are blocked on that one statement, and the test waits until the
  * database itself reports the two waiting sessions (H2: {@code INFORMATION_SCHEMA.SESSIONS}, columns {@code BLOCKER_ID}, {@code SESSION_STATE} and {@code EXECUTING_STATEMENT},
  * https://h2database.com/html/systemtables.html#sessions; the id of a session is {@code SESSION_ID()}; see {@link #sessionsWaitingFor} for what H2 shows for an INSERT wait).
@@ -103,7 +103,7 @@ class MigrationConcurrencyTest {
     /**
      * The sessions the database shows as waiting for the holder. H2 2.4.240 shows a row-lock wait of an UPDATE or DELETE as {@code SESSION_STATE = BLOCKED} with the holder's id in
      * {@code BLOCKER_ID}; the wait of an INSERT on a key that the holder has written and not committed is shown as a session that is {@code RUNNING} the INSERT, with no blocker (observed
-     * on 2.4.240 by reading {@code INFORMATION_SCHEMA.SESSIONS} while the wait lasted; see docs/migration/migration-runner.md). So a session counts as waiting when the database says that it is blocked by the holder, or that
+ * on 2.4.240 by reading {@code INFORMATION_SCHEMA.SESSIONS} while the wait lasted; see prior architecture notes). So a session counts as waiting when the database says that it is blocked by the holder, or that
      * it is executing the claim INSERT while the holder has uncommitted changes: that INSERT cannot finish before the holder ends its transaction.
      */
     private long sessionsWaitingFor(long holderSession) {
@@ -117,7 +117,7 @@ class MigrationConcurrencyTest {
     }
 
     @Test
-    @DisplayName("S-D0109-06: two runners on the same number both wait on the database's lock; afterwards there is one SUCCEEDED row, one application, and the other runner skips")
+    @DisplayName("two runners on the same number both wait on the database's lock; afterwards there is one SUCCEEDED row, one application, and the other runner skips")
     void twoRunnersApplyTheNumberOnce() throws Exception {
         long holderSession = holdTheClaimOfNumberTwo("FAILED");
         Future<Integer> first = startRunner();
@@ -134,7 +134,7 @@ class MigrationConcurrencyTest {
     }
 
     @Test
-    @DisplayName("S-D0109-07: a runner that waited for a peer whose attempt failed stops with MIGRATION_FAILED, applies nothing and adds no row")
+    @DisplayName("a runner that waited for a peer whose attempt failed stops with MIGRATION_FAILED, applies nothing and adds no row")
     void aRunnerStopsWhenThePeerFailed() throws Exception {
         long holderSession = holdTheClaimOfNumberTwo("FAILED");
         Future<Integer> waiting = startRunner();

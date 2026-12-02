@@ -52,18 +52,18 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 
 /**
- * Reads a file from a target into a new artifact and says how it ended (design 4.1,, decisions D3-17 and D3-03). The order is the one 2.x had and design 5.2
+ * Reads a file from a target into a new artifact and says how it ended. The order is the one 2.x had and design 5.2
  * fixes: an artifact row is reserved first with no bytes, the adapter looks at the file and announces its size, and the budget and the disk judge that size, then the target is read into the
  * artifact, then the stored bytes are checked against what the adapter confirmed, then the artifact is {@code READY} with its real size.
  *
  * <p>Every way to end without a verified artifact gives the reserved bytes back and answers an outcome that is {@code NOT_DISPATCHED}, needs no reconciliation and is
- * {@code FAILED}: a download only reads, so the target cannot be in doubt (D3-17). A size that the budget or the disk refused (before the first byte is read) is the same outcome with the code
+ * {@code FAILED}: a download only reads, so the target cannot be in doubt. A size that the budget or the disk refused (before the first byte is read) is the same outcome with the code
  * {@code ARTIFACT_QUOTA} or {@code ARTIFACT_STORAGE_FULL} and the numbers behind it, at stage {@code OPERATION} and {@code NOT_STARTED}. A refusal of the artifact store at the reservation is the same outcome, with the store's own code and the sentence of
  * {@link TransferOutcomes#portalFailure}; a failure to write the artifact is the same outcome with the code {@code LOCAL_IO_FAILED} and the sentence of
  * {@link TransferOutcomes#localFailure}. A runtime exception (of the registry, or of the adapter: the dispatch guard's {@code DispatchRefusedException}, a
  * {@code RequestRefusedException} of a step of the adapter such as the Windows command wrapper of the link probe, or an error of the code) gives the reserved artifact back and
  * goes on to {@code DownloadOperationRunner}, which settles it once: a refusal as refused before dispatch, anything else as a local failure of the portal, never as an unknown
- * outcome, because the target was only read (cases S-D0013-24 to S-D0013-26 and S-D0013-33).
+ * outcome, because the target was only read.
  *
  * <p>The adapter hashes the bytes it read and the use case hashes the bytes it stored; a file whose two digests or sizes differ is not delivered.
  */

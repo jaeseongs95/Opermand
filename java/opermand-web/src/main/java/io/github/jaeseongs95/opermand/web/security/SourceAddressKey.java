@@ -7,6 +7,8 @@ import java.util.Locale;
 import java.util.Objects;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Normalized client source key derived from {@code ServletRequest.getRemoteAddr()} (with trusted-loopback
@@ -15,6 +17,7 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 public record SourceAddressKey(String value) {
 
+    private static final Logger LOG = LoggerFactory.getLogger(SourceAddressKey.class);
     public static final int MAX_LENGTH = 64;
 
     public SourceAddressKey {
@@ -72,8 +75,8 @@ public record SourceAddressKey(String value) {
                     String prefix = InetAddress.getByAddress(raw).getHostAddress() + "/64";
                     return new SourceAddressKey(truncate(prefix));
                 }
-            } catch (UnknownHostException ignored) {
-                // Fall back to truncated raw string when address is non-numeric.
+            } catch (UnknownHostException ex) {
+                LOG.debug("Non-numeric remote address kept as raw truncated key", ex);
             }
         }
         return new SourceAddressKey(truncate(host));

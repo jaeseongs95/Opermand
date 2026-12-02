@@ -59,7 +59,9 @@ import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
 import io.github.jaeseongs95.opermand.domain.device.IssuedDeviceToken;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * Direct unit and filter-chain tests for {@link AdminSecurityConfiguration}, {@link McpSecurityConfiguration},
@@ -125,6 +127,25 @@ class SecurityChainsCoverageTest {
         MockFilterChain okChain = new MockFilterChain();
         bearerFilter.doFilter(okReq, okResp, okChain);
         assertThat(okChain.getRequest()).isNotNull();
+
+        // Agent-scoped MCP token authenticates as OwnerId("mcp:claude")
+        WebSecuritySettings agentSettings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, SecretValue.of(MCP_TOKEN), SecretValue.of(ADMIN_TOKEN),
+            ORIGIN, "", "", null, "", null, "", "", false, false, false,
+            null, null, Duration.ofMinutes(15), Map.of("claude", SecretValue.of("claude-agent-secret-token-1"))
+        );
+        Filter agentFilter = config.mcpSecurityFilterChain(agentSettings, fixedProvider(clock)).getFilters().get(0);
+        MockHttpServletRequest agentReq = new MockHttpServletRequest("POST", "/mcp");
+        agentReq.setServletPath("/mcp");
+        agentReq.setRemoteAddr("198.51.100.12");
+        agentReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer claude-agent-secret-token-1");
+        MockHttpServletResponse agentResp = new MockHttpServletResponse();
+        final Object[] capturedPrincipal = new Object[1];
+        agentFilter.doFilter(agentReq, agentResp, (req, res) -> {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            capturedPrincipal[0] = auth != null ? auth.getPrincipal() : null;
+        });
+        assertThat(capturedPrincipal[0]).isEqualTo(new OwnerId("mcp:claude"));
     }
 
     @Test
@@ -305,6 +326,61 @@ class SecurityChainsCoverageTest {
                     .header(HttpHeaders.ORIGIN, ORIGIN)
                     .param("token", ADMIN_TOKEN))
                 .andExpect(status().isFound());
+
+            // 4. Wave 2 role matrix (VIEWER/OPERATOR) + step-up reauth probe
+            mvc.perform(get("/api/targets").servletPath("/api/targets")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer viewer-token-secret-1234"))
+                .andExpect(status().isOk());
+            mvc.perform(get("/api/environment").servletPath("/api/environment")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer viewer-token-secret-1234"))
+                .andExpect(status().isForbidden());
+            mvc.perform(post("/api/capacity").servletPath("/api/capacity")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer viewer-token-secret-1234"))
+                .andExpect(status().isForbidden());
+            mvc.perform(post("/api/" + "a".repeat(48) + "/approve").servletPath("/api/" + "a".repeat(48) + "/approve")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer viewer-token-secret-1234"))
+                .andExpect(status().isForbidden());
+
+            mvc.perform(post("/api/" + "a".repeat(48) + "/approve").servletPath("/api/" + "a".repeat(48) + "/approve")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer operator-token-secret-123"))
+                .andExpect(status().isOk());
+            mvc.perform(post("/api/capacity").servletPath("/api/capacity")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer operator-token-secret-123"))
+                .andExpect(status().isForbidden());
+            mvc.perform(get("/api/environment").servletPath("/api/environment")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer operator-token-secret-123"))
+                .andExpect(status().isForbidden());
+            mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer operator-token-secret-123"))
+                .andExpect(status().isUnauthorized());
+
+            // Step-up reauth refreshes stale auth time in browser session (idle <30m, step-up >15m)
+            MvcResult reauthLogin = mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
+                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                    .param("token", ADMIN_TOKEN))
+                .andExpect(status().isFound())
+                .andReturn();
+            MockHttpSession stepUpSession = (MockHttpSession) reauthLogin.getRequest().getSession(false);
+            String stepUpProbe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(stepUpSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            var stepUpNode1 = tools.jackson.databind.json.JsonMapper.builder().build().readTree(stepUpProbe1);
+            assertThat(stepUpNode1.path("stepUpFresh").asBoolean()).isTrue();
+            String stepCsrf = stepUpNode1.path("csrfToken").asString();
+
+            clock.advance(Duration.ofMinutes(20));
+            String stepUpProbe2 = mvc.perform(get("/api/session").servletPath("/api/session").session(stepUpSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertThat(tools.jackson.databind.json.JsonMapper.builder().build().readTree(stepUpProbe2).path("stepUpFresh").asBoolean()).isFalse();
+
+            String refreshed = mvc.perform(post("/api/session/reauth").servletPath("/api/session/reauth")
+                    .session(stepUpSession)
+                    .header(AdminSecurityConfiguration.CSRF_HEADER_NAME, stepCsrf)
+                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"token\":\"" + ADMIN_TOKEN + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+            assertThat(tools.jackson.databind.json.JsonMapper.builder().build().readTree(refreshed).path("stepUpFresh").asBoolean()).isTrue();
         }
     }
 
@@ -341,7 +417,11 @@ class SecurityChainsCoverageTest {
                 SecretValue.of(MCP_TOKEN),
                 SecretValue.of(ADMIN_TOKEN),
                 ORIGIN,
-                "", "", null, "", null, "", "", false
+                "", "", null, "", null, "", "", false, false, false,
+                SecretValue.of("viewer-token-secret-1234"),
+                SecretValue.of("operator-token-secret-123"),
+                Duration.ofMinutes(15),
+                Map.of()
             );
         }
 
@@ -368,12 +448,12 @@ class SecurityChainsCoverageTest {
 
     @RestController
     static class DummyProtectedController {
-        @GetMapping({"/api/maintenance/status", "/api/capacity", "/api/targets", "/assets/app.js", "/downloads/{id}/{nonce}"})
+        @GetMapping({"/api/maintenance/status", "/api/capacity", "/api/targets", "/api/environment", "/assets/app.js", "/downloads/{id}/{nonce}"})
         String okGet() {
             return "ok";
         }
 
-        @PostMapping("/api/capacity")
+        @PostMapping({"/api/capacity", "/api/{id:[a-f0-9]{48}}/approve"})
         String okPost() {
             return "ok";
         }

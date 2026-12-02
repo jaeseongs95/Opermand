@@ -71,7 +71,7 @@ import io.github.jaeseongs95.opermand.web.security.TokenAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
- * {@code S4-UI-01..08}: verifies {@link StaticPageConfiguration}, {@link WebUiAndReleaseConfiguration},
+ * {@code }: verifies {@link StaticPageConfiguration}, {@link WebUiAndReleaseConfiguration},
  * static ES module serving, security headers, anonymous vs authenticated access, {@link SourceOffer} exposure,
  * and {@link CardResource} baseline compliance.
  */
@@ -91,7 +91,7 @@ class StaticPageConfigurationTest {
     );
 
     @Test
-    @DisplayName("S4-UI-01, S4-UI-06, S4-UI-08: StaticPageConfiguration serves shell routes, /app.js, and /assets/** with no-store, nosniff, and strict path checks")
+    @DisplayName("StaticPageConfiguration serves shell routes, /app.js, and /assets/** with no-store, nosniff, and strict path checks")
     void servesStaticShellAndAssetsWithSecurityHeaders() throws Exception {
         try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
             ctx.setServletContext(new MockServletContext());
@@ -160,7 +160,7 @@ class StaticPageConfigurationTest {
     }
 
     @Test
-    @DisplayName("S4-UI-01..08: Spring Security permits static UI + session-probe anonymously without session, exposes SourceOffer, and protects admin APIs")
+    @DisplayName("Spring Security permits static UI + session-probe anonymously without session, exposes SourceOffer, and protects admin APIs")
     void enforcesSecurityBoundariesForStaticUiAndSessionProbe() throws Exception {
         try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
             ctx.setServletContext(new MockServletContext());
@@ -231,7 +231,7 @@ class StaticPageConfigurationTest {
     }
 
     @Test
-    @DisplayName("S4-UI-01..07: static UI modules cover all required routes/APIs without inline scripts, and CardResource matches contract")
+    @DisplayName("static UI modules cover all required routes/APIs without inline scripts, and CardResource matches contract")
     void staticAssetsAndCardResourceMatchContract() throws IOException {
         String html = readClasspath("static/index.html");
         String appJs = readClasspath("static/app.js");
@@ -270,8 +270,9 @@ class StaticPageConfigurationTest {
             .contains("./bridge-view.js");
         assertThat(workJs).contains("/api/pending").contains("/api/targets");
         assertThat(policyJs).contains("/api/command-policy").contains("/api/command-policy/review");
-        assertThat(serversJs).contains("/api/capacity").contains("/api/desktop/").contains("/api/agent-cli");
-        assertThat(historyJs).contains("/api/history").contains("/api/automation-metrics");
+        assertThat(serversJs).contains("/api/capacity").contains("/api/desktop/").contains("/api/agent-cli")
+            .contains("action: 'credential'").contains("action: 'sas'").doesNotContain("action: 'unlock'");
+        assertThat(historyJs).contains("/api/history").contains("/api/automation-metrics").contains("/download");
         assertThat(bridgeJs).contains("/api/environment").contains("/api/version");
         assertThat(stylesCss).contains(".banner.saturated");
 

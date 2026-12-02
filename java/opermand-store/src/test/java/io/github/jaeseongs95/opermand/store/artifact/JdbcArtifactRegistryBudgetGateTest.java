@@ -27,7 +27,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 
 /**
- * S-D0058-01: two reservations of the artifact budget that run at the same moment are judged one after the other. The overlap is not assumed from a start barrier: the first
+ * two reservations of the artifact budget that run at the same moment are judged one after the other. The overlap is not assumed from a start barrier: the first
  * reservation is held open in a transaction of the test (its row written, not committed), the second one is started, and the test waits until the database itself reports a session
  * that is blocked by another one (H2: {@code INFORMATION_SCHEMA.SESSIONS}, column {@code BLOCKER_ID}). Only then is the first transaction committed, and the result is judged by the
  * invariant: the budget of 100 bytes holds one file of 60 bytes, so the second reservation must be refused. Without the gate the second one reads the sum before the first one's row is
@@ -70,7 +70,7 @@ class JdbcArtifactRegistryBudgetGateTest {
     }
 
     @Test
-    @DisplayName("S-D0058-01: a second reservation waits for the first one's transaction on the database's lock, then reads the sum that includes it and is refused; the budget is not passed")
+    @DisplayName("a second reservation waits for the first one's transaction on the database's lock, then reads the sum that includes it and is refused; the budget is not passed")
     void twoReservationsAreJudgedOneAfterTheOther() throws Exception {
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);

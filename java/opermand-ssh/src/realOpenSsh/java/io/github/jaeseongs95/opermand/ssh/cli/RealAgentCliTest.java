@@ -81,7 +81,7 @@ class RealAgentCliTest {
     void installAndStatus() throws IOException {
         byte[] tarball = tarballWithPackageJson();
         RemoteScripts scripts = new RemoteScripts();
-        PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester());
+        PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper());
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setDaemon(true);
         scheduler.initialize();

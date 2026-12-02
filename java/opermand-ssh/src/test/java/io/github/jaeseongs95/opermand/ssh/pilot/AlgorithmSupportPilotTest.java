@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * Pilot P3-3 (second half) of docs/migration/stage3-design.md (3.6 "fixed algorithms", 0.3 and A.4): does MINA 2.20.1 offer the algorithms that the 2.x portal fixed
+ * Pilot P3-3 (second half) of migration notes: does MINA 2.20.1 offer the algorithms that the 2.x portal fixed
  * (vendor-ssh-mcp-rules.md CR-24 .. CR-27, {@code ssh/algorithms.js:3-31}), in particular {@code curve25519-sha256} and {@code chacha20-poly1305@openssh.com}?
  * The names are looked up in MINA's own {@code Builtin*} registries ({@code fromFactoryName}, {@code isSupported}: the JCE of this JVM must provide the primitive), and one real
  * handshake is made with the client restricted to exactly those two.

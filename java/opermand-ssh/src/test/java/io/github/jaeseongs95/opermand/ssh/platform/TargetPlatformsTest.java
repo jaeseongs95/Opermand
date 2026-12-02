@@ -54,7 +54,7 @@ class TargetPlatformsTest {
         return CommandClassification.of(CommandClass.DESTRUCTIVE);
     };
     private final RemoteScripts scripts = new RemoteScripts();
-    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester());
+    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper());
     private final LinuxTargetPlatform linux = new LinuxTargetPlatform(classifier, new PosixCommandLineGrammar(), receiver);
     private final WindowsTargetPlatform windows = new WindowsTargetPlatform(new WindowsCommandLineGrammar(), new WindowsCommandWrapper(scripts), receiver);
 
@@ -176,7 +176,7 @@ class TargetPlatformsTest {
     void filesAndElevation() {
         assertThat(linux.permissionSupport()).isEqualTo(new PermissionSupport.Supported());
         assertThat(windows.permissionSupport()).isEqualTo(new PermissionSupport.Unsupported(UnsupportedReason.WINDOWS_SFTP_CHMOD));
-        assertThat(linux.pathPolicy(fixtures.target(TargetOs.LINUX, false))).isEqualTo(new PathPolicyBinding.NoRootPolicy());
+        assertThat(linux.pathPolicy(fixtures.target(TargetOs.LINUX, false))).isEqualTo(new PathPolicyBinding.RootPolicy(PathSyntax.POSIX));
         assertThat(windows.pathPolicy(fixtures.target(TargetOs.WINDOWS, false))).isEqualTo(new PathPolicyBinding.RootPolicy(PathSyntax.WINDOWS));
         assertThat(linux.elevationPlan()).isInstanceOf(ElevationPlan.SudoNonInteractive.class);
         assertThat(((ElevationPlan.SudoNonInteractive) linux.elevationPlan()).probe().commandLine()).isEqualTo("sudo -n true");
@@ -186,14 +186,14 @@ class TargetPlatformsTest {
     }
 
     @Test
-    @DisplayName("D3-06 both platforms await the reply to the exec request for now; the Windows answer may change with the real-server tests (S3-RW-01)")
+    @DisplayName("both platforms await the reply to the exec request for now; the Windows answer may change with the real-server tests (S3-RW-01)")
     void execReply() {
         assertThat(linux.execReply()).isEqualTo(ExecReply.AWAITED);
         assertThat(windows.execReply()).isEqualTo(ExecReply.AWAITED);
     }
 
     @Test
-    @DisplayName("S-D0119-05 D5 a Windows target reads a denied name as the last path segment in lower case; a Linux target finds a denied name among the words of the line")
+    @DisplayName("D5 a Windows target reads a denied name as the last path segment in lower case; a Linux target finds a denied name among the words of the line")
     void deniesName() {
         TargetRule windowsRule = new TargetRule(new TargetId("win"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.WINDOWS, CommandNames.none(),
             new CommandNames(List.of(new WindowsPolicyName("Microsoft.PowerShell.Management\\Remove-Item"))), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF,

@@ -44,7 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Spike (c), cases S-01 .. S-10 of docs/migration/foundation-cases.md: the MINA SSHD client against a MINA SshServer started inside the test (free port, in-memory host
+ * Spike (c), cases S-01 .. S-10 : the MINA SSHD client against a MINA SshServer started inside the test (free port, in-memory host
  * key, a temporary root as the SFTP file system, password authentication). The exec commands are answered by a CommandFactory of the test, so no shell runs.
  * Nothing leaves the machine.
  */

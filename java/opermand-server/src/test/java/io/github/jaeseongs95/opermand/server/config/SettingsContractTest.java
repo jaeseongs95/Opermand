@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * S4-CB-05: verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
+ * verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
  * ({@code settings-contract.json}) and that every one of the 32 allowed keys binds cleanly into {@link BridgeProperties}.
  */
 class SettingsContractTest {
@@ -28,7 +28,7 @@ class SettingsContractTest {
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     @Test
-    @DisplayName("S4-CB-05: product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 32 allowed keys, defaults, and 12 removed keys")
+    @DisplayName("product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 32 allowed keys, defaults, and 12 removed keys")
     void productCatalogMatchesContractBaseline() throws Exception {
         SettingsKeys catalog = SettingsKeys.loadDefault();
         Path contractPath = Path.of("..", "opermand-web", "src", "test", "resources", "contract", "settings", "settings-contract.json").normalize();
@@ -44,7 +44,7 @@ class SettingsContractTest {
 
         List<String> expectedAllowed = new ArrayList<>();
         contract.path("allowedKeys").forEach(n -> expectedAllowed.add(n.asString()));
-        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(32);
+        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(36);
 
         Map<String, String> expectedDefaults = new LinkedHashMap<>();
         contract.path("defaults").properties().forEach(e -> expectedDefaults.put(e.getKey(), e.getValue().asString()));
@@ -56,14 +56,18 @@ class SettingsContractTest {
     }
 
     @Test
-    @DisplayName("S4-CB-05: every single key in allowedKeys binds cleanly into BridgeProperties with no unbound keys")
+    @DisplayName("every single key in allowedKeys binds cleanly into BridgeProperties with no unbound keys")
     void everyAllowedKeyBindsIntoBridgeProperties() {
         SettingsKeys catalog = SettingsKeys.loadDefault();
         Map<String, Object> env = new LinkedHashMap<>();
         env.put("BRIDGE_MCP_PORT", "39124");
         env.put("BRIDGE_MCP_TOKEN", "mcp-secret-token-012345");
+        env.put("BRIDGE_MCP_AGENT_TOKENS", "claude=claude-secret-token-012345");
         env.put("BRIDGE_ADMIN_PORT", "39125");
         env.put("BRIDGE_ADMIN_TOKEN", "admin-secret-token-012345");
+        env.put("BRIDGE_VIEWER_TOKEN", "viewer-secret-token-012345");
+        env.put("BRIDGE_OPERATOR_TOKEN", "operator-secret-token-012345");
+        env.put("BRIDGE_STEP_UP_WINDOW_SECONDS", "600");
         env.put("BRIDGE_ADMIN_ORIGIN", "https://opermand.example");
         env.put("BRIDGE_ADMIN_AUTH_MODE", "oidc");
         env.put("BRIDGE_UI_ENABLED", "true");
@@ -102,6 +106,10 @@ class SettingsContractTest {
 
         BridgeProperties props = binder.bindOrCreate("bridge", BridgeProperties.class);
         assertThat(props.mcp().port()).isEqualTo(39124);
+        assertThat(props.mcp().resolvedAgentTokens()).containsKey("claude");
+        assertThat(props.viewer().token()).isNotNull();
+        assertThat(props.operator().token()).isNotNull();
+        assertThat(props.step().up().window().seconds()).isEqualTo(600L);
         assertThat(props.admin().origin()).isEqualTo("https://opermand.example");
         assertThat(props.admin().auth().mode()).isEqualTo("oidc");
         assertThat(props.ui().enabled()).isTrue();

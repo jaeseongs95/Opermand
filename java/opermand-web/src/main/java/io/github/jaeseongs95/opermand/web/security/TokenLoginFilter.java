@@ -18,7 +18,7 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Handles {@code POST /login/token} in {@link AdminAuthMode#TOKEN} mode (stage 4 design A.3, B-4, B-4a, S4-SE-03, S4-SE-15).
+ * Handles {@code POST /login/token} in {@link AdminAuthMode#TOKEN} mode.
  * Exempt from CSRF because no session exists yet; enforces {@code Origin == BRIDGE_ADMIN_ORIGIN}, per-source throttling,
  * constant-time comparison against {@code BRIDGE_ADMIN_TOKEN}, session fixation rotation, and streak refusal auditing.
  */
