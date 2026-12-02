@@ -120,6 +120,16 @@ final class VernacularRfbClient implements RfbClientPort {
         config.setEnableHextileEncoding(true);
         config.setEnableZLibEncoding(false);
         config.setEnableExtendedDesktopSize(false);
+        if (options.hasVncPassword()) {
+            config.setPasswordSupplier(() -> {
+                char[] raw = options.vncPassword().reveal();
+                try {
+                    return new String(raw);
+                } finally {
+                    Arrays.fill(raw, '\0');
+                }
+            });
+        }
         config.setScreenUpdateListener(this::onScreenUpdate);
         config.setErrorListener(ex -> onVncError(ex, !isInitialized()));
 

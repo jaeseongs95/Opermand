@@ -150,4 +150,14 @@ class WindowsCredReadKeychainTest {
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-16\0".getBytes(StandardCharsets.UTF_16LE))).isEqualTo("hello-16");
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-8".getBytes(StandardCharsets.UTF_8))).isEqualTo("hello-8");
     }
+
+    @Test
+    @DisplayName("resolveGetLastErrorHandle returns null when GetLastError is absent (Linux/macOS captured state)")
+    void resolvesNullWhenGetLastErrorAbsent() {
+        StructLayout linuxLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("errno"));
+        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(linuxLayout)).isNull();
+
+        StructLayout winLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("GetLastError"));
+        assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(winLayout)).isNotNull();
+    }
 }

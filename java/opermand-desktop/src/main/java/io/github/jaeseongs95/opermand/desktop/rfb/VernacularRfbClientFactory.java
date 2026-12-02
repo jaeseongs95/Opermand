@@ -49,7 +49,7 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
                 classifier.classify(DesktopErrorCode.DESKTOP_INVALID_CONFIG, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
-        if (!options.allowNoneSecurity()) {
+        if (!options.allowNoneSecurity() && !options.hasVncPassword()) {
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_NOT_CONFIGURED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );

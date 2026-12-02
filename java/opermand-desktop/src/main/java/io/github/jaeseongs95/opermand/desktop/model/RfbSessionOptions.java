@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.desktop.model;
 import java.time.Duration;
 import java.util.Objects;
 
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.domain.target.DesktopGeometry;
 
 /**
@@ -12,11 +13,21 @@ public record RfbSessionOptions(
     boolean allowNoneSecurity,
     int maxPixels,
     Duration connectTimeout,
-    Duration operationTimeout
+    Duration operationTimeout,
+    SecretValue vncPassword
 ) {
 
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
     public static final Duration DEFAULT_OPERATION_TIMEOUT = Duration.ofSeconds(10);
+
+    public RfbSessionOptions(
+        boolean allowNoneSecurity,
+        int maxPixels,
+        Duration connectTimeout,
+        Duration operationTimeout
+    ) {
+        this(allowNoneSecurity, maxPixels, connectTimeout, operationTimeout, null);
+    }
 
     public RfbSessionOptions {
         if (maxPixels < 1 || maxPixels > DesktopGeometry.MAX_PIXELS) {
@@ -32,12 +43,17 @@ public record RfbSessionOptions(
         }
     }
 
+    public boolean hasVncPassword() {
+        return vncPassword != null && vncPassword.length() > 0;
+    }
+
     public static RfbSessionOptions defaults(boolean allowNoneSecurity) {
         return new RfbSessionOptions(
             allowNoneSecurity,
             DesktopGeometry.MAX_PIXELS,
             DEFAULT_CONNECT_TIMEOUT,
-            DEFAULT_OPERATION_TIMEOUT
+            DEFAULT_OPERATION_TIMEOUT,
+            null
         );
     }
 }

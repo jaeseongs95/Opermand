@@ -85,7 +85,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> GIT_UNSAFE_FLAGS = Set.of("-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff");
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of("-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config", "-D", "--dump-header", "-c", "--cookie-jar",
-        "--trace", "--trace-ascii", "--stderr", "--output-dir", "-w", "--write-out", "--next", "--url", "--etag-save", "--libcurl", "--trace-config");
+        "--trace", "--trace-ascii", "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config");
     private static final Set<String> WGET_UNSAFE_FLAGS = Set.of("-O", "--output-document", "-P", "--directory-prefix", "--post-data", "--post-file", "--method",
         "-i", "--input-file", "--config");
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "--compress-program");
@@ -1089,9 +1089,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     for (int k = 1; k < arg.length(); k++) {
                         char flag = arg.charAt(k);
-                        if (!Character.isLetterOrDigit(flag)) {
-                            break;
-                        }
                         if (flags.contains("-" + flag)) {
                             return true;
                         }

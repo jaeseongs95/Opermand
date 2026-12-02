@@ -19,11 +19,11 @@ final class ReaderTable {
 
     /**
      * Entries whose arguments are never inspected: no option of these programs writes a file, runs a program, or dumps process environment secrets.
-     * Their glob words are allowed too (CL-G03).
+     * Their glob words are allowed too (CL-G03). Excludes {@code docker inspect} and {@code printenv} because both expose process environment secrets.
      */
-    private static final List<String> ANY_ARGUMENT_READERS = List.of("basename", "cat", "comm", "cut", "df", "dig", "dirname", "docker images", "docker inspect",
+    private static final List<String> ANY_ARGUMENT_READERS = List.of("basename", "cat", "comm", "cut", "df", "dig", "dirname", "docker images",
         "docker logs", "docker ps", "docker stats", "du", "echo", "false", "free", "git status", "grep", "head", "host", "htop", "id", "iostat", "ls", "nslookup",
-        "ping", "printf", "ps", "pwd", "readlink", "realpath", "seq", "stat", "tail", "test", "top", "tr", "traceroute", "true", "uname", "uptime",
+        "ping", "printf", "pwd", "readlink", "realpath", "seq", "stat", "tail", "test", "top", "tr", "traceroute", "true", "uname", "uptime",
         "vmstat", "wc", "whereis", "which", "who", "whoami");
 
     /** {@code /^(?!\/[^/]*\/?$)/}: refuses an operand that is one level below the root ({@code /a}, {@code /etc/}) because Windows options start with a slash. */
@@ -51,6 +51,8 @@ final class ReaderTable {
         for (String name : ANY_ARGUMENT_READERS) {
             readers.put(name, ReaderGrammar.any());
         }
+        // BSD `ps e` / `ps auxe` and `--environment` dump process environment secrets and must require approval.
+        readers.put("ps", ReaderGrammar.any().withOperands(OperandRules.allMatching(ReaderTable::isSafePsWord)));
         readers.put("arp", ReaderGrammar.getopt(List.of("-a", "-e", "-n", "-v"))
             .withValueFlags(List.of("-H", "-t", "-i"))
             .withOperands(OperandRules.matching(NOT_ONE_LEVEL_BELOW_ROOT, 1)));
@@ -145,5 +147,13 @@ final class ReaderTable {
             .withOptionsBeforeOperands()
             .withOperands(OperandRules.atMost(1)));
         return readers;
+    }
+
+    private static boolean isSafePsWord(String word) {
+        if ("--environment".equals(word)) {
+            return false;
+        }
+        // BSD option clusters without leading `-` treat `e` as "print environment after command"; `-e` selects all processes.
+        return word.startsWith("-") || word.indexOf('e') < 0;
     }
 }

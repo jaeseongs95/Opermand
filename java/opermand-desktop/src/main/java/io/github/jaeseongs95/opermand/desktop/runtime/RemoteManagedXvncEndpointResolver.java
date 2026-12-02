@@ -2,10 +2,14 @@ package io.github.jaeseongs95.opermand.desktop.runtime;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import io.github.jaeseongs95.opermand.app.output.StreamFrame;
 import io.github.jaeseongs95.opermand.app.output.StreamKind;
@@ -20,6 +24,7 @@ import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecutor;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
 import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
@@ -52,16 +57,24 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  */
 public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCoordinator.ManagedXvncEndpointResolver {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RemoteManagedXvncEndpointResolver.class);
     private static final int MAX_CAPTURE_BYTES = 4096;
     private static final int MIN_TCP_PORT = 1;
     private static final int MAX_TCP_PORT = 65_535;
+    private static final int VNC_PASSWORD_LENGTH = 8;
+    private static final String VNC_PASSWORD_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final Pattern LABELED_PORT = Pattern.compile("(?:^|\\R)RFB_PORT=(\\d{1,5})(?:\\R|$)");
+    private static final Pattern LABELED_DISPLAY = Pattern.compile("(?:^|\\R)XVNC_DISPLAY=(\\d{1,3})(?:\\R|$)");
+    private static final Pattern LABELED_PID = Pattern.compile("(?:^|\\R)XVNC_PID=(\\d{1,10})(?:\\R|$)");
+    private static final Pattern LABELED_AUTH_DIR = Pattern.compile("(?:^|\\R)XVNC_AUTH_DIR=([^\\r\\n]+)(?:\\R|$)");
+    private static final Pattern SAFE_AUTH_DIR = Pattern.compile("^/(?:tmp|var/tmp|run/user/\\d+)/\\.opermand-vnc-[A-Za-z0-9._-]+$");
     private static final Pattern PLAIN_PORT = Pattern.compile("^\\s*(\\d{1,5})\\s*$");
 
     private final RemoteExecutor remoteExecutor;
     private final TargetSource targetSource;
     private final DesktopFailureClassifier classifier;
     private final DesktopRuntimeSettings settings;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     public RemoteManagedXvncEndpointResolver(
         RemoteExecutor remoteExecutor,
@@ -77,6 +90,11 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
 
     @Override
     public int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel) {
+        return resolveEndpoint(target, sessionId, cancel).rfbPort();
+    }
+
+    @Override
+    public DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpoint(Target target, String sessionId, CancelSource cancel) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(sessionId, "sessionId");
         Objects.requireNonNull(cancel, "cancel");
@@ -95,7 +113,10 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             settings.stopGrace(),
             ExecutionLimits.DEFAULT_OUTPUT_PER_STREAM
         );
-        PreparedCommand command = new PreparedCommand(buildLaunchCommand(xvnc.geometry()), StdinBytes.none(), CommandKind.COMMAND);
+        SecretValue vncPassword = generateEphemeralVncPassword();
+        byte[] stdinPayload = buildPasswordStdin(vncPassword);
+        PreparedCommand command = new PreparedCommand(buildLaunchCommand(xvnc.geometry()), new StdinBytes(stdinPayload), CommandKind.COMMAND);
+        java.util.Arrays.fill(stdinPayload, (byte) 0);
         ExecutionControl control = new ExecutionControl(cancel, () -> verifyTargetRevision(target.id(), expectedRevision));
 
         BoundedCapture capture = new BoundedCapture();
@@ -109,7 +130,37 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             );
         }
 
-        return interpretOutcome(report.outcome(), capture);
+        return interpretOutcome(report.outcome(), capture, vncPassword);
+    }
+
+    @Override
+    public void releaseEndpoint(Target target, DesktopSessionCoordinator.ManagedXvncEndpoint endpoint) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(endpoint, "endpoint");
+        boolean hasProcess = endpoint.pid() > 0 && endpoint.displayNumber() >= 10 && endpoint.displayNumber() <= 99;
+        String safeAuthDir = sanitizeAuthDir(endpoint.authDir());
+        if (!hasProcess && safeAuthDir.isEmpty()) {
+            return;
+        }
+        if (!(targetSource.lookup(target.id()) instanceof TargetLookup.Found found)) {
+            return;
+        }
+        Target current = found.target().target();
+        RemoteTarget remoteTarget = new RemoteTarget(current.id(), found.target().revision(), current.writeProfile(), AccessMode.READ_WRITE);
+        ExecutionLimits limits = new ExecutionLimits(
+            settings.connectTimeout(),
+            settings.stopGrace(),
+            ExecutionLimits.DEFAULT_OUTPUT_PER_STREAM
+        );
+        String teardownCmd = buildTeardownCommand(hasProcess ? endpoint.pid() : -1L, hasProcess ? endpoint.displayNumber() : -1, safeAuthDir);
+        PreparedCommand command = new PreparedCommand(teardownCmd, StdinBytes.none(), CommandKind.COMMAND);
+        CancelSource teardownCancel = new CancelSource();
+        ExecutionControl control = new ExecutionControl(teardownCancel, () -> { });
+        try {
+            remoteExecutor.run(new RemoteExecution(remoteTarget, command, limits, ExecReply.AWAITED), new BoundedCapture(), control);
+        } catch (RuntimeException ex) {
+            LOG.warn("Remote Xvnc teardown for target {} failed: {}", target.id().value(), ex.getMessage(), ex);
+        }
     }
 
     private ResolvedTarget requireTarget(TargetId targetId) {
@@ -133,7 +184,11 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         }
     }
 
-    private int interpretOutcome(ExecutionOutcome outcome, BoundedCapture capture) {
+    private DesktopSessionCoordinator.ManagedXvncEndpoint interpretOutcome(
+        ExecutionOutcome outcome,
+        BoundedCapture capture,
+        SecretValue vncPassword
+    ) {
         if (outcome.reason() == ExecutionReason.DEADLINE) {
             throw new DesktopFailureException(classifier.startTimeout());
         }
@@ -149,14 +204,14 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             );
         }
         if (outcome.exit() instanceof ExitStatus.Exited exited && exited.code() == 0) {
-            return parseRfbPort(capture.stdoutText());
+            return parseEndpoint(capture.stdoutText(), vncPassword);
         }
         String safeStderr = classifier.sanitizeDetail(capture.stderrText());
         String detail = !safeStderr.isEmpty() ? safeStderr : describeNonZeroExit(outcome.exit());
         throw new DesktopFailureException(classifier.x11PreflightFailed(detail));
     }
 
-    private int parseRfbPort(String stdout) {
+    private DesktopSessionCoordinator.ManagedXvncEndpoint parseEndpoint(String stdout, SecretValue vncPassword) {
         Matcher labeled = LABELED_PORT.matcher(stdout);
         String candidate = null;
         if (labeled.find()) {
@@ -170,7 +225,14 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         if (candidate != null) {
             int port = Integer.parseInt(candidate);
             if (port >= MIN_TCP_PORT && port <= MAX_TCP_PORT) {
-                return port;
+                int display = parseOptionalInt(LABELED_DISPLAY.matcher(stdout), 10, 99, -1);
+                long pid = parseOptionalLong(LABELED_PID.matcher(stdout), 1L, 4_194_304L, -1L);
+                String authDir = "";
+                Matcher dirMatcher = LABELED_AUTH_DIR.matcher(stdout);
+                if (dirMatcher.find()) {
+                    authDir = sanitizeAuthDir(dirMatcher.group(1));
+                }
+                return new DesktopSessionCoordinator.ManagedXvncEndpoint(port, display, pid, vncPassword, authDir);
             }
         }
         throw new DesktopFailureException(
@@ -178,11 +240,67 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         );
     }
 
+    private static int parseOptionalInt(Matcher matcher, int min, int max, int fallback) {
+        if (!matcher.find()) {
+            return fallback;
+        }
+        int parsed = Integer.parseInt(matcher.group(1));
+        return parsed >= min && parsed <= max ? parsed : fallback;
+    }
+
+    private static long parseOptionalLong(Matcher matcher, long min, long max, long fallback) {
+        if (!matcher.find()) {
+            return fallback;
+        }
+        long parsed = Long.parseLong(matcher.group(1));
+        return parsed >= min && parsed <= max ? parsed : fallback;
+    }
+
+    private static String sanitizeAuthDir(String candidate) {
+        if (candidate == null || candidate.isBlank()) {
+            return "";
+        }
+        String trimmed = candidate.trim();
+        return SAFE_AUTH_DIR.matcher(trimmed).matches() ? trimmed : "";
+    }
+
+    private SecretValue generateEphemeralVncPassword() {
+        char[] chars = new char[VNC_PASSWORD_LENGTH];
+        try {
+            for (int i = 0; i < chars.length; i++) {
+                chars[i] = VNC_PASSWORD_ALPHABET.charAt(secureRandom.nextInt(VNC_PASSWORD_ALPHABET.length()));
+            }
+            return SecretValue.of(java.nio.CharBuffer.wrap(chars));
+        } finally {
+            java.util.Arrays.fill(chars, '\0');
+        }
+    }
+
+    private static byte[] buildPasswordStdin(SecretValue vncPassword) {
+        char[] raw = vncPassword.reveal();
+        try {
+            byte[] pwBytes = new String(raw).getBytes(StandardCharsets.UTF_8);
+            byte[] payload = new byte[pwBytes.length + 1];
+            System.arraycopy(pwBytes, 0, payload, 0, pwBytes.length);
+            payload[pwBytes.length] = '\n';
+            java.util.Arrays.fill(pwBytes, (byte) 0);
+            return payload;
+        } finally {
+            java.util.Arrays.fill(raw, '\0');
+        }
+    }
+
     private static String describeNonZeroExit(ExitStatus exit) {
         return switch (exit) {
-            case ExitStatus.Exited exited -> exited.code() == 127
-                ? "Xvnc executable is not installed on the target host."
-                : "Remote Xvnc exited with status " + exited.code() + ".";
+            case ExitStatus.Exited exited -> {
+                if (exited.code() == 127) {
+                    yield "Xvnc executable is not installed on the target host.";
+                }
+                if (exited.code() == 126) {
+                    yield "vncpasswd executable is not installed on the target host (required for VncAuth).";
+                }
+                yield "Remote Xvnc exited with status " + exited.code() + ".";
+            }
             case ExitStatus.Signaled ignored -> "Remote Xvnc was terminated by a signal before becoming ready.";
             case ExitStatus.NoExit ignored -> "Remote Xvnc terminated before reporting a display port.";
         };
@@ -192,16 +310,39 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         return String.format(
             Locale.ROOT,
             "sh -c 'command -v Xvnc >/dev/null 2>&1 || exit 127; "
+                + "command -v vncpasswd >/dev/null 2>&1 || exit 126; "
+                + "IFS= read -r vncpw || exit 1; "
+                + "umask 077; pwdir=$(mktemp -d \"${TMPDIR:-/tmp}/.opermand-vnc-XXXXXX\") || exit 1; "
+                + "chmod 700 \"$pwdir\" || { rm -rf \"$pwdir\"; exit 1; }; "
+                + "printf \"%%s\\n\" \"$vncpw\" | vncpasswd -f > \"$pwdir/passwd\" || { rm -rf \"$pwdir\"; exit 1; }; "
+                + "chmod 600 \"$pwdir/passwd\"; "
                 + "d=10; while [ \"$d\" -le 99 ]; do "
                 + "if [ ! -e \"/tmp/.X${d}-lock\" ] && [ ! -S \"/tmp/.X11-unix/X${d}\" ]; then "
                 + "p=$((5900 + d)); "
-                + "nohup Xvnc \":${d}\" -geometry %dx%d -depth 24 -localhost yes -rfbport \"${p}\" -SecurityTypes None >/dev/null 2>&1 </dev/null & "
+                + "nohup Xvnc \":${d}\" -geometry %dx%d -depth 24 -localhost yes -rfbport \"${p}\" -SecurityTypes VncAuth -rfbauth \"${pwdir}/passwd\" >/dev/null 2>&1 </dev/null & "
                 + "pid=$!; sleep 0.2; "
-                + "if kill -0 \"$pid\" 2>/dev/null; then printf \"RFB_PORT=%%s\\n\" \"$p\"; exit 0; fi; "
-                + "fi; d=$((d + 1)); done; exit 1'",
+                + "if kill -0 \"$pid\" 2>/dev/null; then printf \"RFB_PORT=%%s\\nXVNC_DISPLAY=%%s\\nXVNC_PID=%%s\\nXVNC_AUTH_DIR=%%s\\n\" \"$p\" \"$d\" \"$pid\" \"$pwdir\"; exit 0; fi; "
+                + "fi; d=$((d + 1)); done; rm -rf \"$pwdir\"; exit 1'",
             geometry.width(),
             geometry.height()
         );
+    }
+
+    private static String buildTeardownCommand(long pid, int display, String safeAuthDir) {
+        StringBuilder script = new StringBuilder();
+        if (pid > 0 && display >= 10 && display <= 99) {
+            script.append("if [ -r \"/proc/").append(pid).append("/cmdline\" ] && ")
+                .append("tr '\\0' ' ' < \"/proc/").append(pid).append("/cmdline\" | grep -qE 'Xvnc[[:space:]]+:").append(display).append("([[:space:]]|$)'; then ")
+                .append("kill -TERM ").append(pid).append(" 2>/dev/null || true; ")
+                .append("sleep 0.2; ")
+                .append("if kill -0 ").append(pid).append(" 2>/dev/null; then kill -KILL ").append(pid).append(" 2>/dev/null || true; fi; ")
+                .append("rm -f \"/tmp/.X").append(display).append("-lock\" \"/tmp/.X11-unix/X").append(display).append("\"; ")
+                .append("fi; ");
+        }
+        if (!safeAuthDir.isEmpty()) {
+            script.append("rm -rf -- '").append(safeAuthDir).append("'; ");
+        }
+        return "sh -c '" + script + "exit 0'";
     }
 
     private static final class BoundedCapture implements OutputSink {

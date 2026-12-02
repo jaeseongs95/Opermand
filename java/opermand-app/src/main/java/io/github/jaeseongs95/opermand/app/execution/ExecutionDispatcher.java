@@ -91,6 +91,9 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     private final AtomicBoolean draining = new AtomicBoolean();
     private final AtomicBoolean requested = new AtomicBoolean();
     private final AtomicBoolean open = new AtomicBoolean();
+    private final Object drainMonitor = new Object();
+    private volatile boolean drainInProgress;
+    private Thread drainThread;
 
     @Autowired
     public ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler, ConcurrencyLimits limits,
@@ -165,18 +168,44 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
         }
     }
 
-    /** Closes admission of new queued work and waits up to {@code timeout} for in-flight runners to finish settling. */
+    /** Closes admission of new queued work, waits for any active drain round to settle, and waits up to {@code timeout} for in-flight runners to finish. */
     public boolean closeAndDrain(Duration timeout) {
         Objects.requireNonNull(timeout, "timeout");
         open.set(false);
         requested.set(false);
+        long timeoutNanos = Math.max(0L, timeout.toNanos());
+        long deadlineNanos = System.nanoTime() + timeoutNanos;
+        synchronized (drainMonitor) {
+            while (drainInProgress && drainThread != Thread.currentThread()) {
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    LOG.warn("Shutdown drain timed out waiting for active scheduler drain round to exit");
+                    return false;
+                }
+                try {
+                    long millis = remainingNanos / 1_000_000L;
+                    int nanos = (int) (remainingNanos % 1_000_000L);
+                    drainMonitor.wait(millis, nanos);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    LOG.warn("Interrupted while waiting for active scheduler drain round to exit");
+                    return false;
+                }
+            }
+        }
         int active = running.count();
         if (active == 0) {
             return true;
         }
-        LOG.info("Draining {} active operation(s) for up to {}ms before shutdown", active, timeout.toMillis());
+        long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0L) {
+            LOG.warn("Shutdown drain timed out with {} operation(s) still active", running.count());
+            return false;
+        }
+        Duration remaining = Duration.ofNanos(remainingNanos);
+        LOG.info("Draining {} active operation(s) for up to {}ms before shutdown", active, remaining.toMillis());
         try {
-            boolean emptied = running.awaitEmpty(timeout);
+            boolean emptied = running.awaitEmpty(remaining);
             if (!emptied) {
                 LOG.warn("Shutdown drain timed out with {} operation(s) still active", running.count());
             }
@@ -211,6 +240,15 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     }
 
     private void drain() {
+        synchronized (drainMonitor) {
+            if (!open.get()) {
+                draining.set(false);
+                drainMonitor.notifyAll();
+                return;
+            }
+            drainInProgress = true;
+            drainThread = Thread.currentThread();
+        }
         try {
             while (open.get() && requested.getAndSet(false)) {
                 int steps = 0;
@@ -221,7 +259,12 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
         } catch (RuntimeException e) {
             LOG.error("The dispatcher stopped this round; the next change of the queue wakes it again", e);
         } finally {
-            draining.set(false);
+            synchronized (drainMonitor) {
+                drainInProgress = false;
+                drainThread = null;
+                draining.set(false);
+                drainMonitor.notifyAll();
+            }
             if (open.get() && requested.get() && draining.compareAndSet(false, true)) {
                 startDrain();
             }
@@ -251,6 +294,9 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     }
 
     private boolean claim(SchedulingDecision.Claim claim) {
+        if (drainInProgress && !open.get()) {
+            return false;
+        }
         ClaimResult result;
         try {
             Instant claimAt = clock.instant();

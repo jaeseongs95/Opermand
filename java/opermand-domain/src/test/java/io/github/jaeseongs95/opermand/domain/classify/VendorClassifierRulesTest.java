@@ -142,18 +142,25 @@ class VendorClassifierRulesTest {
     }
 
     @Test
-    @DisplayName("Reader table holds 67 allow-listed programs (printenv excluded), 47 that accept any argument, 17 getopt grammars, 3 exact grammars, 14 two-word names")
+    @DisplayName("Reader table holds 66 allow-listed programs (printenv and docker inspect excluded), 46 that accept any/ps-safe operands, 17 getopt grammars, 3 exact grammars, 13 two-word names")
     void theReaderTableHasTheVendorEntries() {
         ReaderTable readers = new ReaderTable();
 
-        assertThat(readers.names()).hasSize(67);
+        assertThat(readers.names()).hasSize(66);
         assertThat(readers.isReader("printenv")).isFalse();
-        assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.ANY)).hasSize(47);
+        assertThat(readers.isReader("docker inspect")).isFalse();
+        assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.ANY)).hasSize(46);
         assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.GETOPT)).hasSize(17);
         assertThat(readers.names().stream().filter(name -> readers.grammar(name).orElseThrow().style() == ReaderGrammar.Style.EXACT)).hasSize(3);
-        assertThat(readers.names().stream().filter(name -> name.contains(" "))).hasSize(14);
+        assertThat(readers.names().stream().filter(name -> name.contains(" "))).hasSize(13);
         assertThat(classOf("printenv")).isEqualTo(CommandClass.SAFE);
         assertThat(classOf("printenv HOME")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("docker inspect abc")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("ps auxe")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("ps e")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("ps --environment")).isEqualTo(CommandClass.SAFE);
+        assertThat(classOf("ps -ef")).isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classOf("ps aux")).isEqualTo(CommandClass.READ_ONLY);
     }
 
     @Test

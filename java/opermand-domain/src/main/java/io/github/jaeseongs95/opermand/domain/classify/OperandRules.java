@@ -32,6 +32,11 @@ record OperandRules(int max, List<String> first, Predicate<String> each) {
         return new OperandRules(max, first, operand -> true);
     }
 
+    /** Every operand satisfies {@code each}. */
+    static OperandRules allMatching(Predicate<String> each) {
+        return new OperandRules(UNLIMITED, List.of(), each);
+    }
+
     /** Every operand has a match of {@code each} ({@code RegExp.test}: a match anywhere, the pattern anchors itself). */
     static OperandRules matching(Pattern each, int max) {
         return new OperandRules(max, List.of(), each.asPredicate());
