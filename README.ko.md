@@ -75,7 +75,7 @@ curl -fsS http://127.0.0.1:39124/health
 정상 실행 시 출력 예시:
 
 ```json
-{"status":"ok"}
+{"status":"UP"}
 ```
 
 MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보호된 HTTPS 뒤로 공개)에 연결해 도구 목록을 새로고침한 뒤 첫 명령을 실행합니다:
@@ -149,11 +149,11 @@ Opermand 3.4.1이 지원하는 핵심 환경변수입니다:
 | [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md) | 3.0.1 관리자 UI 다국어화 및 사용성 개선 ([English](docs/releases/v3.0.1.md)) |
 | [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md) | 3.0.0 주요 변경 사항 및 2.x 업그레이드 안내 ([English](docs/releases/v3.0.0.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
-| [아키텍처](docs/architecture.ko.md) | 시스템 구성요소와 신뢰 경계 ([English](docs/architecture.en.md)) |
-| [관리자 로그인 안내](docs/admin-login.ko.md) | 토큰 및 OIDC 브라우저 인증 안내 ([English](docs/admin-login.en.md)) |
-| [MCP 도구 계약](docs/mcp-tools.ko.md) | 공개 도구 스키마, 작업 상태, 오류 코드 |
-| [대상 및 Windows 설정](docs/multi-targets.ko.md) | 다중 대상 프로필 및 [Windows OpenSSH 구성](docs/windows-targets.ko.md) |
-| [데스크톱 및 비밀 관리](docs/desktop.ko.md) | 관리형 GUI 구성 및 [비밀 참조 안내](docs/secret-management.ko.md) |
+| [아키텍처](docs/architecture.ko.md) | 시스템 구성요소와 신뢰 경계 ([English](docs/architecture.md)) |
+| [관리자 로그인 안내](docs/admin-login.ko.md) | 토큰 및 OIDC 브라우저 인증 안내 ([English](docs/admin-login.md)) |
+| [MCP 도구 계약](docs/mcp-tools.ko.md) | 공개 도구 스키마, 작업 상태, 오류 코드 ([English](docs/mcp-tools.md)) |
+| [대상 및 Windows 설정](docs/multi-targets.ko.md) | 다중 대상 프로필 및 [Windows OpenSSH 구성](docs/windows-targets.ko.md) ([English](docs/multi-targets.md)) |
+| [데스크톱 및 비밀 관리](docs/desktop.ko.md) | 관리형 GUI 구성 및 [비밀 참조 안내](docs/secret-management.ko.md) ([English](docs/desktop.md)) |
 | [GitHub Releases](https://github.com/jaeseongs95/Opermand/releases) | 공개 릴리즈 배포본 및 체크섬 |
 
 ## 개발 및 테스트

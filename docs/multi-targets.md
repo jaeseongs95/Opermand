@@ -1,0 +1,44 @@
+# Managing Multiple SSH Targets
+
+[한국어](multi-targets.ko.md) · [README](../README.md)
+
+A single bridge can register up to 32 SSH servers managed by the same owner. Administrators place a single-line JSON array in `BRIDGE_TARGETS` inside protected environment configuration and prepare read and write profiles for each target in existing SSH configuration. Only registration IDs are passed to models and cards.
+
+```dotenv
+BRIDGE_TARGETS=[{"id":"test","displayName":"Test Server","readProfile":"test-read","writeProfile":"test-write","credentialRevision":"v1"},{"id":"prod","displayName":"Production Server","readProfile":"prod-read","writeProfile":"prod-write","credentialRevision":"v1"}]
+BRIDGE_DEFAULT_TARGET=test
+```
+
+Each profile pair must share the same `host`, `port`, `user`, authentication reference, jump host, and `trustedHostKey`. Set `readOnly=true` on the read profile and `readOnly=false` on the write profile. For new targets, pin host key fingerprints verified via a separate channel in both profiles; startup is rejected if different targets share a profile, `host`/`port`, or `hostKey`. Credentials themselves remain in SSH config and existing protected secret stores. Whenever keys or passwords are rotated, bump `credentialRevision` (e.g., to `v2`).
+
+A target's `platform` is `linux` or `windows`, defaulting to existing Linux behavior when omitted. For Windows, specify `platform:"windows"` and use an absolute Windows path `workdir` on the target registration instead of `workdir` on the profile. Windows PowerShell 5.1 supports standard commands, file transfers, command-name policy, and server CLI. Python code submission requires an absolute `pythonExecutable` path on the target, and elevated operations check the actual administrator token on the existing SSH connection. See [Windows target registration](windows-targets.md) for keys, SFTP, helpers, runtime setup, and security constraints.
+
+IDs, profile names, and credential revisions consist of 1–32 characters starting with a lowercase ASCII letter followed by lowercase letters, digits, `_`, or `-`. Display names allow up to 80 UTF-16 code units and reject control and format characters. Entries with `enabled:false` appear in lists but cannot be selected or executed. Display names are treated as public information.
+
+If both `BRIDGE_TARGETS` and `BRIDGE_DEFAULT_TARGET` are omitted, existing `aws-readonly` and `aws-local` are wired as `default` to preserve legacy calls. If the array is configured without a default target, every new command or transfer request must specify `target`. The last selected screen or recent request never becomes the default target. Invalid or disabled targets are rejected rather than falling back to another server.
+
+`list-targets` returns ID, display name, enabled status, fixed default target, `platform`, and `capabilities`. Capabilities report support for command shell, file transfer, elevated transfer, Python code submission, server CLI, and command-name pre-approval. Select a target by ID in `target` on `read-command`, `run-command`, `request-safe-command`, `request-upload`, `request-download`, and `show-file-transfer`. Status queries, approvals, denials, and file saves for already-created requests follow the target pinned to the request ID. The target filter in the admin web UI changes only the view scope and never edits the approval target. Changing target in a file card discards prior file selections and in-progress UI work and loads a fresh transfer card.
+
+The target ID, configuration revision, and actual connected target are preserved on requests and results. Approvals, upload staging, artifacts, and download links are bound to their target and cannot be mixed with tickets from another target. Configuration changes require a restart. After a restart, prior staging tickets and in-memory request/file IDs cannot be reused. Runtime changes to target profiles are also rejected prior to execution.
+
+Concurrency limits are 1 remote execution per target and 2 remote executions across the entire bridge. Ordinary reads and automatic downloads count toward execution limits. External file ingestion allows 2 concurrent transfers total, and targets share a 64 MiB per-file limit and the default 512 MiB total staging budget. Budgets do not scale with server count. When slots are full, requests are rejected without queueing or automatic retry. Sending a single file to two servers requires separate transfer requests and approvals for each.
+
+Maintenance can be scheduled only after pending, running, ingesting, and incomplete files across all targets have drained. On shutdown, new intake is blocked, ingestion is aborted and cleaned up, and started reads and approved operations are awaited until completion. If remote side effects are unclear, operations are never automatically re-executed. Existing server update/recovery procedures and owner authentication remain unchanged.
+
+A single bridge shares credentials, disk, and audit paths across all targets. Per-target request separation does not provide process- or OS-level security isolation. Servers belonging to different administrative owners or requiring fault/compromise isolation must run separate bridges. Shared DBs, multi-instance shared queues, config hot reload, direct server-to-server copy, and batch approval are not supported. Jev, mobile, and ARM belong to subsequent phases.
+
+## Unified Administrator UI
+
+From a single administrator URL, you can view pending, running, and failed counts across all targets and narrow requests using server cards or the target selector. Counts reflect all requests retained in memory, and failed counts reflect retained failed requests. `Registered` and `Disabled` reflect startup configuration state. Refreshing the screen neither opens SSH connections nor runs server health-check commands.
+
+Running requests are shown in a separate section. Even when completion history is collapsed, target names and IDs remain visible, and each list is ordered newest-first by request creation time. Approvals, denials, and file saves apply to the server pinned to the request ID, not the active view filter. Even in the All Targets view, requests are inspected and approved individually. Separately installed legacy bridges are not auto-linked; profiles for targets under the same owner must be registered on a single bridge.
+
+The `Request Filter Target` in Approvals/History and the `Policy Editor Target` in Settings are independent. Navigating to a target's settings happens only when clicking `Open policy for this server` on a request. Targets sharing the same display name are distinguished by `[target ID]`, and drafts or searches for other targets remain in memory on the page. Prior review and OK confirmations are never reused when switching targets. Pending and running regions can be focused via Tab and scrolled with PageDown, etc. The connection indicator at the top reflects the admin HTTP connection, not SSH connection status.
+
+`Bridge-wide Configuration · ENV` and restarts are not scoped to a single selected policy server. They can affect connections and requests for all targets registered on the bridge. Multi-target names are managed via `displayName` in `BRIDGE_TARGETS`, whereas `BRIDGE_TARGET_DISPLAY_NAME` is only for legacy single-target display.
+
+Existing policies for disabled, deleted, or revision-changed targets are displayed as currently inactive. When saving policies for another active target, unmodified rules are preserved intact. This exception applies only when the current DB's overall revision matches, and modified or added rules must match the current active target's revision and profile. Deleting inactive policies also requires checking the draft, reviewing, confirming OK, and saving. Automatic deletion or automatic re-binding to a new connection is never performed.
+
+`enabled:false` is a temporary pause. Re-enabling with the same configuration and `credentialRevision` can make prior revisions and policies valid again. To revoke permissions, delete the policies; when rotating credentials, bump `credentialRevision` and restart. `ready` in saved output indicates storage and expiration status and does not guarantee current read permission. Target activation, revision, profile, and expiration are re-checked upon opening, and rejection never re-runs the command.
+
+Queries have a 15-second timeout and previous queries can be cancelled. Transient network or server errors retry reads every 10 seconds and stop on auth rejection. Approvals, policy saves, ENV saves, and restarts never auto-retry. Switching language is blocked while processing or while save results await confirmation; ordinary unsaved drafts prompt for discard confirmation before reloading. Policy, ENV, and key drafts are never stored in browser storage.

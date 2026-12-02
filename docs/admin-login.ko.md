@@ -1,6 +1,6 @@
 # 관리자 로그인
 
-[English](admin-login.en.md) · [README](../README.ko.md)
+[English](admin-login.md) · [README](../README.ko.md)
 
 기본 관리자 인증은 `token` 모드(`BRIDGE_ADMIN_AUTH_MODE=token`)입니다. 선택적인 `oidc` 모드(`BRIDGE_ADMIN_AUTH_MODE=oidc`)는 서명된 OIDC ID 토큰을 검증해 단일 소유자 계정(`sub`)으로 Spring Security 관리자 세션을 엽니다. 3.0.0에서는 **토큰**과 **OIDC** 두 방식만 지원하며, 구형 `access` 모드, `/api/session/start`, 승인용 패스키(passkey)는 제거되었습니다.
 

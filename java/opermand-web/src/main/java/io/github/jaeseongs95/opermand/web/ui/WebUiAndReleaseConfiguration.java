@@ -13,7 +13,7 @@ import io.github.jaeseongs95.opermand.web.release.NpmRegistryCatalog;
 import io.github.jaeseongs95.opermand.web.release.PortalReleaseChecker;
 
 /**
- * Wires U7 static admin UI serving ({@link StaticPageConfiguration}) and U9 release adapters
+ * Wires static admin UI serving ({@link StaticPageConfiguration}) and release adapters
  * ({@link NpmRegistryCatalog}, {@link PortalReleaseChecker}).
  */
 @Configuration(proxyBeanMethods = false)

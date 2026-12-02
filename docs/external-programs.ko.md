@@ -1,6 +1,6 @@
 # 외부 프로그램
 
-[English](external-programs.en.md) · [README](../README.ko.md)
+[English](external-programs.md) · [README](../README.ko.md)
 
 3.0.0은 Java 25와 Spring Boot로 구현한다. Java로 할 수 있는 일은 Java로 하고 외부 프로그램에 맡기지 않는 것이 원칙이다. 이 문서는 남기는 외부 프로그램을 나열하고, 프로그램마다 어디서 실행하는지와 왜 Java로 대체하기 어려운지를 적는다. 이 문서에 없는 프로그램은 사용하지 않는다. 이 프로그램을 띄우거나 대상으로 보내는 Java 클래스에도 같은 이유를 클래스 설명에 적는다.
 
