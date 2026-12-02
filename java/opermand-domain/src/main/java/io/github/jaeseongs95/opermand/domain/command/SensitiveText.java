@@ -232,9 +232,12 @@ public record SensitiveText(String value) {
         if (segments.isEmpty()) {
             return false;
         }
+        if (segments.contains("..")) {
+            return true;
+        }
         String base = segments.get(segments.size() - 1);
         return isSensitiveSystemPath(lower, segments, absolute)
-            || isSensitiveDirectoryPath(segments, absolute)
+            || isSensitiveDirectoryPath(segments)
             || isSensitiveFileName(base);
     }
 
@@ -253,7 +256,7 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isSensitiveSystemPath(String lower, List<String> segments, boolean absolute) {
-        if (!absolute || segments.size() < 2) {
+        if (segments.size() < 2) {
             return false;
         }
         String first = segments.get(0);
@@ -264,7 +267,8 @@ public record SensitiveText(String value) {
         if ("proc".equals(first) && isSensitiveProcPath(segments)) {
             return true;
         }
-        return hasGlobWildcard(lower) && !isOnlyWildcardSegments(segments) && matchesAnyGlob(lower, SYSTEM_SENSITIVE_PATHS);
+        String globCandidate = absolute ? lower : "/" + lower;
+        return hasGlobWildcard(lower) && !isOnlyWildcardSegments(segments) && matchesAnyGlob(globCandidate, SYSTEM_SENSITIVE_PATHS);
     }
 
     private static boolean isSensitiveProcPath(List<String> segments) {
@@ -305,13 +309,10 @@ public record SensitiveText(String value) {
         return true;
     }
 
-    private static boolean isSensitiveDirectoryPath(List<String> segments, boolean absolute) {
+    private static boolean isSensitiveDirectoryPath(List<String> segments) {
         for (int i = 0; i < segments.size(); i++) {
             String seg = segments.get(i);
-            if ("secrets".equals(seg) && (absolute || i > 0)) {
-                return true;
-            }
-            if (".env".equals(seg)) {
+            if ("secrets".equals(seg) || ".env".equals(seg)) {
                 return true;
             }
             if (i + 1 < segments.size() && isSensitiveChildOfDirectory(seg, segments.get(i + 1))) {

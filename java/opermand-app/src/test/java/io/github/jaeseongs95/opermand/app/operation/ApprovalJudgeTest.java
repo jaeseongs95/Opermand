@@ -160,9 +160,18 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("sensitive targets such as /etc/shadow, .ssh/id_*, .env, and /secrets/ never receive READ_ONLY auto-approval")
+    @DisplayName("sensitive targets such as /etc/shadow, relative traversals, .ssh/id_*, .env, and secrets/ never receive READ_ONLY auto-approval")
     void sensitiveReadCommandsRequireOwnerReview() {
-        for (String sensitive : List.of("cat /etc/shadow", "cat /home/ops/.ssh/id_ed25519", "cat /srv/app/.env", "cat /etc/secrets/token")) {
+        for (String sensitive : List.of(
+            "cat /etc/shadow",
+            "cat ../../../etc/shadow",
+            "cat ../../../proc/self/environ",
+            "cat ../../../etc/sudoers",
+            "cat secrets/db.txt",
+            "cat /home/ops/.ssh/id_ed25519",
+            "cat /srv/app/.env",
+            "cat /etc/secrets/token"
+        )) {
             Admission admission = judge.judge(command(READ, sensitive), target);
             assertThat(admission).as(sensitive).isInstanceOf(Admission.Review.class);
             assertThat(reasonOf(admission)).as(sensitive).isEqualTo(DecisionReason.NO_MATCHING_RULE);
@@ -182,20 +191,51 @@ class ApprovalJudgeTest {
     @Test
     @DisplayName("the elevation and the overwrite of an upload are the arguments of the judgement")
     void anUploadIsJudgedByItsElevationAndOverwrite() {
+        ResolvedTarget confined = confinedLinuxTarget();
         rule(false, true, false, false, List.of(), List.of());
-        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), target))).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
-        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.REPLACE, Elevation.NONE)), target))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
-        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.SUDO)), target))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), confined))).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.REPLACE, Elevation.NONE)), confined))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.SUDO)), confined))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
     @Test
     @DisplayName("the elevation of a download is the argument of the judgement: elevation also needs the sudo switch")
     void aDownloadIsJudgedByItsElevation() {
+        ResolvedTarget confined = confinedLinuxTarget();
         rule(false, false, true, false, List.of(), List.of());
-        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), target))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
-        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.SUDO)), target))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), confined))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.SUDO)), confined))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         rule(false, false, true, true, List.of(), List.of());
-        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.SUDO)), target))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.SUDO)), confined))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
+    }
+
+    @Test
+    @DisplayName("automatic uploads and downloads fail closed when a target lacks a confined transfer root unless testServer is enabled")
+    void automaticTransfersFailClosedWithoutConfinedRoot() {
+        rule(false, true, true, true, List.of(), List.of());
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), target))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), target))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+
+        ResolvedTarget rootSlashLinux = ResolvedTarget.of(
+            new Target(ID, new TargetDisplayName("Slash Root Linux"), READ, WRITE, new ProfileAlias("cred1"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop(),
+                Setting.given(new PosixRemotePath("///"))),
+            profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER
+        );
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), rootSlashLinux))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), rootSlashLinux))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+
+        ResolvedTarget winBare = windowsTarget(null);
+        ResolvedTarget winConfined = windowsTarget("C:\\Work\\Allowed");
+        rules.rule = new TargetRule(ID, target.connection(), WRITE, TargetOs.WINDOWS, names(List.of()), names(List.of()), Toggle.ON, Toggle.ON, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), winBare))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), winConfined))).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), winBare))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), winConfined))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
+
+        rule(true, true, true, false, List.of(), List.of());
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), target))).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), target))).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
     }
 
     @Test
@@ -221,12 +261,13 @@ class ApprovalJudgeTest {
     void preDispatchAndOwnerApproveReevaluateCurrentRule() {
         Instant now = Instant.parse("2026-11-19T00:00:00Z");
         // Automatic upload revoked before dispatch -> POLICY_CHANGED
+        ResolvedTarget confined = confinedLinuxTarget();
         rule(false, true, false, false, List.of(), List.of());
         NewOperation uploadSpec = spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE));
         var uploadOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(uploadSpec, new io.github.jaeseongs95.opermand.domain.id.OperationId("1".repeat(48)),
-            now, judge.judge(uploadSpec, target));
+            now, judge.judge(uploadSpec, confined));
         rule(false, false, false, false, List.of(), List.of());
-        assertThatThrownBy(() -> judge.checkBeforeDispatch(uploadOp, target)).isInstanceOfSatisfying(DispatchRefusedException.class,
+        assertThatThrownBy(() -> judge.checkBeforeDispatch(uploadOp, confined)).isInstanceOfSatisfying(DispatchRefusedException.class,
             e -> assertThat(e.failure()).isEqualTo(DispatchFailure.refused(DispatchReason.POLICY_CHANGED, DispatchStage.POLICY_GUARD)));
 
         // READ_ONLY survives rule deletion, but is stopped by deniedCommands unless testServer=ON
@@ -259,6 +300,22 @@ class ApprovalJudgeTest {
 
     private static ResolvedTarget target() {
         Target entry = new Target(ID, new TargetDisplayName("Known one"), READ, WRITE, new ProfileAlias("cred1"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+            new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop());
+        return ResolvedTarget.of(entry, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
+    }
+
+    private static ResolvedTarget confinedLinuxTarget() {
+        Target entry = new Target(ID, new TargetDisplayName("Confined Linux"), READ, WRITE, new ProfileAlias("cred1"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+            Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop(),
+            Setting.given(new PosixRemotePath("/srv/app")));
+        return ResolvedTarget.of(entry, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
+    }
+
+    private static ResolvedTarget windowsTarget(String workdir) {
+        WindowsRuntime win = workdir != null
+            ? new WindowsRuntime(Setting.given(new io.github.jaeseongs95.opermand.domain.target.WindowsDirectory(workdir)), Setting.unset())
+            : WindowsRuntime.none();
+        Target entry = new Target(ID, new TargetDisplayName("Windows"), READ, WRITE, new ProfileAlias("cred1"), Toggle.ON, TargetOs.WINDOWS, win,
             new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop());
         return ResolvedTarget.of(entry, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
     }

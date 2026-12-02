@@ -30,7 +30,10 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
  *   <li>Explicitly configured allowed root for {@code target} returns {@link PathPolicyDecision.Enforce}.</li>
  *   <li>Windows target with configured {@code windows.workdir} confines paths to that directory; Windows target without
  *       any configured root fails closed with {@link PathPolicyDecision.Unconfirmed}.</li>
- *   <li>POSIX/Linux target without an explicit root returns {@link PathPolicyDecision.NotApplicable}.</li>
+ *   <li>POSIX/Linux target with configured non-root {@code allowedRoot} confines paths via {@link PathPolicyDecision.Enforce}.</li>
+ *   <li>POSIX/Linux target without an explicit or configured {@code allowedRoot} returns {@link PathPolicyDecision.NotApplicable}
+ *       for owner-approved transfers, while automatic transfers fail closed to owner review in {@link io.github.jaeseongs95.opermand.app.operation.ApprovalJudge}
+ *       unless {@code testServer} bypasses policy.</li>
  * </ol>
  */
 public final class ConfiguredFilePathPolicy implements FilePathPolicy {
@@ -78,7 +81,8 @@ public final class ConfiguredFilePathPolicy implements FilePathPolicy {
             return new PathPolicyDecision.Unconfirmed();
         }
         if (resolved.target().os() == TargetOs.LINUX
-            && resolved.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root) {
+            && resolved.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root
+            && !root.value().basename().isEmpty()) {
             return new PathPolicyDecision.Enforce(root.value());
         }
         return new PathPolicyDecision.NotApplicable();
