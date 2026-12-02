@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -12,8 +13,14 @@ import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -262,17 +269,30 @@ public final class CompletionInbox {
             } else if (!Files.isDirectory(parent)) {
                 throw new IllegalStateException("Inbox parent path is not a directory: " + parent);
             }
-            if (supportsPosix()) {
-                Files.setPosixFilePermissions(parent, OWNER_DIR_PERMS);
-            }
+            applyOwnerPermissions(parent, true);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed creating inbox directory: " + parent, ex);
         }
     }
 
     private static void applyOwnerFilePermissions(Path file) throws IOException {
+        applyOwnerPermissions(file, false);
+    }
+
+    private static void applyOwnerPermissions(Path path, boolean directory) throws IOException {
         if (supportsPosix()) {
-            Files.setPosixFilePermissions(file, OWNER_FILE_PERMS);
+            Files.setPosixFilePermissions(path, directory ? OWNER_DIR_PERMS : OWNER_FILE_PERMS);
+            return;
+        }
+        AclFileAttributeView aclView = Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        if (aclView != null) {
+            UserPrincipal owner = aclView.getOwner();
+            AclEntry ownerFullControl = AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(owner)
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                .build();
+            aclView.setAcl(List.of(ownerFullControl));
         }
     }
 
@@ -312,8 +332,15 @@ public final class CompletionInbox {
     private static void validateNoSymlinkChain(Path target) {
         Path cursor = target;
         while (cursor != null) {
-            if (Files.isSymbolicLink(cursor)) {
-                throw new IllegalArgumentException("Symbolic link is forbidden in inbox path: " + cursor);
+            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (attrs.isSymbolicLink() || attrs.isOther()) {
+                        throw new IllegalArgumentException("Symbolic link or reparse point is forbidden in inbox path: " + cursor);
+                    }
+                } catch (IOException ex) {
+                    throw new UncheckedIOException("Failed inspecting inbox path attributes: " + cursor, ex);
+                }
             }
             cursor = cursor.getParent();
         }

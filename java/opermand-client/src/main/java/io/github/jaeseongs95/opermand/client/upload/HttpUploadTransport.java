@@ -72,9 +72,9 @@ public final class HttpUploadTransport implements UploadTransport {
             .build();
         JsonNode json = executeAndParse(request);
         ArtifactUuid responseUuid = ArtifactUuid.parse(requireString(json, "uuid"));
-        int chunkCount = requireInt(json, "chunkCount");
-        long receivedBytes = requireLong(json, "receivedBytes");
-        return new ChunkAck(responseUuid, chunkCount, receivedBytes);
+        int sequenceAck = requireInt(json, "sequence");
+        long receivedBytes = requireLong(json, "received");
+        return new ChunkAck(responseUuid, sequenceAck, receivedBytes);
     }
 
     @Override
@@ -103,7 +103,7 @@ public final class HttpUploadTransport implements UploadTransport {
         ArtifactUuid responseUuid = ArtifactUuid.parse(requireString(json, "uuid"));
         String state = requireString(json, "state");
         long declaredBytes = requireLong(json, "size");
-        long receivedBytes = requireLong(json, "receivedBytes");
+        long receivedBytes = requireLong(json, "received");
         Digest sha256 = new Digest(requireString(json, "sha256"));
         return new StagedStatus(responseUuid, state, declaredBytes, receivedBytes, sha256);
     }
@@ -149,9 +149,17 @@ public final class HttpUploadTransport implements UploadTransport {
     private static void requireHttpOrigin(URI origin) {
         Objects.requireNonNull(origin, "adminOrigin");
         String scheme = origin.getScheme();
-        if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
-            throw new IllegalArgumentException("adminOrigin must use http or https scheme");
+        if ("https".equalsIgnoreCase(scheme)) {
+            return;
         }
+        if ("http".equalsIgnoreCase(scheme)) {
+            String host = origin.getHost();
+            if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host) || "[::1]".equals(host)) {
+                return;
+            }
+            throw new IllegalArgumentException("Non-loopback origins must use https: " + origin);
+        }
+        throw new IllegalArgumentException("adminOrigin must use http (loopback only) or https scheme");
     }
 
     private static URI resolveEndpoint(URI origin, String path) {

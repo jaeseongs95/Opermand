@@ -59,13 +59,15 @@ class WindowsCredReadKeychainTest {
         WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
         assertThat(keychain).as("Advapi32.dll available on Windows").isNotNull();
 
-        SymbolLookup advapi32 = SymbolLookup.libraryLookup("Advapi32", Arena.global());
+        SymbolLookup advapi32 = WindowsCredReadKeychain.libraryLookup("Advapi32", Arena.global());
         Linker linker = Linker.nativeLinker();
-        MethodHandle credWriteW = linker.downcallHandle(
+        MethodHandle credWriteW = WindowsCredReadKeychain.downcallHandle(
+            linker,
             advapi32.find("CredWriteW").orElseThrow(),
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)
         );
-        MethodHandle credDeleteW = linker.downcallHandle(
+        MethodHandle credDeleteW = WindowsCredReadKeychain.downcallHandle(
+            linker,
             advapi32.find("CredDeleteW").orElseThrow(),
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT)
         );

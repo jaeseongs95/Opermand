@@ -1,0 +1,124 @@
+package io.github.jaeseongs95.opermand.store.session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
+import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+
+/**
+ * Verifies {@link JdbcAdminSessionStore} persistence against V15 tables
+ * ({@code admin_session_policy}, {@code admin_session_family}, {@code admin_session_token}).
+ */
+@StoreTest
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class JdbcAdminSessionStoreTest {
+
+    private static final String FAM_1 = "11111111-1111-4111-8111-111111111111";
+    private static final String FAM_2 = "22222222-2222-4222-8222-222222222222";
+    private static final String HASH_1 = "1".repeat(64);
+    private static final String HASH_2 = "2".repeat(64);
+    private static final String CFG = "a".repeat(64);
+    private static final String CSRF_1 = "b".repeat(64);
+    private static final String CSRF_2 = "c".repeat(64);
+    private static final String CLIENT_HASH = "d".repeat(64);
+
+    private final JdbcClient jdbcClient;
+    private final JdbcTemplate jdbc;
+    private final UtcTimestamps timestamps;
+
+    JdbcAdminSessionStoreTest(JdbcClient jdbcClient, JdbcTemplate jdbc, UtcTimestamps timestamps) {
+        this.jdbcClient = jdbcClient;
+        this.jdbc = jdbc;
+        this.timestamps = timestamps;
+    }
+
+    @AfterEach
+    void cleanup() {
+        jdbc.update("DELETE FROM admin_session_token");
+        jdbc.update("DELETE FROM admin_session_family");
+        jdbc.update("DELETE FROM admin_session_policy");
+    }
+
+    @Test
+    @DisplayName("persists families and hashed tokens, enforces atomic rotation CAS, supports live listing and revocation")
+    void fullSessionLifecycleAndPolicyPersistence() {
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, timestamps);
+        assertThat(store.findFamily(null)).isEmpty();
+        assertThat(store.findFamily(" ")).isEmpty();
+        assertThat(store.findToken(null)).isEmpty();
+        assertThat(store.findToken(" ")).isEmpty();
+        assertThat(store.revokeFamily(null, Instant.EPOCH, "X")).isFalse();
+        assertThat(store.revokeFamily(" ", Instant.EPOCH, "X")).isFalse();
+
+        List<String> familyCols = jdbc.queryForList(
+            "SELECT LOWER(COLUMN_NAME) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_NAME = 'ADMIN_SESSION_FAMILY' ORDER BY ORDINAL_POSITION",
+            String.class
+        );
+        assertThat(familyCols).containsExactly(
+            "family_id", "principal_subject", "auth_mode", "config_fingerprint", "csrf_token",
+            "client_family", "client_hash", "created_at", "last_seen_at", "auth_time",
+            "expires_at", "revoked_at", "revocation_reason"
+        );
+
+        Instant t0 = Instant.parse("2026-12-02T01:00:00Z");
+        AdminSessionFamily f1 = new AdminSessionFamily(
+            FAM_1, "portal-token-owner", "token", CFG, CSRF_1,
+            "Chrome / Windows", CLIENT_HASH,
+            t0, t0, t0, t0.plusSeconds(86400), null, null
+        );
+        store.insertFamily(f1);
+        store.insertToken(new AdminSessionToken(HASH_1, FAM_1, t0, null));
+
+        assertThat(store.findFamily(FAM_1)).contains(f1);
+        assertThat(store.markTokenRotated(HASH_1, t0.plusSeconds(10))).isTrue();
+        assertThat(store.markTokenRotated(HASH_1, t0.plusSeconds(20))).isFalse();
+        assertThat(store.findToken(HASH_1).orElseThrow().rotatedAt()).isEqualTo(t0.plusSeconds(10));
+
+        store.touchFamily(FAM_1, t0.plusSeconds(120));
+        assertThat(store.findFamily(FAM_1).orElseThrow().lastSeenAt()).isEqualTo(t0.plusSeconds(120));
+
+        store.updateAuthTime(FAM_1, t0.plusSeconds(150), t0.plusSeconds(150));
+        assertThat(store.findFamily(FAM_1).orElseThrow().authTime()).isEqualTo(t0.plusSeconds(150));
+
+        assertThat(store.readPolicy()).isEmpty();
+        AdminSessionPolicy savedPolicy = store.savePolicy(720, "portal-token-owner", t0.plusSeconds(200));
+        assertThat(savedPolicy.ttlMinutes()).isEqualTo(720);
+        assertThat(store.readPolicy().orElseThrow().ttlMinutes()).isEqualTo(720);
+
+        AdminSessionFamily f2 = new AdminSessionFamily(
+            FAM_2, "portal-token-owner", "token", CFG, CSRF_2,
+            "Firefox / Linux", CLIENT_HASH,
+            t0, t0.plusSeconds(300), t0, t0.plusSeconds(86400), null, null
+        );
+        store.insertFamily(f2);
+        store.insertToken(new AdminSessionToken(HASH_2, FAM_2, t0, null));
+
+        List<AdminSessionFamily> live = store.findLiveFamilies(t0.plusSeconds(400));
+        assertThat(live).extracting(AdminSessionFamily::familyId).containsExactly(FAM_2, FAM_1);
+
+        assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(500), "REVOKED")).isTrue();
+        assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(510), "REVOKED")).isFalse();
+        assertThat(store.findFamily(FAM_1).orElseThrow().revocationReason()).isEqualTo("REVOKED");
+
+        assertThat(store.revokeAllLive(t0.plusSeconds(600), "REVOKED_ALL")).isEqualTo(1);
+        assertThat(store.findLiveFamilies(t0.plusSeconds(601))).isEmpty();
+
+        assertThat(store.pruneExpired(t0.plusSeconds(600))).isEqualTo(2);
+        assertThat(store.findFamily(FAM_1)).isEmpty();
+        assertThat(store.findToken(HASH_1)).isEmpty();
+    }
+}

@@ -12,6 +12,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.StandardEnvironment;
 
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
@@ -50,7 +51,20 @@ public final class PortalServerApplication {
     }
 
     public static void main(String[] args) {
-        new PortalServerApplication().launch(args);
+        PortalServerApplication app = new PortalServerApplication();
+        try {
+            app.start(args, Map.of("opermand.lifecycle.exit-jvm-on-shutdown", "true"), Map.of(), Map.of());
+        } catch (RuntimeException ex) {
+            LOG.error("Opermand startup failed", ex);
+            StandardEnvironment env = new StandardEnvironment();
+            String rawDataDir = env.getProperty("BRIDGE_DATA_DIR");
+            if (rawDataDir == null || rawDataDir.isBlank()) {
+                rawDataDir = env.getProperty("bridge.data.dir");
+            }
+            Path dataDir = (rawDataDir != null && !rawDataDir.isBlank()) ? Path.of(rawDataDir.trim()) : null;
+            int exitCode = app.resolveStartupFailureExitCode(dataDir, ex);
+            System.exit(exitCode);
+        }
     }
 
     /** Launches the two-port Opermand server and returns the running handle. */
@@ -173,7 +187,7 @@ public final class PortalServerApplication {
     }
 
     static String resolveVersion(String implementationVersion) {
-        return (implementationVersion == null || implementationVersion.isBlank()) ? "3.3.0" : implementationVersion.trim();
+        return (implementationVersion == null || implementationVersion.isBlank()) ? "3.4.0" : implementationVersion.trim();
     }
 
     private void closeQuietly(ConfigurableApplicationContext ctx) {

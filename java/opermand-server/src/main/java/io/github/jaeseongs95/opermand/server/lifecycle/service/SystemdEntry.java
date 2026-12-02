@@ -89,7 +89,7 @@ public class SystemdEntry {
             CapabilityBoundingSet=
             AmbientCapabilities=
             RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-            ReadWritePaths=%s
+            ReadWritePaths=%s %s
 
             [Install]
             WantedBy=multi-user.target
@@ -102,7 +102,13 @@ public class SystemdEntry {
             options.javaExecutable(),
             options.jarPath(),
             ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS,
-            options.workingDirectory()
+            options.workingDirectory(),
+            parentDirOf(options.jarPath())
         );
+    }
+
+    private static String parentDirOf(String jarPath) {
+        int slash = jarPath.lastIndexOf('/');
+        return slash > 0 ? jarPath.substring(0, slash) : "/usr/lib/opermand";
     }
 }

@@ -1,0 +1,421 @@
+package io.github.jaeseongs95.opermand.server.lifecycle;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
+
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort.SelfUpdateResult;
+import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+
+class PortalReleaseUpdaterTest {
+
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T05:00:00Z"), ZoneOffset.UTC);
+
+    @Test
+    @DisplayName("downloads pinned Boot JAR, verifies SHA-256 and manifest, writes rollback marker, swaps JAR, and schedules exit-75 restart")
+    void stagesVerifiesAndSchedulesRestartOnValidRelease(@TempDir Path root) throws Exception {
+        Path jarDir = Files.createDirectories(root.resolve("lib"));
+        Path dataDir = Files.createDirectories(root.resolve("data"));
+        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar-bytes".getBytes(StandardCharsets.UTF_8));
+        byte[] newJarBytes = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
+        String newSha = StreamDigest.sha256().update(newJarBytes).finishSha256().hex();
+        String checksums = newSha + "  opermand-server.jar\n";
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/download/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, checksums.getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/download/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, newJarBytes));
+        server.start();
+        try {
+            AtomicReference<RestartReason> requestedReason = new AtomicReference<>();
+            StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+            PortalReleaseUpdater updater = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> {
+                    requestedReason.set(reason);
+                    return new RestartOutcome.Accepted(75, reason);
+                },
+                new RestartGate(List.of()),
+                guard,
+                SupervisorKind.SYSTEMD,
+                immediateScheduler(),
+                FIXED_CLOCK,
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                currentJar,
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/download/")
+            );
+
+            assertThat(updater.capability().supported()).isTrue();
+            SelfUpdateResult result = updater.triggerUpdate("v3.4.0");
+            assertThat(result.status()).isEqualTo("RESTARTING");
+            assertThat(result.fromVersion()).isEqualTo("3.3.0");
+            assertThat(result.toVersion()).isEqualTo("3.4.0");
+            assertThat(result.restartScheduled()).isTrue();
+            assertThat(Files.readAllBytes(currentJar)).isEqualTo(newJarBytes);
+            assertThat(Files.exists(jarDir.resolve("opermand.jar.bak." + FIXED_CLOCK.instant().getEpochSecond()))).isTrue();
+            assertThat(guard.hasPending()).isTrue();
+            assertThat(requestedReason.get()).isEqualTo(RestartReason.RELEASE_UPGRADE);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("rejects checksum mismatch, corrupt/non-Boot JAR, untrusted redirects, downgrades, busy gates, and unsupervised runs")
+    void enforcesAllSecurityAndOperationalGuards(@TempDir Path root) throws Exception {
+        Path jarDir = Files.createDirectories(root.resolve("lib"));
+        Path dataDir = Files.createDirectories(root.resolve("data"));
+        byte[] origBytes = "original-jar-content".getBytes(StandardCharsets.UTF_8);
+        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), origBytes);
+
+        byte[] badBootJar = buildSyntheticBootJar("com.example.UntrustedMain");
+        String badBootSha = StreamDigest.sha256().update(badBootJar).finishSha256().hex();
+        byte[] realJar = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/bad-sha/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, ("0".repeat(64) + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/bad-sha/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, realJar));
+        server.createContext("/bad-jar/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, (badBootSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/bad-jar/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, badBootJar));
+        server.createContext("/ssrf/v3.4.0/SHA256SUMS.txt", ex -> {
+            ex.getResponseHeaders().add("Location", "https://evil.attacker.example/SHA256SUMS.txt");
+            ex.sendResponseHeaders(302, -1);
+            ex.close();
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+
+            // 1. SHA-256 mismatch
+            PortalReleaseUpdater badSha = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/");
+            assertThatThrownBy(() -> badSha.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_CHECKSUM_MISMATCH"));
+            assertThat(Files.readAllBytes(currentJar)).isEqualTo(origBytes);
+            assertThat(guard.hasPending()).isFalse();
+
+            // 2. Invalid Boot manifest Start-Class
+            PortalReleaseUpdater badManifest = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-jar/");
+            assertThatThrownBy(() -> badManifest.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+            assertThat(Files.readAllBytes(currentJar)).isEqualTo(origBytes);
+
+            // 3. Untrusted redirect host rejected
+            PortalReleaseUpdater ssrf = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/ssrf/");
+            assertThatThrownBy(() -> ssrf.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_HOST_REJECTED"));
+
+            // 4. Downgrade/no-update rejected
+            PortalReleaseUpdater downgrade = updater(
+                refresh -> new ReleaseCheckPort.ReleaseStatusView("3.3.0", "3.2.0", false, "up_to_date", ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L),
+                List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/"
+            );
+            assertThatThrownBy(() -> downgrade.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).status()).isEqualTo(HttpStatus.CONFLICT));
+
+            // 5. Busy blocker refused before download
+            RestartBlocker busy = new RestartBlocker() {
+                @Override
+                public String blockerName() {
+                    return "running-operations";
+                }
+
+                @Override
+                public boolean isBusy() {
+                    return true;
+                }
+            };
+            PortalReleaseUpdater gated = updater(refresh -> available("3.3.0", "3.4.0"), List.of(busy), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/");
+            assertThatThrownBy(() -> gated.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RESTART_BUSY"));
+
+            // 6. Unsupervised runtime without target override reports NO_SUPERVISOR
+            PortalReleaseUpdater unsupervised = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.NONE, guard, null, base + "/bad-sha/");
+            assertThat(unsupervised.capability().supported()).isFalse();
+            assertThat(unsupervised.capability().reason()).isEqualTo("NO_SUPERVISOR");
+            assertThatThrownBy(() -> unsupervised.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("NO_SUPERVISOR"));
+
+            // 7. Windows service & invalid/non-jar targets
+            PortalReleaseUpdater winSvc = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.WINDOWS_SERVICE, guard, null, base + "/bad-sha/");
+            assertThat(winSvc.capability().reason()).isEqualTo("WINDOWS_SERVICE_MANUAL_UPDATE");
+
+            Path txtFile = Files.writeString(jarDir.resolve("not-a-jar.txt"), "x", StandardCharsets.UTF_8);
+            PortalReleaseUpdater nonJar = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, txtFile, base + "/bad-sha/");
+            assertThat(nonJar.capability().reason()).isEqualTo("TARGET_JAR_NOT_RESOLVED");
+
+            // 8. expectedTag mismatch -> RELEASE_VERSION_CHANGED
+            PortalReleaseUpdater tagMismatch = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/");
+            assertThatThrownBy(() -> tagMismatch.triggerUpdate("v3.5.0"))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_VERSION_CHANGED"));
+
+            // 9. Missing upstream checksums (404) -> RELEASE_DOWNLOAD_FAILED
+            PortalReleaseUpdater missingAsset = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/missing/");
+            assertThatThrownBy(() -> missingAsset.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+
+            // 10. Non-zip JAR bytes with matching SHA-256 -> RELEASE_JAR_INVALID
+            byte[] corruptJar = "not-a-zip-archive".getBytes(StandardCharsets.UTF_8);
+            String corruptSha = StreamDigest.sha256().update(corruptJar).finishSha256().hex();
+            server.createContext("/corrupt/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, (corruptSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/corrupt/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, corruptJar));
+            PortalReleaseUpdater corrupt = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/corrupt/");
+            assertThatThrownBy(() -> corrupt.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+
+            // 11. Checksum parsing edge cases
+            String validHex = "a".repeat(64);
+            assertThat(PortalReleaseUpdater.parseExpectedSha256("# comment\n\nshortline\n" + validHex + "notspace\n" + validHex + "   \n" + validHex + "  *dist/opermand-server.jar\n", "opermand-server.jar")).hasSize(32);
+            assertThatThrownBy(() -> PortalReleaseUpdater.parseExpectedSha256(" ", "opermand-server.jar"))
+                .isInstanceOf(AdminApiException.class);
+            assertThatThrownBy(() -> PortalReleaseUpdater.parseExpectedSha256(validHex + "  other.jar\n", "opermand-server.jar"))
+                .isInstanceOf(AdminApiException.class);
+            assertThatThrownBy(() -> PortalReleaseUpdater.parseExpectedSha256(validHex + "  opermand-server.jar\n" + validHex + "  ./opermand-server.jar\n", "opermand-server.jar"))
+                .isInstanceOf(AdminApiException.class);
+
+            // 12. Same-host redirect loop (>3 hops) and 302 missing Location -> RELEASE_DOWNLOAD_FAILED
+            server.createContext("/loop/v3.4.0/SHA256SUMS.txt", ex -> {
+                ex.getResponseHeaders().add("Location", base + "/loop/v3.4.0/SHA256SUMS.txt");
+                ex.sendResponseHeaders(302, -1);
+                ex.close();
+            });
+            PortalReleaseUpdater loopUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/loop/");
+            assertThatThrownBy(() -> loopUpdater.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+
+            server.createContext("/noloc/v3.4.0/SHA256SUMS.txt", ex -> {
+                ex.sendResponseHeaders(302, -1);
+                ex.close();
+            });
+            PortalReleaseUpdater noLocUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/noloc/");
+            assertThatThrownBy(() -> noLocUpdater.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+
+            // 13. Oversize checksums payload (> 64 KiB) -> RELEASE_ASSET_TOO_LARGE
+            byte[] hugeChecksums = "a".repeat(70 * 1024).getBytes(StandardCharsets.UTF_8);
+            server.createContext("/huge-sum/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, hugeChecksums));
+            PortalReleaseUpdater hugeSumUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/huge-sum/");
+            assertThatThrownBy(() -> hugeSumUpdater.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_ASSET_TOO_LARGE"));
+
+            // 14. Same-host valid 302 redirect succeeds & JAR missing MANIFEST.MF is rejected
+            byte[] noManifestZip = buildZipWithoutManifest();
+            String noManifestSha = StreamDigest.sha256().update(noManifestZip).finishSha256().hex();
+            server.createContext("/redir/v3.4.0/SHA256SUMS.txt", ex -> {
+                ex.getResponseHeaders().add("Location", "/redir-target/SHA256SUMS.txt");
+                ex.sendResponseHeaders(302, -1);
+                ex.close();
+            });
+            server.createContext("/redir-target/SHA256SUMS.txt", ex -> respond(ex, 200, (noManifestSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/redir/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, noManifestZip));
+            PortalReleaseUpdater noManifestUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/redir/");
+            assertThatThrownBy(() -> noManifestUpdater.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+
+            // 15. Refused restart outcome is logged safely & pre-swap blocker refuses right before move
+            var secondCallBusy = new java.util.concurrent.atomic.AtomicInteger();
+            RestartBlocker lateBusy = new RestartBlocker() {
+                @Override public String blockerName() { return "late"; }
+                @Override public boolean isBusy() { return secondCallBusy.incrementAndGet() >= 2; }
+            };
+            byte[] validJar = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
+            String validSha = StreamDigest.sha256().update(validJar).finishSha256().hex();
+            server.createContext("/good/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, (validSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/good/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, validJar));
+            PortalReleaseUpdater lateGated = updater(refresh -> available("3.3.0", "3.4.0"), List.of(lateBusy), SupervisorKind.SYSTEMD, guard, currentJar, base + "/good/");
+            assertThatThrownBy(() -> lateGated.triggerUpdate("3.4.0"))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RESTART_BUSY"));
+
+            PortalReleaseUpdater refusedRestart = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("op-1")),
+                new RestartGate(List.of()),
+                guard,
+                SupervisorKind.SYSTEMD,
+                immediateScheduler(),
+                FIXED_CLOCK,
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                currentJar,
+                URI.create(base + "/good/")
+            );
+            assertThat(refusedRestart.triggerUpdate("3.4.0").restartScheduled()).isTrue();
+            assertThatThrownBy(() -> refusedRestart.triggerUpdate("3.4.0"))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("UPDATE_IN_PROGRESS"));
+
+            // 16. CodeSource URI parsing, default host allowlist, and production constructor
+            String jarUriStr = currentJar.toUri().toString();
+            String rawPath = currentJar.toUri().getRawPath();
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:nested:" + jarUriStr + "!/BOOT-INF/classes!/"))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:nested:" + rawPath + "/!BOOT-INF/classes!/"))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:" + jarUriStr + "!/BOOT-INF/lib/x.jar"))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec(jarUriStr))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec(jarDir.toUri().toString())).isNull();
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("https://github.com/jaeseongs95/Opermand")).isNull();
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec(" ")).isNull();
+
+            PortalReleaseUpdater.validateDownloadUri(URI.create("https://github.com/jaeseongs95/Opermand/releases/download/v3.4.0/SHA256SUMS.txt"), null);
+            PortalReleaseUpdater.validateDownloadUri(URI.create("https://objects.githubusercontent.com/artifact/opermand-server.jar"), null);
+            assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("http://github.com/jaeseongs95/Opermand"), null))
+                .isInstanceOf(AdminApiException.class);
+            assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("https://evil.example/payload"), null))
+                .isInstanceOf(AdminApiException.class);
+
+            PortalReleaseUpdater prodCtor = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> new RestartOutcome.Accepted(75, reason),
+                new RestartGate(List.of()),
+                guard,
+                new io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry(),
+                new org.springframework.mock.env.MockEnvironment(),
+                immediateScheduler(),
+                FIXED_CLOCK
+            );
+            assertThat(prodCtor.capability().supported()).isFalse();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static byte[] buildZipWithoutManifest() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(out)) {
+            zos.putNextEntry(new java.util.zip.ZipEntry("hello.txt"));
+            zos.write("x".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        return out.toByteArray();
+    }
+
+    private static PortalReleaseUpdater updater(
+        ReleaseCheckPort checkPort,
+        List<RestartBlocker> blockers,
+        SupervisorKind supervisor,
+        StartupFailureGuard guard,
+        Path targetJar,
+        String baseUri
+    ) {
+        return new PortalReleaseUpdater(
+            checkPort,
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(blockers),
+            guard,
+            supervisor,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+            targetJar,
+            URI.create(baseUri)
+        );
+    }
+
+    private static ReleaseCheckPort.ReleaseStatusView available(String current, String latest) {
+        return new ReleaseCheckPort.ReleaseStatusView(
+            current, latest, true, "update_available", ReleaseCheckPort.DEFAULT_RELEASE_URL, "2026-12-02T04:00:00Z", 1L
+        );
+    }
+
+    private static byte[] buildSyntheticBootJar(String startClass) throws IOException {
+        Manifest manifest = new Manifest();
+        Attributes attrs = manifest.getMainAttributes();
+        attrs.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        attrs.put(Attributes.Name.MAIN_CLASS, "org.springframework.boot.loader.launch.JarLauncher");
+        attrs.putValue("Start-Class", startClass);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (JarOutputStream jos = new JarOutputStream(out, manifest)) {
+            jos.putNextEntry(new JarEntry("BOOT-INF/classes/placeholder.txt"));
+            jos.write("ok".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+        }
+        return out.toByteArray();
+    }
+
+    private static void respond(HttpExchange ex, int status, byte[] body) throws IOException {
+        ex.sendResponseHeaders(status, body.length);
+        try (OutputStream out = ex.getResponseBody()) {
+            out.write(body);
+        }
+    }
+
+    private static TaskScheduler immediateScheduler() {
+        return new TaskScheduler() {
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Trigger trigger) {
+                task.run();
+                return null;
+            }
+
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                task.run();
+                return null;
+            }
+
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, java.time.Duration period) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, java.time.Duration period) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, java.time.Duration delay) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, java.time.Duration delay) {
+                throw new UnsupportedOperationException();
+            }
+        };
+    }
+}

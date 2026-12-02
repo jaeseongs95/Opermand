@@ -138,10 +138,10 @@ export function metricBox(label, value, tone = '') {
   );
 }
 
-export function makePageHeader({ title, subtitle, actions } = {}) {
+export function makePageHeader({ title, subtitle, actions, headingTag = 'h1' } = {}) {
   return el('div', { className: 'page-header' },
     el('div', { className: 'page-header-text' },
-      el('h1', { textContent: title }),
+      el(headingTag === 'h2' ? 'h2' : 'h1', { textContent: title }),
       subtitle ? el('p', { className: 'page-subtitle', textContent: subtitle }) : null
     ),
     actions || null

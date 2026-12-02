@@ -81,7 +81,7 @@ class PackagingDeliverablesTest {
         assertThat(unit).contains("NoNewPrivileges=yes");
         assertThat(unit).contains("PrivateTmp=yes");
         assertThat(unit).contains("ProtectSystem=strict");
-        assertThat(unit).contains("ReadWritePaths=/var/lib/opermand");
+        assertThat(unit).contains("ReadWritePaths=/var/lib/opermand /usr/lib/opermand");
         assertThat(unit).contains("UMask=0077");
     }
 
@@ -101,6 +101,7 @@ class PackagingDeliverablesTest {
         assertThat(postinst).contains("adduser --system");
         assertThat(postinst).contains("opermand");
         assertThat(postinst).contains("install -d -m 0700 -o opermand -g opermand /var/lib/opermand /etc/opermand");
+        assertThat(postinst).contains("chown -R opermand:opermand /usr/lib/opermand");
         assertThat(postinst).contains("chmod 0600 /etc/opermand/opermand.env");
         assertThat(postinst).contains("systemctl daemon-reload");
 
@@ -142,6 +143,8 @@ class PackagingDeliverablesTest {
         assertThat(spec).contains("useradd -r -g opermand -d /var/lib/opermand");
         assertThat(spec).contains("install -d -m 0700");
         assertThat(spec).contains("chmod 0600 %{buildroot}/etc/opermand/opermand.env");
+        assertThat(spec).contains("%attr(0750,opermand,opermand) %dir /usr/lib/opermand");
+        assertThat(spec).contains("%attr(0640,opermand,opermand) /usr/lib/opermand/opermand.jar");
         assertThat(spec).contains("%attr(0700,opermand,opermand) /var/lib/opermand");
         assertThat(spec).contains("%attr(0700,opermand,opermand) /etc/opermand");
         assertThat(spec).contains("%config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env");
@@ -195,6 +198,8 @@ class PackagingDeliverablesTest {
         assertThat(installSh).startsWith("#!/usr/bin/env bash\n");
         assertThat(installSh).contains("umask 077");
         assertThat(installSh).contains("SHA256_EXPECTED");
+        assertThat(installSh).contains("JAVA_MAJOR");
+        assertThat(installSh).doesNotContain("JDK 21+");
     }
 
     @Test

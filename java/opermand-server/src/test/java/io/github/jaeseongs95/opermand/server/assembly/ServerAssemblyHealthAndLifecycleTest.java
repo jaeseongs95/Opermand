@@ -154,7 +154,12 @@ class ServerAssemblyHealthAndLifecycleTest {
         // ShutdownHandler closes context
         GenericApplicationContext ctx = new GenericApplicationContext();
         ctx.refresh();
-        assembly.shutdownHandler(ctx).shutdown(75);
+        assembly.shutdownHandler(
+            ctx,
+            new org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler(),
+            java.time.Clock.systemUTC(),
+            new MockEnvironment()
+        ).shutdown(75);
         assertThat(ctx.isActive()).isFalse();
 
         // WindowsServiceEntry interrupted while awaiting stop with null handle

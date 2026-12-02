@@ -58,7 +58,47 @@ class OptionalAdminControllersTest {
                 .content("{\"target\":\"default\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.action").value("open"))
-            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("sub-1").hex()));
+            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("owner-session:sub-1").hex()));
+
+        TestingAuthenticationToken tokenAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
+        tokenAuth.setAuthenticated(true);
+        mvc.perform(post("/api/desktop/open")
+                .principal(tokenAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"default\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("owner-token").hex()));
+
+        TestingAuthenticationToken opAuth = new TestingAuthenticationToken(new AdminPrincipal.OperatorToken(), null, "ROLE_OWNER");
+        opAuth.setAuthenticated(true);
+        mvc.perform(post("/api/desktop/open")
+                .principal(opAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"default\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("operator-token").hex()));
+
+        TestingAuthenticationToken viewerAuth = new TestingAuthenticationToken(new AdminPrincipal.ViewerToken(), null, "ROLE_OWNER");
+        viewerAuth.setAuthenticated(true);
+        mvc.perform(post("/api/desktop/open")
+                .principal(viewerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"default\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("viewer-token").hex()));
+
+        var devAuth = new TestingAuthenticationToken(
+            new AdminPrincipal.Device(new io.github.jaeseongs95.opermand.domain.device.DeviceTokenId("abcdefghijklmnopqrstuv"), "dev"),
+            null,
+            "ROLE_OWNER"
+        );
+        devAuth.setAuthenticated(true);
+        mvc.perform(post("/api/desktop/open")
+                .principal(devAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"default\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("device:abcdefghijklmnopqrstuv").hex()));
 
         mvc.perform(post("/api/desktop/open")
                 .principal(auth)
@@ -117,7 +157,7 @@ class OptionalAdminControllersTest {
             .andExpect(jsonPath("$.restartRequested").value(true));
 
         assertThat(new AdminApiConfiguration().defaultReleaseCheckPort(java.time.Clock.systemUTC()).check(false).currentVersion())
-            .isEqualTo("3.3.0");
+            .isEqualTo("3.4.0");
     }
 
     private AdminRequestHelper minimalHelper() {

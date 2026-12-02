@@ -423,6 +423,41 @@
     "note": "3.0: restored from 2.4.2 and open to a device token. The staged UUID flow is a 2.x feature: the PC client sends the bytes here and the model only receives the UUID that the MCP files tool then takes. /api/files/uploads needs a remotePath and a target, so it cannot replace it. Origin: when present it must equal BRIDGE_ADMIN_ORIGIN; the body is read in full and the identity is checked again afterwards (ARTIFACT_AUTHORIZATION_CHANGED) as in 2.4.2. The 2.4.2 text above is the record of the 2.x behaviour; in 3.0 the identity is the administrator token owner, a session owner or a device token, and errors are ProblemDetail."
   },
   {
+    "port": "admin", "method": "GET", "pathPattern": "^/api/session/policy$", "source": "3.0 only: ",
+    "auth": "authenticated owner session",
+    "auth30": "owner",
+    "requestShape": "no query string",
+    "responseShape": "200 {ttlMinutes, minTtlMinutes, maxTtlMinutes, defaultTtlMinutes, updatedBy, updatedAt, currentFamilyId, effectiveExpiresAt, csrfToken, activeSessions}"
+  },
+  {
+    "port": "admin", "method": "POST", "pathPattern": "^/api/session/policy$", "source": "3.0 only: ",
+    "auth": "authenticated owner session + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up",
+    "auth30": "owner",
+    "requestShape": "application/json {ttlMinutes}",
+    "responseShape": "200 {ttlMinutes, minTtlMinutes, maxTtlMinutes, defaultTtlMinutes, updatedBy, updatedAt, currentFamilyId, effectiveExpiresAt, csrfToken, activeSessions}"
+  },
+  {
+    "port": "admin", "method": "POST", "pathPattern": "^/api/session/revoke$", "source": "3.0 only: ",
+    "auth": "authenticated owner session + X-CSRF-TOKEN + Origin == adminOrigin",
+    "auth30": "owner",
+    "requestShape": "application/json {familyId}",
+    "responseShape": "200 {revoked, revokedCurrent, activeSessions}"
+  },
+  {
+    "port": "admin", "method": "POST", "pathPattern": "^/api/session/revoke-all$", "source": "3.0 only: ",
+    "auth": "authenticated owner session + X-CSRF-TOKEN + Origin == adminOrigin",
+    "auth30": "owner",
+    "requestShape": "no query string",
+    "responseShape": "200 {revokedCount, signedOut}"
+  },
+  {
+    "port": "admin", "method": "POST", "pathPattern": "^/api/version/update$", "source": "3.0 only: ",
+    "auth": "authenticated owner session + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up",
+    "auth30": "owner",
+    "requestShape": "application/json {acknowledged:true, expectedTag?}",
+    "responseShape": "200 {status, fromVersion, toVersion, message, restartScheduled}"
+  },
+  {
     "port": "admin", "method": "*", "pathPattern": "(any other admin path)", "source": "src/adapters/http/protocol.mjs:289,304-306",
     "auth": "unauthenticated or unauthorized requests are rejected before routing: 401 {error:'Unauthorized'} / 403 {error:'Forbidden'} / 409 {error:'Request refused, expired, busy or unavailable'} for an unparsable URL (protocol.mjs:121).",
     "auth30": "owner",

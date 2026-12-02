@@ -6,6 +6,7 @@ import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -13,16 +14,23 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.core.env.Environment;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
+import io.github.jaeseongs95.opermand.client.autostart.AutostartConfig;
+import io.github.jaeseongs95.opermand.client.autostart.ClientAutostartManager;
+import io.github.jaeseongs95.opermand.client.autostart.ClientPlatform;
+import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
+import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.upload.ClientUploadService;
@@ -48,7 +56,7 @@ public final class ClientCommand {
         "--inbox",
         "--wait-timeout-ms",
         "--origin",
-        "--token",
+        "--token-file",
         "--file",
         "--operation-key",
         "--uuid",
@@ -59,7 +67,13 @@ public final class ClientCommand {
         "--outcome",
         "--exit-code",
         "--terminal",
-        "--wake-executable"
+        "--wake-executable",
+        "--platform",
+        "--name",
+        "--executable",
+        "--workdir",
+        "--home",
+        "--arg"
     );
 
     private final Environment environment;
@@ -70,6 +84,7 @@ public final class ClientCommand {
     private final InputStream in;
     private final UploadTransport uploadTransport;
     private final Digester digester;
+    private final CommandRunner commandRunner;
     private final TerminalOperationStates terminalStates = new TerminalOperationStates();
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
@@ -81,7 +96,8 @@ public final class ClientCommand {
             err,
             in,
             new HttpUploadTransport(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build(), jsonMapper),
-            new Sha256Digester()
+            new Sha256Digester(),
+            new ProcessCommandRunner()
         );
     }
 
@@ -95,6 +111,20 @@ public final class ClientCommand {
         UploadTransport uploadTransport,
         Digester digester
     ) {
+        this(environment, jsonMapper, clock, out, err, in, uploadTransport, digester, new ProcessCommandRunner());
+    }
+
+    public ClientCommand(
+        Environment environment,
+        JsonMapper jsonMapper,
+        Clock clock,
+        PrintStream out,
+        PrintStream err,
+        InputStream in,
+        UploadTransport uploadTransport,
+        Digester digester,
+        CommandRunner commandRunner
+    ) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -103,6 +133,7 @@ public final class ClientCommand {
         this.in = Objects.requireNonNull(in, "in");
         this.uploadTransport = Objects.requireNonNull(uploadTransport, "uploadTransport");
         this.digester = Objects.requireNonNull(digester, "digester");
+        this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
     }
 
     public int run(String[] args) {
@@ -126,6 +157,7 @@ public final class ClientCommand {
                 case "record" -> runRecord(parsed);
                 case "watch" -> runWatch(parsed);
                 case "ack" -> runAck(parsed);
+                case "autostart" -> runAutostart(parsed);
                 default -> {
                     writeError("UNKNOWN_SUBCOMMAND", "Unsupported subcommand: " + parsed.subcommand);
                     yield 1;
@@ -138,6 +170,9 @@ public final class ClientCommand {
     }
 
     private int runHook(ParsedArgs parsed) {
+        if (parsed.tokenStdin) {
+            throw new IllegalArgumentException("--token-stdin cannot be combined with hook mode stdin");
+        }
         String host = validateHost(parsed.host);
         HookContext context = readHookContext();
         String sessionId = firstNonBlank(parsed.sessionId, context.sessionId);
@@ -184,7 +219,7 @@ public final class ClientCommand {
         if (rawOrigin != null) {
             normalizedOrigin = parseOrigin(rawOrigin).toString();
         }
-        boolean tokenConfigured = firstNonBlank(parsed.token, environment.getProperty("BRIDGE_MCP_TOKEN")) != null;
+        boolean tokenConfigured = resolveOptionalToken(parsed) != null;
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("ok", true);
         report.put("inbox", inboxPath.toString());
@@ -323,6 +358,44 @@ public final class ClientCommand {
         return 0;
     }
 
+    private int runAutostart(ParsedArgs parsed) {
+        String action = parsed.positional.isEmpty() ? null : parsed.positional.get(0);
+        if (!"register".equals(action) && !"unregister".equals(action)) {
+            throw new IllegalArgumentException("autostart requires action 'register' or 'unregister'");
+        }
+        String rawPlatform = requireOption(parsed.platform, "--platform").toLowerCase(Locale.ROOT);
+        ClientPlatform platform = switch (rawPlatform) {
+            case "windows" -> ClientPlatform.WINDOWS;
+            case "linux" -> ClientPlatform.LINUX;
+            default -> throw new IllegalArgumentException("Unsupported --platform (expected windows or linux): " + rawPlatform);
+        };
+        String entryName = firstNonBlank(parsed.autostartName, "opermand-watch");
+        String exeRaw = requireOption(parsed.executable, "--executable");
+        Path exePath = Path.of(exeRaw);
+        Path workDir = parsed.workdir != null && !parsed.workdir.isBlank()
+            ? Path.of(parsed.workdir)
+            : (exePath.getParent() != null ? exePath.getParent() : Path.of(".").toAbsolutePath().normalize());
+        String homeRaw = firstNonBlank(parsed.home, firstNonBlank(environment.getProperty("HOME"), environment.getProperty("USERPROFILE")));
+        Path homeDir = homeRaw != null ? Path.of(homeRaw) : workDir;
+
+        AutostartConfig config = new AutostartConfig(entryName, exePath, parsed.autostartArgs, homeDir, workDir);
+        ClientAutostartManager manager = new ClientAutostartManager(commandRunner);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("action", action);
+        body.put("platform", platform.name().toLowerCase(Locale.ROOT));
+        body.put("name", config.entryName());
+        if ("register".equals(action)) {
+            ClientAutostartManager.Registration reg = manager.register(platform, config);
+            body.put("location", reg.location());
+            body.put("registered", true);
+        } else {
+            manager.unregister(platform, config);
+            body.put("unregistered", true);
+        }
+        out.println(writeJson(body));
+        return 0;
+    }
+
     private CompletionInbox openInbox(String explicitInbox) {
         return new CompletionInbox(resolveInboxPath(explicitInbox), jsonMapper, clock);
     }
@@ -349,20 +422,23 @@ public final class ClientCommand {
 
     private HookContext readHookContext() {
         try {
-            if (in.available() <= 0) {
+            byte[] raw = in.readNBytes(MAX_STDIN_BYTES);
+            if (raw.length == 0) {
                 return new HookContext(null, null);
             }
-            byte[] raw = in.readNBytes(MAX_STDIN_BYTES);
             String text = new String(raw, StandardCharsets.UTF_8).trim();
-            if (text.isEmpty() || !text.startsWith("{")) {
+            if (text.isEmpty()) {
                 return new HookContext(null, null);
             }
             JsonNode node = jsonMapper.readTree(text);
+            if (!node.isObject()) {
+                throw new IllegalArgumentException("Hook stdin payload must be a JSON object");
+            }
             String sessionId = firstNonBlank(textField(node, "session_id"), textField(node, "sessionId"));
             String event = firstNonBlank(textField(node, "hook_event_name"), textField(node, "event"));
             return new HookContext(sessionId, event);
-        } catch (IOException | RuntimeException ignored) {
-            return new HookContext(null, null);
+        } catch (IOException | JacksonException ex) {
+            throw new IllegalStateException("Failed reading/parsing hook stdin context: " + ex.getMessage(), ex);
         }
     }
 
@@ -399,18 +475,76 @@ public final class ClientCommand {
     private static URI parseOrigin(String rawOrigin) {
         URI uri = URI.create(rawOrigin.trim());
         String scheme = uri.getScheme();
-        if (scheme == null || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))) {
-            throw new IllegalArgumentException("Origin must use http or https: " + rawOrigin);
-        }
         if (uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null) {
             throw new IllegalArgumentException("Origin must not contain userinfo, query, or fragment: " + rawOrigin);
         }
-        return uri;
+        if ("https".equalsIgnoreCase(scheme)) {
+            if (uri.getHost() == null || uri.getHost().isBlank()) {
+                throw new IllegalArgumentException("Origin must include a host: " + rawOrigin);
+            }
+            return uri;
+        }
+        if ("http".equalsIgnoreCase(scheme)) {
+            String host = uri.getHost();
+            if (isLoopbackHost(host)) {
+                return uri;
+            }
+            throw new IllegalArgumentException("Non-loopback origins must use https: " + rawOrigin);
+        }
+        throw new IllegalArgumentException("Origin must use https (or http for loopback): " + rawOrigin);
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        if (host == null) {
+            return false;
+        }
+        return "localhost".equalsIgnoreCase(host)
+            || "127.0.0.1".equals(host)
+            || "::1".equals(host)
+            || "[::1]".equals(host);
     }
 
     private String requireBearerHeader(ParsedArgs parsed) {
-        String token = firstNonBlank(parsed.token, environment.getProperty("BRIDGE_MCP_TOKEN"));
-        return "Bearer " + requireOption(token, "--token");
+        String token = resolveOptionalToken(parsed);
+        if (token == null || token.isBlank()) {
+            throw new IllegalArgumentException(
+                "Missing authentication token; use --token-file, --token-stdin, OPERMAND_DEVICE_TOKEN, BRIDGE_DEVICE_TOKEN, or BRIDGE_ADMIN_TOKEN"
+            );
+        }
+        return "Bearer " + token;
+    }
+
+    private String resolveOptionalToken(ParsedArgs parsed) {
+        if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
+            Path tokenPath = CompletionInbox.validateSafePath(parsed.tokenFile.trim());
+            try {
+                String content = Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
+                if (content.isEmpty()) {
+                    throw new IllegalArgumentException("Token file is empty: " + tokenPath);
+                }
+                return content;
+            } catch (IOException ex) {
+                throw new IllegalStateException("Failed reading token file: " + tokenPath, ex);
+            }
+        }
+        if (parsed.tokenStdin) {
+            try {
+                String content = new String(in.readNBytes(MAX_STDIN_BYTES), StandardCharsets.UTF_8).trim();
+                if (content.isEmpty()) {
+                    throw new IllegalArgumentException("No token received on stdin (--token-stdin)");
+                }
+                return content;
+            } catch (IOException ex) {
+                throw new IllegalStateException("Failed reading token from stdin", ex);
+            }
+        }
+        return firstNonBlank(
+            environment.getProperty("OPERMAND_DEVICE_TOKEN"),
+            firstNonBlank(
+                environment.getProperty("BRIDGE_DEVICE_TOKEN"),
+                environment.getProperty("BRIDGE_ADMIN_TOKEN")
+            )
+        );
     }
 
     private static String validateHost(String host) {
@@ -456,12 +590,13 @@ public final class ClientCommand {
               --host <claude-code|codex|antigravity> [--event <name>] [--session <id>] [--wait] [--wait-timeout-ms <ms>] [--inbox <file>]
 
             Subcommands:
-              doctor   Verify origin URL, inbox path safety, and token configuration
-              upload   Stage a file: --origin <url> --token <token> --file <path> --operation-key <key>
-              status   Query staged artifact: --origin <url> --token <token> <uuid>
-              record   Record completion notice into inbox
-              watch    Watch or record request notice in inbox: <requestId> --host <host> --session <id> [--notify-hook] [--wait]
-              ack      Acknowledge completion notice: --host <host> --session <id> --receipt <id> --claim <id>
+              doctor     Verify origin URL, inbox path safety, and token configuration
+              upload     Stage a file: --origin <https-url> [--token-file <path> | --token-stdin] --file <path> --operation-key <key>
+              status     Query staged artifact: --origin <https-url> [--token-file <path> | --token-stdin] <uuid>
+              record     Record completion notice into inbox
+              watch      Watch or record request notice in inbox: <requestId> --host <host> --session <id> [--notify-hook] [--wait]
+              ack        Acknowledge completion notice: --host <host> --session <id> --receipt <id> --claim <id>
+              autostart  Register or unregister autostart: <register|unregister> --platform <windows|linux> --executable <path> [--name <entry>] [--workdir <dir>] [--home <dir>] [--arg <v>]
             """.stripTrailing());
     }
 
@@ -484,12 +619,21 @@ public final class ClientCommand {
                 parsed.notifyHook = true;
                 continue;
             }
+            if ("--token-stdin".equals(token)) {
+                parsed.tokenStdin = true;
+                continue;
+            }
             String flag = token;
             String value = null;
             int eq = token.indexOf('=');
             if (token.startsWith("--") && eq > 2) {
                 flag = token.substring(0, eq);
                 value = token.substring(eq + 1);
+            }
+            if ("--token".equals(flag)) {
+                throw new IllegalArgumentException(
+                    "Passing --token via process arguments is forbidden; use --token-file, --token-stdin, OPERMAND_DEVICE_TOKEN, BRIDGE_DEVICE_TOKEN, or BRIDGE_ADMIN_TOKEN"
+                );
             }
             if (VALUE_FLAGS.contains(flag)) {
                 if (value == null) {
@@ -521,7 +665,7 @@ public final class ClientCommand {
             case "--inbox" -> parsed.inbox = value;
             case "--wait-timeout-ms" -> parsed.waitTimeoutMs = Long.parseLong(value);
             case "--origin" -> parsed.origin = value;
-            case "--token" -> parsed.token = value;
+            case "--token-file" -> parsed.tokenFile = value;
             case "--file" -> parsed.file = value;
             case "--operation-key" -> parsed.operationKey = value;
             case "--uuid" -> parsed.uuid = value;
@@ -532,6 +676,12 @@ public final class ClientCommand {
             case "--outcome" -> parsed.outcome = value;
             case "--exit-code" -> parsed.exitCode = Integer.parseInt(value);
             case "--terminal" -> parsed.terminal = Boolean.parseBoolean(value);
+            case "--platform" -> parsed.platform = value;
+            case "--name" -> parsed.autostartName = value;
+            case "--executable" -> parsed.executable = value;
+            case "--workdir" -> parsed.workdir = value;
+            case "--home" -> parsed.home = value;
+            case "--arg" -> parsed.autostartArgs.add(value);
             case "--wake-executable" -> {
                 // Accepted for backwards-compatible CLI invocations; ignored in 3.x Java launcher.
             }
@@ -546,6 +696,7 @@ public final class ClientCommand {
         boolean help;
         boolean wait;
         boolean notifyHook;
+        boolean tokenStdin;
         String subcommand;
         String host;
         String event;
@@ -553,7 +704,7 @@ public final class ClientCommand {
         String inbox;
         Long waitTimeoutMs;
         String origin;
-        String token;
+        String tokenFile;
         String file;
         String operationKey;
         String uuid;
@@ -564,6 +715,12 @@ public final class ClientCommand {
         String outcome;
         Integer exitCode;
         Boolean terminal;
+        String platform;
+        String autostartName;
+        String executable;
+        String workdir;
+        String home;
+        final List<String> autostartArgs = new ArrayList<>();
         final List<String> positional = new ArrayList<>();
     }
 }

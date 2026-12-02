@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server.assembly;
 
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -22,6 +23,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.web.client.RestClient;
 
@@ -304,10 +306,24 @@ public class SettingsAssembly {
 
     @Bean
     @ConditionalOnMissingBean
-    public ShutdownHandler shutdownHandler(ConfigurableApplicationContext context) {
+    public ShutdownHandler shutdownHandler(
+        ConfigurableApplicationContext context,
+        TaskScheduler taskScheduler,
+        Clock clock,
+        Environment environment
+    ) {
+        boolean exitJvmOnShutdown = Boolean.parseBoolean(environment.getProperty("opermand.lifecycle.exit-jvm-on-shutdown", "false"));
         return exitStatus -> {
-            int code = SpringApplication.exit(context, () -> exitStatus);
-            LOG.info("Application context closed with exit code {}", code);
+            if (!exitJvmOnShutdown) {
+                int code = SpringApplication.exit(context, () -> exitStatus);
+                LOG.info("Application context closed with exit code {}", code);
+                return;
+            }
+            taskScheduler.schedule(() -> {
+                int code = SpringApplication.exit(context, () -> exitStatus);
+                LOG.info("Application context closed; terminating JVM with exit code {}", code);
+                System.exit(code);
+            }, clock.instant().plusMillis(250L));
         };
     }
 
@@ -357,7 +373,9 @@ public class SettingsAssembly {
             properties.viewer().token(),
             properties.operator().token(),
             Duration.ofSeconds(properties.step().up().window().seconds()),
-            properties.mcp().resolvedAgentTokens()
+            properties.mcp().resolvedAgentTokens(),
+            Duration.ofSeconds(properties.admin().session().idle().seconds()),
+            Duration.ofSeconds(properties.admin().session().max().seconds())
         );
     }
 

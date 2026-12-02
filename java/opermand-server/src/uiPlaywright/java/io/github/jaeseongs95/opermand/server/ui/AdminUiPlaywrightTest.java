@@ -78,6 +78,8 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
@@ -493,6 +495,207 @@ class AdminUiPlaywrightTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    @DisplayName("persists rotating browser session across real server restart, enforces TTL policy & revoke-all, and keeps mobile /history responsive")
+    void persistsBrowserSessionAcrossRestartEnforcesPolicyRevokeAndMobileHistory(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data-persist");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
+        String fileDbUrl = "jdbc:h2:file:" + root.resolve("shared-db/opermand").toAbsolutePath().toString().replace("\\", "/");
+
+        try (LoopbackTlsProxy proxy = LoopbackTlsProxy.start(root.resolve("proxy-persist.p12"));
+             Playwright playwright = Playwright.create();
+             Browser browser = launchChromium(playwright);
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("en-US"));
+             Page page = context.newPage()) {
+
+            Map<String, Object> props = new LinkedHashMap<>(
+                baseProps(dataDir, profiles, "token", proxy.origin(), CUSTOM_SOURCE_URL, "unused")
+            );
+            props.put("spring.datasource.url", fileDbUrl);
+
+            String cookieBeforeRestart;
+            try (PortalServerApplication.RunningPortal portal1 = new PortalServerApplication().start(
+                new String[0],
+                props,
+                Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                new Class<?>[0],
+                new Class<?>[0]
+            )) {
+                proxy.forwardTo(portal1.adminPort());
+
+                // Seed operations so /history renders populated rows + inspector on mobile viewports
+                OperationIntake intake = portal1.parent().getBean(OperationIntake.class);
+                Digester digester = portal1.parent().getBean(Digester.class);
+                ConfiguredTargets configuredTargets = portal1.parent().getBean(ConfiguredTargets.class);
+                TargetSource targetSource = portal1.parent().getBean(TargetSource.class);
+                ResolvedTarget resolved = ((TargetLookup.Found) targetSource.lookup(configuredTargets.entries().getFirst().id())).target();
+                submitPendingCommand(intake, digester, resolved, "mobile-hist-key-0001", "journalctl -u opermand --no-pager -n 200");
+                submitPendingCommand(intake, digester, resolved, "mobile-hist-key-0002", "systemctl status opermand.service --full");
+
+                page.navigate(proxy.origin() + "/");
+                page.locator("#login-token-input").fill(ADMIN_TOKEN);
+                page.locator("#token-login-submit").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+
+                // Verify mobile /history at 390x844 and 360x780 with populated rows + open inspector
+                for (int[] vp : new int[][]{{390, 844}, {360, 780}}) {
+                    page.setViewportSize(vp[0], vp[1]);
+                    page.navigate(proxy.origin() + "/history");
+                    page.locator("h1", new Page.LocatorOptions().setHasText("Operation History")).waitFor();
+                    page.locator("#view-root table.responsive-table tbody td[data-label]").first().waitFor();
+                    assertThat((Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"))
+                        .as("mobile /history table zero overflow at %dx%d", vp[0], vp[1]).isTrue();
+
+                    page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Inspect")).first().click();
+                    page.locator("#view-root section.inspector-panel pre.code-block").waitFor();
+                    assertThat((Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"))
+                        .as("mobile /history inspector zero overflow at %dx%d", vp[0], vp[1]).isTrue();
+                    page.keyboard().press("Escape");
+                    assertThat(page.locator("#view-root section.inspector-panel").count()).isZero();
+                }
+
+                // Configure persistent session TTL on /preferences and verify active sessions table
+                page.setViewportSize(1280, 900);
+                page.locator("nav a[href='/preferences']").click();
+                page.locator("#pref-session-ttl-min").waitFor();
+                page.locator("#pref-session-ttl-min").fill("60");
+                page.locator("#pref-session-save").click();
+                page.locator("#session-security-card .alert.success").waitFor();
+                page.locator("#pref-active-sessions tbody tr").first().waitFor();
+                assertThat(page.locator("#pref-active-sessions").textContent()).contains("This browser");
+
+                cookieBeforeRestart = context.cookies(proxy.origin()).stream()
+                    .filter(c -> "__Host-portal-admin".equals(c.name))
+                    .findFirst()
+                    .orElseThrow()
+                    .value;
+            }
+
+            // Real server restart sharing dataDir and H2 DB: browser reloads WITHOUT login screen!
+            try (PortalServerApplication.RunningPortal portal2 = new PortalServerApplication().start(
+                new String[0],
+                props,
+                Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                new Class<?>[0],
+                new Class<?>[0]
+            )) {
+                proxy.forwardTo(portal2.adminPort());
+                page.reload();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
+                assertThat(page.locator("#login-token-input").count()).isZero();
+                assertThat(page.locator("#pref-session-ttl-min").inputValue()).isEqualTo("60");
+
+                String cookieAfterRestart = context.cookies(proxy.origin()).stream()
+                    .filter(c -> "__Host-portal-admin".equals(c.name))
+                    .findFirst()
+                    .orElseThrow()
+                    .value;
+                assertThat(cookieAfterRestart).isNotEqualTo(cookieBeforeRestart);
+
+                // Sign out all devices revokes active session immediately and sends browser to /signed-out
+                page.locator("#pref-session-revoke-all").click();
+                page.locator("#pref-session-revoke-all").click();
+                page.waitForURL("**/signed-out");
+                page.navigate(proxy.origin() + "/");
+                page.locator("#login-token-input").waitFor();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("triggers one-click self-update from /bridge and displays completion status")
+    void triggersOneClickSelfUpdateFromAdminBridgeView(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data-update");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
+
+        try (LoopbackTlsProxy proxy = LoopbackTlsProxy.start(root.resolve("proxy-update.p12"));
+             PortalServerApplication.RunningPortal portal = new PortalServerApplication().start(
+                 new String[0],
+                 baseProps(dataDir, profiles, "token", proxy.origin(), CUSTOM_SOURCE_URL, "ui_upd_" + System.nanoTime()),
+                 Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                 Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0, "spring.main.allow-bean-definition-overriding", "true"),
+                 new Class<?>[0],
+                 new Class<?>[]{StubSelfUpdateConfig.class}
+             );
+             Playwright playwright = Playwright.create();
+             Browser browser = launchChromium(playwright);
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("en-US"));
+             Page page = context.newPage()) {
+            proxy.forwardTo(portal.adminPort());
+
+            page.navigate(proxy.origin() + "/");
+            page.locator("#login-token-input").fill(ADMIN_TOKEN);
+            page.locator("#token-login-submit").click();
+            page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+
+            page.locator("nav a[href='/bridge']").click();
+            Locator updateBtn = page.locator("#bridge-update-btn");
+            updateBtn.waitFor();
+            assertThat(updateBtn.textContent()).isEqualTo("Update now");
+            updateBtn.click();
+            assertThat(updateBtn.textContent()).contains("3.5.0");
+            updateBtn.click();
+
+            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("3.5.0")).waitFor();
+            assertThat(portal.admin().getBean(StubUpdateRecorder.class).calls()).isEqualTo(1);
+        }
+    }
+
+    static final class StubUpdateRecorder {
+        private final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
+
+        void recordCall() {
+            count.incrementAndGet();
+        }
+
+        int calls() {
+            return count.get();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class StubSelfUpdateConfig {
+        @Bean
+        StubUpdateRecorder stubUpdateRecorder() {
+            return new StubUpdateRecorder();
+        }
+
+        @Bean("portalReleaseChecker")
+        @org.springframework.context.annotation.Primary
+        ReleaseCheckPort portalReleaseChecker() {
+            return refresh -> new ReleaseCheckPort.ReleaseStatusView(
+                "3.4.0",
+                "3.5.0",
+                true,
+                "update_available",
+                ReleaseCheckPort.DEFAULT_RELEASE_URL,
+                "2026-12-02T00:00:00Z",
+                1_764_640_000_000L,
+                true,
+                null
+            );
+        }
+
+        @Bean
+        @org.springframework.context.annotation.Primary
+        ReleaseUpdatePort stubReleaseUpdatePort(StubUpdateRecorder recorder) {
+            return new ReleaseUpdatePort() {
+                @Override
+                public SelfUpdateCapability capability() {
+                    return new SelfUpdateCapability(true, null);
+                }
+
+                @Override
+                public SelfUpdateResult triggerUpdate(String expectedTag) {
+                    recorder.recordCall();
+                    return new SelfUpdateResult("RESTARTING", "3.4.0", "3.5.0", "Update staged cleanly", true);
+                }
+            };
         }
     }
 

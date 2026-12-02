@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:3.3.0}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:3.4.0}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -77,14 +77,17 @@ fi
 %systemd_postun_with_restart opermand.service
 
 %files
-%attr(0755,root,root) %dir /usr/lib/opermand
-%attr(0644,root,root) /usr/lib/opermand/opermand.jar
+%attr(0750,opermand,opermand) %dir /usr/lib/opermand
+%attr(0640,opermand,opermand) /usr/lib/opermand/opermand.jar
 %attr(0644,root,root) %{_unitdir}/opermand.service
 %dir %attr(0700,opermand,opermand) /var/lib/opermand
 %dir %attr(0700,opermand,opermand) /etc/opermand
 %config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env
 
 %changelog
+* Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.0-1
+- Add rotating opaque-cookie persistent admin sessions, verified one-click self-update, mobile history layout fixes, and client/CLI/command-grammar hardening
+
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.3.0-1
 - Harden host key defaults (strict), step-up admin verification, per-agent MCP tokens, and transfer path confinement; package opermand-client and consolidate domain utilities
 

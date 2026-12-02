@@ -347,8 +347,26 @@ class AdminControllersCoverageTest {
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
             .build();
 
-        // Version
+        // Version & self-update input/unavailable branches
+        TestingAuthenticationToken ownerPrincipal = new TestingAuthenticationToken(
+            new io.github.jaeseongs95.opermand.web.security.AdminPrincipal.OwnerToken(),
+            null,
+            List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_OWNER"))
+        );
+        ownerPrincipal.setAuthenticated(true);
         mvc.perform(get("/api/version?refresh=1")).andExpect(status().isOk());
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"acknowledged\":false}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"acknowledged\":true,\"expectedTag\":123}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"acknowledged\":true,\"expectedTag\":\"  \"}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"acknowledged\":true,\"expectedTag\":\"v3.4.0\"}"))
+            .andExpect(status().isServiceUnavailable());
 
         // Capacity valid & invalid branches
         mvc.perform(get("/api/capacity")).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));

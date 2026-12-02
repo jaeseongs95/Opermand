@@ -31,7 +31,7 @@ class MigrationDdlPortabilityTest {
     @DisplayName("V1..V14 scripts translate cleanly for all seven Database dialects without altering raw script digests")
     void translatesAllExpandScriptsAcrossSevenDialects() {
         List<MigrationScript> scripts = MigrationScript.load(Phase.EXPAND.location());
-        assertThat(scripts).hasSize(14);
+        assertThat(scripts).hasSize(15);
 
         for (MigrationScript script : scripts) {
             String rawText = script.text("TEXT");
@@ -127,7 +127,7 @@ class MigrationDdlPortabilityTest {
     void h2ExecutesTranslatedDdlAndUnquotedQueries() {
         DataSource db = freshDatabase();
         MigrationRunner runner = new MigrationRunner(CLOCK, db);
-        assertThat(runner.run(Phase.EXPAND)).isEqualTo(14);
+        assertThat(runner.run(Phase.EXPAND)).isEqualTo(15);
 
         JdbcTemplate jdbc = new JdbcTemplate(db);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM storage_budget WHERE scope = 'ARTIFACT'", Long.class)).isEqualTo(1L);

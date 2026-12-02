@@ -5,11 +5,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -25,32 +33,64 @@ import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.json.JsonFactory;
 
+import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+
 /**
- * {@code GET /api/session} ({@code auth30: session-probe}) and {@code POST /api/session/reauth}
- * (step-up re-authentication for high-risk approvals).
+ * {@code GET /api/session} ({@code auth30: session-probe}), {@code POST /api/session/reauth}
+ * (step-up re-authentication), {@code GET/POST /api/session/policy} (expiration policy and active sessions),
+ * {@code POST /api/session/revoke}, and {@code POST /api/session/revoke-all}.
  */
 @RestController
 public class SessionProbeController {
 
     private static final int MAX_REAUTH_BODY_BYTES = 4096;
+    private static final String REAUTH_THROTTLE_SCOPE = "reauth";
     private static final JsonFactory JSON = new JsonFactory();
 
     private final WebSecuritySettings settings;
     private final BrowserSessionAdapter sessionAdapter;
+    private final AdminPersistentSessionService persistentSessionService;
+    private final LoginThrottle loginThrottle;
+    private final LoginRefusalRecorder refusalRecorder;
 
     public SessionProbeController(WebSecuritySettings settings, BrowserSessionAdapter sessionAdapter) {
+        this(settings, sessionAdapter, null, null, null);
+    }
+
+    public SessionProbeController(
+        WebSecuritySettings settings,
+        BrowserSessionAdapter sessionAdapter,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
+    ) {
+        this(settings, sessionAdapter, persistentSessionServiceProvider, null, null);
+    }
+
+    @Autowired
+    public SessionProbeController(
+        WebSecuritySettings settings,
+        BrowserSessionAdapter sessionAdapter,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider,
+        ObjectProvider<LoginThrottle> loginThrottleProvider,
+        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider
+    ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
+        this.persistentSessionService = persistentSessionServiceProvider != null ? persistentSessionServiceProvider.getIfAvailable() : null;
+        this.loginThrottle = loginThrottleProvider != null ? loginThrottleProvider.getIfAvailable() : null;
+        this.refusalRecorder = refusalRecorderProvider != null ? refusalRecorderProvider.getIfAvailable() : null;
     }
 
     @GetMapping("/api/session")
     public SessionProbeResponse probe(HttpServletRequest request, Authentication authentication) {
+        AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
         HttpSession session = request.getSession(false);
-        boolean validSession = session != null
+        boolean validHttpSession = session != null
             && sessionAdapter.isAuthenticatedSession(session)
-            && !sessionAdapter.isExpired(session)
-            && authentication != null
-            && authentication.isAuthenticated();
+            && !sessionAdapter.isExpired(session);
+        boolean validSession = authentication != null
+            && authentication.isAuthenticated()
+            && (family != null || validHttpSession);
         if (!validSession) {
             return new SessionProbeResponse(
                 settings.authMode().wire(),
@@ -61,10 +101,34 @@ public class SessionProbeController {
                 null
             );
         }
-        CsrfToken csrf = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
-        String csrfTokenValue = csrf != null ? csrf.getToken() : null;
-        boolean stepUpFresh = sessionAdapter.isStepUpFresh(session, settings.stepUpWindow());
+        String csrfTokenValue = AdminPersistentSessionService.currentCsrfToken(request).orElseGet(() -> {
+            CsrfToken csrf = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
+            return csrf != null ? csrf.getToken() : null;
+        });
+        boolean stepUpFresh = family != null
+            ? sessionAdapter.isStepUpFresh(family.authTime(), settings.stepUpWindow())
+            : sessionAdapter.isStepUpFresh(session, settings.stepUpWindow());
         long windowSeconds = settings.stepUpWindow().toSeconds();
+
+        AdminSessionPolicy policy = effectivePolicy();
+        long idleTimeoutSeconds = sessionAdapter.effectiveIdleTimeout().toSeconds();
+        long maxLifetimeSeconds;
+        String sessionCreatedAt;
+        String sessionExpiresAt;
+        String effectiveExpiresAt;
+        if (family != null) {
+            maxLifetimeSeconds = policy.ttlSeconds();
+            sessionCreatedAt = family.createdAt().toString();
+            effectiveExpiresAt = family.effectiveExpiresAt(policy.ttlMinutes()).toString();
+            sessionExpiresAt = effectiveExpiresAt;
+        } else {
+            maxLifetimeSeconds = sessionAdapter.effectiveMaxLifetime().toSeconds();
+            Instant created = sessionAdapter.createdAt(session);
+            Instant expires = sessionAdapter.expiresAt(session);
+            sessionCreatedAt = created != null ? created.toString() : null;
+            sessionExpiresAt = expires != null ? expires.toString() : null;
+            effectiveExpiresAt = sessionExpiresAt;
+        }
         return new SessionProbeResponse(
             settings.authMode().wire(),
             true,
@@ -73,37 +137,411 @@ public class SessionProbeController {
             settings.multiTarget(),
             csrfTokenValue,
             stepUpFresh,
-            windowSeconds
+            windowSeconds,
+            idleTimeoutSeconds,
+            maxLifetimeSeconds,
+            sessionCreatedAt,
+            sessionExpiresAt,
+            policy.ttlMinutes(),
+            effectiveExpiresAt
         );
     }
 
-    @PostMapping("/api/session/reauth")
     public ResponseEntity<Object> reauth(HttpServletRequest request, Authentication authentication) throws IOException {
+        return reauth(request, null, authentication);
+    }
+
+    @PostMapping("/api/session/reauth")
+    public ResponseEntity<Object> reauth(
+        HttpServletRequest request,
+        HttpServletResponse response,
+        Authentication authentication
+    ) throws IOException {
+        AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
         HttpSession session = request.getSession(false);
-        boolean validSession = session != null
+        boolean validHttpSession = session != null
             && sessionAdapter.isAuthenticatedSession(session)
-            && !sessionAdapter.isExpired(session)
-            && authentication != null
-            && authentication.isAuthenticated();
+            && !sessionAdapter.isExpired(session);
+        boolean validSession = authentication != null
+            && authentication.isAuthenticated()
+            && (family != null || validHttpSession);
         if (!validSession) {
             return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         }
+        if (hasQueryString(request)) {
+            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
         if (settings.authMode() == AdminAuthMode.OIDC) {
-            if (!sessionAdapter.isStepUpFresh(session, settings.stepUpWindow())) {
+            boolean fresh = family != null
+                ? sessionAdapter.isStepUpFresh(family.authTime(), settings.stepUpWindow())
+                : sessionAdapter.isStepUpFresh(session, settings.stepUpWindow());
+            if (!fresh) {
                 return refusal(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
             }
             return ResponseEntity.ok(probe(request, authentication));
         }
+
+        SourceAddressKey source = SourceAddressKey.fromRequest(request, settings.trustProxy());
+        SourceAddressKey throttleKey = source.scoped(REAUTH_THROTTLE_SCOPE);
+        if (loginThrottle != null) {
+            long retryAfter = loginThrottle.checkRetryAfterSeconds(throttleKey);
+            if (retryAfter > 0) {
+                if (refusalRecorder != null) {
+                    refusalRecorder.recordTokenMismatch(source);
+                }
+                long updatedDelay = loginThrottle.recordFailure(throttleKey);
+                return throttledRefusal(Math.max(retryAfter, updatedDelay));
+            }
+        }
+
         ParsedToken parsed = readPresentedToken(request);
         if (parsed instanceof ParsedToken.Error err) {
             return refusal(HttpStatus.BAD_REQUEST, err.code());
         }
         String presentedToken = ((ParsedToken.Found) parsed).token();
         if (!settings.matchesAdminToken(presentedToken)) {
+            if (refusalRecorder != null) {
+                refusalRecorder.recordTokenMismatch(source);
+            }
+            if (loginThrottle != null) {
+                long delay = loginThrottle.recordFailure(throttleKey);
+                if (delay > 0) {
+                    return throttledRefusal(delay);
+                }
+            }
             return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         }
-        sessionAdapter.refreshStepUp(session);
+        if (loginThrottle != null) {
+            loginThrottle.recordSuccess(throttleKey);
+        }
+        if (refusalRecorder != null) {
+            refusalRecorder.recordLoginSuccess(source);
+        }
+        if (validHttpSession) {
+            sessionAdapter.refreshStepUp(session);
+        }
+        if (family != null && persistentSessionService != null && response != null) {
+            persistentSessionService.refreshStepUp(request, response);
+        }
         return ResponseEntity.ok(probe(request, authentication));
+    }
+
+    @GetMapping("/api/session/policy")
+    public ResponseEntity<Object> getPolicy(HttpServletRequest request, Authentication authentication) {
+        if (!isOwnerSessionValid(request, authentication)) {
+            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        }
+        if (hasQueryString(request)) {
+            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        return ResponseEntity.ok(buildPolicyResponse(request));
+    }
+
+    @PostMapping("/api/session/policy")
+    public ResponseEntity<Object> updatePolicy(
+        HttpServletRequest request,
+        Authentication authentication
+    ) throws IOException {
+        if (!isOwnerSessionValid(request, authentication)) {
+            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        }
+        if (hasQueryString(request)) {
+            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        if (!isJsonContentType(request)) {
+            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        }
+        if (!isStepUpFresh(request)) {
+            return refusal(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+        }
+        if (persistentSessionService == null) {
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
+        }
+        ParsedPolicyBody parsed = readPolicyBody(request);
+        if (parsed instanceof ParsedPolicyBody.Error err) {
+            return refusal(err.status(), err.code());
+        }
+        int ttlMinutes = ((ParsedPolicyBody.Valid) parsed).ttlMinutes();
+        try {
+            AdminSessionPolicy.validateTtlMinutes(ttlMinutes);
+        } catch (IllegalArgumentException ex) {
+            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        persistentSessionService.updatePolicy(ttlMinutes, actorIdentity(authentication));
+        return ResponseEntity.ok(buildPolicyResponse(request));
+    }
+
+    @PostMapping("/api/session/revoke")
+    public ResponseEntity<Object> revokeSession(
+        HttpServletRequest request,
+        HttpServletResponse response,
+        Authentication authentication
+    ) throws IOException {
+        if (!isOwnerSessionValid(request, authentication)) {
+            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        }
+        if (hasQueryString(request)) {
+            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        if (!isJsonContentType(request)) {
+            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        }
+        if (persistentSessionService == null) {
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
+        }
+        ParsedRevokeBody parsed = readRevokeBody(request);
+        if (parsed instanceof ParsedRevokeBody.Error err) {
+            return refusal(err.status(), err.code());
+        }
+        String targetFamilyId = ((ParsedRevokeBody.Valid) parsed).familyId();
+        String currentFamilyId = currentFamilyId(request);
+        boolean revokedCurrent = currentFamilyId != null && currentFamilyId.equals(targetFamilyId);
+        boolean revoked = persistentSessionService.revokeFamily(targetFamilyId, actorIdentity(authentication));
+        if (revokedCurrent) {
+            HttpSession session = request.getSession(false);
+            if (session != null) {
+                session.invalidate();
+            }
+            if (response != null) {
+                persistentSessionService.clearSessionCookie(response);
+            }
+        }
+        AdminPersistentSessionService.SessionsOverview overview = persistentSessionService.overview(revokedCurrent ? null : currentFamilyId);
+        return ResponseEntity.ok(new SessionRevokeResponse(
+            revoked,
+            revokedCurrent,
+            toActiveSessionItems(overview.activeSessions())
+        ));
+    }
+
+    @PostMapping("/api/session/revoke-all")
+    public ResponseEntity<Object> revokeAllSessions(
+        HttpServletRequest request,
+        HttpServletResponse response,
+        Authentication authentication
+    ) {
+        if (!isOwnerSessionValid(request, authentication)) {
+            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        }
+        if (hasQueryString(request)) {
+            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        if (persistentSessionService == null || response == null) {
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
+        }
+        int revokedCount = persistentSessionService.revokeAll(request, response, actorIdentity(authentication));
+        return ResponseEntity.ok(new SessionRevokeAllResponse(revokedCount, true));
+    }
+
+    private SessionPolicyResponse buildPolicyResponse(HttpServletRequest request) {
+        String currentFamilyId = currentFamilyId(request);
+        String csrfToken = AdminPersistentSessionService.currentCsrfToken(request).orElse(null);
+        if (persistentSessionService != null) {
+            AdminPersistentSessionService.SessionsOverview overview = persistentSessionService.overview(currentFamilyId);
+            AdminSessionPolicy policy = overview.policy();
+            AdminSessionFamily current = AdminPersistentSessionService.currentRecord(request).orElse(null);
+            String effectiveExpiresAt = current != null
+                ? current.effectiveExpiresAt(policy.ttlMinutes()).toString()
+                : formatInstantOrNull(sessionAdapter.expiresAt(request.getSession(false)));
+            return new SessionPolicyResponse(
+                policy.ttlMinutes(),
+                AdminSessionPolicy.MIN_TTL_MINUTES,
+                AdminSessionPolicy.MAX_TTL_MINUTES,
+                AdminSessionPolicy.DEFAULT_TTL_MINUTES,
+                policy.updatedBy(),
+                policy.updatedAt().toString(),
+                currentFamilyId,
+                effectiveExpiresAt,
+                csrfToken,
+                toActiveSessionItems(overview.activeSessions())
+            );
+        }
+        AdminSessionPolicy fallback = effectivePolicy();
+        return new SessionPolicyResponse(
+            fallback.ttlMinutes(),
+            AdminSessionPolicy.MIN_TTL_MINUTES,
+            AdminSessionPolicy.MAX_TTL_MINUTES,
+            AdminSessionPolicy.DEFAULT_TTL_MINUTES,
+            fallback.updatedBy(),
+            fallback.updatedAt().toString(),
+            currentFamilyId,
+            formatInstantOrNull(sessionAdapter.expiresAt(request.getSession(false))),
+            csrfToken,
+            List.of()
+        );
+    }
+
+    private static List<ActiveSessionItem> toActiveSessionItems(List<AdminPersistentSessionService.ActiveSessionView> views) {
+        return views.stream()
+            .map(v -> new ActiveSessionItem(
+                v.familyId(),
+                v.shortId(),
+                v.authMode(),
+                v.clientFamily(),
+                v.createdAt().toString(),
+                v.lastSeenAt().toString(),
+                v.effectiveExpiresAt().toString(),
+                v.current()
+            ))
+            .toList();
+    }
+
+    private static String currentFamilyId(HttpServletRequest request) {
+        AdminSessionFamily attr = AdminPersistentSessionService.currentRecord(request).orElse(null);
+        if (attr != null) {
+            return attr.familyId();
+        }
+        HttpSession session = request.getSession(false);
+        Object raw = session != null ? session.getAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR) : null;
+        return raw instanceof String s && !s.isBlank() ? s : null;
+    }
+
+    private static String actorIdentity(Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof AdminPrincipal principal) {
+            return principal.ownerIdentity();
+        }
+        return "owner";
+    }
+
+    private boolean isOwnerSessionValid(HttpServletRequest request, Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return false;
+        }
+        boolean hasOwner = authentication.getAuthorities().stream()
+            .anyMatch(a -> BearerTokenAuthenticationProvider.ROLE_OWNER.equals(a.getAuthority()));
+        if (!hasOwner) {
+            return false;
+        }
+        if (AdminPersistentSessionService.currentRecord(request).isPresent()) {
+            return true;
+        }
+        HttpSession session = request.getSession(false);
+        return session != null && sessionAdapter.isAuthenticatedSession(session) && !sessionAdapter.isExpired(session);
+    }
+
+    private boolean isStepUpFresh(HttpServletRequest request) {
+        AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
+        if (family != null) {
+            return sessionAdapter.isStepUpFresh(family.authTime(), settings.stepUpWindow());
+        }
+        HttpSession session = request.getSession(false);
+        return session != null && sessionAdapter.isStepUpFresh(session, settings.stepUpWindow());
+    }
+
+    private AdminSessionPolicy effectivePolicy() {
+        if (persistentSessionService != null) {
+            return persistentSessionService.currentPolicy();
+        }
+        long minutes = Math.max(
+            AdminSessionPolicy.MIN_TTL_MINUTES,
+            Math.min(AdminSessionPolicy.MAX_TTL_MINUTES, sessionAdapter.effectiveMaxLifetime().toMinutes())
+        );
+        return new AdminSessionPolicy((int) minutes, "system", Instant.EPOCH);
+    }
+
+    private static String formatInstantOrNull(Instant instant) {
+        return instant != null ? instant.toString() : null;
+    }
+
+    private static boolean hasQueryString(HttpServletRequest request) {
+        String q = request.getQueryString();
+        return q != null && !q.isEmpty();
+    }
+
+    private static boolean isJsonContentType(HttpServletRequest request) {
+        String encoding = request.getHeader(HttpHeaders.CONTENT_ENCODING);
+        if (encoding != null && !encoding.isBlank() && !"identity".equalsIgnoreCase(encoding.trim())) {
+            return false;
+        }
+        String ct = request.getContentType();
+        if (ct == null) {
+            return false;
+        }
+        String normalized = ct.trim().toLowerCase(Locale.ROOT);
+        int semi = normalized.indexOf(';');
+        String base = semi >= 0 ? normalized.substring(0, semi).trim() : normalized;
+        return MediaType.APPLICATION_JSON_VALUE.equals(base);
+    }
+
+    private static ParsedPolicyBody readPolicyBody(HttpServletRequest request) throws IOException {
+        byte[] bytes = readBoundedBody(request);
+        if (bytes == null) {
+            return new ParsedPolicyBody.Error(HttpStatus.CONTENT_TOO_LARGE, "INVALID_OPERATION_INPUT");
+        }
+        if (bytes.length == 0) {
+            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        String body = new String(bytes, StandardCharsets.UTF_8);
+        Long ttlMinutes = null;
+        try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), body)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            }
+            JsonToken keyTok;
+            while ((keyTok = parser.nextToken()) != JsonToken.END_OBJECT) {
+                if (keyTok != JsonToken.PROPERTY_NAME) {
+                    return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                }
+                String field = parser.currentName();
+                JsonToken valTok = parser.nextToken();
+                if (!"ttlMinutes".equals(field) || valTok != JsonToken.VALUE_NUMBER_INT || ttlMinutes != null) {
+                    return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                }
+                ttlMinutes = parser.getLongValue();
+            }
+            if (parser.nextToken() != null) {
+                return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            }
+        } catch (JacksonException ex) {
+            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        if (ttlMinutes == null || ttlMinutes < Integer.MIN_VALUE || ttlMinutes > Integer.MAX_VALUE) {
+            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        return new ParsedPolicyBody.Valid(ttlMinutes.intValue());
+    }
+
+    private static ParsedRevokeBody readRevokeBody(HttpServletRequest request) throws IOException {
+        byte[] bytes = readBoundedBody(request);
+        if (bytes == null) {
+            return new ParsedRevokeBody.Error(HttpStatus.CONTENT_TOO_LARGE, "INVALID_OPERATION_INPUT");
+        }
+        if (bytes.length == 0) {
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        String body = new String(bytes, StandardCharsets.UTF_8);
+        String familyId = null;
+        try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), body)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            }
+            JsonToken keyTok;
+            while ((keyTok = parser.nextToken()) != JsonToken.END_OBJECT) {
+                if (keyTok != JsonToken.PROPERTY_NAME) {
+                    return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                }
+                String field = parser.currentName();
+                JsonToken valTok = parser.nextToken();
+                if (!"familyId".equals(field) || valTok != JsonToken.VALUE_STRING || familyId != null) {
+                    return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                }
+                familyId = parser.getString();
+            }
+            if (parser.nextToken() != null) {
+                return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            }
+        } catch (JacksonException ex) {
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        if (familyId == null || familyId.isBlank()) {
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        try {
+            UUID parsedUuid = UUID.fromString(familyId.trim());
+            return new ParsedRevokeBody.Valid(parsedUuid.toString());
+        } catch (IllegalArgumentException ex) {
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
     }
 
     private static ResponseEntity<Object> refusal(HttpStatus status, String code) {
@@ -118,11 +556,21 @@ public class SessionProbeController {
             .body(problem);
     }
 
+    private static ResponseEntity<Object> throttledRefusal(long retryAfterSeconds) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.TOO_MANY_REQUESTS);
+        problem.setType(URI.create("urn:opermand:error:LOGIN_THROTTLED"));
+        problem.setTitle("LOGIN_THROTTLED");
+        problem.setProperty("code", "LOGIN_THROTTLED");
+        problem.setProperty("retryable", Boolean.TRUE);
+        problem.setProperty("executionAttempted", Boolean.FALSE);
+        problem.setProperty("retryAfterSeconds", retryAfterSeconds);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+            .header(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1L, retryAfterSeconds)))
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .body(problem);
+    }
+
     private static ParsedToken readPresentedToken(HttpServletRequest request) throws IOException {
-        String param = request.getParameter("token");
-        if (param != null) {
-            return new ParsedToken.Found(param);
-        }
         byte[] bytes = readBoundedBody(request);
         if (bytes == null) {
             return new ParsedToken.Error("INVALID_OPERATION_INPUT");
@@ -137,6 +585,9 @@ public class SessionProbeController {
             }
             String tokenValue = null;
             while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
+                    return new ParsedToken.Error("INVALID_JSON");
+                }
                 String field = parser.currentName();
                 JsonToken token = parser.nextToken();
                 if ("token".equals(field)) {
@@ -147,6 +598,9 @@ public class SessionProbeController {
                 } else {
                     return new ParsedToken.Error("INVALID_OPERATION_INPUT");
                 }
+            }
+            if (parser.nextToken() != null) {
+                return new ParsedToken.Error("INVALID_JSON");
             }
             return new ParsedToken.Found(tokenValue);
         } catch (JacksonException ex) {
@@ -169,6 +623,16 @@ public class SessionProbeController {
         return out.toByteArray();
     }
 
+    private sealed interface ParsedPolicyBody permits ParsedPolicyBody.Valid, ParsedPolicyBody.Error {
+        record Valid(int ttlMinutes) implements ParsedPolicyBody { }
+        record Error(HttpStatus status, String code) implements ParsedPolicyBody { }
+    }
+
+    private sealed interface ParsedRevokeBody permits ParsedRevokeBody.Valid, ParsedRevokeBody.Error {
+        record Valid(String familyId) implements ParsedRevokeBody { }
+        record Error(HttpStatus status, String code) implements ParsedRevokeBody { }
+    }
+
     private sealed interface ParsedToken permits ParsedToken.Found, ParsedToken.Error {
         record Found(String token) implements ParsedToken { }
         record Error(String code) implements ParsedToken { }
@@ -183,7 +647,13 @@ public class SessionProbeController {
         Boolean multiTarget,
         String csrfToken,
         Boolean stepUpFresh,
-        Long stepUpWindowSeconds
+        Long stepUpWindowSeconds,
+        Long idleTimeoutSeconds,
+        Long maxLifetimeSeconds,
+        String sessionCreatedAt,
+        String sessionExpiresAt,
+        Integer ttlMinutes,
+        String effectiveExpiresAt
     ) {
         public SessionProbeResponse(
             String mode,
@@ -193,7 +663,79 @@ public class SessionProbeController {
             Boolean multiTarget,
             String csrfToken
         ) {
-            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, null, null);
+            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, null, null, null, null, null, null, null, null);
         }
+
+        public SessionProbeResponse(
+            String mode,
+            boolean authenticated,
+            String bridgeDisplayName,
+            String targetDisplayName,
+            Boolean multiTarget,
+            String csrfToken,
+            Boolean stepUpFresh,
+            Long stepUpWindowSeconds
+        ) {
+            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds, null, null, null, null, null, null);
+        }
+
+        public SessionProbeResponse(
+            String mode,
+            boolean authenticated,
+            String bridgeDisplayName,
+            String targetDisplayName,
+            Boolean multiTarget,
+            String csrfToken,
+            Boolean stepUpFresh,
+            Long stepUpWindowSeconds,
+            Long idleTimeoutSeconds,
+            Long maxLifetimeSeconds,
+            String sessionCreatedAt,
+            String sessionExpiresAt
+        ) {
+            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds,
+                idleTimeoutSeconds, maxLifetimeSeconds, sessionCreatedAt, sessionExpiresAt, null, null);
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ActiveSessionItem(
+        String familyId,
+        String shortId,
+        String authMode,
+        String clientFamily,
+        String createdAt,
+        String lastSeenAt,
+        String effectiveExpiresAt,
+        boolean current
+    ) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record SessionPolicyResponse(
+        int ttlMinutes,
+        int minTtlMinutes,
+        int maxTtlMinutes,
+        int defaultTtlMinutes,
+        String updatedBy,
+        String updatedAt,
+        String currentFamilyId,
+        String effectiveExpiresAt,
+        String csrfToken,
+        List<ActiveSessionItem> activeSessions
+    ) {
+    }
+
+    public record SessionRevokeResponse(
+        boolean revoked,
+        boolean revokedCurrent,
+        List<ActiveSessionItem> activeSessions
+    ) {
+    }
+
+    public record SessionRevokeAllResponse(
+        int revokedCount,
+        boolean signedOut
+    ) {
     }
 }

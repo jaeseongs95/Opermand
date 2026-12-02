@@ -75,7 +75,7 @@ public record BridgeProperties(
     @ConstructorBinding
     public BridgeProperties {
         mcp = mcp != null ? mcp : new Mcp(39124, null);
-        admin = admin != null ? admin : new Admin(39125, null, "", new Admin.Auth("token"));
+        admin = admin != null ? admin : new Admin(39125, null, "", new Admin.Auth("token"), new Admin.Session());
         viewer = viewer != null ? viewer : new Viewer(null);
         operator = operator != null ? operator : new Operator(null);
         step = step != null ? step : new Step(new Step.Up(new Step.Up.Window(900L)));
@@ -124,13 +124,19 @@ public record BridgeProperties(
         }
     }
 
-    /** {@code BRIDGE_ADMIN_PORT}, {@code BRIDGE_ADMIN_TOKEN}, {@code BRIDGE_ADMIN_ORIGIN}, {@code BRIDGE_ADMIN_AUTH_MODE}. */
-    public record Admin(@DefaultValue("39125") int port, SecretValue token, @DefaultValue("") String origin, @DefaultValue Auth auth) {
+    /** {@code BRIDGE_ADMIN_PORT}, {@code BRIDGE_ADMIN_TOKEN}, {@code BRIDGE_ADMIN_ORIGIN}, {@code BRIDGE_ADMIN_AUTH_MODE}, {@code BRIDGE_ADMIN_SESSION_*}. */
+    public record Admin(@DefaultValue("39125") int port, SecretValue token, @DefaultValue("") String origin, @DefaultValue Auth auth, @DefaultValue Session session) {
+        public Admin(int port, SecretValue token, String origin, Auth auth) {
+            this(port, token, origin, auth, new Session());
+        }
+
+        @ConstructorBinding
         public Admin {
             validatePort("BRIDGE_ADMIN_PORT", port);
             validateSecretTokenLength("BRIDGE_ADMIN_TOKEN", token);
             origin = origin != null ? origin : "";
             auth = auth != null ? auth : new Auth("token");
+            session = session != null ? session : new Session();
             if (!origin.isEmpty()) {
                 if (origin.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_ORIGIN_BYTES || !ORIGIN_PATTERN.matcher(origin).matches()) {
                     throw new IllegalArgumentException("BRIDGE_ADMIN_ORIGIN must be a valid https origin");
@@ -143,6 +149,38 @@ public record BridgeProperties(
                 mode = (mode == null || mode.isBlank()) ? "token" : mode.toLowerCase(Locale.ROOT);
                 if (!"token".equals(mode) && !"oidc".equals(mode)) {
                     throw new IllegalArgumentException("BRIDGE_ADMIN_AUTH_MODE must be 'token' or 'oidc'");
+                }
+            }
+        }
+
+        /** {@code BRIDGE_ADMIN_SESSION_IDLE_SECONDS}, {@code BRIDGE_ADMIN_SESSION_MAX_SECONDS}. */
+        public record Session(@DefaultValue Idle idle, @DefaultValue Max max) {
+            public Session() {
+                this(new Idle(1800L), new Max(86_400L));
+            }
+
+            @ConstructorBinding
+            public Session {
+                idle = idle != null ? idle : new Idle(1800L);
+                max = max != null ? max : new Max(86_400L);
+                if (idle.seconds() > max.seconds()) {
+                    throw new IllegalArgumentException("BRIDGE_ADMIN_SESSION_IDLE_SECONDS must not exceed BRIDGE_ADMIN_SESSION_MAX_SECONDS");
+                }
+            }
+
+            public record Idle(@DefaultValue("1800") long seconds) {
+                public Idle {
+                    if (seconds < 900L || seconds > 2_592_000L) {
+                        throw new IllegalArgumentException("BRIDGE_ADMIN_SESSION_IDLE_SECONDS must be between 900 and 2592000");
+                    }
+                }
+            }
+
+            public record Max(@DefaultValue("86400") long seconds) {
+                public Max {
+                    if (seconds < 900L || seconds > 2_592_000L) {
+                        throw new IllegalArgumentException("BRIDGE_ADMIN_SESSION_MAX_SECONDS must be between 900 and 2592000");
+                    }
                 }
             }
         }

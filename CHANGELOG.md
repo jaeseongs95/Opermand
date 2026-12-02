@@ -8,13 +8,29 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-02
+
+> Detailed EN/KO release notes for `v3.4.0` are available in [docs/releases/v3.4.0.md](docs/releases/v3.4.0.md) ([한국어](docs/releases/v3.4.0.ko.md)).
+
+### Security
+- **Token-Theft-Resilient Persistent Admin Browser Sessions**: Added DB-backed opaque 256-bit rotating `__Host-portal-admin` sessions stored as SHA-256 digests with client-family binding, token replay kill-switches, synchronized CSRF protection, downward TTL policy enforcement (`15m–30d`), and strict step-up re-authentication throttling and OIDC `prompt=login`/`max_age=0` verification.
+- **Role, Client & Command Inspection Hardening**: Enforced distinct desktop principal scoping across administrator role subtypes, disallowed CLI token argv passing and non-loopback plain `http://` client uploads, strengthened Windows reparse-point and owner-only ACL enforcement for completion inboxes, tightened command inspection for archive and sync invocations, pinned CI container base digests, and removed compiler lint exclusions.
+
+### Added
+- **One-Click Self-Update**: Added `GET /api/version` capability metadata, `POST /api/version/update` backed by pinned-origin SHA-256/manifest verification, active-work gating, rollback markers, supervised exit-75 restarts, and the Bridge `#bridge-update-btn` confirmation flow.
+- **Session Expiration Policy & Device Management UI**: Added administrator Preferences controls to configure session lifetime (`15 minutes–30 days`), inspect active browser sessions, revoke individual sessions, or sign out all devices (`POST /api/session/policy`, `/api/session/revoke`, `/api/session/revoke-all`).
+- **Packaging & Client CLI Alignment**: Wired `opermand-client` autostart registration subcommands (`register`/`unregister`), enforced Java 25 in Linux install checks, and included Debian packages in `SHA256SUMS.txt` verification.
+
+### Fixed
+- **Mobile History Responsive Layout & UI Fixes**: Repaired `/history` filter wrapping, card-based `.responsive-table` rows with labels, pagination separation, inspector header overflow across `390px`/`360px` mobile viewports, aligned chunked upload wire fields and piped hook stdin handling, and fixed step-up `/deny` action retries and single-heading accessibility hierarchy.
+
 ## [3.3.0] - 2026-12-02
 
 > Detailed EN/KO release notes for `v3.3.0` are available in [docs/releases/v3.3.0.md](docs/releases/v3.3.0.md) ([한국어](docs/releases/v3.3.0.ko.md)).
 
 ### Security
 - **Strict SSH Host Key Verification by Default**: Changed the default `BRIDGE_HOST_KEY_MODE` from `tofu` to `strict` and rejected `insecure` mode at startup, requiring explicit `known_hosts` entries or explicit `tofu` selection.
-- **Scoped Per-Agent MCP Tokens & Principal Boundaries**: Added `BRIDGE_MCP_AGENT_TOKENS` supporting distinct `VIEWER`, `OPERATOR`, and `OWNER` roles alongside `BRIDGE_MCP_TOKEN` backwards compatibility, and tightened principal ownership and step-up verification across sensitive administrative actions.
+- **Per-Agent MCP Tokens & Admin Role Token Separation**: Added `BRIDGE_MCP_AGENT_TOKENS` (`agentId=token`) for per-agent MCP attribution/isolation alongside `BRIDGE_MCP_TOKEN` backwards compatibility, plus optional `BRIDGE_OPERATOR_TOKEN` (`OPERATOR`) and `BRIDGE_VIEWER_TOKEN` (`VIEWER`) roles and step-up verification across sensitive administrative actions.
 - **Linux Transfer Path Confinement & Installer Hardening**: Enforced Linux target `allowedRoot` path confinement alongside symlink/reparse-point and reserved device-name guards in packaging installers and uninstallers.
 
 ### Added

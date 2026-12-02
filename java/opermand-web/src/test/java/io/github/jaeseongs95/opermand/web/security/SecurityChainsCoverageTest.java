@@ -327,7 +327,7 @@ class SecurityChainsCoverageTest {
                     .param("token", ADMIN_TOKEN))
                 .andExpect(status().isFound());
 
-            // 4. Wave 2 role matrix (VIEWER/OPERATOR) + step-up reauth probe
+            // 4. Role matrix (VIEWER/OPERATOR) + step-up reauth + persistent cookie restore/compromise filters
             mvc.perform(get("/api/targets").servletPath("/api/targets")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer viewer-token-secret-1234"))
                 .andExpect(status().isOk());
@@ -381,6 +381,29 @@ class SecurityChainsCoverageTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
             assertThat(tools.jackson.databind.json.JsonMapper.builder().build().readTree(refreshed).path("stepUpFresh").asBoolean()).isTrue();
+
+            // Persistent cookie restores authentication without HttpSession, rotates cookie, and rejects invalid/compromised cookies with 401
+            jakarta.servlet.http.Cookie persistentCookie = reauthLogin.getResponse().getCookie(BrowserSessionAdapter.COOKIE_NAME);
+            assertThat(persistentCookie).isNotNull();
+            MvcResult cookieRestore = mvc.perform(get("/api/capacity").servletPath("/api/capacity")
+                    .cookie(persistentCookie))
+                .andExpect(status().isOk())
+                .andReturn();
+            assertThat(cookieRestore.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains(BrowserSessionAdapter.COOKIE_NAME + "=");
+
+            clock.advance(Duration.ofSeconds(10));
+            MockHttpSession doomedHttpSession = new MockHttpSession();
+            mvc.perform(get("/api/capacity").servletPath("/api/capacity")
+                    .session(doomedHttpSession)
+                    .cookie(persistentCookie))
+                .andExpect(status().isUnauthorized());
+            assertThat(doomedHttpSession.isInvalid()).isTrue();
+
+            String probeAfterKill = mvc.perform(get("/api/session").servletPath("/api/session")
+                    .cookie(new jakarta.servlet.http.Cookie(BrowserSessionAdapter.COOKIE_NAME, "bad")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+            assertThat(tools.jackson.databind.json.JsonMapper.builder().build().readTree(probeAfterKill).path("authenticated").asBoolean()).isFalse();
         }
     }
 
@@ -443,6 +466,20 @@ class SecurityChainsCoverageTest {
         @Bean
         DeviceTokenService deviceTokenService(DeviceTokenStore store, Digester digester, Clock testClock) {
             return new DeviceTokenService(store, e -> { }, digester, testClock);
+        }
+
+        @Bean
+        io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore adminSessionStore() {
+            return new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
+        }
+
+        @Bean
+        AdminPersistentSessionService adminPersistentSessionService(
+            WebSecuritySettings settings,
+            io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore store,
+            Clock testClock
+        ) {
+            return new AdminPersistentSessionService(settings, store, testClock);
         }
     }
 

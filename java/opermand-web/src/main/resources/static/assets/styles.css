@@ -882,6 +882,12 @@ tbody tr:hover {
   border-bottom: 1px solid var(--line);
 }
 
+.inspector-header > div {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 220px;
+}
+
 .inspector-header h2,
 .inspector-header h3 {
   margin: 0;
@@ -958,10 +964,21 @@ tbody tr:hover {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
   margin-bottom: 0;
+}
+
+.inline-field input,
+.inline-field select,
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .filter-bar {
@@ -974,6 +991,12 @@ tbody tr:hover {
 
 .filter-bar .actions {
   margin-top: 0;
+}
+
+.pagination-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .checkbox-grid {
@@ -1206,7 +1229,23 @@ tbody tr:hover {
 
 @media (max-width: 960px) {
   .filter-bar {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .filter-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .filter-bar .actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .filter-bar .actions .btn {
+    width: 100%;
   }
 }
 
@@ -1259,6 +1298,114 @@ tbody tr:hover {
 
   .card {
     padding: 14px;
+  }
+
+  .table-wrap:has(.responsive-table) {
+    overflow-x: visible;
+  }
+
+  .responsive-table,
+  .responsive-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .responsive-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .responsive-table tbody tr {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+
+  .responsive-table tbody tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .responsive-table tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 2px 0;
+    border-bottom: 0;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .responsive-table tbody td::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .responsive-table tbody td code {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: right;
+  }
+
+  .responsive-table tbody td.cell-preview {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .responsive-table tbody td.cell-preview .cmd-table-preview {
+    max-width: 100%;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: visible;
+    text-overflow: clip;
+    text-align: left;
+  }
+
+  .responsive-table tbody td.cell-action {
+    display: block;
+    padding-top: 8px;
+    margin-top: 4px;
+    border-top: 1px solid var(--line);
+  }
+
+  .responsive-table tbody td.cell-action::before {
+    display: none;
+  }
+
+  .responsive-table tbody td.cell-action:not(.cell-action-multi) .btn {
+    width: 100%;
+  }
+
+  .pagination-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pagination-bar .actions {
+    width: 100%;
+  }
+
+  .pagination-bar .actions .btn {
+    flex: 1 1 0;
   }
 
   .toast-region {

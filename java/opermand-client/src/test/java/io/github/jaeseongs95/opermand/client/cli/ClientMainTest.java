@@ -100,7 +100,7 @@ class ClientMainTest {
 
         StandardEnvironment env = testEnv(Map.of(
             "BRIDGE_ORIGIN", "https://approve.example.test",
-            "BRIDGE_MCP_TOKEN", "super-secret-token-value"
+            "BRIDGE_DEVICE_TOKEN", "super-secret-token-value"
         ));
         StubTransport transport = new StubTransport();
         transport.expectedDigest = new Sha256Digester().digest(content);
@@ -211,14 +211,47 @@ class ClientMainTest {
             new StubTransport(),
             "--inbox=" + inboxFile, "--host=antigravity", "--session=none"
         );
-        assertThat(badStdin.exitCode).isZero();
-        assertThat(badStdin.out).isBlank();
+        assertThat(badStdin.exitCode).isEqualTo(1);
+        assertThat(badStdin.err).contains("Failed reading/parsing hook stdin context");
 
-        InvocationResult statEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+        // Piped stream reporting available()==0 before returning valid bytes must still be read
+        byte[] zeroAvailPayload = "{\"session_id\":\"s-eq\",\"hook_event_name\":\"Stop\"}".getBytes(StandardCharsets.UTF_8);
+        InputStream zeroAvailStream = new InputStream() {
+            private int idx = 0;
+            @Override public int available() { return 0; }
+            @Override public int read() { return idx < zeroAvailPayload.length ? (zeroAvailPayload[idx++] & 0xFF) : -1; }
+        };
+        InvocationResult zeroAvailHook = invoke(env, zeroAvailStream, new StubTransport(),
+            "--inbox=" + inboxFile, "--host=codex"
+        );
+        assertThat(zeroAvailHook.exitCode).isZero();
+        assertThat(zeroAvailHook.out).contains("\"receipt\":\"rcpt-eq\"");
+
+        // --token in argv is forbidden; --token-file and --token-stdin work; non-loopback http is rejected
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "status", "--origin=https://approve.example.test", "--token=tok-1234567890123456",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        ).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=http://approve.example.test",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        ).exitCode).isEqualTo(1);
+
+        Path tokenFile = tempDir.resolve("device.tok");
+        Files.writeString(tokenFile, "file-token-0123456789abcdef\n", StandardCharsets.UTF_8);
+        InvocationResult statEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=http://127.0.0.1:39125", "--token-file=" + tokenFile,
             "--uuid=12345678-1234-4234-8234-123456789abc"
         );
         assertThat(statEq.exitCode).isZero();
+
+        InvocationResult statStdin = invoke(env,
+            new ByteArrayInputStream("stdin-token-0123456789abcdef".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "status", "--origin=https://approve.example.test", "--token-stdin",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(statStdin.exitCode).isZero();
 
         // Missing required option, null array elements in args, watch without --wait, and IOException from stdin
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
@@ -232,12 +265,69 @@ class ClientMainTest {
         );
         assertThat(watchNoWait.exitCode).isZero();
         InputStream failingIn = new InputStream() {
-            @Override public int available() throws java.io.IOException { throw new java.io.IOException("broken-pipe"); }
-            @Override public int read() { return -1; }
+            @Override public int read() throws java.io.IOException { throw new java.io.IOException("broken-pipe"); }
         };
-        assertThat(invoke(env, failingIn, new StubTransport(),
+        InvocationResult ioErr = invoke(env, failingIn, new StubTransport(),
             "--inbox=" + inboxFile, "--host=codex"
-        ).exitCode).isZero();
+        );
+        assertThat(ioErr.exitCode).isEqualTo(1);
+        assertThat(ioErr.err).contains("broken-pipe");
+
+        // autostart CLI dispatch
+        Path exePath = tempDir.resolve("bin").resolve("java.exe").toAbsolutePath();
+        InvocationResult regAuto = invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(),
+            new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+                @Override public CommandResult run(java.util.List<String> command) { return new CommandResult(0, "", ""); }
+                @Override public long spawnDetached(java.util.List<String> command, Path workingDirectory) { return 42L; }
+            },
+            "autostart", "register", "--platform", "windows", "--name", "opermand-watch",
+            "--executable", exePath.toString(), "--workdir", tempDir.toAbsolutePath().toString(), "--arg", "watch"
+        );
+        assertThat(regAuto.exitCode).isZero();
+        assertThat(regAuto.out).contains("\"registered\":true", "\"platform\":\"windows\"");
+
+        InvocationResult unregAuto = invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(),
+            new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+                @Override public CommandResult run(java.util.List<String> command) { return new CommandResult(0, "", ""); }
+                @Override public long spawnDetached(java.util.List<String> command, Path workingDirectory) { return 42L; }
+            },
+            "autostart", "unregister", "--platform", "linux", "--name", "opermand-watch",
+            "--executable", exePath.toString(), "--home", tempDir.toAbsolutePath().toString()
+        );
+        assertThat(unregAuto.exitCode).isZero();
+        assertThat(unregAuto.out).contains("\"unregistered\":true", "\"platform\":\"linux\"");
+
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "badaction", "--platform", "windows", "--executable", exePath.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "register", "--platform", "darwin", "--executable", exePath.toString()).exitCode).isEqualTo(1);
+
+        // Origin & token resolution boundary checks on upload
+        Path sampleUpload = tempDir.resolve("sample.bin");
+        java.nio.file.Files.writeString(sampleUpload, "payload");
+        Path emptyTokFile = tempDir.resolve("empty.tok");
+        java.nio.file.Files.writeString(emptyTokFile, "  \n");
+        Environment bareEnv = testEnv(Map.of());
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "https://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "https://user:pass@example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "ftp://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+            "--token-file", emptyTokFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+            "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, new ByteArrayInputStream("  ".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+            "upload", "--origin", "https://bridge.internal", "--operation-key", "k1", "--file", sampleUpload.toString(),
+            "--token-stdin").exitCode).isEqualTo(1);
+
+        // LOCALAPPDATA default inbox path resolution
+        Environment localAppDataEnv = testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("localappdata").toString()));
+        assertThat(invoke(localAppDataEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", "req-none", "--host", "codex", "--session", "s1").exitCode).isZero();
     }
 
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
@@ -249,6 +339,16 @@ class ClientMainTest {
     }
 
     private static InvocationResult invoke(Environment env, InputStream in, UploadTransport transport, String... args) {
+        return invokeWithRunner(env, in, transport, new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(), args);
+    }
+
+    private static InvocationResult invokeWithRunner(
+        Environment env,
+        InputStream in,
+        UploadTransport transport,
+        io.github.jaeseongs95.opermand.client.autostart.CommandRunner runner,
+        String... args
+    ) {
         ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
         ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
         ClientCommand cmd = new ClientCommand(
@@ -259,7 +359,8 @@ class ClientMainTest {
             new PrintStream(errBuf, true, StandardCharsets.UTF_8),
             in,
             transport,
-            new Sha256Digester()
+            new Sha256Digester(),
+            runner
         );
         int code = cmd.run(args);
         return new InvocationResult(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));

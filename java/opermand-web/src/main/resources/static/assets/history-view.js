@@ -345,7 +345,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         }));
         return;
       }
-      const table = el('table', { 'aria-label': t('historyTitle') },
+      const table = el('table', { className: 'responsive-table', 'aria-label': t('historyTitle') },
         el('thead', {}, el('tr', {},
           el('th', { scope: 'col', textContent: t('colId') }),
           el('th', { scope: 'col', textContent: t('colTarget') }),
@@ -365,13 +365,13 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
             onClick: () => void runLocked(inspectBtn, () => inspectOperation(op, inspectBtn)),
           });
           return el('tr', {},
-            el('td', {}, el('code', { title: op.id, textContent: `${shortId}...` })),
-            el('td', { textContent: op.targetId }),
-            el('td', { textContent: formatOpKind(op.kind) }),
-            el('td', {}, makeStatusPill(op.state, formatOpState(op.state))),
-            el('td', {}, el('code', { className: 'cmd-table-preview', title: previewSummary(op), textContent: previewSummary(op) })),
-            el('td', { textContent: formatDateTime(op.createdAt) }),
-            el('td', {}, inspectBtn)
+            el('td', { 'data-label': t('colId') }, el('code', { title: op.id, textContent: `${shortId}...` })),
+            el('td', { 'data-label': t('colTarget'), textContent: op.targetId }),
+            el('td', { 'data-label': t('colKind'), textContent: formatOpKind(op.kind) }),
+            el('td', { 'data-label': t('colState') }, makeStatusPill(op.state, formatOpState(op.state))),
+            el('td', { 'data-label': t('colPreview'), className: 'cell-preview' }, el('code', { className: 'cmd-table-preview', title: previewSummary(op), textContent: previewSummary(op) })),
+            el('td', { 'data-label': t('colCreated'), textContent: formatDateTime(op.createdAt) }),
+            el('td', { 'data-label': t('colAction'), className: 'cell-action' }, inspectBtn)
           );
         }))
       );
@@ -399,12 +399,14 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       }) : null;
 
       if (prevBtn || nextBtn) {
-        wrap.append(el('div', { className: 'row actions' },
+        const paginationBar = el('div', { className: 'row actions pagination-bar' },
           el('span', { className: 'muted small-meta', textContent: t('pageIndicator', { page: cursorStack.length + 1 }) }),
           el('div', { className: 'actions inline-controls' }, prevBtn, nextBtn)
-        ));
+        );
+        resultsSlot.replaceChildren(wrap, paginationBar);
+      } else {
+        resultsSlot.replaceChildren(wrap);
       }
-      resultsSlot.replaceChildren(wrap);
     } catch (err) {
       if (!isStale() && seq === historySeq) {
         resultsSlot.replaceChildren(alertBox('error', err.message));

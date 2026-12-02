@@ -48,7 +48,13 @@ public class DesktopAdminController {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
         }
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        String subject = principal instanceof AdminPrincipal.OwnerSession session ? session.subject() : "token-principal";
+        String subject = switch (principal) {
+            case AdminPrincipal.OwnerToken ignored -> "owner-token";
+            case AdminPrincipal.OperatorToken ignored -> "operator-token";
+            case AdminPrincipal.ViewerToken ignored -> "viewer-token";
+            case AdminPrincipal.OwnerSession session -> "owner-session:" + session.subject();
+            case AdminPrincipal.Device device -> "device:" + device.tokenId().value();
+        };
         String derivedOwnerId = "admin:" + digester.digestUtf8(subject).hex();
         return desktopPort.handle(action, body, derivedOwnerId);
     }

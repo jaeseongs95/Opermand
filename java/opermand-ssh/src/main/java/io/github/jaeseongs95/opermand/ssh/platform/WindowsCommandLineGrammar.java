@@ -93,7 +93,10 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config"
     );
     private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
-        "--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command"
+        "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
+        "--new-volume-script", "--info-script", "--files-from",
+        "--extract", "--get", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete",
+        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A"
     );
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
     private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of(
@@ -303,6 +306,12 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             }
             if ("git.exe".equals(exe) && args.stream().anyMatch(w -> "config".equalsIgnoreCase(w.text()))) {
                 throw new Unknown();
+            }
+            if ("tar.exe".equals(exe) && !args.get(0).text().startsWith("-")) {
+                String cluster = args.get(0).text();
+                if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A')) {
+                    throw new Unknown();
+                }
             }
             for (Word arg : args) {
                 String raw = arg.text();

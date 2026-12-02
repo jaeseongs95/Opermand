@@ -8,13 +8,29 @@
 
 ## [미발행]
 
+## [3.4.0] - 2026-12-02
+
+> `v3.4.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.4.0.ko.md](docs/releases/v3.4.0.ko.md)([English](docs/releases/v3.4.0.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **토큰 탈취 내성 영구 관리자 브라우저 세션**: DB에 SHA-256 해시만 저장되는 256비트 회전 불투명 쿠키(`__Host-portal-admin`) 세션을 도입해 재시작 후에도 만료 전 세션을 안전하게 복원하며, 클라이언트 패밀리 바인딩, 토큰 재사용 감지 시 전체 패밀리 즉시 폐기, CSRF 동기화, 하향 정책 TTL(`15분–30일`) 즉시 적용, 단계적 재인증 속도 제한 및 OIDC `prompt=login`/`max_age=0` 검증을 강화했습니다.
+- **역할·클라이언트·명령 검사 하드닝**: 관리자 역할별 데스크톱 세션 주체 격리를 강화하고, 클라이언트 CLI의 argv 토큰 전달 및 비루프백 평문 `http://` 업로드를 금지했으며, 완료 수신함의 Windows 재분석 지점·소유자 전용 ACL 검증, 아카이브·동기화 명령 분류, CI 컨테이너 다이제스트 고정 및 컴파일러 린트 억제 제거를 완료했습니다.
+
+### 신규 기능
+- **원클릭 자가 업데이트**: 고정 출처의 `SHA256SUMS.txt`·실행 매니페스트 검증, 활성 작업 게이트, 롤백 마커 기록 및 감독기 기반 종료 코드 `75` 재시작을 수행하는 `GET /api/version`·`POST /api/version/update`와 Bridge UI 원클릭 업데이트 확인 흐름을 추가했습니다.
+- **세션 만료 정책 및 활성 기기 관리 UI**: 환경설정 화면에서 세션 유지 기간(`15분–30일`)을 지정하고 활성 세션 목록 조회·개별 기기 해제·전체 기기 로그아웃(`POST /api/session/policy`, `/api/session/revoke`, `/api/session/revoke-all`)을 수행할 수 있습니다.
+- **패키징 및 클라이언트 CLI 정렬**: `opermand-client` 자동 시작 `register`/`unregister` 하위 명령을 연결하고 Linux 설치 스크립트의 Java 25 이상 검증 및 `.deb` 체크섬 포함을 정렬했습니다.
+
+### 수정됨
+- **모바일 이력 페이지 반응형 UI 및 동작 수정**: `390px`/`360px` 모바일 뷰포트에서 깨지던 `/history` 필터 바, `.responsive-table` 카드 라벨, 페이지네이션 분리, 상세 인스펙터 헤더 레이아웃을 수정하고, 청크 업로드 응답 필드·파이프 훅 표준입력 처리·거부(`/deny`) 재인증 재시도·단일 `<h1>` 접근성 구조를 바로잡았습니다.
+
 ## [3.3.0] - 2026-12-02
 
 > `v3.3.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.3.0.ko.md](docs/releases/v3.3.0.ko.md)([English](docs/releases/v3.3.0.md))에서 확인할 수 있습니다.
 
 ### 보안 강화
 - **SSH 호스트 키 기본 검증 모드 `strict` 전환**: `BRIDGE_HOST_KEY_MODE` 기본값을 `tofu`에서 `strict`로 변경하고 `insecure` 모드를 기동 시 거부하도록 강화했습니다. 사전 등록된 `known_hosts` 또는 명시적 `tofu` 설정이 필요합니다.
-- **에이전트별 MCP 범위 토큰 및 주체 권한 분리**: 기존 `BRIDGE_MCP_TOKEN` 호환성을 유지하면서 `VIEWER`, `OPERATOR`, `OWNER` 역할을 지원하는 `BRIDGE_MCP_AGENT_TOKENS` 구성을 추가하고, 민감한 관리자 작업의 단계적 재인증과 소유 주체 검증을 강화했습니다.
+- **에이전트별 MCP 토큰 및 관리자 역할 토큰 분리**: 기존 `BRIDGE_MCP_TOKEN` 호환성을 유지하면서 에이전트별 식별·격리를 지원하는 `BRIDGE_MCP_AGENT_TOKENS`(`agentId=token`)와 선택적 `BRIDGE_OPERATOR_TOKEN`(`OPERATOR`)·`BRIDGE_VIEWER_TOKEN`(`VIEWER`) 역할 분리 및 민감 관리자 작업의 단계적 재인증을 추가했습니다.
 - **Linux 대상 전송 경로 격리 및 설치 스크립트 강화**: Linux 대상 `allowedRoot` 경로 제한 검증을 추가하고 Windows 패키징 설치·제거 스크립트의 심볼릭 링크·재분석 지점 및 예약 장치명 방어를 강화했습니다.
 
 ### 신규 기능

@@ -13,6 +13,13 @@ case "${1:-}" in
         fi
 
         install -d -m 0700 -o opermand -g opermand /var/lib/opermand /etc/opermand
+        if [ -d /usr/lib/opermand ]; then
+            chown -R opermand:opermand /usr/lib/opermand
+            chmod 0750 /usr/lib/opermand
+            if [ -f /usr/lib/opermand/opermand.jar ]; then
+                chmod 0640 /usr/lib/opermand/opermand.jar
+            fi
+        fi
 
         if [ ! -f /etc/opermand/opermand.env ]; then
             cat <<'EOF' > /etc/opermand/opermand.env

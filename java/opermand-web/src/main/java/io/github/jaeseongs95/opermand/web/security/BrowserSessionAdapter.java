@@ -6,17 +6,23 @@ import java.time.Instant;
 import java.util.Objects;
 
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
+
 /**
- * Enforces the 3.0.0 browser session lifecycle on the servlet container's in-memory {@link HttpSession}
- *: cookie {@code __Host-portal-admin} ({@code Secure}, {@code HttpOnly},
- * {@code SameSite=Lax}, {@code Path=/}), 30-minute idle timeout, and 12-hour absolute lifetime measured on the injected {@link Clock}.
+ * Enforces browser session lifecycle on {@code __Host-portal-admin} (and servlet pre-auth {@link HttpSession}):
+ * {@code Secure}, {@code HttpOnly}, {@code SameSite=Lax}, {@code Path=/}, configurable idle timeout (default 30m)
+ * and configurable absolute lifetime (default 12h) measured on the injected {@link Clock}.
  */
 @Component
 public class BrowserSessionAdapter {
 
     public static final String COOKIE_NAME = "__Host-portal-admin";
+    public static final String PREAUTH_COOKIE_NAME = "__Host-portal-preauth";
     public static final Duration IDLE_TIMEOUT = Duration.ofMinutes(30);
     public static final Duration ABSOLUTE_LIFETIME = Duration.ofHours(12);
 
@@ -26,9 +32,44 @@ public class BrowserSessionAdapter {
     private static final String ATTR_AUTH_TIME = "opermand.session.authTime";
 
     private final Clock clock;
+    private final WebSecuritySettings settings;
+    private final AdminSessionStore sessionStore;
 
     public BrowserSessionAdapter(Clock clock) {
+        this(clock, (WebSecuritySettings) null, (AdminSessionStore) null);
+    }
+
+    @Autowired
+    public BrowserSessionAdapter(
+        Clock clock,
+        ObjectProvider<WebSecuritySettings> settingsProvider,
+        ObjectProvider<AdminSessionStore> sessionStoreProvider
+    ) {
+        this(
+            clock,
+            settingsProvider != null ? settingsProvider.getIfAvailable() : null,
+            sessionStoreProvider != null ? sessionStoreProvider.getIfAvailable() : null
+        );
+    }
+
+    public BrowserSessionAdapter(Clock clock, WebSecuritySettings settings, AdminSessionStore sessionStore) {
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.settings = settings;
+        this.sessionStore = sessionStore;
+    }
+
+    public Duration effectiveIdleTimeout() {
+        return settings != null ? settings.adminSessionIdleTimeout() : IDLE_TIMEOUT;
+    }
+
+    public Duration effectiveMaxLifetime() {
+        if (sessionStore != null) {
+            AdminSessionPolicy policy = sessionStore.readPolicy().orElse(null);
+            if (policy != null) {
+                return Duration.ofSeconds(policy.ttlSeconds());
+            }
+        }
+        return settings != null ? settings.adminSessionMaxLifetime() : ABSOLUTE_LIFETIME;
     }
 
     /** Stamps a newly authenticated browser session with creation and last-access timestamps and 30-minute idle timeout. */
@@ -45,7 +86,22 @@ public class BrowserSessionAdapter {
         session.setAttribute(ATTR_LAST_ACCESS_AT, now);
         session.setAttribute(ATTR_AUTH_TIME, effectiveAuthTime);
         session.setAttribute(ATTR_AUTHENTICATED, Boolean.TRUE);
-        session.setMaxInactiveInterval((int) IDLE_TIMEOUT.toSeconds());
+        session.setMaxInactiveInterval((int) effectiveIdleTimeout().toSeconds());
+    }
+
+    /**
+     * Stamps a freshly restored container {@link HttpSession} from a persistent rotating cookie, preserving the
+     * family's original step-up {@code authTime} (never refreshing step-up freshness on restore).
+     */
+    public void markRestored(HttpSession session, Instant authTime) {
+        Objects.requireNonNull(session, "session");
+        Instant now = clock.instant();
+        Instant effectiveAuthTime = authTime != null ? authTime : Instant.EPOCH;
+        session.setAttribute(ATTR_CREATED_AT, now);
+        session.setAttribute(ATTR_LAST_ACCESS_AT, now);
+        session.setAttribute(ATTR_AUTH_TIME, effectiveAuthTime);
+        session.setAttribute(ATTR_AUTHENTICATED, Boolean.TRUE);
+        session.setMaxInactiveInterval((int) effectiveIdleTimeout().toSeconds());
     }
 
     /** Refreshes the step-up authentication timestamp after explicit owner re-verification. */
@@ -62,11 +118,20 @@ public class BrowserSessionAdapter {
         if (!isAuthenticatedSession(session)) {
             return false;
         }
+        Object raw = session.getAttribute(ATTR_AUTH_TIME);
+        if (!(raw instanceof Instant authTime)) {
+            return false;
+        }
+        return isStepUpFresh(authTime, window);
+    }
+
+    /** Returns {@code true} if {@code authTime} falls within {@code window} on the adapter's clock. */
+    public boolean isStepUpFresh(Instant authTime, Duration window) {
+        Objects.requireNonNull(window, "window");
         if (window.isZero()) {
             return true;
         }
-        Object raw = session.getAttribute(ATTR_AUTH_TIME);
-        if (!(raw instanceof Instant authTime)) {
+        if (authTime == null) {
             return false;
         }
         Instant now = clock.instant();
@@ -93,13 +158,40 @@ public class BrowserSessionAdapter {
         if (!(createdObj instanceof Instant createdAt) || !(lastObj instanceof Instant lastAccessAt)) {
             return true;
         }
-        if (Duration.between(createdAt, now).compareTo(ABSOLUTE_LIFETIME) >= 0) {
+        if (Duration.between(createdAt, now).compareTo(effectiveMaxLifetime()) >= 0) {
             return true;
         }
-        if (Duration.between(lastAccessAt, now).compareTo(IDLE_TIMEOUT) >= 0) {
+        if (Duration.between(lastAccessAt, now).compareTo(effectiveIdleTimeout()) >= 0) {
             return true;
         }
         session.setAttribute(ATTR_LAST_ACCESS_AT, now);
         return false;
+    }
+
+    /** Returns {@code createdAt} of an authenticated servlet session if available. */
+    public Instant createdAt(HttpSession session) {
+        if (!isAuthenticatedSession(session)) {
+            return null;
+        }
+        return session.getAttribute(ATTR_CREATED_AT) instanceof Instant createdAt ? createdAt : null;
+    }
+
+    /** Returns the current instant from the adapter's injected clock. */
+    public Instant now() {
+        return clock.instant();
+    }
+
+    /** Returns effective expiration timestamp of an authenticated servlet session if available. */
+    public Instant expiresAt(HttpSession session) {
+        if (!isAuthenticatedSession(session)) {
+            return null;
+        }
+        if (!(session.getAttribute(ATTR_CREATED_AT) instanceof Instant createdAt)
+            || !(session.getAttribute(ATTR_LAST_ACCESS_AT) instanceof Instant lastAccessAt)) {
+            return null;
+        }
+        Instant absExp = createdAt.plus(effectiveMaxLifetime());
+        Instant idleExp = lastAccessAt.plus(effectiveIdleTimeout());
+        return idleExp.isBefore(absExp) ? idleExp : absExp;
     }
 }

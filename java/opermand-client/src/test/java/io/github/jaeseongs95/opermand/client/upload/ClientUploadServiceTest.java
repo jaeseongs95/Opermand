@@ -175,7 +175,7 @@ class ClientUploadServiceTest {
             assertThat(digester.digest(reqBytes).hex()).isEqualTo(hdrSha);
             chunks.put(seq, reqBytes);
             long received = chunks.values().stream().mapToLong(b -> b.length).sum();
-            responseJson = mapper.writeValueAsString(Map.of("uuid", UUID_TEXT, "chunkCount", chunks.size(), "receivedBytes", received));
+            responseJson = mapper.writeValueAsString(Map.of("uuid", UUID_TEXT, "sequence", chunks.size(), "received", received));
         } else if ("POST".equals(method) && ("/api/artifacts/" + UUID_TEXT + "/complete").equals(path)) {
             state.set("READY");
             responseJson = mapper.writeValueAsString(Map.of("uuid", UUID_TEXT));
@@ -189,7 +189,8 @@ class ClientUploadServiceTest {
                 "uuid", UUID_TEXT,
                 "state", state.get(),
                 "size", all.length,
-                "receivedBytes", all.length,
+                "received", all.length,
+                "sequence", chunks.size(),
                 "sha256", digester.digest(all).hex()
             ));
         } else {
@@ -369,25 +370,25 @@ class ClientUploadServiceTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Missing string field 'uuid'");
 
-        HttpUploadTransport missingChunkCount = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\"}")), mapper);
-        assertThatThrownBy(() -> missingChunkCount.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+        HttpUploadTransport missingSequence = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\"}")), mapper);
+        assertThatThrownBy(() -> missingSequence.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Missing integer field 'chunkCount'");
+            .hasMessageContaining("Missing integer field 'sequence'");
 
-        HttpUploadTransport nonIntChunkCount = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"chunkCount\":\"bad\"}")), mapper);
-        assertThatThrownBy(() -> nonIntChunkCount.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+        HttpUploadTransport nonIntSequence = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"sequence\":\"bad\"}")), mapper);
+        assertThatThrownBy(() -> nonIntSequence.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Missing integer field 'chunkCount'");
+            .hasMessageContaining("Missing integer field 'sequence'");
 
-        HttpUploadTransport missingReceivedBytes = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"chunkCount\":1}")), mapper);
-        assertThatThrownBy(() -> missingReceivedBytes.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+        HttpUploadTransport missingReceived = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"sequence\":1}")), mapper);
+        assertThatThrownBy(() -> missingReceived.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Missing integer field 'receivedBytes'");
+            .hasMessageContaining("Missing integer field 'received'");
 
-        HttpUploadTransport nonLongReceivedBytes = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"chunkCount\":1,\"receivedBytes\":\"bad\"}")), mapper);
-        assertThatThrownBy(() -> nonLongReceivedBytes.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
+        HttpUploadTransport nonLongReceived = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\",\"sequence\":1,\"received\":\"bad\"}")), mapper);
+        assertThatThrownBy(() -> nonLongReceived.putChunk(httpsOrigin, "Bearer tok", uuid, 0, chunk, chunkDigest))
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Missing integer field 'receivedBytes'");
+            .hasMessageContaining("Missing integer field 'received'");
     }
 
     @FunctionalInterface

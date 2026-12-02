@@ -22,7 +22,7 @@ flowchart LR
 - **Out-of-Context File Transfer**: Stage files via direct HTTPS with private UUID references (`files copy`, `files move`, `files stat`, `files remove`) so binary payloads never pass through model context as base64.
 - **Managed OS Desktop Control**: Open scoped desktop leases to observe frames, send keyboard/pointer input, and close sessions on configured Linux X11 or RFB targets.
 - **Administrator Web Portal**: Review pending approvals, manage up to 32 targets and policies, issue/revoke device tokens, inspect execution history, and reconcile interrupted operations.
-- **Java 25 Multi-Module Server**: Built on Java 25 and Spring Boot 4 with SQLite-backed durable state, Flyway-style schema migrations, optional HashiCorp Vault secret resolution, and OIDC or token-based administrator authentication.
+- **Java 25 Multi-Module Server**: Built on Java 25 and Spring Boot 4 with H2-backed durable state, Flyway-style schema migrations, optional HashiCorp Vault secret resolution, and OIDC or token-based administrator authentication.
 
 ## Prerequisites
 - **Server Runtime**: Java 25 (JDK 25 to build from source; JRE 25 or Docker to run).
@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.3.0 .
+docker build -f docker/Dockerfile.java -t opermand:3.4.0 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.3.0
+  opermand:3.4.0
 ```
 
 Verify local health:
@@ -105,13 +105,15 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 3.3.0:
+Core environment variables supported by Opermand 3.4.0:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
 | `BRIDGE_MCP_TOKEN` | Yes | — | Primary bearer token for MCP clients (minimum 16 characters; must differ from `BRIDGE_ADMIN_TOKEN`) |
-| `BRIDGE_MCP_AGENT_TOKENS` | No | `""` | Optional scoped per-agent bearer token definitions (`VIEWER`, `OPERATOR`, or `OWNER`) |
-| `BRIDGE_ADMIN_TOKEN` | Token mode | — | Administrator token when `BRIDGE_ADMIN_AUTH_MODE=token` (minimum 16 characters) |
+| `BRIDGE_MCP_AGENT_TOKENS` | No | `""` | Optional comma-separated `agentId=token` entries for per-agent MCP owner isolation (minimum 16 characters per token) |
+| `BRIDGE_ADMIN_TOKEN` | Token mode | — | Administrator token when `BRIDGE_ADMIN_AUTH_MODE=token` (minimum 16 characters; `OWNER` role) |
+| `BRIDGE_OPERATOR_TOKEN` | No | — | Optional scoped `OPERATOR` Admin API token for inspect/approve/deny operations (minimum 16 characters) |
+| `BRIDGE_VIEWER_TOKEN` | No | — | Optional read-only `VIEWER` Admin API token (minimum 16 characters) |
 | `BRIDGE_ADMIN_AUTH_MODE` | No | `token` | Administrator authentication mode (`token` or `oidc`) |
 | `BRIDGE_ADMIN_ORIGIN` | No | `""` | Public `https://` origin of the administrator portal |
 | `BRIDGE_MCP_PORT` | No | `39124` | Local listening port for the MCP endpoint |
@@ -124,7 +126,7 @@ Core environment variables supported by Opermand 3.3.0:
 | `BRIDGE_VAULT_URL` | No | `""` | Optional `https://` HashiCorp Vault endpoint for secret references (`BRIDGE_VAULT_MOUNT`, default `secret`) |
 | `BRIDGE_SOURCE_URL` | No | `""` | Optional `https://` Corresponding Source URL shown in the Admin UI footer and MCP instructions |
 
-> **Upgrading from 2.x or earlier 3.x**: Opermand `3.3.0` sets `BRIDGE_HOST_KEY_MODE=strict` by default (rejecting unpinned unknown hosts and `insecure` mode) and introduces the MCP 3.0 contract without legacy Cloudflare Access headers (`BRIDGE_ACCESS_*`) or model-assisted command evaluation (`BRIDGE_JEV_*`). See [v3.3.0 Release Notes](docs/releases/v3.3.0.md), [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
+> **Upgrading from 2.x or earlier 3.x**: Opermand `3.4.0` adds persistent rotating administrator browser sessions (`15m–30d` policy, default `1d`), one-click release self-update on systemd deployments, and stricter `strict` host key (`BRIDGE_HOST_KEY_MODE=strict`), client CLI, and archive/sync inspection defaults. See [v3.4.0 Release Notes](docs/releases/v3.4.0.md), [v3.3.0 Release Notes](docs/releases/v3.3.0.md), [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
 
 ## Security Model
 - **Strict Separation of Boundaries**: MCP authentication, administrator authentication (`token` or `oidc`), target SSH account permissions, and optional remote desktop credentials are enforced independently.
@@ -137,7 +139,8 @@ Core environment variables supported by Opermand 3.3.0:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v3.3.0 Release Notes](docs/releases/v3.3.0.md) | Latest 3.3.0 security hardening, strict host key default, scoped MCP tokens, and client packaging ([한국어](docs/releases/v3.3.0.ko.md)) |
+| [v3.4.0 Release Notes](docs/releases/v3.4.0.md) | Latest 3.4.0 persistent rotating admin sessions, one-click self-update, mobile History layout, and hardening ([한국어](docs/releases/v3.4.0.ko.md)) |
+| [v3.3.0 Release Notes](docs/releases/v3.3.0.md) | 3.3.0 security hardening, strict host key default, scoped MCP tokens, and client packaging ([한국어](docs/releases/v3.3.0.ko.md)) |
 | [v3.2.2 Release Notes](docs/releases/v3.2.2.md) | 3.2.2 OIDC browser session authorization fix for inspection and transfer APIs ([한국어](docs/releases/v3.2.2.ko.md)) |
 | [v3.2.1 Release Notes](docs/releases/v3.2.1.md) | 3.2.1 Admin Console tabbed Servers view, Work cleanup, Device Token guide, and shutdown drain ([한국어](docs/releases/v3.2.1.ko.md)) |
 | [v3.2.0 Release Notes](docs/releases/v3.2.0.md) | 3.2.0 Admin Console UI/UX overhaul, accessibility, and mobile navigation ([한국어](docs/releases/v3.2.0.ko.md)) |
