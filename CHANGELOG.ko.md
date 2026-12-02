@@ -8,6 +8,13 @@
 
 ## [미발행]
 
+## [3.2.2] - 2026-12-02
+
+> `v3.2.2` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.2.2.ko.md](docs/releases/v3.2.2.ko.md)([English](docs/releases/v3.2.2.md))에서 확인할 수 있습니다.
+
+### 수정됨
+- **OIDC 관리자 브라우저 세션 주체 인식 수정**: 소유자 권한과 유효한 `sub` 클레임을 가진 OIDC 로그인 세션을 작업 상세 조회, 기기 토큰 관리, 원격 데스크톱, 파일 전송·스테이징 엔드포인트 전반에서 정상 인식하도록 수정해 처리 이력에서 `상세 보기` 등을 호출할 때 `UNAUTHENTICATED` 오류가 발생하던 문제를 해결했습니다.
+
 ## [3.2.1] - 2026-12-02
 
 > `v3.2.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.2.1.ko.md](docs/releases/v3.2.1.ko.md)([English](docs/releases/v3.2.1.md))에서 확인할 수 있습니다.
@@ -208,7 +215,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.2.2...develop
+[3.2.2]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...v3.1.0

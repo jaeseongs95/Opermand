@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:3.2.1}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:3.2.2}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -85,6 +85,9 @@ fi
 %config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env
 
 %changelog
+* Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.2.2-1
+- Resolve OIDC owner sessions across operation inspection, device tokens, remote desktop, and file transfer endpoints
+
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.2.1-1
 - Admin Console Work cleanup, real tabbed Servers & Policy panel switching, Device Token scope guide, conditional Reconciliation navigation, and graceful shutdown execution draining
 
