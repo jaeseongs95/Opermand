@@ -1,13 +1,16 @@
 package io.github.jaeseongs95.opermand.store.session;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Propagation;
@@ -15,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
@@ -61,8 +65,8 @@ class JdbcAdminSessionStoreTest {
         assertThat(store.findFamily(" ")).isEmpty();
         assertThat(store.findToken(null)).isEmpty();
         assertThat(store.findToken(" ")).isEmpty();
-        assertThat(store.revokeFamily(null, Instant.EPOCH, "X")).isFalse();
-        assertThat(store.revokeFamily(" ", Instant.EPOCH, "X")).isFalse();
+        assertThat(store.revokeFamily(null, Instant.EPOCH, AdminSessionRevocationReason.REVOKED)).isFalse();
+        assertThat(store.revokeFamily(" ", Instant.EPOCH, AdminSessionRevocationReason.REVOKED)).isFalse();
 
         List<String> familyCols = jdbc.queryForList(
             "SELECT LOWER(COLUMN_NAME) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_NAME = 'ADMIN_SESSION_FAMILY' ORDER BY ORDINAL_POSITION",
@@ -110,15 +114,45 @@ class JdbcAdminSessionStoreTest {
         List<AdminSessionFamily> live = store.findLiveFamilies(t0.plusSeconds(400));
         assertThat(live).extracting(AdminSessionFamily::familyId).containsExactly(FAM_2, FAM_1);
 
-        assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(500), "REVOKED")).isTrue();
-        assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(510), "REVOKED")).isFalse();
-        assertThat(store.findFamily(FAM_1).orElseThrow().revocationReason()).isEqualTo("REVOKED");
+        assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(500), AdminSessionRevocationReason.REVOKED)).isTrue();
+        assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(510), AdminSessionRevocationReason.REVOKED)).isFalse();
+        assertThat(store.findFamily(FAM_1).orElseThrow().revocationReason()).isEqualTo(AdminSessionRevocationReason.REVOKED.wire());
 
-        assertThat(store.revokeAllLive(t0.plusSeconds(600), "REVOKED_ALL")).isEqualTo(1);
+        assertThat(store.revokeAllLive(t0.plusSeconds(600), AdminSessionRevocationReason.REVOKED_ALL)).isEqualTo(1);
         assertThat(store.findLiveFamilies(t0.plusSeconds(601))).isEmpty();
 
         assertThat(store.pruneExpired(t0.plusSeconds(600))).isEqualTo(2);
         assertThat(store.findFamily(FAM_1)).isEmpty();
         assertThat(store.findToken(HASH_1)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("accepts every AdminSessionRevocationReason against V16 CHECK constraint and rejects unknown reasons")
+    void allRevocationReasonsAcceptedAndUnknownRejected() {
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, timestamps);
+        Instant t0 = Instant.parse("2026-12-02T02:00:00Z");
+
+        for (AdminSessionRevocationReason reason : AdminSessionRevocationReason.values()) {
+            String famId = UUID.randomUUID().toString();
+            store.insertFamily(new AdminSessionFamily(
+                famId, "portal-token-owner", "token", CFG, CSRF_1,
+                "Chrome / Windows", CLIENT_HASH,
+                t0, t0, t0, t0.plusSeconds(86400), null, null
+            ));
+            assertThat(store.revokeFamily(famId, t0.plusSeconds(60), reason)).as("revoke with " + reason).isTrue();
+            assertThat(store.findFamily(famId).orElseThrow().revocationReason()).isEqualTo(reason.wire());
+        }
+
+        String badFamId = UUID.randomUUID().toString();
+        store.insertFamily(new AdminSessionFamily(
+            badFamId, "portal-token-owner", "token", CFG, CSRF_2,
+            "Chrome / Windows", CLIENT_HASH,
+            t0, t0, t0, t0.plusSeconds(86400), null, null
+        ));
+        assertThatThrownBy(() -> jdbc.update(
+            "UPDATE admin_session_family SET revoked_at = ?, revocation_reason = 'UNLISTED_REASON' WHERE family_id = ?",
+            timestamps.write(t0.plusSeconds(60)),
+            badFamId
+        )).isInstanceOf(DataIntegrityViolationException.class);
     }
 }

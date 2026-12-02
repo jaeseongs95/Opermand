@@ -89,25 +89,27 @@ public final class InMemoryAdminSessionStore implements AdminSessionStore {
     }
 
     @Override
-    public boolean revokeFamily(String familyId, Instant revokedAt, String reason) {
+    public boolean revokeFamily(String familyId, Instant revokedAt, AdminSessionRevocationReason reason) {
         if (familyId == null || familyId.isBlank()) {
             return false;
         }
         Objects.requireNonNull(revokedAt, "revokedAt");
+        Objects.requireNonNull(reason, "reason");
         AtomicBoolean changed = new AtomicBoolean(false);
         families.computeIfPresent(familyId, (k, existing) -> {
             if (existing.isRevoked()) {
                 return existing;
             }
             changed.set(true);
-            return existing.withRevoked(revokedAt, reason);
+            return existing.withRevoked(revokedAt, reason.wire());
         });
         return changed.get();
     }
 
     @Override
-    public int revokeAllLive(Instant revokedAt, String reason) {
+    public int revokeAllLive(Instant revokedAt, AdminSessionRevocationReason reason) {
         Objects.requireNonNull(revokedAt, "revokedAt");
+        Objects.requireNonNull(reason, "reason");
         int count = 0;
         for (String id : families.keySet()) {
             AdminSessionFamily fam = families.get(id);

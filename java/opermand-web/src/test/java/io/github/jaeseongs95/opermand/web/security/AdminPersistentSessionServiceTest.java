@@ -20,6 +20,7 @@ import org.springframework.mock.web.MockHttpSession;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore;
 
 class AdminPersistentSessionServiceTest {
@@ -283,6 +284,8 @@ class AdminPersistentSessionServiceTest {
         staleOwnerReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, raw2));
         assertThat(rotatedService.authenticate(staleOwnerReq, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+        assertThat(store.findFamily(fam2.familyId())).get()
+            .satisfies(f -> assertThat(f.revocationReason()).isEqualTo(AdminSessionRevocationReason.CONFIG_CHANGED.wire()));
 
         // revokeCurrentSession across request attr, HttpSession, and cookie fallback
         MockHttpServletResponse login3Res = new MockHttpServletResponse();
@@ -335,8 +338,8 @@ class AdminPersistentSessionServiceTest {
             }
             @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
             @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
-            @Override public boolean revokeFamily(String id, Instant at, String r) { return store.revokeFamily(id, at, r); }
-            @Override public int revokeAllLive(Instant at, String r) { return store.revokeAllLive(at, r); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
         };
@@ -363,8 +366,8 @@ class AdminPersistentSessionServiceTest {
             }
             @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
             @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
-            @Override public boolean revokeFamily(String id, Instant at, String r) { return store.revokeFamily(id, at, r); }
-            @Override public int revokeAllLive(Instant at, String r) { return store.revokeAllLive(at, r); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
         };
