@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Hardened Linux installation script for Opermand 3.x.
+# Creates the unprivileged system account, private storage directories (0700),
+# private environment file (0600), and systemd unit, verifying the JAR checksum
+# when provided.
+
+umask 077
+
+JAR_SRC="${1:-}"
+SHA256_EXPECTED="${SHA256_EXPECTED:-}"
+DRY_RUN="${DRY_RUN:-false}"
+
+INSTALL_JAR="/usr/lib/opermand/opermand.jar"
+SYSTEMD_UNIT="/etc/systemd/system/opermand.service"
+ENV_DIR="/etc/opermand"
+ENV_FILE="/etc/opermand/opermand.env"
+DATA_DIR="/var/lib/opermand"
+SERVICE_USER="opermand"
+SERVICE_GROUP="opermand"
+
+usage() {
+    cat <<'EOF'
+Usage: sudo bash install-server.sh <path-to-opermand-server.jar>
+
+Environment variables:
+  SHA256_EXPECTED   Optional expected SHA-256 hex digest of the JAR (verified before install).
+  DRY_RUN=true      Print actions without modifying system files or systemd state.
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+    exit 0
+fi
+
+if [[ -z "$JAR_SRC" ]]; then
+    echo "Error: path to opermand-server JAR is required." >&2
+    usage >&2
+    exit 2
+fi
+
+if [[ ! -f "$JAR_SRC" || -L "$JAR_SRC" ]]; then
+    echo "Error: JAR must be a regular, non-symlink file: $JAR_SRC" >&2
+    exit 1
+fi
+
+if [[ -n "$SHA256_EXPECTED" ]]; then
+    if ! [[ "$SHA256_EXPECTED" =~ ^[A-Fa-f0-9]{64}$ ]]; then
+        echo "Error: SHA256_EXPECTED must be a 64-character hex digest." >&2
+        exit 1
+    fi
+    ACTUAL_SHA="$(sha256sum "$JAR_SRC" | awk '{print tolower($1)}')"
+    EXPECTED_LOWER="$(printf '%s' "$SHA256_EXPECTED" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$ACTUAL_SHA" != "$EXPECTED_LOWER" ]]; then
+        echo "Error: SHA-256 verification failed for $JAR_SRC" >&2
+        exit 1
+    fi
+fi
+
+if [[ "$DRY_RUN" == "true" ]]; then
+    printf '[dry-run] Would ensure user/group %s:%s\n' "$SERVICE_USER" "$SERVICE_GROUP"
+    printf '[dry-run] Would install JAR %s -> %s (0644)\n' "$JAR_SRC" "$INSTALL_JAR"
+    printf '[dry-run] Would provision %s (0700) and %s (0700)\n' "$DATA_DIR" "$ENV_DIR"
+    printf '[dry-run] Would ensure template %s (0600) and systemd unit %s (0644)\n' "$ENV_FILE" "$SYSTEMD_UNIT"
+    exit 0
+fi
+
+if [[ "$(id -u)" -ne 0 ]]; then
+    echo "Error: root privileges are required (run with sudo)." >&2
+    exit 1
+fi
+
+if ! command -v java >/dev/null 2>&1; then
+    echo "Error: Java runtime (JDK 21+ / 25) is required in PATH." >&2
+    exit 1
+fi
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+UNIT_SRC="$SCRIPT_DIR/../debian/opermand.service"
+if [[ ! -f "$UNIT_SRC" || -L "$UNIT_SRC" ]]; then
+    echo "Error: systemd service template missing: $UNIT_SRC" >&2
+    exit 1
+fi
+
+if ! getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
+    groupadd --system "$SERVICE_GROUP"
+fi
+if ! getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+    useradd --system --gid "$SERVICE_GROUP" \
+        --home-dir "$DATA_DIR" --no-create-home \
+        --shell /usr/sbin/nologin "$SERVICE_USER"
+fi
+
+install -d -m 0755 /usr/lib/opermand
+install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$DATA_DIR" "$ENV_DIR"
+install -m 0644 -o root -g root "$JAR_SRC" "$INSTALL_JAR"
+install -m 0644 -o root -g root "$UNIT_SRC" "$SYSTEMD_UNIT"
+
+if [[ ! -f "$ENV_FILE" ]]; then
+    cat <<'EOF' > "$ENV_FILE"
+# Opermand environment configuration
+# Set distinct high-entropy tokens (minimum 16 characters each) before starting the service.
+# BRIDGE_MCP_TOKEN=
+# BRIDGE_ADMIN_TOKEN=
+# BRIDGE_VIEWER_TOKEN=
+# BRIDGE_OPERATOR_TOKEN=
+# BRIDGE_MCP_AGENT_TOKENS=
+BRIDGE_MCP_PORT=39124
+BRIDGE_ADMIN_PORT=39125
+BRIDGE_HOST_KEY_MODE=strict
+BRIDGE_STEP_UP_WINDOW_SECONDS=900
+BRIDGE_DATA_DIR=/var/lib/opermand
+EOF
+fi
+chown "$SERVICE_USER:$SERVICE_GROUP" "$ENV_FILE"
+chmod 0600 "$ENV_FILE"
+
+if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload
+    systemctl enable opermand.service >/dev/null 2>&1 || true
+fi
+
+printf 'Installed Opermand JAR to %s\n' "$INSTALL_JAR"
+printf 'Configure %s and run: systemctl start opermand.service\n' "$ENV_FILE"

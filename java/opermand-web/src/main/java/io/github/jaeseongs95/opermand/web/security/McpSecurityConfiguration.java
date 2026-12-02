@@ -87,7 +87,10 @@ public class McpSecurityConfiguration {
                 return;
             }
             String presented = extractBearerToken(request);
-            if (presented == null || !settings.matchesMcpToken(presented)) {
+            java.util.Optional<io.github.jaeseongs95.opermand.domain.id.OwnerId> caller = presented == null
+                ? java.util.Optional.empty()
+                : settings.authenticateMcpCaller(presented);
+            if (caller.isEmpty()) {
                 long delay = throttle.recordFailure(throttleKey);
                 if (delay > 0) {
                     sendBareThrottled(response, delay);
@@ -98,7 +101,7 @@ public class McpSecurityConfiguration {
             }
             throttle.recordSuccess(throttleKey);
             UsernamePasswordAuthenticationToken auth = UsernamePasswordAuthenticationToken.authenticated(
-                "mcp-client",
+                caller.orElseThrow(),
                 null,
                 List.of(new SimpleGrantedAuthority(ROLE_MCP))
             );

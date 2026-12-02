@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 
@@ -12,6 +13,7 @@ import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 class BridgePropertiesKeysTest {
 
@@ -27,7 +29,7 @@ class BridgePropertiesKeysTest {
         assertThat(String.valueOf(props.ui().enabled())).isEqualTo(catalog.defaults().get("BRIDGE_UI_ENABLED"));
         assertThat(props.ui().tool().prefix()).isEqualTo(catalog.defaults().get("BRIDGE_UI_TOOL_PREFIX"));
         assertThat(props.host().key().mode()).isEqualTo(catalog.defaults().get("BRIDGE_HOST_KEY_MODE"));
-        assertThat(props.host().resolvedMode()).isEqualTo(HostKeyMode.TOFU);
+        assertThat(props.host().resolvedMode()).isEqualTo(HostKeyMode.STRICT);
         assertThat(String.valueOf(props.transfer().max().bytes())).isEqualTo(catalog.defaults().get("BRIDGE_TRANSFER_MAX_BYTES"));
         assertThat(String.valueOf(props.transfer().budget().bytes())).isEqualTo(catalog.defaults().get("BRIDGE_TRANSFER_BUDGET_BYTES"));
         assertThat(String.valueOf(props.request().capacity())).isEqualTo(catalog.defaults().get("BRIDGE_REQUEST_CAPACITY"));
@@ -36,11 +38,39 @@ class BridgePropertiesKeysTest {
     }
 
     @Test
-    @DisplayName("S4-ST-02: resolves all HostKeyMode values (tofu, strict, insecure) case-insensitively")
+    @DisplayName("S4-ST-02: resolves supported HostKeyMode values (strict, tofu) case-insensitively and rejects insecure")
     void resolvesAllHostKeyModes() {
         assertThat(bind(Map.of("BRIDGE_HOST_KEY_MODE", "STRICT")).host().resolvedMode()).isEqualTo(HostKeyMode.STRICT);
-        assertThat(bind(Map.of("BRIDGE_HOST_KEY_MODE", "Insecure")).host().resolvedMode()).isEqualTo(HostKeyMode.INSECURE);
         assertThat(bind(Map.of("BRIDGE_HOST_KEY_MODE", "tofu")).host().resolvedMode()).isEqualTo(HostKeyMode.TOFU);
+        assertThatThrownBy(() -> bind(Map.of("BRIDGE_HOST_KEY_MODE", "Insecure")))
+            .hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("binds viewer/operator tokens, step-up window seconds, and per-agent MCP tokens cleanly")
+    void bindsWave2SecurityKeysAndRejectsInvalidValues() {
+        BridgeProperties props = bind(Map.of(
+            "BRIDGE_MCP_TOKEN", "mcp-primary-secret-token-1",
+            "BRIDGE_ADMIN_TOKEN", "admin-owner-secret-token-1",
+            "BRIDGE_VIEWER_TOKEN", "viewer-readonly-secret-1",
+            "BRIDGE_OPERATOR_TOKEN", "operator-triage-secret-1",
+            "BRIDGE_STEP_UP_WINDOW_SECONDS", "300",
+            "BRIDGE_MCP_AGENT_TOKENS", "claude=claude-agent-secret-token-1,codex=codex-agent-secret-token-2"
+        ));
+        assertThat(props.viewer().token()).isNotNull();
+        assertThat(props.operator().token()).isNotNull();
+        assertThat(props.step().up().window().seconds()).isEqualTo(300L);
+        Map<String, SecretValue> agents = props.mcp().resolvedAgentTokens();
+        assertThat(agents).containsKeys("claude", "codex");
+
+        assertThatThrownBy(() -> bind(Map.of("BRIDGE_STEP_UP_WINDOW_SECONDS", "-1")))
+            .hasRootCauseInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> bind(Map.of("BRIDGE_MCP_AGENT_TOKENS", "bad=short")))
+            .hasRootCauseInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> bind(Map.of(
+            "BRIDGE_MCP_TOKEN", "shared-collision-secret-1",
+            "BRIDGE_VIEWER_TOKEN", "shared-collision-secret-1"
+        ))).hasRootCauseInstanceOf(IllegalArgumentException.class);
     }
 
     private static BridgeProperties bind(Map<String, Object> env) {

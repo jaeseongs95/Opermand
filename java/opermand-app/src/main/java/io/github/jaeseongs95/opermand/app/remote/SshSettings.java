@@ -49,10 +49,10 @@ public record SshSettings(Duration connectTimeout, Duration heartbeatInterval, i
         }
     }
 
-    /** The 2.x values, trust on first use, and the given file of known hosts. */
+    /** The 2.x timeouts with strict host key checking, and the given file of known hosts. */
     public static SshSettings defaults(Path knownHosts) {
         return new SshSettings(DEFAULT_CONNECT_TIMEOUT, DEFAULT_HEARTBEAT_INTERVAL, DEFAULT_HEARTBEAT_NO_REPLY_MAX, DEFAULT_IDLE_PROBE_AFTER, DEFAULT_EXEC_REPLY_TIMEOUT,
-            DEFAULT_CHANNEL_PERMITS, DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.TOFU, knownHosts);
+            DEFAULT_CHANNEL_PERMITS, DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.STRICT, knownHosts);
     }
 
     private static void requirePositive(Duration value, String name) {

@@ -6,11 +6,16 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.boot.context.properties.bind.Name;
 import org.springframework.validation.annotation.Validated;
@@ -44,23 +49,39 @@ public record BridgeProperties(
     @DefaultValue Secret secret,
     @DefaultValue TestSection test,
     @DefaultValue Vault vault,
-    @DefaultValue Source source
+    @DefaultValue Source source,
+    @DefaultValue Viewer viewer,
+    @DefaultValue Operator operator,
+    @DefaultValue Step step
 ) {
 
     public static final int MIN_TOKEN_LENGTH = 16;
 
     private static final Pattern ORIGIN_PATTERN = Pattern.compile("^https://(?:\\[[0-9a-f:]+\\]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?$");
     private static final Pattern VAULT_MOUNT_PATTERN = Pattern.compile("^[A-Za-z0-9._-]+$");
+    private static final Pattern AGENT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
     private static final int MAX_ORIGIN_BYTES = 4096;
 
+    public BridgeProperties(
+        Mcp mcp, Admin admin, Ui ui, Host host, Transfer transfer, Request request, Queue queue, Max max,
+        Config config, Data data, Upload upload, Oidc oidc, Display display, TargetSection target,
+        ConfiguredTargetList targets, DefaultTarget defaultTarget, Secret secret, TestSection test,
+        Vault vault, Source source
+    ) {
+        this(mcp, admin, ui, host, transfer, request, queue, max, config, data, upload, oidc, display, target,
+            targets, defaultTarget, secret, test, vault, source, null, null, null);
+    }
+
+    @ConstructorBinding
     public BridgeProperties {
         mcp = mcp != null ? mcp : new Mcp(39124, null);
         admin = admin != null ? admin : new Admin(39125, null, "", new Admin.Auth("token"));
-        if (mcp.token() != null && admin.token() != null && secretEquals(mcp.token(), admin.token())) {
-            throw new IllegalArgumentException("BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN must be distinct");
-        }
+        viewer = viewer != null ? viewer : new Viewer(null);
+        operator = operator != null ? operator : new Operator(null);
+        step = step != null ? step : new Step(new Step.Up(new Step.Up.Window(900L)));
+        validateDistinctSecrets(mcp, admin, viewer, operator);
         ui = ui != null ? ui : new Ui(false, new Ui.Tool("opermand_"), new Ui.Ticket(null));
-        host = host != null ? host : new Host(new Host.Key("tofu"));
+        host = host != null ? host : new Host(new Host.Key("strict"));
         transfer = transfer != null ? transfer : new Transfer(new Transfer.Max(67_108_864L), new Transfer.Budget(536_870_912L));
         request = request != null ? request : new Request(100);
         queue = queue != null ? queue : new Queue(null);
@@ -79,11 +100,27 @@ public record BridgeProperties(
         source = source != null ? source : new Source("");
     }
 
-    /** {@code BRIDGE_MCP_PORT}, {@code BRIDGE_MCP_TOKEN}. */
-    public record Mcp(@DefaultValue("39124") int port, SecretValue token) {
+    /** {@code BRIDGE_MCP_PORT}, {@code BRIDGE_MCP_TOKEN}, {@code BRIDGE_MCP_AGENT_TOKENS}. */
+    public record Mcp(@DefaultValue("39124") int port, SecretValue token, @DefaultValue Agent agent) {
+        public Mcp(int port, SecretValue token) {
+            this(port, token, new Agent(null));
+        }
+
+        @ConstructorBinding
         public Mcp {
             validatePort("BRIDGE_MCP_PORT", port);
             validateSecretTokenLength("BRIDGE_MCP_TOKEN", token);
+            agent = agent != null ? agent : new Agent(null);
+        }
+
+        public Map<String, SecretValue> resolvedAgentTokens() {
+            return parseAgentTokens(agent.tokens());
+        }
+
+        public record Agent(SecretValue tokens) {
+            public Agent {
+                parseAgentTokens(tokens);
+            }
         }
     }
 
@@ -131,23 +168,22 @@ public record BridgeProperties(
     /** {@code BRIDGE_HOST_KEY_MODE}. */
     public record Host(@DefaultValue Key key) {
         public Host {
-            key = key != null ? key : new Key("tofu");
+            key = key != null ? key : new Key("strict");
         }
 
         public HostKeyMode resolvedMode() {
             return switch (key.mode()) {
-                case "tofu" -> HostKeyMode.TOFU;
                 case "strict" -> HostKeyMode.STRICT;
-                case "insecure" -> HostKeyMode.INSECURE;
-                default -> throw new IllegalArgumentException("BRIDGE_HOST_KEY_MODE must be tofu, strict, or insecure");
+                case "tofu" -> HostKeyMode.TOFU;
+                default -> throw new IllegalArgumentException("BRIDGE_HOST_KEY_MODE must be strict or tofu");
             };
         }
 
-        public record Key(@DefaultValue("tofu") String mode) {
+        public record Key(@DefaultValue("strict") String mode) {
             public Key {
-                mode = (mode == null || mode.isBlank()) ? "tofu" : mode.toLowerCase(Locale.ROOT);
-                if (!"tofu".equals(mode) && !"strict".equals(mode) && !"insecure".equals(mode)) {
-                    throw new IllegalArgumentException("BRIDGE_HOST_KEY_MODE must be tofu, strict, or insecure");
+                mode = (mode == null || mode.isBlank()) ? "strict" : mode.toLowerCase(Locale.ROOT);
+                if (!"strict".equals(mode) && !"tofu".equals(mode)) {
+                    throw new IllegalArgumentException("BRIDGE_HOST_KEY_MODE must be strict or tofu");
                 }
             }
         }
@@ -343,6 +379,100 @@ public record BridgeProperties(
             if (!url.isEmpty() && !url.startsWith("https://")) {
                 throw new IllegalArgumentException("BRIDGE_SOURCE_URL must use https:// when specified");
             }
+        }
+    }
+
+    /** {@code BRIDGE_VIEWER_TOKEN}. */
+    public record Viewer(SecretValue token) {
+        public Viewer {
+            validateSecretTokenLength("BRIDGE_VIEWER_TOKEN", token);
+        }
+    }
+
+    /** {@code BRIDGE_OPERATOR_TOKEN}. */
+    public record Operator(SecretValue token) {
+        public Operator {
+            validateSecretTokenLength("BRIDGE_OPERATOR_TOKEN", token);
+        }
+    }
+
+    /** {@code BRIDGE_STEP_UP_WINDOW_SECONDS}. */
+    public record Step(@DefaultValue Up up) {
+        public Step {
+            up = up != null ? up : new Up(new Up.Window(900L));
+        }
+
+        public record Up(@DefaultValue Window window) {
+            public Up {
+                window = window != null ? window : new Window(900L);
+            }
+
+            public record Window(@DefaultValue("900") long seconds) {
+                public Window {
+                    if (seconds < 0 || seconds > 86_400L) {
+                        throw new IllegalArgumentException("BRIDGE_STEP_UP_WINDOW_SECONDS must be between 0 and 86400");
+                    }
+                }
+            }
+        }
+    }
+
+    private static void validateDistinctSecrets(Mcp mcp, Admin admin, Viewer viewer, Operator operator) {
+        List<SecretValue> seen = new ArrayList<>();
+        recordCandidate(seen, mcp.token());
+        recordCandidate(seen, admin.token());
+        recordCandidate(seen, viewer.token());
+        recordCandidate(seen, operator.token());
+        for (SecretValue agentToken : mcp.resolvedAgentTokens().values()) {
+            recordCandidate(seen, agentToken);
+        }
+    }
+
+    private static void recordCandidate(List<SecretValue> seen, SecretValue candidate) {
+        if (candidate == null) {
+            return;
+        }
+        for (SecretValue existing : seen) {
+            if (secretEquals(existing, candidate)) {
+                throw new IllegalArgumentException("Configured bearer tokens must be distinct");
+            }
+        }
+        seen.add(candidate);
+    }
+
+    private static Map<String, SecretValue> parseAgentTokens(SecretValue raw) {
+        if (raw == null) {
+            return Map.of();
+        }
+        char[] chars = raw.reveal();
+        try {
+            String value = new String(chars).trim();
+            if (value.isEmpty()) {
+                return Map.of();
+            }
+            Map<String, SecretValue> out = new LinkedHashMap<>();
+            for (String entry : value.split(",", -1)) {
+                String trimmed = entry.trim();
+                int eq = trimmed.indexOf('=');
+                if (eq <= 0 || eq >= trimmed.length() - 1) {
+                    throw new IllegalArgumentException("BRIDGE_MCP_AGENT_TOKENS entries must use agentId=token syntax");
+                }
+                String agentId = trimmed.substring(0, eq).trim();
+                String tokenText = trimmed.substring(eq + 1).trim();
+                if (!AGENT_ID_PATTERN.matcher(agentId).matches() || "owner".equalsIgnoreCase(agentId)) {
+                    throw new IllegalArgumentException("Invalid agentId in BRIDGE_MCP_AGENT_TOKENS: " + agentId);
+                }
+                if (tokenText.length() < MIN_TOKEN_LENGTH) {
+                    throw new IllegalArgumentException("Each token in BRIDGE_MCP_AGENT_TOKENS must be at least " + MIN_TOKEN_LENGTH + " characters");
+                }
+                SecretValue secret = SecretValue.of(tokenText);
+                if (out.putIfAbsent(agentId, secret) != null) {
+                    throw new IllegalArgumentException("Duplicate agentId in BRIDGE_MCP_AGENT_TOKENS: " + agentId);
+                }
+            }
+            return Map.copyOf(out);
+        } finally {
+            Arrays.fill(chars, '\0');
         }
     }
 

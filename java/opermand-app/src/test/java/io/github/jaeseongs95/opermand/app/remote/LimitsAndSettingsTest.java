@@ -63,7 +63,7 @@ class LimitsAndSettingsTest {
         assertThat(settings.execReplyTimeout()).isEqualTo(Duration.ofSeconds(10));
         assertThat(settings.channelPermits()).isEqualTo(8);
         assertThat(settings.consecutiveOpenRejections()).isEqualTo(3);
-        assertThat(settings.hostKeyMode()).isEqualTo(HostKeyMode.TOFU);
+        assertThat(settings.hostKeyMode()).isEqualTo(HostKeyMode.STRICT);
         assertThat(settings.knownHosts()).isEqualTo(knownHosts);
     }
 

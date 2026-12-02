@@ -56,7 +56,10 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
 
     static final Set<String> SECRET_KEYS = Set.of(
         "BRIDGE_MCP_TOKEN",
+        "BRIDGE_MCP_AGENT_TOKENS",
         "BRIDGE_ADMIN_TOKEN",
+        "BRIDGE_VIEWER_TOKEN",
+        "BRIDGE_OPERATOR_TOKEN",
         "BRIDGE_UI_TICKET_KEY",
         "BRIDGE_OIDC_CLIENT_SECRET"
     );
@@ -67,6 +70,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         "BRIDGE_UI_ENABLED",
         "BRIDGE_UI_TOOL_PREFIX",
         "BRIDGE_HOST_KEY_MODE",
+        "BRIDGE_STEP_UP_WINDOW_SECONDS",
         "BRIDGE_TRANSFER_MAX_BYTES",
         "BRIDGE_TRANSFER_BUDGET_BYTES",
         "BRIDGE_REQUEST_CAPACITY",
@@ -283,13 +287,25 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             }
             case "BRIDGE_HOST_KEY_MODE" -> {
                 String lower = value.toLowerCase(Locale.ROOT);
-                if (!"tofu".equals(lower) && !"strict".equals(lower) && !"insecure".equals(lower)) {
+                if (!"strict".equals(lower) && !"tofu".equals(lower)) {
                     throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
                 }
             }
             case "BRIDGE_REQUEST_CAPACITY", "BRIDGE_QUEUE_CAPACITY", "BRIDGE_MAX_CONCURRENCY" -> {
                 if (!value.isEmpty()) {
                     parsePositiveLong(value);
+                }
+            }
+            case "BRIDGE_STEP_UP_WINDOW_SECONDS" -> {
+                if (!value.isEmpty()) {
+                    try {
+                        long seconds = Long.parseLong(value);
+                        if (seconds < 0 || seconds > 86_400L) {
+                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                        }
+                    } catch (NumberFormatException ex) {
+                        throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                    }
                 }
             }
             case "BRIDGE_TRANSFER_MAX_BYTES", "BRIDGE_TRANSFER_BUDGET_BYTES" -> parsePositiveLong(value);

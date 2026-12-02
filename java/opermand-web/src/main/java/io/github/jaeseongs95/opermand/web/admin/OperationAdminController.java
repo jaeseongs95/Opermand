@@ -9,9 +9,11 @@ import java.util.Set;
 import java.util.concurrent.CompletionException;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,6 +27,8 @@ import io.github.jaeseongs95.opermand.app.operation.Observation;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
 import io.github.jaeseongs95.opermand.app.operation.OperationsService;
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
+import io.github.jaeseongs95.opermand.domain.classify.CommandClassifier;
+import io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier;
 import io.github.jaeseongs95.opermand.domain.contract.Envelope;
 import io.github.jaeseongs95.opermand.domain.contract.OperationData;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
@@ -63,6 +67,7 @@ public class OperationAdminController {
     private final SourcePlanRegistry sourcePlans;
     private final OperationViewPresenter presenter;
     private final AdminRequestHelper helper;
+    private final CommandClassifier commandClassifier;
 
     public OperationAdminController(
         OperationQueueView queueView,
@@ -73,6 +78,20 @@ public class OperationAdminController {
         OperationViewPresenter presenter,
         AdminRequestHelper helper
     ) {
+        this(queueView, journal, operationsService, intake, sourcePlans, presenter, helper, new VendorCommandClassifier());
+    }
+
+    @Autowired
+    public OperationAdminController(
+        OperationQueueView queueView,
+        OperationJournal journal,
+        OperationsService operationsService,
+        OperationIntake intake,
+        SourcePlanRegistry sourcePlans,
+        OperationViewPresenter presenter,
+        AdminRequestHelper helper,
+        CommandClassifier commandClassifier
+    ) {
         this.queueView = Objects.requireNonNull(queueView, "queueView");
         this.journal = Objects.requireNonNull(journal, "journal");
         this.operationsService = Objects.requireNonNull(operationsService, "operationsService");
@@ -80,6 +99,7 @@ public class OperationAdminController {
         this.sourcePlans = Objects.requireNonNull(sourcePlans, "sourcePlans");
         this.presenter = Objects.requireNonNull(presenter, "presenter");
         this.helper = Objects.requireNonNull(helper, "helper");
+        this.commandClassifier = Objects.requireNonNull(commandClassifier, "commandClassifier");
     }
 
     @GetMapping("/api/pending")
@@ -161,9 +181,18 @@ public class OperationAdminController {
         );
     }
 
+    public ResponseEntity<AdminOperationView> approve(String id, HttpServletRequest request) {
+        return approve(id, request, SecurityContextHolder.getContext().getAuthentication());
+    }
+
     @PostMapping("/api/{id:[a-f0-9]{48}}/approve")
-    public ResponseEntity<AdminOperationView> approve(@PathVariable("id") String id, HttpServletRequest request) {
+    public ResponseEntity<AdminOperationView> approve(
+        @PathVariable("id") String id,
+        HttpServletRequest request,
+        Authentication authentication
+    ) {
         OperationId opId = new OperationId(id);
+        journal.find(opId).ifPresent(op -> helper.requireStepUpIfHighRisk(request, authentication, op, commandClassifier));
         Operation queued = intake.approve(opId);
         if (wantsRespondAsync(request)) {
             return ResponseEntity.status(HttpStatus.ACCEPTED)

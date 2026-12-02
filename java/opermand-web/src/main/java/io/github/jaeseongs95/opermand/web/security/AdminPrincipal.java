@@ -13,6 +13,8 @@ import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
 public sealed interface AdminPrincipal extends Principal permits
     AdminPrincipal.OwnerToken,
     AdminPrincipal.OwnerSession,
+    AdminPrincipal.OperatorToken,
+    AdminPrincipal.ViewerToken,
     AdminPrincipal.Device {
 
     /** Canonical owner identifier string used for audit attribution and staged artifact ownership. */
@@ -27,6 +29,30 @@ public sealed interface AdminPrincipal extends Principal permits
         @Override
         public String ownerIdentity() {
             return "owner";
+        }
+    }
+
+    record OperatorToken() implements AdminPrincipal {
+        @Override
+        public String getName() {
+            return "operator:token";
+        }
+
+        @Override
+        public String ownerIdentity() {
+            return "operator";
+        }
+    }
+
+    record ViewerToken() implements AdminPrincipal {
+        @Override
+        public String getName() {
+            return "viewer:token";
+        }
+
+        @Override
+        public String ownerIdentity() {
+            return "viewer";
         }
     }
 

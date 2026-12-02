@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
 import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
 import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
@@ -79,6 +80,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         boolean enabled = true;
         TargetOs os = TargetOs.LINUX;
         String topPythonExecutable = null;
+        String rawAllowedRoot = null;
         String windowsPythonExecutable = null;
         String windowsWorkdir = null;
         CapacityOverride queueCapacity = new CapacityOverride.Inherited();
@@ -96,6 +98,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
                 case "enabled" -> enabled = readBoolean(parser, token, "enabled");
                 case "os" -> os = parseOs(readRequiredString(parser, token, "os"));
                 case "pythonExecutable", "posixPython" -> topPythonExecutable = readOptionalString(parser, token);
+                case "allowedRoot" -> rawAllowedRoot = readOptionalString(parser, token);
                 case "windows" -> {
                     if (token == JsonToken.START_OBJECT) {
                         WindowsParsed win = readWindows(parser);
@@ -117,7 +120,11 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         String resolvedName = (displayName == null || displayName.isBlank()) ? id : displayName;
         WindowsRuntime windowsRuntime = WindowsRuntime.none();
         Setting<PosixPythonExecutable> posixPython = Setting.unset();
+        Setting<PosixRemotePath> allowedRoot = Setting.unset();
         if (os == TargetOs.WINDOWS) {
+            if (rawAllowedRoot != null) {
+                throw new IllegalArgumentException("allowedRoot is only allowed for Linux targets");
+            }
             String effectiveWinPy = windowsPythonExecutable != null ? windowsPythonExecutable : topPythonExecutable;
             Setting<WindowsDirectory> winDirSetting = (windowsWorkdir == null || windowsWorkdir.isBlank())
                 ? Setting.unset() : Setting.given(new WindowsDirectory(windowsWorkdir));
@@ -130,6 +137,9 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
             }
             if (topPythonExecutable != null && !topPythonExecutable.isBlank()) {
                 posixPython = Setting.given(new PosixPythonExecutable(topPythonExecutable));
+            }
+            if (rawAllowedRoot != null && !rawAllowedRoot.isBlank()) {
+                allowedRoot = Setting.given(new PosixRemotePath(rawAllowedRoot));
             }
         }
         return new Target(
@@ -144,7 +154,8 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
             posixPython,
             queueCapacity,
             maxConcurrency,
-            new DesktopSettings.NoDesktop()
+            new DesktopSettings.NoDesktop(),
+            allowedRoot
         );
     }
 

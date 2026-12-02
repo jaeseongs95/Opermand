@@ -398,6 +398,76 @@ class AdminRequestHelperTest {
             .isInstanceOf(RequestRefusedException.class);
     }
 
+    @Test
+    @DisplayName("D-0080: requireStepUpIfHighRisk allows fresh sessions and low-risk ops but rejects stale browser sessions on high-risk ops")
+    void enforcesStepUpWindowOnHighRiskApprovals() {
+        InMemoryDeviceStore store = new InMemoryDeviceStore();
+        DeviceTokenService deviceService = new DeviceTokenService(store, e -> { }, digester, clock);
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
+        AdminRequestHelper helper = helperWith(List.of(), id -> new TargetLookup.NotRegistered(id), deviceService, sessionAdapter);
+        io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier classifier =
+            new io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier();
+
+        Target t = sampleTarget("alpha");
+        ResolvedTarget resolved = resolveTargetForTest(t);
+        var safeNew = io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
+            digester,
+            new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-safe-op-000001"),
+            new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
+            t.id(), resolved.revision(), t.writeProfile(),
+            new io.github.jaeseongs95.opermand.domain.operation.CommandInput(
+                new io.github.jaeseongs95.opermand.domain.text.CommandText("uname -a"),
+                new io.github.jaeseongs95.opermand.domain.text.Utf8Text(""),
+                new io.github.jaeseongs95.opermand.domain.text.Utf8Text("")
+            ),
+            new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
+            new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
+        );
+        var highRiskNew = io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
+            digester,
+            new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-risky-op-00001"),
+            new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
+            t.id(), resolved.revision(), t.writeProfile(),
+            new io.github.jaeseongs95.opermand.domain.operation.CommandInput(
+                new io.github.jaeseongs95.opermand.domain.text.CommandText("sudo systemctl restart opermand"),
+                new io.github.jaeseongs95.opermand.domain.text.Utf8Text(""),
+                new io.github.jaeseongs95.opermand.domain.text.Utf8Text("")
+            ),
+            new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
+            new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
+        );
+        var admission = io.github.jaeseongs95.opermand.domain.operation.Admission.of(
+            io.github.jaeseongs95.opermand.domain.operation.DecisionReason.NO_MATCHING_RULE,
+            io.github.jaeseongs95.opermand.domain.operation.OperationKind.COMMAND, 1L
+        );
+        var safeOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
+            safeNew, new io.github.jaeseongs95.opermand.domain.id.OperationId("a".repeat(48)), NOW, admission
+        );
+        var riskyOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
+            highRiskNew, new io.github.jaeseongs95.opermand.domain.id.OperationId("b".repeat(48)), NOW, admission
+        );
+
+        MockHttpSession freshSession = new MockHttpSession();
+        sessionAdapter.markAuthenticated(freshSession, NOW);
+        MockHttpServletRequest freshReq = new MockHttpServletRequest();
+        freshReq.setSession(freshSession);
+        TestingAuthenticationToken ownerSessionAuth = new TestingAuthenticationToken(
+            new AdminPrincipal.OwnerSession("sub1"), null, "ROLE_OWNER"
+        );
+        helper.requireStepUpIfHighRisk(freshReq, ownerSessionAuth, riskyOp, classifier);
+
+        MockHttpSession staleSession = new MockHttpSession();
+        sessionAdapter.markAuthenticated(staleSession, NOW.minusSeconds(1200));
+        MockHttpServletRequest staleReq = new MockHttpServletRequest();
+        staleReq.setSession(staleSession);
+        // Low-risk op allowed even with stale step-up
+        helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, safeOp, classifier);
+        // High-risk op refused with OWNER_REAUTH_REQUIRED
+        assertThatThrownBy(() -> helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, riskyOp, classifier))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
+    }
+
     private AdminRequestHelper defaultHelper(List<Target> targets, TargetSource source) {
         return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, digester, clock), new BrowserSessionAdapter(clock));
     }

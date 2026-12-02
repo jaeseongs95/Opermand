@@ -142,7 +142,11 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         HttpSession session = request.getSession(true);
         request.changeSessionId();
         preAuthSessionGuard.promoteToAuthenticated(session, prevId);
-        sessionAdapter.markAuthenticated(session);
+        java.time.Instant authTime = null;
+        if (authentication != null && authentication.getPrincipal() instanceof OidcUser oidcUser && oidcUser.getIdToken() != null) {
+            authTime = oidcUser.getIdToken().getAuthenticatedAt();
+        }
+        sessionAdapter.markAuthenticated(session, authTime);
 
         SourceAddressKey source = SourceAddressKey.fromRequest(request, settings.trustProxy());
         loginThrottle.recordSuccess(source.scoped(THROTTLE_SCOPE));

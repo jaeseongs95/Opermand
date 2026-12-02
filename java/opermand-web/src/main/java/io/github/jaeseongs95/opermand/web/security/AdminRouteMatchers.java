@@ -41,6 +41,36 @@ public class AdminRouteMatchers {
     private static final Pattern ASSET_SEGMENT = Pattern.compile("^[A-Za-z0-9_-][A-Za-z0-9._-]*$");
     private static final Pattern MAINTENANCE_PATH = Pattern.compile("^/api/maintenance(?:/.*)?$");
 
+    private static final List<MethodPathPattern> VIEWER_PATTERNS = List.of(
+        new MethodPathPattern("GET", Pattern.compile("^/api/version$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/capacity$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/command-policy$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/automation-metrics$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/history$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/pending$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/requests$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/operations/by-key$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/operations/reconciliation$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/" + HEX48 + "$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/" + HEX48 + "/source$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/outputs/" + HEX48 + "$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/targets$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli/history$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli/lookup$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli/requests/" + HEX48 + "$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/devices$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/session$")),
+        new MethodPathPattern("GET", Pattern.compile("^/api/source-offer$"))
+    );
+
+    private static final List<MethodPathPattern> OPERATOR_EXTRA_PATTERNS = List.of(
+        new MethodPathPattern("POST", Pattern.compile("^/api/" + HEX48 + "/approve$")),
+        new MethodPathPattern("POST", Pattern.compile("^/api/" + HEX48 + "/deny$")),
+        new MethodPathPattern("POST", Pattern.compile("^/api/operations/" + HEX48 + "/reconcile$")),
+        new MethodPathPattern("POST", Pattern.compile("^/api/desktop/(open|status|observe|input|authenticate|close)$"))
+    );
+
     /** Matches {@code /api/maintenance/**} ({@code auth30: owner-token}). */
     public RequestMatcher maintenance() {
         return request -> MAINTENANCE_PATH.matcher(pathOf(request)).matches();
@@ -69,6 +99,27 @@ public class AdminRouteMatchers {
             }
             return false;
         };
+    }
+
+    /** Matches read-only routes allowed for {@code ROLE_VIEWER} (excludes {@code /api/environment} and {@code /api/maintenance/**}). */
+    public RequestMatcher viewerAllowed() {
+        return request -> matchesAny(request, VIEWER_PATTERNS) || staticResources().matches(request);
+    }
+
+    /** Matches operational routes allowed for {@code ROLE_OPERATOR} (read-only routes plus approve/deny/reconcile/desktop). */
+    public RequestMatcher operatorAllowed() {
+        return request -> viewerAllowed().matches(request) || matchesAny(request, OPERATOR_EXTRA_PATTERNS);
+    }
+
+    private boolean matchesAny(HttpServletRequest request, List<MethodPathPattern> patterns) {
+        String method = request.getMethod();
+        String path = pathOf(request);
+        for (MethodPathPattern pattern : patterns) {
+            if (pattern.method().equalsIgnoreCase(method) && pattern.path().matcher(path).matches()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Matches {@code GET} and {@code HEAD /downloads/{48hex}/{32hex}} ({@code auth30: download-capability}). */

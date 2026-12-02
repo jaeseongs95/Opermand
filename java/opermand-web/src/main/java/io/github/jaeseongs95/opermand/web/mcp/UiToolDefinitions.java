@@ -527,8 +527,14 @@ public class UiToolDefinitions {
 
     private static OwnerId resolveCallerOwner() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof AdminPrincipal principal) {
-            return new OwnerId(principal.ownerIdentity());
+        if (auth != null && auth.isAuthenticated()) {
+            Object principal = auth.getPrincipal();
+            if (principal instanceof OwnerId ownerId) {
+                return ownerId;
+            }
+            if (principal instanceof AdminPrincipal adminPrincipal) {
+                return new OwnerId(adminPrincipal.ownerIdentity());
+            }
         }
         return UI_OWNER;
     }

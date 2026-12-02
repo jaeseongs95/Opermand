@@ -312,7 +312,7 @@ public class AdminSecurityConfiguration {
                 return;
             }
             loginThrottle.recordSuccess(throttleKey);
-            if (!requireOwnerTokenOnly && principal instanceof AdminPrincipal.Device && !isAllowedForDevice(request)) {
+            if (!requireOwnerTokenOnly && !isPrincipalAllowed(principal, request)) {
                 SecurityContextHolder.clearContext();
                 securityRefusal.write(response, WebLayerErrorCode.FORBIDDEN);
                 return;
@@ -343,6 +343,19 @@ public class AdminSecurityConfiguration {
             } else {
                 securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
             }
+        }
+
+        private boolean isPrincipalAllowed(Object principal, HttpServletRequest request) {
+            if (principal instanceof AdminPrincipal.Device) {
+                return isAllowedForDevice(request);
+            }
+            if (principal instanceof AdminPrincipal.ViewerToken) {
+                return routes.viewerAllowed().matches(request);
+            }
+            if (principal instanceof AdminPrincipal.OperatorToken) {
+                return routes.operatorAllowed().matches(request);
+            }
+            return true;
         }
 
         private boolean isAllowedForDevice(HttpServletRequest request) {

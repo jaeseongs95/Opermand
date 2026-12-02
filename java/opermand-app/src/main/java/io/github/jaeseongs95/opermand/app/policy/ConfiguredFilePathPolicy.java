@@ -11,6 +11,7 @@ import io.github.jaeseongs95.opermand.domain.command.RuleLookup;
 import io.github.jaeseongs95.opermand.domain.command.TargetPolicy;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
+import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
@@ -75,6 +76,10 @@ public final class ConfiguredFilePathPolicy implements FilePathPolicy {
                 return new PathPolicyDecision.Enforce(PathSyntax.WINDOWS.path(workdir.value().value()));
             }
             return new PathPolicyDecision.Unconfirmed();
+        }
+        if (resolved.target().os() == TargetOs.LINUX
+            && resolved.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root) {
+            return new PathPolicyDecision.Enforce(root.value());
         }
         return new PathPolicyDecision.NotApplicable();
     }

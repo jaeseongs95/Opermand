@@ -296,12 +296,12 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("VR-448, VR-451: the default mode is tofu, and the first key of a host is recorded")
+    @DisplayName("the default mode is strict, and TOFU records the first key of a host when selected")
     void theDefaultModeRecordsTheFirstKey() throws IOException {
-        assertThat(SshSettings.defaults(knownHosts).hostKeyMode()).isEqualTo(HostKeyMode.TOFU);
+        assertThat(SshSettings.defaults(knownHosts).hostKeyMode()).isEqualTo(HostKeyMode.STRICT);
         KeyPair hostKey = EmbeddedSshServer.newKeyPair();
         try (EmbeddedSshServer server = server(hostKey)) {
-            connect(new ServerKeyPolicy(SshSettings.defaults(knownHosts), TestFiles.privateFiles(), events), server, profile(server, Setting.unset()));
+            connect(policy(HostKeyMode.TOFU), server, profile(server, Setting.unset()));
 
             assertThat(Files.readAllLines(knownHosts)).singleElement().asString().contains(PublicKeyEntry.toString(hostKey.getPublic()));
         }

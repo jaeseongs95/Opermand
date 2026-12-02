@@ -24,11 +24,19 @@ public class BearerTokenAuthenticationProvider implements AuthenticationProvider
 
     public static final String ROLE_OWNER = "ROLE_OWNER";
     public static final String ROLE_OWNER_TOKEN = "ROLE_OWNER_TOKEN";
+    public static final String ROLE_OPERATOR = "ROLE_OPERATOR";
+    public static final String ROLE_VIEWER = "ROLE_VIEWER";
     public static final String ROLE_DEVICE = "ROLE_DEVICE";
 
     private static final List<SimpleGrantedAuthority> OWNER_TOKEN_AUTHORITIES = List.of(
         new SimpleGrantedAuthority(ROLE_OWNER),
         new SimpleGrantedAuthority(ROLE_OWNER_TOKEN)
+    );
+    private static final List<SimpleGrantedAuthority> OPERATOR_AUTHORITIES = List.of(
+        new SimpleGrantedAuthority(ROLE_OPERATOR)
+    );
+    private static final List<SimpleGrantedAuthority> VIEWER_AUTHORITIES = List.of(
+        new SimpleGrantedAuthority(ROLE_VIEWER)
     );
     private static final List<SimpleGrantedAuthority> DEVICE_AUTHORITIES = List.of(
         new SimpleGrantedAuthority(ROLE_DEVICE)
@@ -56,6 +64,12 @@ public class BearerTokenAuthenticationProvider implements AuthenticationProvider
         String raw = token.getCredentials() instanceof String s ? s : "";
         if (settings.matchesAdminToken(raw)) {
             return BearerTokenAuthenticationToken.authenticated(new AdminPrincipal.OwnerToken(), token.sourceAddress(), OWNER_TOKEN_AUTHORITIES);
+        }
+        if (settings.matchesOperatorToken(raw)) {
+            return BearerTokenAuthenticationToken.authenticated(new AdminPrincipal.OperatorToken(), token.sourceAddress(), OPERATOR_AUTHORITIES);
+        }
+        if (settings.matchesViewerToken(raw)) {
+            return BearerTokenAuthenticationToken.authenticated(new AdminPrincipal.ViewerToken(), token.sourceAddress(), VIEWER_AUTHORITIES);
         }
         if (deviceTokenService.looksLikeDeviceToken(raw)) {
             return switch (deviceTokenService.verify(raw)) {

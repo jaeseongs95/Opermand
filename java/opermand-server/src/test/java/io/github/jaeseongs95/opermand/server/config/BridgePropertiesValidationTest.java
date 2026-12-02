@@ -107,7 +107,7 @@ class BridgePropertiesValidationTest {
         assertThat(defaulted.mcp().port()).isEqualTo(39124);
         assertThat(defaulted.admin().port()).isEqualTo(39125);
         assertThat(defaulted.admin().auth().mode()).isEqualTo("token");
-        assertThat(defaulted.host().resolvedMode()).isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.TOFU);
+        assertThat(defaulted.host().resolvedMode()).isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.STRICT);
         assertThat(defaulted.ui().tool().prefix()).isEqualTo("opermand_");
         assertThat(defaulted.vault().mount()).isEqualTo("secret");
 
@@ -116,12 +116,14 @@ class BridgePropertiesValidationTest {
         assertThat(new BridgeProperties.Admin.Auth(null).mode()).isEqualTo("token");
         assertThat(new BridgeProperties.Ui(false, null, null).tool().prefix()).isEqualTo("opermand_");
         assertThat(new BridgeProperties.Ui.Tool(null).prefix()).isEqualTo("opermand_");
-        assertThat(new BridgeProperties.Host(null).resolvedMode()).isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.TOFU);
+        assertThat(new BridgeProperties.Host(null).resolvedMode()).isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.STRICT);
         assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("STRICT")).resolvedMode())
             .isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.STRICT);
-        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("insecure")).resolvedMode())
-            .isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.INSECURE);
-        assertThat(new BridgeProperties.Host.Key(null).mode()).isEqualTo("tofu");
+        assertThat(new BridgeProperties.Host(new BridgeProperties.Host.Key("TOFU")).resolvedMode())
+            .isEqualTo(io.github.jaeseongs95.opermand.app.remote.HostKeyMode.TOFU);
+        assertThatThrownBy(() -> new BridgeProperties.Host.Key("insecure"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(new BridgeProperties.Host.Key(null).mode()).isEqualTo("strict");
         assertThat(new BridgeProperties.Transfer(null, null).max().bytes()).isEqualTo(67_108_864L);
         assertThat(new BridgeProperties.Upload(null).source().hosts()).isEmpty();
         assertThat(new BridgeProperties.Upload.Source(null).hosts()).isEmpty();

@@ -137,4 +137,53 @@ class ConfiguredFilePathPolicyTest {
         assertThat(fallbackWorkdirPolicy.decide(WIN_CONFINED_ID, null))
             .isEqualTo(new PathPolicyDecision.Enforce(new WindowsRemotePath("C:\\Work\\Allowed")));
     }
+
+    @Test
+    @DisplayName("D-0077: enforces Linux target allowedRoot and rejects sibling-prefix escapes")
+    void enforcesLinuxAllowedRootWhenConfigured() {
+        TargetId confinedLinuxId = new TargetId("linux-confined");
+        Target linuxWithRoot = new Target(confinedLinuxId, new TargetDisplayName("Linux Confined"), new ProfileAlias("ro"), new ProfileAlias("rw"),
+            new ProfileAlias("r1"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(), Setting.unset(),
+            new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop(),
+            Setting.given(new PosixRemotePath("/srv/app")));
+        ResolvedTarget confinedLinux = ResolvedTarget.of(linuxWithRoot, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
+        ResolvedTarget bareLinux = linuxTarget();
+        TargetSource targets = new ResolvedTargets(List.of(confinedLinux, bareLinux))::lookup;
+
+        CommandPolicyStore emptyPolicies = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return new PolicySnapshot(0L, CommandPolicyDocument.empty());
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                return new PolicySnapshot(expectedRevision + 1, next);
+            }
+        };
+
+        ConfiguredFilePathPolicy policy = new ConfiguredFilePathPolicy(targets, emptyPolicies);
+        assertThat(policy.decide(confinedLinuxId, new PosixRemotePath("/srv/app/releases/app.jar")))
+            .isEqualTo(new PathPolicyDecision.Enforce(new PosixRemotePath("/srv/app")));
+        assertThat(policy.decide(LINUX_ID, new PosixRemotePath("/etc/hosts")))
+            .isEqualTo(new PathPolicyDecision.NotApplicable());
+
+        PosixRemotePath root = new PosixRemotePath("/srv/app");
+        assertThat(new PosixRemotePath("/srv/app/data.txt").isWithin(root)).isTrue();
+        assertThat(new PosixRemotePath("/srv/app2/data.txt").isWithin(root)).isFalse();
+        assertThat(new PosixRemotePath("/etc/passwd").isWithin(root)).isFalse();
+        assertThat(confinedLinux.revision()).isNotEqualTo(
+            ResolvedTarget.of(
+                new Target(confinedLinuxId, new TargetDisplayName("Linux Confined"), new ProfileAlias("ro"), new ProfileAlias("rw"),
+                    new ProfileAlias("r1"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                    new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop()),
+                profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER
+            ).revision()
+        );
+    }
 }

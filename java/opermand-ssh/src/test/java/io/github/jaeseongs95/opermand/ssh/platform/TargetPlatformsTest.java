@@ -176,7 +176,7 @@ class TargetPlatformsTest {
     void filesAndElevation() {
         assertThat(linux.permissionSupport()).isEqualTo(new PermissionSupport.Supported());
         assertThat(windows.permissionSupport()).isEqualTo(new PermissionSupport.Unsupported(UnsupportedReason.WINDOWS_SFTP_CHMOD));
-        assertThat(linux.pathPolicy(fixtures.target(TargetOs.LINUX, false))).isEqualTo(new PathPolicyBinding.NoRootPolicy());
+        assertThat(linux.pathPolicy(fixtures.target(TargetOs.LINUX, false))).isEqualTo(new PathPolicyBinding.RootPolicy(PathSyntax.POSIX));
         assertThat(windows.pathPolicy(fixtures.target(TargetOs.WINDOWS, false))).isEqualTo(new PathPolicyBinding.RootPolicy(PathSyntax.WINDOWS));
         assertThat(linux.elevationPlan()).isInstanceOf(ElevationPlan.SudoNonInteractive.class);
         assertThat(((ElevationPlan.SudoNonInteractive) linux.elevationPlan()).probe().commandLine()).isEqualTo("sudo -n true");

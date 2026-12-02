@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server.assembly;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -352,7 +353,11 @@ public class SettingsAssembly {
             properties.target().display().name(),
             multiTarget,
             properties.ui().enabled(),
-            trustProxy
+            trustProxy,
+            properties.viewer().token(),
+            properties.operator().token(),
+            Duration.ofSeconds(properties.step().up().window().seconds()),
+            properties.mcp().resolvedAgentTokens()
         );
     }
 
