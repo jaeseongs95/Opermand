@@ -33,7 +33,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 })
 public class AdminApiConfiguration {
 
-    public static final String CURRENT_VERSION = "3.2.2";
+    public static final String CURRENT_VERSION = "3.3.0";
 
     /** Baseline unavailable fallback for {@code GET /api/version} until U9 registers a live release checker. */
     @Bean

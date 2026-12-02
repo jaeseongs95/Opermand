@@ -30,7 +30,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
 
 /**
- * S-SQLB-03 to S-SQLB-06 (docs/migration/sqlbuilder-cases.md). Verifies concurrent metadata resolution and connection-handling behavior, plus the
+ * S-SQLB-03 to S-SQLB-06. Verifies concurrent metadata resolution and connection-handling behavior, plus the
  * failed probe (S-SQLB-06). The data source delegates to a real in-memory H2 pool and only observes or, for the two refusal cases, disturbs the metadata read.
  */
 class SqlBuilderConnectionTest {

@@ -1,4 +1,4 @@
-// Shared build of the 3.0.0 Java product (docs/migration/foundation-cases.md). Module-specific dependencies live in each module's build.gradle.kts;
+// Shared build of the Java product. Module-specific dependencies live in each module's build.gradle.kts;
 // versions come from the Spring Boot BOM and the Spring AI BOM, and a build file names a version only for a library that neither BOM manages.
 
 plugins {

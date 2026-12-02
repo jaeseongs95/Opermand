@@ -16,7 +16,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 
 /**
- * S-SQLB-10 (docs/migration/sqlbuilder-cases.md): the statement the builder writes runs on the actual DBMS of the storage slice, the embedded H2. The product does not test other
+ * S-SQLB-10: the statement the builder writes runs on the actual DBMS of the storage slice, the embedded H2. The product does not test other
  * DBMSs (Principles 7.3: the driver is the user's part), so the dialect text of the other products is checked as text in {@code SqlBuilderTest}.
  */
 @StoreTest

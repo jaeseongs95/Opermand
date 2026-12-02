@@ -12,7 +12,7 @@ dependencies {
     testImplementation("tools.jackson.core:jackson-databind")
 }
 
-// The contract baseline (tool schemas, the envelope, the settings vectors) lives once, in opermand-web's test resources (docs/migration/regression-cases.md 0.1:
+// The contract baseline (tool schemas, the envelope, the settings vectors) lives once, in opermand-web's test resources (prior architecture notes 0.1:
 // one source of truth). The domain tests read it from the classpath through this extra resource folder, so no copy exists that could drift (decision D-21).
 extensions.configure<SourceSetContainer> {
     named("test") {

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Flyway is neither a runtime nor a test dependency of opermand-store. Flyway keeps a list of the databases it knows and, from version 10, a module for each of them
  * (flyway-database-postgresql, flyway-mysql ...), so it ties the product to those databases; the product migrates with its own runner and ANSI SQL
- * (docs/migration/migration-runner.md). The classes are looked for by name in the class loader of the tests, which is the test class path with everything the runtime needs.
+ *. The classes are looked for by name in the class loader of the tests, which is the test class path with everything the runtime needs.
  */
 class NoFlywayOnTheClassPathTest {
 

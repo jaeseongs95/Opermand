@@ -5,7 +5,7 @@
 // Flyway keeps a list of the databases it knows and, from version 10, has the support of each database in a module of its own (flyway-database-postgresql, flyway-mysql ...),
 // so the product would have to carry a module for every database a user may choose, and a database without one could not be migrated: that ties the product to the vendors
 // Flyway lists. The scripts (db/expand, db/contract) are applied by the runner of the package ...store.migration, the same runner and history table as the other two products
-// of the owner (docs/migration/migration-runner.md). No JDBC driver other than H2 is a dependency of the product here and none is a test dependency: which drivers ship is the
+// of the owner. No JDBC driver other than H2 is a dependency of the product here and none is a test dependency: which drivers ship is the
 // user's part (Principles 7.3: the support of other DBMSs is not tested).
 dependencies {
     api(project(":opermand-app"))

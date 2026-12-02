@@ -9,7 +9,7 @@ pluginManagement {
 
 rootProject.name = "opermand"
 
-// Module order is the dependency order (docs/migration/foundation-cases.md, rule A-DIR): domain <- app <- (store, ssh, desktop, web) <- server;
+// Module order is the dependency order: domain <- app <- (store, ssh, desktop, web) <- server;
 // client needs only domain; migrate needs only store and domain.
 include(
     "opermand-domain", "opermand-app", "opermand-store", "opermand-ssh", "opermand-desktop", "opermand-web",

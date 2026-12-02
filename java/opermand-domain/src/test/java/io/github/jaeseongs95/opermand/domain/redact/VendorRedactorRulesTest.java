@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Timeout;
 
 /**
  * The redactor cases that need a generated input or the entropy engine itself (VR-290, VR-291, VR-315, VR-316) and the porting risks of section 8 of
- * docs/migration/vendor-ssh-mcp-rules.md that concern it (RK-01, RK-03, RK-06, RK-08, RK-09, RK-10). The table cases are in {@link VendorRedactorCasesTest}.
+ * prior architecture notes that concern it (RK-01, RK-03, RK-06, RK-08, RK-09, RK-10). The table cases are in {@link VendorRedactorCasesTest}.
  */
 class VendorRedactorRulesTest {
 

@@ -8,6 +8,22 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-02
+
+> Detailed EN/KO release notes for `v3.3.0` are available in [docs/releases/v3.3.0.md](docs/releases/v3.3.0.md) ([한국어](docs/releases/v3.3.0.ko.md)).
+
+### Security
+- **Strict SSH Host Key Verification by Default**: Changed the default `BRIDGE_HOST_KEY_MODE` from `tofu` to `strict` and rejected `insecure` mode at startup, requiring explicit `known_hosts` entries or explicit `tofu` selection.
+- **Scoped Per-Agent MCP Tokens & Principal Boundaries**: Added `BRIDGE_MCP_AGENT_TOKENS` supporting distinct `VIEWER`, `OPERATOR`, and `OWNER` roles alongside `BRIDGE_MCP_TOKEN` backwards compatibility, and tightened principal ownership and step-up verification across sensitive administrative actions.
+- **Linux Transfer Path Confinement & Installer Hardening**: Enforced Linux target `allowedRoot` path confinement alongside symlink/reparse-point and reserved device-name guards in packaging installers and uninstallers.
+
+### Added
+- **Packaged `opermand-client.jar` & Hook Manifests**: Added an executable Boot JAR for `opermand-client` along with completion-inbox and updated 3.3.0 client hook/plugin manifests.
+- **Hardened Packaging & CI Workflows**: Added SHA-pinned, least-privilege CI/release GitHub Actions workflows and aligned Debian/RPM OS package definitions to Java 25.
+
+### Changed
+- **Consolidated Domain Utilities & Cleaner Wiring**: Consolidated streaming SHA-256 helpers in `opermand-domain`, adopted Jackson `JsonMapper` in remote SSH source receivers, simplified event/profile/assembly wiring, enforced catch-block logging via ArchUnit, and accepted legacy expand migration checksums across comment sanitization.
+
 ## [3.2.2] - 2026-12-02
 
 > Detailed EN/KO release notes for `v3.2.2` are available in [docs/releases/v3.2.2.md](docs/releases/v3.2.2.md) ([한국어](docs/releases/v3.2.2.ko.md)).

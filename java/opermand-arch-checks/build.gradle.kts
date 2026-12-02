@@ -1,4 +1,4 @@
-// The machine checks of the design rules (docs/migration/foundation-cases.md, cases A-*). Test sources only: nothing depends on this module and it ships
+// The machine checks of the design rules. Test sources only: nothing depends on this module and it ships
 // nothing. It is its own module because the checks read every product module's compiled classes, sources and build files.
 // Run one check class alone: ./gradlew :opermand-arch-checks:test --tests '*ArchitectureRulesTest'
 val productModules = rootProject.subprojects.map { it.name }.filter { it != project.name }.sorted()

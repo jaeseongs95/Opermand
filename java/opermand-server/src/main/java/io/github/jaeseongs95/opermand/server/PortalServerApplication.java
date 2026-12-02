@@ -173,7 +173,7 @@ public final class PortalServerApplication {
     }
 
     static String resolveVersion(String implementationVersion) {
-        return (implementationVersion == null || implementationVersion.isBlank()) ? "3.2.2" : implementationVersion.trim();
+        return (implementationVersion == null || implementationVersion.isBlank()) ? "3.3.0" : implementationVersion.trim();
     }
 
     private void closeQuietly(ConfigurableApplicationContext ctx) {

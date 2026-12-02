@@ -1,4 +1,4 @@
-# Vendor ssh-mcp 2.18.0 classifier cases (docs/migration/vendor-ssh-mcp-rules.md section 1.13 and 7.1). UTF-8, columns separated by one TAB:
+# Vendor ssh-mcp 2.18.0 classifier cases. UTF-8, columns separated by one TAB:
 #   id  input  class  binary  rejectionBinary  rejectionWord  note
 # input and rejectionWord: <EMPTY> the empty string, <SP> a space, <TAB> <LF> <CR> <NBSP> <NUL> one character, <U+00A0>-style any code point.
 # binary: empty = not checked. rejectionBinary: empty = not checked, "-" = the classification has no read-only rejection, otherwise the binary of the rejection.

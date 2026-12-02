@@ -148,8 +148,83 @@ class ClientMainTest {
         assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"ok\":true");
     }
 
+    @Test
+    @DisplayName("Supports --help, =value flags, env inbox fallback resolution, hook JSON stdin, and rejects invalid CLI flags/origins")
+    void cliFlagsEnvFallbackAndErrorBoundaries(@TempDir Path tempDir) throws Exception {
+        StandardEnvironment env = testEnv(Map.of(
+            "LOCALAPPDATA", tempDir.resolve("localappdata").toString()
+        ));
+
+        InvocationResult help = invoke(env, InputStream.nullInputStream(), new StubTransport(), "--help");
+        assertThat(help.exitCode).isZero();
+        assertThat(help.out).contains("Usage: opermand-client");
+
+        InvocationResult noArgs = invoke(env, InputStream.nullInputStream(), new StubTransport());
+        assertThat(noArgs.exitCode).isEqualTo(1);
+        assertThat(noArgs.out).contains("Usage: opermand-client");
+
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "bogus").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--unknown-flag").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--host").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "ftp://bad").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "https://user@host/path?q=1").exitCode).isEqualTo(1);
+
+        StandardEnvironment xdgEnv = testEnv(Map.of("XDG_STATE_HOME", tempDir.resolve("xdg").toString()));
+        InvocationResult xdgDoctor = invoke(xdgEnv, InputStream.nullInputStream(), new StubTransport(), "doctor");
+        assertThat(xdgDoctor.exitCode).isZero();
+        assertThat(xdgDoctor.out).contains("completion-inbox.jsonl");
+
+        StandardEnvironment homeEnv = testEnv(Map.of("HOME", tempDir.resolve("home").toString()));
+        assertThat(invoke(homeEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isZero();
+
+        StandardEnvironment emptyEnv = testEnv(Map.of());
+        assertThat(invoke(emptyEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isEqualTo(1);
+
+        Path inboxFile = tempDir.resolve("eq-inbox.jsonl");
+        InvocationResult recEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile,
+            "record", "--host=codex", "--session=s-eq", "--request-id=req-eq", "--target=prod",
+            "--receipt=rcpt-eq", "--claim=clm-eq", "--exit-code=1", "--terminal=true", "--wake-executable=ignored"
+        );
+        assertThat(recEq.exitCode).isZero();
+
+        InvocationResult waitCodex = invoke(env,
+            new ByteArrayInputStream("{\"sessionId\":\"s-eq\",\"event\":\"PostToolUse\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "--inbox=" + inboxFile, "--host=codex", "--wait", "--wait-timeout-ms=50"
+        );
+        assertThat(waitCodex.exitCode).isZero();
+        assertThat(waitCodex.out).contains("\"event\":\"PostToolUse\"", "\"receipt\":\"rcpt-eq\"");
+
+        InvocationResult recClaude = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "watch", "req-c", "--notify-hook", "--host=claude-code", "--session=sc", "--outcome=FAILED"
+        );
+        assertThat(recClaude.exitCode).isZero();
+        InvocationResult wakeClaude = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "--host=claude-code", "--event=Stop", "--session=sc", "--wait", "--wait-timeout-ms=50"
+        );
+        assertThat(wakeClaude.exitCode).isEqualTo(2);
+        assertThat(wakeClaude.err).contains("\"event\":\"Stop\"");
+
+        InvocationResult badStdin = invoke(env,
+            new ByteArrayInputStream("not-json".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "--inbox=" + inboxFile, "--host=antigravity", "--session=none"
+        );
+        assertThat(badStdin.exitCode).isZero();
+        assertThat(badStdin.out).isBlank();
+
+        InvocationResult statEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=https://approve.example.test", "--token=tok-1234567890123456",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(statEq.exitCode).isZero();
+    }
+
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
         StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         env.getPropertySources().addFirst(new MapPropertySource("test", properties));
         return env;
     }

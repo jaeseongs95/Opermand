@@ -22,7 +22,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
 
 /**
- * S-SQLB-01, 02, 05, 07, 08, 09, 21 (docs/migration/sqlbuilder-cases.md). Verifies dialect SQL generation across the seven supported database products: the seven
+ * S-SQLB-01, 02, 05, 07, 08, 09, 21. Verifies dialect SQL generation across the seven supported database products: the seven
  * dialects render a bound limit; a complete statement keeps its parameter; an unknown database is refused; the default embedded database is H2.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

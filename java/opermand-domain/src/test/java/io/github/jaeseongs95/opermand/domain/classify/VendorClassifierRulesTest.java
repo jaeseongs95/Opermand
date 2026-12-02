@@ -19,7 +19,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The vendor cases that need a generated input or an engine of their own, the 2.x overwrite OV-01, and the porting risks of section 8 of
- * docs/migration/vendor-ssh-mcp-rules.md (RK-02, RK-03, RK-04, RK-06, RK-07, RK-10, RK-11, RK-12). The table cases are in {@link VendorClassifierCasesTest}.
+ * prior architecture notes (RK-02, RK-03, RK-04, RK-06, RK-07, RK-10, RK-11, RK-12). The table cases are in {@link VendorClassifierCasesTest}.
  */
 class VendorClassifierRulesTest {
 

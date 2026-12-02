@@ -34,12 +34,12 @@
     "errorCodeRule": "public-contract.mjs:164 code = error.code when it matches /^[A-Z][A-Z0-9_]{1,95}$/, else the value mapped from error.message in transferRefusals (public-contract.mjs:149-161), else 'REQUEST_REFUSED'.",
     "retryableRule": "public-contract.mjs:165 retryable = error.retryable === true || code === 'ARTIFACT_MAINTENANCE'",
     "executionAttemptedRule": "public-contract.mjs:166 typeof error.executionAttempted === 'boolean' ? that value : (error.accepted === false || the message was found in transferRefusals) ? false : 'unknown'; failure() helper (public-contract.mjs:102) always sets executionAttempted=false",
-    "notCoveredByEnvelope": "show-* and ui-* tools (server.mjs) do not use this envelope; their failures return content text 'Request refused or failed. Check authentication, state, limits and permissions.' (or the context/source/read refusal JSON/text in results.mjs:105-130) with isError: true. See contract/mcp/tools/show-*.json, ui-*.json and docs/migration/contract-baseline.md."
+ "notCoveredByEnvelope": "show-* and ui-* tools (server.mjs) do not use this envelope; their failures return content text 'Request refused or failed. Check authentication, state, limits and permissions.' (or the context/source/read refusal JSON/text in results.mjs:105-130) with isError: true. See contract/mcp/tools/show-*.json, ui-*.json and prior architecture notes"
   },
   "x-portal-errorCodes": {
     "regex": "^[A-Z][A-Z0-9_]{1,95}$",
     "regexSource": "src/adapters/mcp/public-contract.mjs:73",
-    "collection": "Collected with grep over src/**/*.mjs at HEAD a44c4d1: every quoted UPPER_SNAKE literal (excluding src/adapters/cli/**, which is the packaged client, not the server). Source is the FIRST occurrence found (file:line). Whether each candidate can actually reach an MCP envelope is NOT verified individually (see docs/migration/contract-baseline.md, 'not verified'). The regex above is the contract; the lists below are the observed vocabulary.",
+ "collection": "Collected with grep over src/**/*.mjs at HEAD a44c4d1: every quoted UPPER_SNAKE literal (excluding src/adapters/cli/**, which is the packaged client, not the server). Source is the FIRST occurrence found (file:line). Whether each candidate can actually reach an MCP envelope is NOT verified individually. The regex above is the contract; the lists below are the observed vocabulary.",
     "shape": "each entry is [code, source file:line]",
     "confirmedPublicContract": {
       "description": "Codes produced inside public-contract.mjs itself, so they definitely reach the envelope (failure() calls: executionAttempted=false; transferRefusals: message->code mapping).",

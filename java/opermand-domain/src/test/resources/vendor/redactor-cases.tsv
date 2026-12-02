@@ -1,4 +1,4 @@
-# Vendor ssh-mcp 2.18.0 redactor cases (docs/migration/vendor-ssh-mcp-rules.md section 2.2 and 7.1). UTF-8, columns separated by one TAB:
+# Vendor ssh-mcp 2.18.0 redactor cases. UTF-8, columns separated by one TAB:
 #   id  input  mode  expected
 # mode: entropy = the 2.x call (entropy scan on, threshold 4.5); plain = entropy scan off; threshold=4.4 = entropy scan with that threshold.
 # input and expected: <LF> <CR> <TAB> <NBSP> one character, <U+1F600>-style any code point, <SAME> (expected only) = the input unchanged.

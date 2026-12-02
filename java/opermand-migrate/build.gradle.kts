@@ -1,4 +1,4 @@
-// The 2.x SQLite -> 3.0 migration command, a jar of its own (docs/migration/portal-migrate.md). The only module that reads SQLite: the driver stays out of the server and the client,
+// The 2.x SQLite -> 3.0 migration command, a jar of its own. The only module that reads SQLite: the driver stays out of the server and the client,
 // and nothing else depends on this module (the server does not know 2.x data formats; rule A-DIR lets migrate use only opermand-store and opermand-domain).
 plugins {
     id("org.springframework.boot")

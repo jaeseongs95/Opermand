@@ -14,7 +14,7 @@ import java.util.stream.Stream;
 
 /**
  * The rules that read text instead of bytecode: a string literal is not in the class file's reachable model, and a build file has no class at all.
- * A violation names its rule id (docs/migration/foundation-cases.md) and the file.
+ * A violation names its rule id and the file.
  */
 final class SourceRules {
 
@@ -27,8 +27,7 @@ final class SourceRules {
 
     private static final Pattern PROJECT_DEPENDENCY = Pattern.compile("project\\(\":opermand-([a-z-]+)\"\\)");
     private static final Pattern SWALLOWED_CATCH = Pattern.compile(
-        "\\bcatch\\s*\\([^)]*\\)\\s*\\{(?:\\s|//[^\\r\\n]*|/\\*.*?\\*/)*\\}",
-        Pattern.DOTALL
+        "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{\\s*+(?:(?://[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)\\s*+)*+\\}"
     );
 
     private final ModuleTable table;

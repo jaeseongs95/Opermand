@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:3.2.2}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:3.3.0}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -85,6 +85,9 @@ fi
 %config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env
 
 %changelog
+* Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.3.0-1
+- Harden host key defaults (strict), step-up admin verification, per-agent MCP tokens, and transfer path confinement; package opermand-client and consolidate domain utilities
+
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.2.2-1
 - Resolve OIDC owner sessions across operation inspection, device tokens, remote desktop, and file transfer endpoints
 

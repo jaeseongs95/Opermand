@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.2.2 .
+docker build -f docker/Dockerfile.java -t opermand:3.3.0 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.2.2
+  opermand:3.3.0
 ```
 
 Verify local health:
@@ -105,25 +105,26 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 3.2.2:
+Core environment variables supported by Opermand 3.3.0:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
-| `BRIDGE_MCP_TOKEN` | Yes | — | Bearer token for MCP clients (minimum 16 characters; must differ from `BRIDGE_ADMIN_TOKEN`) |
+| `BRIDGE_MCP_TOKEN` | Yes | — | Primary bearer token for MCP clients (minimum 16 characters; must differ from `BRIDGE_ADMIN_TOKEN`) |
+| `BRIDGE_MCP_AGENT_TOKENS` | No | `""` | Optional scoped per-agent bearer token definitions (`VIEWER`, `OPERATOR`, or `OWNER`) |
 | `BRIDGE_ADMIN_TOKEN` | Token mode | — | Administrator token when `BRIDGE_ADMIN_AUTH_MODE=token` (minimum 16 characters) |
 | `BRIDGE_ADMIN_AUTH_MODE` | No | `token` | Administrator authentication mode (`token` or `oidc`) |
 | `BRIDGE_ADMIN_ORIGIN` | No | `""` | Public `https://` origin of the administrator portal |
 | `BRIDGE_MCP_PORT` | No | `39124` | Local listening port for the MCP endpoint |
 | `BRIDGE_ADMIN_PORT` | No | `39125` | Local listening port for the administrator web portal and API |
 | `BRIDGE_DATA_DIR` | No | Platform default | Durable storage directory for database, staged transfers, and audit logs |
-| `BRIDGE_HOST_KEY_MODE` | No | `tofu` | SSH host key verification mode (`tofu` or `strict`) |
+| `BRIDGE_HOST_KEY_MODE` | No | `strict` | SSH host key verification mode (`strict` or `tofu`; pre-populate `known_hosts` or set `tofu` for first-connect onboarding) |
 | `BRIDGE_UI_ENABLED` | No | `false` | Enables optional MCP Apps UI tools (`BRIDGE_UI_TOOL_PREFIX`, default `opermand_`) |
 | `BRIDGE_TRANSFER_MAX_BYTES` | No | `67108864` | Maximum size per transferred file (64 MiB default) |
 | `BRIDGE_TRANSFER_BUDGET_BYTES` | No | `536870912` | Shared staging storage budget across targets (512 MiB default) |
 | `BRIDGE_VAULT_URL` | No | `""` | Optional `https://` HashiCorp Vault endpoint for secret references (`BRIDGE_VAULT_MOUNT`, default `secret`) |
 | `BRIDGE_SOURCE_URL` | No | `""` | Optional `https://` Corresponding Source URL shown in the Admin UI footer and MCP instructions |
 
-> **Upgrading from 2.x**: Opermand 3.x (current release `3.2.2`) introduces the MCP 3.0 contract and removes legacy Cloudflare Access headers (`BRIDGE_ACCESS_*`) and model-assisted command evaluation (`BRIDGE_JEV_*`). See [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
+> **Upgrading from 2.x or earlier 3.x**: Opermand `3.3.0` sets `BRIDGE_HOST_KEY_MODE=strict` by default (rejecting unpinned unknown hosts and `insecure` mode) and introduces the MCP 3.0 contract without legacy Cloudflare Access headers (`BRIDGE_ACCESS_*`) or model-assisted command evaluation (`BRIDGE_JEV_*`). See [v3.3.0 Release Notes](docs/releases/v3.3.0.md), [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
 
 ## Security Model
 - **Strict Separation of Boundaries**: MCP authentication, administrator authentication (`token` or `oidc`), target SSH account permissions, and optional remote desktop credentials are enforced independently.
@@ -136,7 +137,8 @@ Core environment variables supported by Opermand 3.2.2:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v3.2.2 Release Notes](docs/releases/v3.2.2.md) | Latest 3.2.2 OIDC browser session authorization fix for inspection and transfer APIs ([한국어](docs/releases/v3.2.2.ko.md)) |
+| [v3.3.0 Release Notes](docs/releases/v3.3.0.md) | Latest 3.3.0 security hardening, strict host key default, scoped MCP tokens, and client packaging ([한국어](docs/releases/v3.3.0.ko.md)) |
+| [v3.2.2 Release Notes](docs/releases/v3.2.2.md) | 3.2.2 OIDC browser session authorization fix for inspection and transfer APIs ([한국어](docs/releases/v3.2.2.ko.md)) |
 | [v3.2.1 Release Notes](docs/releases/v3.2.1.md) | 3.2.1 Admin Console tabbed Servers view, Work cleanup, Device Token guide, and shutdown drain ([한국어](docs/releases/v3.2.1.ko.md)) |
 | [v3.2.0 Release Notes](docs/releases/v3.2.0.md) | 3.2.0 Admin Console UI/UX overhaul, accessibility, and mobile navigation ([한국어](docs/releases/v3.2.0.ko.md)) |
 | [v3.1.0 Release Notes](docs/releases/v3.1.0.md) | 3.1.0 OS keychain, console workflows, desktop MCP, packaging, and hardening ([한국어](docs/releases/v3.1.0.ko.md)) |

@@ -27,7 +27,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * The bytecode rules. Each rule names the section of "Java·Spring 개발원칙" it enforces (Principles X.Y) and the case id of docs/migration/foundation-cases.md.
+ * The bytecode rules. Each rule names the section of "Java·Spring 개발원칙" it enforces (Principles X.Y) and the case id
  * A rule that finds nothing proves nothing, so RuleFixturesTest runs every rule over classes that break it on purpose.
  */
 final class PortalRules {

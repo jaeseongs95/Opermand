@@ -17,7 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
- * The cases VR-274 to VR-317 and VR-520 of docs/migration/vendor-ssh-mcp-rules.md that a table can hold, read from {@code vendor/redactor-cases.tsv} (VR-290, VR-291,
+ * The cases VR-274 to VR-317 and VR-520 that a table can hold, read from {@code vendor/redactor-cases.tsv} (VR-290, VR-291,
  * VR-315, VR-316 are in {@link VendorRedactorRulesTest}, VR-318 is not ported). The expected values were traced from the vendor source by hand, not run (the
  * document, section 9, U-01): this test is the first run.
  */

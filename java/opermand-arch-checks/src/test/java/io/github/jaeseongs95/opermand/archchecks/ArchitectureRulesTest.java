@@ -23,7 +23,7 @@ import org.junit.jupiter.api.TestInstance.Lifecycle;
 
 /**
  * The design rules over the product: every class of every product module (opermand-domain ... opermand-migrate), their Java sources and their build files.
- * Cases A-* of docs/migration/foundation-cases.md; RuleFixturesTest proves that each rule can fail.
+ * Cases A-* ; RuleFixturesTest proves that each rule can fail.
  */
 @TestInstance(Lifecycle.PER_CLASS)
 class ArchitectureRulesTest {
