@@ -638,10 +638,10 @@ class AdminUiPlaywrightTest {
             updateBtn.waitFor();
             assertThat(updateBtn.textContent()).isEqualTo("Update now");
             updateBtn.click();
-            assertThat(updateBtn.textContent()).contains("3.4.0");
+            assertThat(updateBtn.textContent()).contains("3.5.0");
             updateBtn.click();
 
-            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("3.4.0")).waitFor();
+            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("3.5.0")).waitFor();
             assertThat(portal.admin().getBean(StubUpdateRecorder.class).calls()).isEqualTo(1);
         }
     }
@@ -669,8 +669,8 @@ class AdminUiPlaywrightTest {
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker() {
             return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "3.3.0",
                 "3.4.0",
+                "3.5.0",
                 true,
                 "update_available",
                 ReleaseCheckPort.DEFAULT_RELEASE_URL,
@@ -693,7 +693,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "3.3.0", "3.4.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "3.4.0", "3.5.0", "Update staged cleanly", true);
                 }
             };
         }

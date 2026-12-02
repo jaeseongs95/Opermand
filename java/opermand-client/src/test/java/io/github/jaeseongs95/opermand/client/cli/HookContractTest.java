@@ -26,7 +26,7 @@ class HookContractTest {
     );
 
     @Test
-    @DisplayName("Shipped 3.3.0 hook and plugin manifests use Java opermand-client.jar, preserve Contract 3.0 fields, and stay synced")
+    @DisplayName("Shipped hook and plugin manifests use Java opermand-client.jar, preserve Contract 3.0 fields, and stay synced")
     void shippedHooksPreserveContractAndEliminateNodeScripts() throws IOException {
         Path contractHookDir = findRepoRoot().resolve("java/opermand-web/src/test/resources/contract/hooks");
 
@@ -60,8 +60,8 @@ class HookContractTest {
         assertThat(agy.path("PreInvocation").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PreInvocation");
 
-        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("3.3.0");
-        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("3.3.0");
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("3.4.0");
+        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("3.4.0");
     }
 
     private static String readResource(String path) throws IOException {
