@@ -96,7 +96,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
         "--new-volume-script", "--info-script", "--files-from",
         "--extract", "--get", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete",
-        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A"
+        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
     );
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
     private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of(
@@ -309,7 +309,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             }
             if ("tar.exe".equals(exe) && !args.get(0).text().startsWith("-")) {
                 String cluster = args.get(0).text();
-                if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A')) {
+                if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W')) {
                     throw new Unknown();
                 }
             }

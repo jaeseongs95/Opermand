@@ -131,12 +131,12 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("VR-439: a pin that does not match is refused even in insecure mode, with HOST_KEY_PIN_MISMATCH, and nothing is recorded")
+    @DisplayName("VR-439: a pin that does not match is refused in every mode, with HOST_KEY_PIN_MISMATCH, and nothing is recorded")
     void aWrongPinIsRefusedInEveryMode() throws IOException {
         KeyPair hostKey = EmbeddedSshServer.newKeyPair();
         KeyPair pinned = EmbeddedSshServer.newKeyPair();
         try (EmbeddedSshServer server = server(hostKey)) {
-            assertRefused(policy(HostKeyMode.INSECURE), server, profile(server, pinOf(pinned)));
+            assertRefused(policy(HostKeyMode.TOFU), server, profile(server, pinOf(pinned)));
 
             assertThat(warnMessages())
                 .anySatisfy(msg -> assertThat(msg)
@@ -144,7 +144,7 @@ class ServerKeyPolicyTest {
                     .contains(server.host() + ":" + server.port())
                     .contains(HostKeyFingerprint.of(hostKey.getPublic()).text())
                     .contains(pinOf(pinned).orElse("")));
-            assertThat(knownHosts).as("insecure mode keeps no record").doesNotExist();
+            assertThat(Files.readAllLines(knownHosts)).as("a mismatched pin is not recorded").isEmpty();
         }
     }
 
@@ -202,21 +202,6 @@ class ServerKeyPolicyTest {
             ServerKeyPolicy policy = policy(HostKeyMode.TOFU);
 
             assertThatThrownBy(() -> policy.verifierFor(profile(server, Setting.given("   ")))).isInstanceOf(IllegalArgumentException.class);
-        }
-    }
-
-    @Test
-    @DisplayName("VR-444: in insecure mode every key is accepted, also one that differs from the record, and the record does not change")
-    void insecureModeAcceptsEveryKey() throws IOException {
-        KeyPair hostKey = EmbeddedSshServer.newKeyPair();
-        try (EmbeddedSshServer server = server(hostKey)) {
-            recordHost(server,EmbeddedSshServer.newKeyPair());
-            List<String> before = Files.readAllLines(knownHosts);
-
-            connect(policy(HostKeyMode.INSECURE), server, profile(server, Setting.unset()));
-
-            assertThat(Files.readAllLines(knownHosts)).isEqualTo(before);
-            assertThat(warnMessages()).hasSize(1); // insecure mode startup warning only
         }
     }
 
@@ -322,9 +307,10 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("VR-449, VR-450 (2.x와 다름: 2.x took an unknown mode like tofu; a typo in the mode must not weaken the check, so the type has three values and an unknown spelling is refused where the setting is read)")
-    void theModeIsOneOfThree() {
-        assertThat(HostKeyMode.values()).containsExactly(HostKeyMode.TOFU, HostKeyMode.STRICT, HostKeyMode.INSECURE);
+    @DisplayName("VR-449, VR-450: only strict and tofu modes exist, and an unknown spelling is refused")
+    void theModeIsOneOfTwo() {
+        assertThat(HostKeyMode.values()).containsExactly(HostKeyMode.TOFU, HostKeyMode.STRICT);
+        assertThatThrownBy(() -> HostKeyMode.valueOf("INSECURE")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> HostKeyMode.valueOf("WEIRD")).isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -438,14 +424,10 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("the insecure mode is reported once when the policy is built, and the other modes say nothing")
-    void insecureModeIsReported() {
+    @DisplayName("tofu and strict modes do not emit warnings when built")
+    void tofuAndStrictModesAreSilentWhenBuilt() {
         policy(HostKeyMode.TOFU);
         policy(HostKeyMode.STRICT);
         assertThat(warnMessages()).isEmpty();
-
-        policy(HostKeyMode.INSECURE);
-
-        assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("insecure"));
     }
 }

@@ -25,13 +25,13 @@ import io.github.jaeseongs95.opermand.ssh.profile.ProfileConfigException;
  * <ul>
  * <li><b>A pinned key wins.</b> A profile with a {@code trustedHostKey} accepts only the key with that fingerprint, in every mode ({@link PinnedFingerprintVerifier},
  * CR-19). In {@code tofu} mode an accepted pinned key is also recorded when the host is not recorded yet.
- * <li><b>Without a pin the mode decides</b> ({@code SshSettings.hostKeyMode}): {@code tofu} (the default) records the first key of a host and refuses a different one later;
- * {@code strict} accepts only a host that is already recorded; {@code insecure} accepts every key and is kept for compatibility.
+ * <li><b>Without a pin the mode decides</b> ({@code SshSettings.hostKeyMode}): {@code strict} (the default) accepts only a host that is already recorded;
+ * {@code tofu} records the first key of a host and refuses a different one later.
  * <li><b>The record is a {@code known_hosts} file</b> (OpenSSH's format, MINA's {@code DefaultKnownHostsServerKeyVerifier}), so a key that was trusted stays trusted after a
- * restart. 2.x kept the keys in memory and trusted again at every start. The file is created, with its folder, when it is missing, and only its owner can use it; an existing
+ * restart. The file is created, with its folder, when it is missing, and only its owner can use it; an existing
  * file is used as it is, whoever else may change it, and a path that is not a regular file is refused when the policy is built. A key that was refused changes nothing in
  * the file.
- * <li><b>Reports.</b> A refused key is reported to {@link HostKeyEvents} with its code and fingerprints; the {@code insecure} mode is reported once, when this bean is built.
+ * <li><b>Reports.</b> A refused key is reported once with its code and fingerprints.
  * </ul>
  *
  * <p>One policy serves every profile: {@link #verifierFor} builds the small verifier of a profile, and all of them share the one record.
@@ -49,11 +49,6 @@ public final class ServerKeyPolicy {
         // The verifiers below are made with new, not as beans (Principles 3.1): they hold the settings of this one installation (the mode and the file) and the MINA classes
         // cannot carry an annotation; the policy is the one bean that owns them.
         this.recorded = switch (settings.hostKeyMode()) {
-            case INSECURE -> {
-                LOG.warn("The SSH host key mode is insecure: every host key is accepted, so a connection can be taken over by a machine that poses as the target. "
-                    + "Use tofu or strict, or pin the key of the profile with trustedHostKey.");
-                yield new RecordedKeyVerifier(settings.hostKeyMode(), AcceptAllServerKeyVerifier.INSTANCE);
-            }
             case TOFU -> new RecordedKeyVerifier(settings.hostKeyMode(), new ObservingKnownHosts(AcceptAllServerKeyVerifier.INSTANCE, preparedFile(settings.knownHosts(), privateFiles)));
             case STRICT -> new RecordedKeyVerifier(settings.hostKeyMode(), new ObservingKnownHosts(RejectAllServerKeyVerifier.INSTANCE, preparedFile(settings.knownHosts(), privateFiles)));
         };

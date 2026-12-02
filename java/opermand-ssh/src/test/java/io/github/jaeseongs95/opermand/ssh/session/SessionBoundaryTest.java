@@ -291,9 +291,9 @@ class SessionBoundaryTest {
 
     @Test
     @DisplayName("SshSessionPool covers executor rejection, connector exceptions, post-connect listener failure, discard fallback, interrupt, and PoolSessionSource mapping")
-    void sessionPoolAndPoolSessionSourceErrorPaths() throws Exception {
+    void sessionPoolAndPoolSessionSourceErrorPaths(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
         SshSettings settings = new SshSettings(Duration.ofSeconds(5), Duration.ofSeconds(5), 3, Duration.ofSeconds(30),
-            Duration.ofSeconds(2), 1, 2, AdapterFixture.defaultSettings().hostKeyMode(), AdapterFixture.defaultSettings().knownHosts());
+            Duration.ofSeconds(2), 1, 2, AdapterFixture.defaultSettings().hostKeyMode(), tempDir.resolve("known_hosts"));
         RemoteTarget target = new RemoteTarget(new TargetId("t"), TargetRevision.of("a".repeat(64)), ALIAS, AccessMode.READ_WRITE);
         MinaClientFactory factory = new MinaClientFactory(settings, new SshAlgorithmPolicy());
         io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles privateFiles = new io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles(

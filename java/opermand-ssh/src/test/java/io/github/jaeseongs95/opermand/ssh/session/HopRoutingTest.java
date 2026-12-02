@@ -23,6 +23,9 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.session.SessionContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 
 /**
  * Regression tests for {@link HopRouting} must fail closed on unidentified sessions instead of falling back to {@link HopRouting#target} and leaking
@@ -58,18 +61,18 @@ class HopRoutingTest {
 
     @Test
     @DisplayName("unidentified session (null address, wrong host/port/user, or non-ClientSession) returns empty and never leaks target credentials")
-    void unidentifiedSessionFailsClosedAndWithholdsTargetCredentials() throws Exception {
+    void unidentifiedSessionFailsClosedAndWithholdsTargetCredentials(@TempDir Path tempDir) throws Exception {
         Hop jump = hop("bastion", "bastion.example", 2222, "jump-user", "jump-secret");
         Hop target = hop("prod", "prod.example", 22, "prod-user", "prod-secret");
         HopRouting routing = new HopRouting(List.of(jump, target));
         ConnectAttempt attempt = new ConnectAttempt();
         HopIdentities identities = new HopIdentities(routing, attempt);
-        SshSettings insecureSettings = new SshSettings(
+        SshSettings tofuSettings = new SshSettings(
             SshSettings.DEFAULT_CONNECT_TIMEOUT, SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_HEARTBEAT_NO_REPLY_MAX,
             SshSettings.DEFAULT_IDLE_PROBE_AFTER, SshSettings.DEFAULT_EXEC_REPLY_TIMEOUT, SshSettings.DEFAULT_CHANNEL_PERMITS,
-            SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.INSECURE, Path.of("unused-known-hosts"));
-        ServerKeyPolicy alwaysAccept = new ServerKeyPolicy(insecureSettings, new PrivateFiles(List.of()));
-        HopHostKeyVerifier verifier = new HopHostKeyVerifier(routing, alwaysAccept, attempt);
+            SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.TOFU, tempDir.resolve("known_hosts"));
+        ServerKeyPolicy policy = new ServerKeyPolicy(tofuSettings, new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
+        HopHostKeyVerifier verifier = new HopHostKeyVerifier(routing, policy, attempt);
 
         ClientSession nullAddress = stubSession(null, "prod-user");
         ClientSession wrongHost = stubSession(InetSocketAddress.createUnresolved("rogue.example", 22), "prod-user");
