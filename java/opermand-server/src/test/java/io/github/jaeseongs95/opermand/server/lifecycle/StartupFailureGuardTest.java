@@ -50,5 +50,20 @@ class StartupFailureGuardTest {
         guard.clearPendingOnHealthyStartup();
         assertThat(guard.hasPending()).isFalse();
         guard.clearPendingOnHealthyStartup(); // idempotent when already absent
+
+        // Pending JAR marker prunes older .bak.* files when cleared on healthy startup
+        Path jarDir = Files.createDirectories(dir.resolve("lib"));
+        Path targetJar = Files.writeString(jarDir.resolve("opermand.jar"), "new-jar", StandardCharsets.UTF_8);
+        Files.writeString(jarDir.resolve("opermand.jar.bak.100"), "b1", StandardCharsets.UTF_8);
+        Files.writeString(jarDir.resolve("opermand.jar.bak.200"), "b2", StandardCharsets.UTF_8);
+        Files.writeString(jarDir.resolve("opermand.jar.bak.300"), "b3", StandardCharsets.UTF_8);
+        Path latestBak = Files.writeString(jarDir.resolve("opermand.jar.bak.400"), "b4", StandardCharsets.UTF_8);
+        guard.writePending(targetJar, latestBak);
+        guard.clearPendingOnHealthyStartup();
+        assertThat(guard.hasPending()).isFalse();
+        assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.100"))).isFalse();
+        assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.200"))).isFalse();
+        assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.300"))).isTrue();
+        assertThat(Files.exists(latestBak)).isTrue();
     }
 }

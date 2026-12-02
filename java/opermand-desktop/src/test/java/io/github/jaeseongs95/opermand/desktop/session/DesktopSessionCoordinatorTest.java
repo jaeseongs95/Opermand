@@ -1500,9 +1500,12 @@ class DesktopSessionCoordinatorTest {
         DesktopSessionSnapshot second = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-3-0000000001"));
         assertThat(second.sessionId()).isNotEqualTo(first.sessionId());
 
-        // Advance past full lease TTL (10m) -> explicit reapExpiredSessions returns 1 and closes lease
+        // Advance past full lease TTL (10m) -> DesktopSessionReaper invokes reapExpiredSessions() and closes lease
         clock.advance(Duration.ofMinutes(11));
-        assertThat(coord.reapExpiredSessions()).isEqualTo(1);
+        new io.github.jaeseongs95.opermand.desktop.runtime.DesktopRuntimeConfiguration()
+            .desktopSessionReaper(coord)
+            .reapExpiredSessions();
+        assertThat(coord.reapExpiredSessions()).isZero();
         DesktopSessionSnapshot third = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-4-0000000001"));
         assertThat(third.state()).isEqualTo("open");
     }

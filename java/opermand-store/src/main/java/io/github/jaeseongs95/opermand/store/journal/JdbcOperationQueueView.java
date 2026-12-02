@@ -9,9 +9,9 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -46,11 +46,6 @@ public class JdbcOperationQueueView implements OperationQueueView {
     private final Digester digester;
     private final JdbcClient jdbc;
 
-    public JdbcOperationQueueView(OperationRowRepository operations, OperationFenceRowRepository fences, OperationStorage storage, Digester digester) {
-        this(operations, fences, storage, digester, null);
-    }
-
-    @Autowired
     public JdbcOperationQueueView(
         OperationRowRepository operations,
         OperationFenceRowRepository fences,
@@ -58,11 +53,11 @@ public class JdbcOperationQueueView implements OperationQueueView {
         Digester digester,
         JdbcClient jdbc
     ) {
-        this.operations = operations;
-        this.fences = fences;
-        this.storage = storage;
-        this.digester = digester;
-        this.jdbc = jdbc;
+        this.operations = Objects.requireNonNull(operations, "operations");
+        this.fences = Objects.requireNonNull(fences, "fences");
+        this.storage = Objects.requireNonNull(storage, "storage");
+        this.digester = Objects.requireNonNull(digester, "digester");
+        this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
     }
 
     @Override
@@ -105,19 +100,6 @@ public class JdbcOperationQueueView implements OperationQueueView {
     }
 
     private StateCounts aggregateStateCounts(TargetId targetId) {
-        if (jdbc == null) {
-            if (targetId != null) {
-                throw new IllegalStateException("JdbcClient is required for per-target state counts");
-            }
-            Map<OperationState, Integer> counts = new EnumMap<>(OperationState.class);
-            for (OperationState state : OperationState.values()) {
-                long count = operations.countByState(state);
-                if (count > 0) {
-                    counts.put(state, (int) count);
-                }
-            }
-            return new StateCounts(counts);
-        }
         String sql = targetId == null
             ? "SELECT state, COUNT(*) AS cnt FROM operation GROUP BY state"
             : "SELECT state, COUNT(*) AS cnt FROM operation WHERE target_id = :targetId GROUP BY state";

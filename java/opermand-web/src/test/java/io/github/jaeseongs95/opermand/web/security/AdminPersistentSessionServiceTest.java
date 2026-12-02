@@ -400,6 +400,19 @@ class AdminPersistentSessionServiceTest {
         assertThat(adapter.expiresAt(unauth)).isNull();
         assertThat(adapter.isStepUpFresh((Instant) null, Duration.ofMinutes(5))).isFalse();
         assertThat(adapter.isStepUpFresh(clock.instant(), Duration.ZERO)).isTrue();
+
+        // isFamilyStillActive boundary checks: null, live active, expired, and revoked families
+        MutableClock activeClock = new MutableClock(T0);
+        InMemoryAdminSessionStore activeStore = new InMemoryAdminSessionStore();
+        AdminPersistentSessionService activeSvc = new AdminPersistentSessionService(settings(), activeStore, activeClock);
+        assertThat(activeSvc.isFamilyStillActive(null)).isFalse();
+        AdminSessionFamily issued = activeSvc.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, T0);
+        assertThat(activeSvc.isFamilyStillActive(issued)).isTrue();
+        activeClock.advance(Duration.ofDays(2));
+        assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
+        activeClock.advance(Duration.ofDays(-2));
+        activeSvc.revokeFamily(issued.familyId(), null);
+        assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
     }
 
     private static final class MutableClock extends Clock {

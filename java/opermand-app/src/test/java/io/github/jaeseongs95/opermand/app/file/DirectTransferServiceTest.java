@@ -483,7 +483,7 @@ class DirectTransferServiceTest {
             assertThat(vd.sha256()).isEqualTo(DIGEST);
         }
 
-        // Key tracking stays bounded by MAX_TRACKED_KEYS across thousands of distinct request keys
+        // Key tracking prunes already-expired entries and stays bounded by MAX_TRACKED_KEYS across thousands of distinct keys
         java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong(1L);
         when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
             String hex = String.format("%048x", seq.getAndIncrement());
@@ -494,10 +494,14 @@ class DirectTransferServiceTest {
             ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 10, new ArtifactOrigin.Transfer(OWNER),
                 new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
                 OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
+            Instant exp = aid.value().endsWith("00001") ? NOW : NOW.plusSeconds(600);
             return Optional.of(new ArtifactRecord(aid, spec, ArtifactState.STAGING, 0, 0,
                 new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
-                new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600)));
+                new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, exp));
         });
+        service.beginUpload(OWNER, new RequestKey("expired-transfer-key-01"), TARGET_ID, TARGET.revision(), REMOTE_PATH,
+            FILE_NAME, 10, DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1);
+        assertThat(service.trackedKeyCount()).isEqualTo(1);
         for (int i = 0; i < 4500; i++) {
             service.beginUpload(OWNER, new RequestKey("bound-transfer-key-" + i), TARGET_ID, TARGET.revision(), REMOTE_PATH,
                 FILE_NAME, 10, DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1);

@@ -232,15 +232,22 @@ class SensitiveTextTest {
         }
         for (String safeGrep : new String[] {
             "grep -e -r /var/log/app.log",
+            "grep -f pat.txt app.log",
+            "grep -m1 foo app.log",
             "grep -d skip foo app.log",
             "grep -dskip foo app.log",
+            "grep -d",
+            "grep --file pat.txt app.log",
             "grep --exclude-dir .git foo app.log",
+            "grep - foo app.log",
+            "grep --directories skip foo app.log",
             "grep -- -r app.log",
             "grep -E \"foo*\" /var/log/app.log"
         }) {
             assertThat(classifier.classify(new CommandText(safeGrep)).commandClass()).as(safeGrep).isEqualTo(CommandClass.READ_ONLY);
             assertThat(new SensitiveText(safeGrep).isSensitive()).as(safeGrep).isFalse();
         }
+        assertThat(new SensitiveText("cat /proc/ /etc/hosts").isSensitive()).isFalse();
         assertThat(new SensitiveText("cat /proc/self/root/etc/shadow").isSensitive()).isTrue();
     }
 

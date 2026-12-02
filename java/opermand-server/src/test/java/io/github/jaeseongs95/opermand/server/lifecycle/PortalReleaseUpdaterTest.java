@@ -324,19 +324,50 @@ class PortalReleaseUpdaterTest {
             assertThat(Files.readAllBytes(scheduleFailJar)).isEqualTo(origBytes);
             assertThat(guard.hasPending()).isFalse();
 
-            // Backup pruning retains only the 2 newest regular backups and ignores unrelated files
+            // Backup pruning retains only the 2 newest regular backups and ignores unrelated/invalid inputs
             Path pruneDir = Files.createDirectories(root.resolve("prune-lib"));
             Path unrelated = Files.writeString(pruneDir.resolve("opermand.jar"), "keep");
+            Path bakSubdir = Files.createDirectories(pruneDir.resolve("opermand.jar.bak.dir"));
+            Path bakManualA = Files.writeString(pruneDir.resolve("opermand.jar.bak.alpha"), "man-a");
+            Path bakManualB = Files.writeString(pruneDir.resolve("opermand.jar.bak.beta"), "man-b");
             Path bakOld1 = Files.writeString(pruneDir.resolve("opermand.jar.bak.100"), "old1");
             Path bakOld2 = Files.writeString(pruneDir.resolve("opermand.jar.bak.200"), "old2");
             Path bakNew1 = Files.writeString(pruneDir.resolve("opermand.jar.bak.300"), "new1");
             Path bakNew2 = Files.writeString(pruneDir.resolve("opermand.jar.bak.400"), "new2");
+            PortalReleaseUpdater.pruneOldBackups(null, "opermand.jar", 2);
+            PortalReleaseUpdater.pruneOldBackups(pruneDir, " ", 2);
+            PortalReleaseUpdater.pruneOldBackups(pruneDir, "opermand.jar", 0);
+            PortalReleaseUpdater.pruneOldBackups(unrelated, "opermand.jar", 2);
             PortalReleaseUpdater.pruneOldBackups(pruneDir, "opermand.jar", 2);
             assertThat(Files.exists(unrelated)).isTrue();
+            assertThat(Files.isDirectory(bakSubdir)).isTrue();
+            assertThat(Files.exists(bakManualA)).isFalse();
+            assertThat(Files.exists(bakManualB)).isFalse();
             assertThat(Files.exists(bakOld1)).isFalse();
             assertThat(Files.exists(bakOld2)).isFalse();
             assertThat(Files.exists(bakNew1)).isTrue();
             assertThat(Files.exists(bakNew2)).isTrue();
+
+            // Delayed callback throwing RuntimeException triggers rollback, marker cleanup, and lock release
+            Path callbackThrowJar = Files.write(jarDir.resolve("opermand-cb-throw.jar"), origBytes);
+            PortalReleaseUpdater callbackThrowUpdater = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> {
+                    throw new IllegalStateException("restart hook boom");
+                },
+                new RestartGate(List.of()),
+                guard,
+                SupervisorKind.SYSTEMD,
+                immediateScheduler(),
+                FIXED_CLOCK,
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                callbackThrowJar,
+                URI.create(base + "/good/")
+            );
+            assertThat(callbackThrowUpdater.triggerUpdate("3.4.0").restartScheduled()).isTrue();
+            assertThat(Files.readAllBytes(callbackThrowJar)).isEqualTo(origBytes);
+            assertThat(guard.hasPending()).isFalse();
+            assertThat(callbackThrowUpdater.triggerUpdate("3.4.0").restartScheduled()).isTrue();
 
             // 16. CodeSource URI parsing, default host allowlist, and production constructor
             String jarUriStr = currentJar.toUri().toString();
