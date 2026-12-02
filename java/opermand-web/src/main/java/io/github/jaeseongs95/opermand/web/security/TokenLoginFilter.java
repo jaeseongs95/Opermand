@@ -89,6 +89,17 @@ public class TokenLoginFilter extends OncePerRequestFilter {
             securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, Math.max(throttledSeconds, updatedDelay));
             return;
         }
+        String query = request.getQueryString();
+        if (query != null && !query.isEmpty()) {
+            refusalRecorder.recordTokenMismatch(source);
+            long retryAfter = loginThrottle.recordFailure(throttleKey);
+            if (retryAfter > 0) {
+                securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, retryAfter);
+            } else {
+                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+            }
+            return;
+        }
         String presentedToken = request.getParameter("token");
         if (settings.matchesAdminToken(presentedToken)) {
             HttpSession existing = request.getSession(false);

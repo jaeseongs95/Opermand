@@ -75,7 +75,8 @@ public final class ConfiguredFilePathPolicy implements FilePathPolicy {
             return new PathPolicyDecision.Enforce(explicit);
         }
         if (resolved.target().os() == TargetOs.WINDOWS) {
-            if (resolved.target().windows().workdir() instanceof Setting.Given<WindowsDirectory> workdir) {
+            if (resolved.target().windows().workdir() instanceof Setting.Given<WindowsDirectory> workdir
+                && !workdir.value().isDriveRoot()) {
                 return new PathPolicyDecision.Enforce(PathSyntax.WINDOWS.path(workdir.value().value()));
             }
             return new PathPolicyDecision.Unconfirmed();

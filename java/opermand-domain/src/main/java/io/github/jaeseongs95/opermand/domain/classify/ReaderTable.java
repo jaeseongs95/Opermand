@@ -22,9 +22,14 @@ final class ReaderTable {
      * Their glob words are allowed too (CL-G03). Excludes {@code docker inspect} and {@code printenv} because both expose process environment secrets.
      */
     private static final List<String> ANY_ARGUMENT_READERS = List.of("basename", "cat", "comm", "cut", "df", "dig", "dirname", "docker images",
-        "docker logs", "docker ps", "docker stats", "du", "echo", "false", "free", "git status", "grep", "head", "host", "htop", "id", "iostat", "ls", "nslookup",
+        "docker logs", "docker ps", "docker stats", "du", "echo", "false", "free", "git status", "head", "host", "htop", "id", "iostat", "ls", "nslookup",
         "ping", "printf", "pwd", "readlink", "realpath", "seq", "stat", "tail", "test", "top", "tr", "traceroute", "true", "uname", "uptime",
         "vmstat", "wc", "whereis", "which", "who", "whoami");
+
+    private static final Set<String> GREP_LONG_VALUE_FLAGS = Set.of(
+        "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
+        "--label", "--exclude", "--exclude-from", "--exclude-dir", "--include"
+    );
 
     /** {@code /^(?!\/[^/]*\/?$)/}: refuses an operand that is one level below the root ({@code /a}, {@code /etc/}) because Windows options start with a slash. */
     private static final Pattern NOT_ONE_LEVEL_BELOW_ROOT = Pattern.compile("^(?!/[^/]*/?\\z)");
@@ -53,6 +58,8 @@ final class ReaderTable {
         }
         // BSD `ps e` / `ps auxe` and `--environment` dump process environment secrets and must require approval.
         readers.put("ps", ReaderGrammar.any().withOperands(OperandRules.allMatching(ReaderTable::isSafePsWord)));
+        // Recursive grep walks subtrees (such as ~ or /) and can read sensitive files without path arguments.
+        readers.put("grep", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findRecursiveGrepFlag)));
         readers.put("arp", ReaderGrammar.getopt(List.of("-a", "-e", "-n", "-v"))
             .withValueFlags(List.of("-H", "-t", "-i"))
             .withOperands(OperandRules.matching(NOT_ONE_LEVEL_BELOW_ROOT, 1)));
@@ -155,5 +162,54 @@ final class ReaderTable {
         }
         // BSD option clusters without leading `-` treat `e` as "print environment after command"; `-e` selects all processes.
         return word.startsWith("-") || word.indexOf('e') < 0;
+    }
+
+    private static Optional<String> findRecursiveGrepFlag(List<String> words) {
+        for (int i = 0; i < words.size(); i++) {
+            String word = words.get(i);
+            if ("--".equals(word)) {
+                return Optional.empty();
+            }
+            if (!word.startsWith("-") || word.length() < 2) {
+                continue;
+            }
+            if (word.startsWith("--")) {
+                if ("--recursive".equals(word) || "--dereference-recursive".equals(word) || word.startsWith("--directories=recurse")) {
+                    return Optional.of(word);
+                }
+                if ("--directories".equals(word) && i + 1 < words.size() && "recurse".equals(words.get(i + 1))) {
+                    return Optional.of(word);
+                }
+                if (GREP_LONG_VALUE_FLAGS.contains(word) && i + 1 < words.size()) {
+                    i++;
+                }
+                continue;
+            }
+            for (int k = 1; k < word.length(); k++) {
+                char ch = word.charAt(k);
+                if (ch == 'r' || ch == 'R') {
+                    return Optional.of(word);
+                }
+                if (ch == 'd') {
+                    String rest = word.substring(k + 1);
+                    String action = !rest.isEmpty() ? (rest.startsWith("=") ? rest.substring(1) : rest)
+                        : (i + 1 < words.size() ? words.get(i + 1) : "");
+                    if ("recurse".equals(action)) {
+                        return Optional.of(word);
+                    }
+                    if (rest.isEmpty() && i + 1 < words.size()) {
+                        i++;
+                    }
+                    break;
+                }
+                if (ch == 'e' || ch == 'f' || ch == 'm' || ch == 'A' || ch == 'B' || ch == 'C') {
+                    if (k + 1 == word.length() && i + 1 < words.size()) {
+                        i++;
+                    }
+                    break;
+                }
+            }
+        }
+        return Optional.empty();
     }
 }

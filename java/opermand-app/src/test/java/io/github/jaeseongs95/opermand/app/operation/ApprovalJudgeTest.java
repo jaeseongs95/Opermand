@@ -160,7 +160,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("sensitive targets such as /etc/shadow, relative traversals, .ssh/id_*, .env, and secrets/ never receive READ_ONLY auto-approval")
+    @DisplayName("sensitive targets, path globs, /proc/<pid>/*, /etc/opermand, and recursive grep never receive READ_ONLY auto-approval")
     void sensitiveReadCommandsRequireOwnerReview() {
         for (String sensitive : List.of(
             "cat /etc/shadow",
@@ -168,6 +168,15 @@ class ApprovalJudgeTest {
             "cat ../../../proc/self/environ",
             "cat ../../../etc/sudoers",
             "cat secrets/db.txt",
+            "cat /*/*",
+            "cat ~/.s*/*",
+            "cat ~/.*",
+            "cat /etc/opermand/*",
+            "cat /p*/1234/environ",
+            "grep -r \"\" ~",
+            "grep -R foo ~",
+            "grep --recursive foo .",
+            "cat /proc/1234/status",
             "cat /home/ops/.ssh/id_ed25519",
             "cat /srv/app/.env",
             "cat /etc/secrets/token"
@@ -176,6 +185,8 @@ class ApprovalJudgeTest {
             assertThat(admission).as(sensitive).isInstanceOf(Admission.Review.class);
             assertThat(reasonOf(admission)).as(sensitive).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         }
+        assertThat(reasonOf(judge.judge(command(READ, "grep ERROR /var/log/app.log"), target)))
+            .isEqualTo(DecisionReason.READ_ONLY);
     }
 
     @Test
@@ -232,6 +243,12 @@ class ApprovalJudgeTest {
         assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), winConfined))).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
         assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), winBare))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), winConfined))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
+
+        Target winDriveRootEntry = new Target(ID, new TargetDisplayName("Win drive root"), READ, WRITE, new ProfileAlias("cred1"), Toggle.ON, TargetOs.WINDOWS,
+            new WindowsRuntime(Setting.given(new io.github.jaeseongs95.opermand.domain.target.WindowsDirectory("C:\\")), Setting.unset()), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop());
+        ResolvedTarget winDriveRoot = ResolvedTarget.of(winDriveRootEntry, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
+        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), winDriveRoot))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), winDriveRoot))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
 
         rule(true, true, true, false, List.of(), List.of());
         assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), target))).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
@@ -379,8 +396,7 @@ class ApprovalJudgeTest {
 
         @Override
         public CommandClassification classify(CommandText command) {
-            Predicate<String> reads = text -> text.startsWith("cat ") || text.startsWith("ls");
-            return CommandClassification.of(reads.test(command.value()) ? CommandClass.READ_ONLY : CommandClass.SAFE);
+            return new io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier().classify(command);
         }
 
         @Override

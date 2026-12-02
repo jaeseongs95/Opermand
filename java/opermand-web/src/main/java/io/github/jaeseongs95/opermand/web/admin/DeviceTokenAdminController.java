@@ -52,6 +52,7 @@ public class DeviceTokenAdminController {
 
     @PostMapping("/api/devices")
     public ResponseEntity<IssuedDeviceResponse> issueDevice(HttpServletRequest request, Authentication authentication) {
+        helper.requireStepUp(request, authentication);
         helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
         JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
         helper.requireExactOrAllowedKeys(body, Set.of("name"), Set.of(), "INVALID_OPERATION_INPUT");
@@ -76,7 +77,8 @@ public class DeviceTokenAdminController {
     }
 
     @PostMapping("/api/devices/{id:[A-Za-z0-9_-]{22}}/revoke")
-    public RevokedDeviceResponse revokeDevice(@PathVariable("id") String id, Authentication authentication) {
+    public RevokedDeviceResponse revokeDevice(HttpServletRequest request, @PathVariable("id") String id, Authentication authentication) {
+        helper.requireStepUp(request, authentication);
         String actor = helper.requirePrincipal(authentication).getName();
         DeviceTokenRevocationResult result = deviceTokens.revoke(new DeviceTokenId(id), actor);
         return switch (result) {

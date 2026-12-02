@@ -47,6 +47,23 @@ class SensitiveTextTest {
         "cat /etc/sudo*",
         "cat /etc/*",
         "cat /*/shadow",
+        "cat /*/*",
+        "cat ~/.s*/*",
+        "cat ~/.*",
+        "cat /etc/opermand/*",
+        "cat /etc/opermand/opermand.conf",
+        "cat /p*/1234/environ",
+        "cat /proc/1234/status",
+        "cat /proc/1?environ",
+        "cat /proc/1[a-z]environ",
+        "cat /etc/sh[z]dow",
+        "cat /etc/[unclosed",
+        "cat /etc/os-release?",
+        "ls /etc/*.conf",
+        "ls /var/log/*",
+        "ls /*/*",
+        "ls .*",
+        "cat .*",
         "cat /proc/self/environ",
         "cat /proc/self/./environ",
         "cat /proc/1234/environ",
@@ -158,21 +175,10 @@ class SensitiveTextTest {
         "head -n 20 app.log",
         "grep ERROR server.log",
         "ls /tmp",
-        "ls /etc/*.conf",
-        "ls /var/log/*",
-        "ls /*/*",
-        "ls .*",
         "cat /proc/cpuinfo",
         "cat /proc/meminfo",
-        "cat /proc/1234/status",
         "cat /usr/share/environment",
         "cat /etc/shad",
-        "cat /etc/shad[",
-        "cat /proc/1?environ",
-        "cat /proc/1[a-z]environ",
-        "cat /etc/sh[z]dow",
-        "cat /etc/[unclosed",
-        "cat /etc/os-release?",
         "cat '/tmp/a\\b'",
         "cat \"/tmp/a\\b\"",
         "cat /tmp/a\\",
@@ -209,16 +215,42 @@ class SensitiveTextTest {
         assertThat(classifier.classify(new CommandText("docker inspect mycontainer")).commandClass()).isEqualTo(CommandClass.SAFE);
         assertThat(classifier.classify(new CommandText("ps auxe")).commandClass()).isEqualTo(CommandClass.SAFE);
         assertThat(classifier.classify(new CommandText("ps e")).commandClass()).isEqualTo(CommandClass.SAFE);
+        for (String recGrep : new String[] {
+            "grep -r \"\" ~",
+            "grep -R foo ~",
+            "grep -rn foo /var/log",
+            "grep -inr foo /var/log",
+            "grep --recursive foo .",
+            "grep --dereference-recursive foo .",
+            "grep -d recurse foo ~",
+            "grep -drecurse foo ~",
+            "grep -d=recurse foo ~",
+            "grep --directories=recurse foo ~",
+            "grep --directories recurse foo ~"
+        }) {
+            assertThat(classifier.classify(new CommandText(recGrep)).commandClass()).as(recGrep).isEqualTo(CommandClass.SAFE);
+        }
+        for (String safeGrep : new String[] {
+            "grep -e -r /var/log/app.log",
+            "grep -d skip foo app.log",
+            "grep -dskip foo app.log",
+            "grep --exclude-dir .git foo app.log",
+            "grep -- -r app.log",
+            "grep -E \"foo*\" /var/log/app.log"
+        }) {
+            assertThat(classifier.classify(new CommandText(safeGrep)).commandClass()).as(safeGrep).isEqualTo(CommandClass.READ_ONLY);
+            assertThat(new SensitiveText(safeGrep).isSensitive()).as(safeGrep).isFalse();
+        }
         assertThat(new SensitiveText("cat /proc/self/root/etc/shadow").isSensitive()).isTrue();
     }
 
     @Test
     @Timeout(5)
-    @DisplayName("Adversarial glob patterns complete in linear time without backtracking")
+    @DisplayName("Glob path checks and non-path wildcard scanning complete in linear time without backtracking")
     void adversarialGlobsStayLinearTime() {
-        String evilGlob = "cat /etc/" + "*a".repeat(2000) + "!";
+        String manyParts = "cat " + "*a".repeat(2000) + "!";
         long start = System.nanoTime();
-        assertThat(new SensitiveText(evilGlob).isSensitive()).isFalse();
+        assertThat(new SensitiveText(manyParts).isSensitive()).isFalse();
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1));
 
         String manyStars = "cat /etc/" + "*".repeat(5000) + "shadow";

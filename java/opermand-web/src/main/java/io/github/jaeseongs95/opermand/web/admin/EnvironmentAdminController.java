@@ -5,14 +5,14 @@ import java.util.Objects;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Optional {@code GET /api/environment}, {@code POST /api/environment}, and {@code POST /api/environment/restart}
- * endpoints ({@code auth30: owner}, U9). Registered ONLY when an {@link EnvironmentEditorPort} bean exists
- *.
+ * endpoints ({@code auth30: owner}). Registered ONLY when an {@link EnvironmentEditorPort} bean exists.
  */
 @RestController
 @ConditionalOnBean(EnvironmentEditorPort.class)
@@ -34,13 +34,15 @@ public class EnvironmentAdminController {
     }
 
     @PostMapping("/api/environment")
-    public EnvironmentEditorPort.EnvironmentMutationView saveEnvironment(HttpServletRequest request) {
+    public EnvironmentEditorPort.EnvironmentMutationView saveEnvironment(HttpServletRequest request, Authentication authentication) {
+        helper.requireStepUp(request, authentication);
         String json = readValidatedJsonBody(request);
         return editor.save(json);
     }
 
     @PostMapping("/api/environment/restart")
-    public EnvironmentEditorPort.EnvironmentMutationView restartEnvironment(HttpServletRequest request) {
+    public EnvironmentEditorPort.EnvironmentMutationView restartEnvironment(HttpServletRequest request, Authentication authentication) {
+        helper.requireStepUp(request, authentication);
         String json = readValidatedJsonBody(request);
         return editor.restart(json);
     }
