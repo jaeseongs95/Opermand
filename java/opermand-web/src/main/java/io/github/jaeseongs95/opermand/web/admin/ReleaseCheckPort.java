@@ -17,7 +17,34 @@ public interface ReleaseCheckPort {
         String status,
         String releaseUrl,
         String publishedAt,
-        long checkedAt
+        long checkedAt,
+        boolean selfUpdateSupported,
+        String selfUpdateReason
     ) {
+        public ReleaseStatusView(
+            String currentVersion,
+            String latestVersion,
+            boolean updateAvailable,
+            String status,
+            String releaseUrl,
+            String publishedAt,
+            long checkedAt
+        ) {
+            this(currentVersion, latestVersion, updateAvailable, status, releaseUrl, publishedAt, checkedAt, false, "UNAVAILABLE");
+        }
+
+        public ReleaseStatusView withSelfUpdate(boolean supported, String reason) {
+            return new ReleaseStatusView(
+                currentVersion,
+                latestVersion,
+                updateAvailable,
+                status,
+                releaseUrl,
+                publishedAt,
+                checkedAt,
+                supported,
+                reason
+            );
+        }
     }
 }

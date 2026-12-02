@@ -8,7 +8,10 @@ import java.util.Set;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -61,6 +64,7 @@ public class AdminSystemController {
     private static final String HEADER_PRESERVATION_CONTRACT = "X-Maintenance-Preservation-Contract";
 
     private final ReleaseCheckPort releaseCheck;
+    private final ReleaseUpdatePort releaseUpdate;
     private final CapacityService capacityService;
     private final CommandPolicyService commandPolicyService;
     private final MaintenanceService maintenanceService;
@@ -75,7 +79,21 @@ public class AdminSystemController {
         OperationQueueView queueView,
         AdminRequestHelper helper
     ) {
+        this(releaseCheck, null, capacityService, commandPolicyService, maintenanceService, queueView, helper);
+    }
+
+    @Autowired
+    public AdminSystemController(
+        ReleaseCheckPort releaseCheck,
+        ObjectProvider<ReleaseUpdatePort> releaseUpdateProvider,
+        CapacityService capacityService,
+        CommandPolicyService commandPolicyService,
+        MaintenanceService maintenanceService,
+        OperationQueueView queueView,
+        AdminRequestHelper helper
+    ) {
         this.releaseCheck = Objects.requireNonNull(releaseCheck, "releaseCheck");
+        this.releaseUpdate = releaseUpdateProvider != null ? releaseUpdateProvider.getIfAvailable() : null;
         this.capacityService = Objects.requireNonNull(capacityService, "capacityService");
         this.commandPolicyService = Objects.requireNonNull(commandPolicyService, "commandPolicyService");
         this.maintenanceService = Objects.requireNonNull(maintenanceService, "maintenanceService");
@@ -89,7 +107,46 @@ public class AdminSystemController {
     public ReleaseCheckPort.ReleaseStatusView version(HttpServletRequest request) {
         helper.validateAllowedSingleParams(request, Set.of("refresh"), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         boolean refresh = "1".equals(request.getParameter("refresh"));
-        return releaseCheck.check(refresh);
+        ReleaseCheckPort.ReleaseStatusView status = releaseCheck.check(refresh);
+        if (releaseUpdate != null) {
+            ReleaseUpdatePort.SelfUpdateCapability cap = releaseUpdate.capability();
+            return status.withSelfUpdate(cap.supported(), cap.reason());
+        }
+        return status;
+    }
+
+    @PostMapping("/api/version/update")
+    public ReleaseUpdatePort.SelfUpdateResult triggerUpdate(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
+        helper.requireStepUp(request, authentication);
+        JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
+        helper.requireExactOrAllowedKeys(
+            body,
+            Set.of("acknowledged"),
+            Set.of("expectedTag"),
+            RequestErrorCode.INVALID_OPERATION_INPUT.name()
+        );
+        JsonNode ack = body.get("acknowledged");
+        if (ack == null || !ack.isBoolean() || !ack.booleanValue()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        }
+        JsonNode expectedTagNode = body.get("expectedTag");
+        String expectedTag = null;
+        if (expectedTagNode != null && !expectedTagNode.isNull()) {
+            if (!expectedTagNode.isString()) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+            }
+            String trimmed = expectedTagNode.asString().trim();
+            if (trimmed.isEmpty() || trimmed.length() > 64) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+            }
+            expectedTag = trimmed;
+        }
+        if (releaseUpdate == null) {
+            throw new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, "SELF_UPDATE_UNAVAILABLE");
+        }
+        return releaseUpdate.triggerUpdate(expectedTag);
     }
 
     // ---- Capacity ----

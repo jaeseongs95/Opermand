@@ -1,0 +1,547 @@
+package io.github.jaeseongs95.opermand.server.lifecycle;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.net.URL;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.jar.Attributes;
+import java.util.jar.Manifest;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.TaskScheduler;
+
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
+import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+
+/**
+ * Hardened one-click release self-updater backed by GitHub Releases + {@code SHA256SUMS.txt} verification,
+ * Boot executable JAR validation, {@link StartupFailureGuard} rollback markers, and supervised restart exit code {@code 75}.
+ */
+public class PortalReleaseUpdater implements ReleaseUpdatePort {
+
+    public static final String DEFAULT_DOWNLOAD_BASE_URL = "https://github.com/jaeseongs95/Opermand/releases/download/";
+    private static final String ASSET_JAR_NAME = "opermand-server.jar";
+    private static final String ASSET_CHECKSUMS_NAME = "SHA256SUMS.txt";
+    private static final String EXPECTED_START_CLASS = "io.github.jaeseongs95.opermand.server.PortalServerApplication";
+    private static final String EXPECTED_MAIN_CLASS = "org.springframework.boot.loader.launch.JarLauncher";
+    private static final int MAX_REDIRECTS = 3;
+    private static final int MAX_CHECKSUMS_BYTES = 64 * 1024;
+    private static final long MAX_JAR_BYTES = 256L * 1024L * 1024L;
+    private static final long RESTART_DELAY_MILLIS = 300L;
+    private static final Set<String> PINNED_RELEASE_HOSTS = Set.of(
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    );
+    private static final Pattern SEMVER = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)$");
+    private static final int SHA256_HEX_LEN = 64;
+    private static final Logger LOG = LoggerFactory.getLogger(PortalReleaseUpdater.class);
+
+    private final ReleaseCheckPort releaseCheck;
+    private final RestartRequester restartRequester;
+    private final RestartGate restartGate;
+    private final StartupFailureGuard failureGuard;
+    private final SupervisorKind supervisor;
+    private final TaskScheduler taskScheduler;
+    private final Clock clock;
+    private final HttpClient httpClient;
+    private final Path targetJarOverride;
+    private final URI downloadBaseUri;
+    private final boolean customDownloadBase;
+    private final AtomicBoolean updating = new AtomicBoolean(false);
+
+    public PortalReleaseUpdater(
+        ReleaseCheckPort releaseCheck,
+        RestartRequester restartRequester,
+        RestartGate restartGate,
+        StartupFailureGuard failureGuard,
+        SystemdEntry systemdEntry,
+        Environment environment,
+        TaskScheduler taskScheduler,
+        Clock clock
+    ) {
+        this(
+            releaseCheck,
+            restartRequester,
+            restartGate,
+            failureGuard,
+            systemdEntry.detectSupervisor(environment, WindowsServiceEntry.isWindowsServiceActive()),
+            taskScheduler,
+            clock,
+            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(15)).build(),
+            null,
+            null
+        );
+    }
+
+    public PortalReleaseUpdater(
+        ReleaseCheckPort releaseCheck,
+        RestartRequester restartRequester,
+        RestartGate restartGate,
+        StartupFailureGuard failureGuard,
+        SupervisorKind supervisor,
+        TaskScheduler taskScheduler,
+        Clock clock,
+        HttpClient httpClient,
+        Path targetJarOverride,
+        URI downloadBaseUriOverride
+    ) {
+        this.releaseCheck = Objects.requireNonNull(releaseCheck, "releaseCheck");
+        this.restartRequester = Objects.requireNonNull(restartRequester, "restartRequester");
+        this.restartGate = Objects.requireNonNull(restartGate, "restartGate");
+        this.failureGuard = Objects.requireNonNull(failureGuard, "failureGuard");
+        this.supervisor = Objects.requireNonNull(supervisor, "supervisor");
+        this.taskScheduler = Objects.requireNonNull(taskScheduler, "taskScheduler");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
+        this.targetJarOverride = targetJarOverride;
+        this.customDownloadBase = downloadBaseUriOverride != null;
+        this.downloadBaseUri = downloadBaseUriOverride != null
+            ? ensureTrailingSlash(downloadBaseUriOverride)
+            : URI.create(DEFAULT_DOWNLOAD_BASE_URL);
+    }
+
+    @Override
+    public SelfUpdateCapability capability() {
+        if (supervisor == SupervisorKind.WINDOWS_SERVICE && targetJarOverride == null) {
+            return new SelfUpdateCapability(false, "WINDOWS_SERVICE_MANUAL_UPDATE");
+        }
+        if (supervisor == SupervisorKind.NONE && targetJarOverride == null) {
+            return new SelfUpdateCapability(false, "NO_SUPERVISOR");
+        }
+        JarResolution jar = resolveAndValidateTargetJar();
+        if (!(jar instanceof JarResolution.Ready)) {
+            return new SelfUpdateCapability(false, ((JarResolution.Unavailable) jar).reason());
+        }
+        return new SelfUpdateCapability(true, "READY");
+    }
+
+    @Override
+    public SelfUpdateResult triggerUpdate(String expectedTag) {
+        if (!updating.compareAndSet(false, true)) {
+            throw new AdminApiException(HttpStatus.CONFLICT, "UPDATE_IN_PROGRESS");
+        }
+        boolean restartScheduled = false;
+        Path tempJar = null;
+        try {
+            SelfUpdateCapability cap = capability();
+            if (!cap.supported()) {
+                throw new AdminApiException(HttpStatus.CONFLICT, cap.reason());
+            }
+            List<String> blockers = restartGate.activeBlockers();
+            if (!blockers.isEmpty()) {
+                throw new AdminApiException(HttpStatus.CONFLICT, "RESTART_BUSY");
+            }
+            ReleaseCheckPort.ReleaseStatusView release = releaseCheck.check(true);
+            String currentVer = normalizeVersion(release.currentVersion());
+            String latestVer = normalizeVersion(release.latestVersion());
+            if (!release.updateAvailable() || currentVer == null || latestVer == null || compareSemver(latestVer, currentVer) <= 0) {
+                throw new AdminApiException(HttpStatus.CONFLICT, "NO_UPDATE_AVAILABLE");
+            }
+            String tag = "v" + latestVer;
+            if (expectedTag != null) {
+                String normalizedExpected = normalizeVersion(expectedTag);
+                if (normalizedExpected == null || !normalizedExpected.equals(latestVer)) {
+                    throw new AdminApiException(HttpStatus.CONFLICT, "RELEASE_VERSION_CHANGED");
+                }
+            }
+
+            JarResolution.Ready resolved = (JarResolution.Ready) resolveAndValidateTargetJar();
+            Path targetJar = resolved.jarPath();
+            Path jarDir = resolved.jarDir();
+
+            URI checksumsUri = downloadBaseUri.resolve(tag + "/" + ASSET_CHECKSUMS_NAME);
+            URI jarUri = downloadBaseUri.resolve(tag + "/" + ASSET_JAR_NAME);
+
+            String checksumsText = downloadText(checksumsUri, MAX_CHECKSUMS_BYTES);
+            byte[] expectedSha256 = parseExpectedSha256(checksumsText, ASSET_JAR_NAME);
+
+            tempJar = Files.createTempFile(jarDir, ".opermand-update-", ".jar.tmp");
+            byte[] actualSha256 = downloadFileAndDigest(jarUri, tempJar, MAX_JAR_BYTES);
+            if (!MessageDigest.isEqual(expectedSha256, actualSha256)) {
+                throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_CHECKSUM_MISMATCH");
+            }
+            verifyBootExecutableJar(tempJar);
+
+            // Re-check blockers right before swapping binaries.
+            if (!restartGate.activeBlockers().isEmpty()) {
+                throw new AdminApiException(HttpStatus.CONFLICT, "RESTART_BUSY");
+            }
+
+            Path backupJar = jarDir.resolve(targetJar.getFileName().toString() + ".bak." + clock.instant().getEpochSecond());
+            Files.copy(targetJar, backupJar, StandardCopyOption.REPLACE_EXISTING);
+            failureGuard.writePending(targetJar, backupJar);
+            try {
+                atomicReplace(tempJar, targetJar);
+            } catch (IOException moveEx) {
+                try {
+                    Files.deleteIfExists(failureGuard.markerPath());
+                } catch (IOException cleanupEx) {
+                    LOG.warn("Failed to remove pending marker after aborted JAR swap: {}", cleanupEx.getMessage());
+                }
+                throw moveEx;
+            }
+            LOG.info("Verified & staged release v{} at {}; scheduling supervised restart", latestVer, targetJar);
+            taskScheduler.schedule(() -> {
+                RestartOutcome outcome = restartRequester.requestRestart(RestartReason.RELEASE_UPGRADE);
+                if (outcome instanceof RestartOutcome.Refused refused) {
+                    LOG.error("Scheduled release upgrade restart refused ({}): blockers={}", refused.reason(), refused.activeBlockers());
+                }
+            }, clock.instant().plusMillis(RESTART_DELAY_MILLIS));
+            restartScheduled = true;
+            return new SelfUpdateResult(
+                "RESTARTING",
+                currentVer,
+                latestVer,
+                "Release " + tag + " verified and installed; service restart scheduled.",
+                true
+            );
+        } catch (AdminApiException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            LOG.warn("Self-update I/O failure: {}", ex.getMessage());
+            throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+        } finally {
+            if (tempJar != null && !restartScheduled) {
+                try {
+                    Files.deleteIfExists(tempJar);
+                } catch (IOException cleanupEx) {
+                    LOG.warn("Could not clean temporary staged JAR {}: {}", tempJar, cleanupEx.getMessage());
+                }
+            }
+            if (!restartScheduled) {
+                updating.set(false);
+            }
+        }
+    }
+
+    private JarResolution resolveAndValidateTargetJar() {
+        Path rawTarget = targetJarOverride != null ? targetJarOverride : resolveRunningJarPath();
+        if (rawTarget == null) {
+            return new JarResolution.Unavailable("TARGET_JAR_NOT_RESOLVED");
+        }
+        Path jarPath = rawTarget.toAbsolutePath().normalize();
+        Path jarDir = jarPath.getParent();
+        if (jarDir == null) {
+            return new JarResolution.Unavailable("TARGET_JAR_NOT_RESOLVED");
+        }
+        if (Files.isSymbolicLink(jarPath) || Files.isSymbolicLink(jarDir)) {
+            return new JarResolution.Unavailable("SYMLINK_NOT_ALLOWED");
+        }
+        if (!Files.isRegularFile(jarPath, LinkOption.NOFOLLOW_LINKS)
+            || !jarPath.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            return new JarResolution.Unavailable("TARGET_JAR_NOT_RESOLVED");
+        }
+        if (!Files.isDirectory(jarDir, LinkOption.NOFOLLOW_LINKS)
+            || !Files.isWritable(jarDir)
+            || !Files.isWritable(jarPath)) {
+            return new JarResolution.Unavailable("TARGET_JAR_NOT_WRITABLE");
+        }
+        return new JarResolution.Ready(jarPath, jarDir);
+    }
+
+    private static Path resolveRunningJarPath() {
+        try {
+            var source = PortalReleaseUpdater.class.getProtectionDomain().getCodeSource();
+            URL location = source != null ? source.getLocation() : null;
+            if (location == null) {
+                return null;
+            }
+            String spec = location.toString();
+            if (spec.startsWith("jar:")) {
+                String inner = spec.substring("jar:".length());
+                if (inner.startsWith("nested:")) {
+                    inner = inner.substring("nested:".length());
+                    int bang = inner.indexOf("/!");
+                    if (bang >= 0) {
+                        inner = inner.substring(0, bang);
+                    }
+                    if (!inner.startsWith("file:")) {
+                        inner = "file:" + inner;
+                    }
+                    return pathIfJar(URI.create(inner));
+                }
+                int bang = inner.indexOf("!/");
+                String outer = bang >= 0 ? inner.substring(0, bang) : inner;
+                return pathIfJar(URI.create(outer));
+            }
+            if ("file".equalsIgnoreCase(location.getProtocol())) {
+                return pathIfJar(location.toURI());
+            }
+            return null;
+        } catch (RuntimeException | java.net.URISyntaxException ex) {
+            LOG.debug("Could not resolve running JAR location from CodeSource: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private static Path pathIfJar(URI fileUri) {
+        if (!"file".equalsIgnoreCase(fileUri.getScheme())) {
+            return null;
+        }
+        Path p = Path.of(fileUri).toAbsolutePath().normalize();
+        return p.getFileName() != null && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar") ? p : null;
+    }
+
+    private String downloadText(URI initialUri, int maxBytes) throws IOException {
+        HttpResponse<InputStream> response = openWithSafeRedirects(initialUri, Duration.ofSeconds(30));
+        try (InputStream in = response.body()) {
+            byte[] buf = new byte[4096];
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(maxBytes, 8192));
+            int total = 0;
+            int read;
+            while ((read = in.read(buf)) >= 0) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_ASSET_TOO_LARGE");
+                }
+                out.write(buf, 0, read);
+            }
+            return out.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    private byte[] downloadFileAndDigest(URI initialUri, Path dest, long maxBytes) throws IOException {
+        HttpResponse<InputStream> response = openWithSafeRedirects(initialUri, Duration.ofSeconds(120));
+        StreamDigest digester = StreamDigest.sha256();
+        byte[] buf = new byte[16 * 1024];
+        long total = 0L;
+        try (InputStream in = response.body(); OutputStream out = Files.newOutputStream(dest)) {
+            int read;
+            while ((read = in.read(buf)) >= 0) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_ASSET_TOO_LARGE");
+                }
+                digester.update(buf, 0, read);
+                out.write(buf, 0, read);
+            }
+        }
+        return HexFormat.of().parseHex(digester.finishSha256().hex());
+    }
+
+    private HttpResponse<InputStream> openWithSafeRedirects(URI initialUri, Duration timeout) throws IOException {
+        URI current = initialUri;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            validateDownloadUri(current);
+            HttpRequest request = HttpRequest.newBuilder(current)
+                .timeout(timeout)
+                .header(HttpHeaders.USER_AGENT, "Opermand-SelfUpdater/1.0")
+                .GET()
+                .build();
+            HttpResponse<InputStream> response;
+            try {
+                response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+            }
+            int status = response.statusCode();
+            if (status >= 200 && status < 300) {
+                return response;
+            }
+            InputStream body = response.body();
+            if (body != null) {
+                body.close();
+            }
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = response.headers().firstValue(HttpHeaders.LOCATION).orElse(null);
+                if (location == null || location.isBlank()) {
+                    throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+                }
+                current = current.resolve(location.trim());
+                continue;
+            }
+            throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+        }
+        throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+    }
+
+    private void validateDownloadUri(URI uri) {
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+        if (customDownloadBase) {
+            String baseScheme = downloadBaseUri.getScheme() != null ? downloadBaseUri.getScheme().toLowerCase(Locale.ROOT) : "";
+            String baseHost = downloadBaseUri.getHost() != null ? downloadBaseUri.getHost().toLowerCase(Locale.ROOT) : "";
+            if (!baseScheme.equals(scheme) || !baseHost.equals(host) || downloadBaseUri.getPort() != uri.getPort()) {
+                throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_HOST_REJECTED");
+            }
+            return;
+        }
+        if (!"https".equals(scheme) || !PINNED_RELEASE_HOSTS.contains(host)) {
+            throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_HOST_REJECTED");
+        }
+    }
+
+    static byte[] parseExpectedSha256(String checksumsText, String assetName) {
+        if (checksumsText == null || checksumsText.isBlank()) {
+            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_CHECKSUMS_INVALID");
+        }
+        String matchedHex = null;
+        for (String line : checksumsText.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            ParsedChecksumLine parsed = parseChecksumLine(trimmed);
+            if (parsed == null) {
+                continue;
+            }
+            String hex = parsed.hex();
+            String path = parsed.assetPath();
+            if (assetName.equals(path) || path.endsWith("/" + assetName)) {
+                if (matchedHex != null) {
+                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_CHECKSUMS_INVALID");
+                }
+                matchedHex = hex;
+            }
+        }
+        if (matchedHex == null) {
+            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_CHECKSUMS_INVALID");
+        }
+        return HexFormat.of().parseHex(matchedHex);
+    }
+
+    private static ParsedChecksumLine parseChecksumLine(String trimmed) {
+        if (trimmed.length() <= SHA256_HEX_LEN) {
+            return null;
+        }
+        for (int i = 0; i < SHA256_HEX_LEN; i++) {
+            char c = trimmed.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex) {
+                return null;
+            }
+        }
+        int idx = SHA256_HEX_LEN;
+        if (!Character.isWhitespace(trimmed.charAt(idx))) {
+            return null;
+        }
+        while (idx < trimmed.length() && Character.isWhitespace(trimmed.charAt(idx))) {
+            idx++;
+        }
+        if (idx < trimmed.length() && trimmed.charAt(idx) == '*') {
+            idx++;
+        }
+        if (idx >= trimmed.length()) {
+            return null;
+        }
+        String assetPath = trimmed.substring(idx).trim();
+        if (assetPath.isEmpty()) {
+            return null;
+        }
+        return new ParsedChecksumLine(trimmed.substring(0, SHA256_HEX_LEN).toLowerCase(Locale.ROOT), assetPath);
+    }
+
+    private record ParsedChecksumLine(String hex, String assetPath) {
+    }
+
+    private static void verifyBootExecutableJar(Path jarFile) {
+        try (ZipFile zip = new ZipFile(jarFile.toFile(), StandardCharsets.UTF_8)) {
+            ZipEntry manifestEntry = zip.getEntry("META-INF/MANIFEST.MF");
+            if (manifestEntry == null) {
+                throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_JAR_INVALID");
+            }
+            try (InputStream in = zip.getInputStream(manifestEntry)) {
+                Manifest manifest = new Manifest(in);
+                Attributes attrs = manifest.getMainAttributes();
+                String mainClass = attrs.getValue("Main-Class");
+                String startClass = attrs.getValue("Start-Class");
+                if (!EXPECTED_MAIN_CLASS.equals(mainClass) || !EXPECTED_START_CLASS.equals(startClass)) {
+                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_JAR_INVALID");
+                }
+            }
+        } catch (AdminApiException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_JAR_INVALID");
+        }
+    }
+
+    private static void atomicReplace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ex) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static URI ensureTrailingSlash(URI uri) {
+        String text = uri.toString();
+        return text.endsWith("/") ? uri : URI.create(text + "/");
+    }
+
+    private static String normalizeVersion(String tag) {
+        if (tag == null) {
+            return null;
+        }
+        String trimmed = tag.trim();
+        if (trimmed.startsWith("v") || trimmed.startsWith("V")) {
+            trimmed = trimmed.substring(1);
+        }
+        return SEMVER.matcher(trimmed).matches() ? trimmed : null;
+    }
+
+    private static int compareSemver(String left, String right) {
+        int[] a = parseSemverParts(left);
+        int[] b = parseSemverParts(right);
+        for (int i = 0; i < 3; i++) {
+            int cmp = Integer.compare(a[i], b[i]);
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return 0;
+    }
+
+    private static int[] parseSemverParts(String version) {
+        Matcher m = SEMVER.matcher(version);
+        if (!m.matches()) {
+            throw new IllegalArgumentException("Invalid semver: " + version);
+        }
+        return new int[]{
+            Integer.parseInt(m.group(1)),
+            Integer.parseInt(m.group(2)),
+            Integer.parseInt(m.group(3))
+        };
+    }
+
+    private sealed interface JarResolution permits JarResolution.Ready, JarResolution.Unavailable {
+        record Ready(Path jarPath, Path jarDir) implements JarResolution {
+        }
+
+        record Unavailable(String reason) implements JarResolution {
+        }
+    }
+}

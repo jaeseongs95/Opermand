@@ -77,8 +77,8 @@ fi
 %systemd_postun_with_restart opermand.service
 
 %files
-%attr(0755,root,root) %dir /usr/lib/opermand
-%attr(0644,root,root) /usr/lib/opermand/opermand.jar
+%attr(0750,opermand,opermand) %dir /usr/lib/opermand
+%attr(0640,opermand,opermand) /usr/lib/opermand/opermand.jar
 %attr(0644,root,root) %{_unitdir}/opermand.service
 %dir %attr(0700,opermand,opermand) /var/lib/opermand
 %dir %attr(0700,opermand,opermand) /etc/opermand
