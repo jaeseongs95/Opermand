@@ -28,6 +28,8 @@ import java.util.Set;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -50,10 +52,11 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
  * {@link EnvironmentEditorPort} implementation editing {@code SettingsKeys.allowedKeys()} (excluding terminal-only
  * and removed keys) with owner-only backups via {@link PrivateStorages}, SHA-256 optimistic concurrency control,
  * atomic file replacement, {@link StartupFailureGuard} rollback markers, and {@link RestartRequester} integration
- * (stage 4 design A.8, B-11, {@code S4-RL-03..07}).
+ *.
  */
 public class EnvironmentFileEditor implements EnvironmentEditorPort {
 
+    private static final Logger LOG = LoggerFactory.getLogger(EnvironmentFileEditor.class);
     static final Set<String> SECRET_KEYS = Set.of(
         "BRIDGE_MCP_TOKEN",
         "BRIDGE_MCP_AGENT_TOKENS",
@@ -85,7 +88,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     private static final int MAX_VALUE_BYTES = 8192;
     private static final JsonFactory JSON = new JsonFactory();
 
-    /** Atomic file replacement seam for deterministic write-failure testing ({@code S4-RL-06}). */
+    /** Atomic file replacement seam for deterministic write-failure testing. */
     @FunctionalInterface
     interface FileReplacer {
         void replace(Path sourceTemp, Path target) throws IOException;
@@ -427,8 +430,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             if (!moved) {
                 try {
                     Files.deleteIfExists(tempFile);
-                } catch (IOException ignored) {
-                    // Best-effort cleanup of failed temp write
+                } catch (IOException ex) {
+                    LOG.debug("Best-effort temp file cleanup failed: {}", tempFile.getFileName(), ex);
                 }
             }
         }

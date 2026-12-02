@@ -145,7 +145,7 @@ class JdbcRestartRecoveryTest {
     }
 
     /**
-     * in 3.0: the 2.x case stored seven states, one of them {@code accepted}, and expected no UPDATE at all. 3.0.0 has no {@code accepted} (S-D0119-10); the six
+     * in 3.0: the 2.x case stored seven states, one of them {@code accepted}, and expected no UPDATE at all. 3.0.0 has no {@code accepted}; the six
      * states that are terminal, and a queued operation (T19 withdrawn: it stays queued), are what a restart
      * must leave untouched. The 2.x trigger that refused every UPDATE is replaced by a comparison of every stored row before and after, which runs the same on every DBMS.
      */
@@ -185,7 +185,7 @@ class JdbcRestartRecoveryTest {
     /**
      * in 3.0: the 2.x case turned queued into unknown. T19 is withdrawn (main's ruling, design 2.3): a queued operation was never tried and stays queued, so
      * two operations are changed here (a running one becomes unknown, a pending one expires) and the queued one is not. 3.0.0 has no {@code accepted} and no {@code evaluating}
-     * row to close (S-D0119-10: an operation is stored once, in the state its judgement gives, so no crash between two commits leaves one). 2.x kept a result on the rows
+     * row to close. 2.x kept a result on the rows
      * it changed; in 3.0 an operation has no result before it is settled, so the retained result is the one of the completed operation.
      */
     @Test

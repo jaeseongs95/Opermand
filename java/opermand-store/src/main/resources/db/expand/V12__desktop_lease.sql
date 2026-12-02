@@ -1,4 +1,4 @@
--- Persistent desktop lease table (stage 4 design B-13, S4-MC-06, S4-MC-07, S4-MC-11, S4-MC-12).
+-- Persistent desktop lease table.
 -- ANSI types only; CASE checks avoid H2 2.4.240 IN(...) session-retention bugs.
 
 CREATE TABLE desktop_lease (

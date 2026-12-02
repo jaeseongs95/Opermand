@@ -20,7 +20,7 @@ class BridgeTargetsConverterTest {
     private final BridgeTargetsConverter converter = new BridgeTargetsConverter();
 
     @Test
-    @DisplayName("S4-ST-06: parses empty input, Linux targets with POSIX python and capacity overrides, and Windows targets")
+    @DisplayName("parses empty input, Linux targets with POSIX python and capacity overrides, and Windows targets")
     void parsesValidTargets() {
         assertThat(converter.convert(null).isEmpty()).isTrue();
         assertThat(converter.convert("   ").isEmpty()).isTrue();
@@ -75,7 +75,7 @@ class BridgeTargetsConverterTest {
     }
 
     @Test
-    @DisplayName("S4-ST-06: rejects malformed JSON, duplicate target IDs, unknown fields, and invalid platform blocks")
+    @DisplayName("rejects malformed JSON, duplicate target IDs, unknown fields, and invalid platform blocks")
     void rejectsMalformedOrInvalidTargets() {
         assertThatThrownBy(() -> converter.convert("{not-an-array}")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\"")).isInstanceOf(IllegalArgumentException.class);

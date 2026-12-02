@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
  * made, and only before anything is sent), asks the owner's {@code DispatchGuard} once more, and hands the command to an {@link ExecSupervisor}, which owns it until it is
  * settled. The answer is always an {@link ExecutionReport}; the one thing thrown is the guard's {@code DispatchRefusedException}, with the lease given back first.
  *
- * <p>The request is sent at most once: nothing here, in the pool or in the supervisor repeats an exec request, whatever failed (decision D3-08, case S3-EX-09).
+ * <p>The request is sent at most once: nothing here, in the pool or in the supervisor repeats an exec request, whatever failed.
  * The three ways a command can fail to run stay three values: no session ({@code SSH_CONNECT_FAILED}, stage {@code ssh_connect}), no channel
  * ({@code SSH_CHANNEL_OPEN_FAILED}), and a transport lost after the request ({@code TRANSPORT_LOST}, unknown); a full execution queue is the scheduler's, never an adapter result.
  */

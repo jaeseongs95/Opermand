@@ -10,7 +10,7 @@ import java.nio.file.Path;
  * @param host       the host name or address of the server
  * @param port       its port
  * @param idlePort   a second port of the same server on which sshd closes a connection that has had no open channel for a few seconds ({@code Match LocalPort} with
- *                   {@code UnusedConnectionTimeout}, set up by the CI preparation scripts); only case S-D0038-01 connects to it
+ * {@code UnusedConnectionTimeout}, set up by the CI preparation scripts); only connects to it
  * @param user       the account the tests log in as
  * @param keyFile    the private key file of that account (an unencrypted key)
  * @param knownHosts the known_hosts file that holds the server's host key

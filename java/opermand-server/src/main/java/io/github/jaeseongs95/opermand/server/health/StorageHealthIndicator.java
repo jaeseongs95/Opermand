@@ -19,7 +19,7 @@ import io.github.jaeseongs95.opermand.server.assembly.StorageSettings;
 
 /**
  * Actuator {@link HealthIndicator} verifying database connectivity and data-directory writability
- * (stage 4 design A.2, B-5, S4-HE-01, S4-HE-02). Details are never exposed on {@code /health}.
+ *. Details are never exposed on {@code /health}.
  */
 @Component
 public class StorageHealthIndicator implements HealthIndicator {

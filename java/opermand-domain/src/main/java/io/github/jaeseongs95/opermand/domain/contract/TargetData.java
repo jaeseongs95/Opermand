@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.domain.contract;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import java.util.Objects;
 
 /**
@@ -12,7 +13,7 @@ import java.util.Objects;
  * <p>The component is named {@code isDefault} on the wire; {@link JsonProperty} pins that name so that it is not read as the bean property {@code default}.
  */
 @JsonInclude(JsonInclude.Include.ALWAYS)
-public record TargetData(String id, String displayName, boolean enabled, @JsonProperty("isDefault") boolean isDefault, String revision, PlatformWire platform,
+public record TargetData(String id, String displayName, boolean enabled, @JsonProperty("isDefault") boolean isDefault, String revision, TargetOs platform,
                          TargetCapabilitiesData capabilities, @JsonInclude(JsonInclude.Include.NON_NULL) GuiDescriptor gui, FilePolicyData filePolicy) {
 
     public TargetData {

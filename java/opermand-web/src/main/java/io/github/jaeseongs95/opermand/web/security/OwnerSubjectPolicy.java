@@ -5,7 +5,7 @@ import java.util.Objects;
 import org.springframework.stereotype.Component;
 
 /**
- * Single-owner OIDC account policy (stage 4 design §0.3, A.3, S4-SE-04..06).
+ * Single-owner OIDC account policy.
  * Grants {@code OWNER} authority if and only if the ID token's {@code iss} matches {@code BRIDGE_OIDC_ISSUER}
  * and {@code sub} matches {@code BRIDGE_OIDC_OWNER_SUBJECT} exactly.
  */

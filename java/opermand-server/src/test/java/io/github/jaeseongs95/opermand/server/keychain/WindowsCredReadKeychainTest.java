@@ -55,7 +55,6 @@ class WindowsCredReadKeychainTest {
     @Test
     @Tag("fs-acl")
     @DisplayName("Real Windows Credential Manager FFM roundtrip reads UTF-16LE secret and returns NotFound after delete")
-    @SuppressWarnings("restricted")
     void realWindowsCredentialManagerRoundtrip() throws Throwable {
         WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
         assertThat(keychain).as("Advapi32.dll available on Windows").isNotNull();

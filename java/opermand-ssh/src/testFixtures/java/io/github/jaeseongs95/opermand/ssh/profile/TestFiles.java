@@ -177,7 +177,7 @@ public final class TestFiles {
     /**
      * Lets other accounts read and write the folder or the file: group and others bits on a posix store, an ALLOW entry for {@link #outsider} on an acl store. On a folder of an
      * acl store the entry is inheritable (FILE_INHERIT, DIRECTORY_INHERIT), so what is made in the folder by a plain call inherits it, which is how a volume that hands Users or
-     * Authenticated Users modify rights to every folder behaves (case S-D0117-06); {@link #assertTheOpenEntryIsInherited} checks that this condition is real.
+     * Authenticated Users modify rights to every folder behaves; {@link #assertTheOpenEntryIsInherited} checks that this condition is real.
      */
     public static void openUp(Path path) throws IOException {
         FileStore store = Files.getFileStore(path);
@@ -198,7 +198,7 @@ public final class TestFiles {
     }
 
     /**
-     * The precondition of case S-D0117-06 on an acl store: a file made in the opened-up folder by a plain call inherits the entry of {@link #outsider}. Without it a test that
+     * The precondition of on an acl store: a file made in the opened-up folder by a plain call inherits the entry of {@link #outsider}. Without it a test that
      * asserts "the created path has no entry for others" would pass for an implementation that only adds owner entries to the inherited list. A posix store has nothing to inherit.
      */
     public static void assertTheOpenEntryIsInherited(Path openFolder) throws IOException {
@@ -348,7 +348,7 @@ public final class TestFiles {
             Optional<Path> found = foreignFileNear(root, me);
             if (found.isPresent()) {
                 // Written to the standard output of the test (it is in the JUnit XML of the run), so that a CI log shows which system file stood in for a key of another owner.
-                System.out.println("S-D0117-02: the file of another owner is " + found.get() + " (owner " + Files.getOwner(found.get()).getName() + ")");
+                System.out.println("the file of another owner is " + found.get() + " (owner " + Files.getOwner(found.get()).getName() + ")");
                 return found.get();
             }
         }

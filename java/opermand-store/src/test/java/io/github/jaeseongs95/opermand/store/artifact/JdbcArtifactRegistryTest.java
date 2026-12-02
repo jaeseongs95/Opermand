@@ -142,7 +142,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("D3-17: a download reserves the largest size, receives fewer bytes and completes with the real size, so the charge falls to what was received; an upload cannot complete this way")
+    @DisplayName("a download reserves the largest size, receives fewer bytes and completes with the real size, so the charge falls to what was received; an upload cannot complete this way")
     void aCompletedDownloadChargesWhatItReceived() {
         ArtifactId id = fixtures.reservedId(reserve(fixtures.download(64)));
         assertThat(registry.budget().chargedBytes()).isEqualTo(64);
@@ -162,7 +162,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-14 (store half): a download is reserved with no bytes and sized to what the target announced, before any byte; a download that has received a byte, an upload, a negative size and an unknown id are refused")
+    @DisplayName("(store half): a download is reserved with no bytes and sized to what the target announced, before any byte; a download that has received a byte, an upload, a negative size and an unknown id are refused")
     void aDownloadIsSizedToTheAnnouncedSize() {
         ArtifactId id = fixtures.reservedId(reserve(fixtures.download(0)));
         assertThat(registry.budget().chargedBytes()).as("an empty reservation charges one byte").isEqualTo(1);
@@ -530,7 +530,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("deletion (S-D0012-11): an artifact marked for deletion charges nothing (its bytes are being removed), and it is not in the listing of expired artifacts")
+    @DisplayName("deletion: an artifact marked for deletion charges nothing (its bytes are being removed), and it is not in the listing of expired artifacts")
     void aDeletingArtifactChargesNothing() {
         ArtifactId id = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 1));
         registry.beginDelete(id);
@@ -541,7 +541,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("S-D0012-08: beginDeleteIfPresent answers an unknown id with false and changes nothing; a STAGING or READY row becomes DELETING; a DELETING row is answered as it is; a row in use or consumed is refused")
+    @DisplayName("beginDeleteIfPresent answers an unknown id with false and changes nothing; a STAGING or READY row becomes DELETING; a DELETING row is answered as it is; a row in use or consumed is refused")
     void beginDeleteIfPresentAnswersAnUnknownIdWithoutAnException() {
         ArtifactId staging = fixtures.reservedId(reserve(fixtures.upload(8)));
         ArtifactId ready = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 1));
@@ -577,7 +577,7 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
-    @DisplayName("S-D0095-03: an artifact that the reap listed as expired and that a submit pinned afterwards is not marked for deletion; it stays READY and pinned, and it charges its bytes")
+    @DisplayName("an artifact that the reap listed as expired and that a submit pinned afterwards is not marked for deletion; it stays READY and pinned, and it charges its bytes")
     void aReapCannotDeleteWhatASubmitPinnedAfterTheList() {
         ArtifactId listed = fixtures.readyArtifact(registry, fixtures.upload(4), fixtures.bytes(4, 1));
         Instant afterExpiry = ArtifactFixtures.T0.plus(Duration.ofHours(2));

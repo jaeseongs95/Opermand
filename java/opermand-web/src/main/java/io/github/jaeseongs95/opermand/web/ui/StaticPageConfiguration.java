@@ -16,7 +16,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * Serves pure ES modules and static assets from {@code classpath:/static/} without server-side templating
- * (stage 4 design A.6, review N12, {@code S4-UI-01..08}).
+ *.
  */
 @Configuration(proxyBeanMethods = false)
 @Import(StaticPageController.class)

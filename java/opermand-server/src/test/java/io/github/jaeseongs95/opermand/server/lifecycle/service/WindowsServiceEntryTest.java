@@ -21,7 +21,7 @@ class WindowsServiceEntryTest {
     }
 
     @Test
-    @DisplayName("S4-RS-06: procrun start(args) blocks until stop(args), sets Windows service active state, and closes handle cleanly")
+    @DisplayName("procrun start(args) blocks until stop(args), sets Windows service active state, and closes handle cleanly")
     void procrunStartBlocksUntilStopAndClosesHandle() throws Exception {
         AtomicBoolean closed = new AtomicBoolean(false);
         WindowsServiceEntry entry = new WindowsServiceEntry(args -> () -> closed.set(true));
@@ -55,7 +55,7 @@ class WindowsServiceEntryTest {
     }
 
     @Test
-    @DisplayName("S4-RS-06: static start fails fast when no WindowsServiceEntry is registered and close errors are handled cleanly")
+    @DisplayName("static start fails fast when no WindowsServiceEntry is registered and close errors are handled cleanly")
     void throwsWhenNotRegisteredAndHandlesCloseError() throws Exception {
         WindowsServiceEntry.registerActive(null);
         WindowsServiceEntry.stop(new String[0]); // no-op when unregistered

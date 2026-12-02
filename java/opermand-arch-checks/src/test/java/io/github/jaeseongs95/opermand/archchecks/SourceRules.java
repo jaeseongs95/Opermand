@@ -26,7 +26,10 @@ final class SourceRules {
     }
 
     private static final Pattern PROJECT_DEPENDENCY = Pattern.compile("project\\(\":opermand-([a-z-]+)\"\\)");
-    private static final Pattern SWALLOWED_CATCH = Pattern.compile("\\bcatch\\s*\\([^)]*\\)\\s*\\{\\s*\\}");
+    private static final Pattern SWALLOWED_CATCH = Pattern.compile(
+        "\\bcatch\\s*\\([^)]*\\)\\s*\\{(?:\\s|//[^\\r\\n]*|/\\*.*?\\*/)*\\}",
+        Pattern.DOTALL
+    );
 
     private final ModuleTable table;
 

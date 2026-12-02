@@ -309,8 +309,9 @@ class RuleFixturesTest {
         Files.writeString(source.resolve("Ok.java"), "package p;\nclass Ok { }\n");
         Files.writeString(source.resolve("Target.java"), "package p;\nclass Target { enum TargetOs { LINUX } TargetOs os; String n() { return os.name(); } }\n");
         Files.writeString(source.resolve("Swallow.java"), "package p;\nclass Swallow { void f() { try { Thread.yield(); } catch (RuntimeException e) { } } }\n");
+        Files.writeString(source.resolve("SwallowComment.java"), "package p;\nclass SwallowComment { void f() { try { Thread.yield(); } catch (RuntimeException e) { // ignored\n } } }\n");
         assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule)
-            .containsExactlyInAnyOrder("A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH");
+            .containsExactlyInAnyOrder("A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH", "A-SWALLOWED-CATCH");
     }
 
     private void assertFlags(List<ArchRule> rules, String... expected) {

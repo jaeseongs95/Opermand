@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 class RawSpoolImportRemovedTest {
 
     @Test
-    @DisplayName("S-D0163-01 no class of opermand-app imports the raw spool of an output into an artifact")
+    @DisplayName("no class of opermand-app imports the raw spool of an output into an artifact")
     void theRawSpoolIsNeverImportedIntoAnArtifact() throws IOException {
         Path sources = Path.of("src", "main", "java");
         assertThat(sources).as("the test runs in the folder of the module").isDirectory();

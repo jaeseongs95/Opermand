@@ -159,7 +159,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("S-D0050-01: the journal has no row limit: with 10,000 non-legacy rows (the 2.x limit) a new intake is Inserted, one row is added and none is deleted")
+    @DisplayName("the journal has no row limit: with 10,000 non-legacy rows (the 2.x limit) a new intake is Inserted, one row is added and none is deleted")
     void theJournalHasNoRowLimit() {
         long before = operations.count();
         int filler = 10_000;
@@ -313,7 +313,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("S-D0119-11 D3 the check of the insert runs before the row and what it throws stops the insert; a known key is answered without running it (D4)")
+    @DisplayName("D3 the check of the insert runs before the row and what it throws stops the insert; a known key is answered without running it (D4)")
     void theCheckOfTheInsertStopsTheInsert() {
         NewOperation spec = fx.command("check-first", "alpha", "touch a", new ConflictKey.None());
         io.github.jaeseongs95.opermand.domain.operation.Admission queued = io.github.jaeseongs95.opermand.domain.operation.Admission.of(

@@ -32,7 +32,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 
 /**
- * S-D0109-25 and S-D0109-26: a runner whose history is out of date when it starts to apply. Runner B reads the history (empty) and decides which scripts are pending; runner A then
+ * a runner whose history is out of date when it starts to apply. Runner B reads the history (empty) and decides which scripts are pending; runner A then
  * applies number 1 completely; only then B goes on. The order is not left to the scheduler: B is stopped by the test at its first {@code commit()} (the commit that follows the one
  * read of the history in {@link MigrationRunner#run}) with a latch, the test runs A on its own thread to the end, and then releases B. Both waits have a deadline and there is no sleep.
  * B must claim the attempt of its own history ((1, 1)), meet A's row as a duplicate key, read the history again and skip (or stop), not take attempt 2 and apply the script a second time.
@@ -90,7 +90,7 @@ class MigrationStaleHistoryTest {
     }
 
     @Test
-    @DisplayName("S-D0109-25: runner B read an empty history, runner A applied number 1, then B goes on: B skips (duplicate key, history read again), no attempt 2, the script ran once")
+    @DisplayName("runner B read an empty history, runner A applied number 1, then B goes on: B skips (duplicate key, history read again), no attempt 2, the script ran once")
     void aRunnerWithAnOldHistorySkipsWhatAPeerApplied() throws Exception {
         MigrationScript numberOne = script(1, MARKER_ROW);
         Future<Integer> runnerB = startRunnerB(numberOne);
@@ -104,7 +104,7 @@ class MigrationStaleHistoryTest {
     }
 
     @Test
-    @DisplayName("S-D0109-26: the same order, but runner A's script failed: B stops with MIGRATION_FAILED, does not run the script and adds no row; the message does not say the peer failed for sure")
+    @DisplayName("the same order, but runner A's script failed: B stops with MIGRATION_FAILED, does not run the script and adds no row; the message does not say the peer failed for sure")
     void aRunnerWithAnOldHistoryStopsWhenThePeerFailed() throws Exception {
         MigrationScript failing = script(1, MARKER_ROW + "; INSERT INTO no_such_table (n) VALUES (1)");
         Future<Integer> runnerB = startRunnerB(failing);

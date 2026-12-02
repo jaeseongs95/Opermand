@@ -96,7 +96,7 @@ class SftpFailureClassifierTest {
     }
 
     @Test
-    @DisplayName("D3-02 the owner and DACL codes of the 2.x Windows helper are never produced, whatever the status")
+    @DisplayName("the owner and DACL codes of the 2.x Windows helper are never produced, whatever the status")
     void theSixWindowsHelperCodesAreNeverProduced() {
         java.util.Set<TransferErrorCode> notProduced = java.util.EnumSet.of(TransferErrorCode.UNTRUSTED_OWNER, TransferErrorCode.MISSING_DACL, TransferErrorCode.UNSAFE_ANCESTOR,
             TransferErrorCode.UNTRUSTED_WRITER, TransferErrorCode.UNSUPPORTED_ACE, TransferErrorCode.SECURITY_DESCRIPTOR_TOO_LARGE);

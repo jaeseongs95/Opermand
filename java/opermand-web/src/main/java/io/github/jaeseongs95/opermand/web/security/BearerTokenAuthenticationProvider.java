@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.app.device.DeviceTokenVerification;
  * Authenticates admin-port Bearer tokens without {@code oauth2-resource-server} (stage 4 design A.3, B-2, D.2).
  * Grants {@code ROLE_OWNER} + {@code ROLE_OWNER_TOKEN} for {@code BRIDGE_ADMIN_TOKEN}, or {@code ROLE_DEVICE}
  * for an active {@code pdt1.<id>.<secret>} device token. Revoked device tokens fold into {@code DEVICE_TOKEN_REFUSED};
- * malformed or unknown tokens return 401 with no audit write (S4-DT-04, S4-DT-06).
+ * malformed or unknown tokens return 401 with no audit write.
  */
 @Component
 public class BearerTokenAuthenticationProvider implements AuthenticationProvider {

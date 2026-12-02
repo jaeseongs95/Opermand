@@ -8,7 +8,6 @@ import java.net.URI;
 import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.function.UnaryOperator;
@@ -30,7 +29,7 @@ import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
 import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 
 /**
- * {@link AgentReleaseCatalog} backed by the npm registry over Spring {@link RestClient} (stage 4 design A.8, {@code S4-RL-01}).
+ * {@link AgentReleaseCatalog} backed by the npm registry over Spring {@link RestClient}.
  * Verifies registry {@code dist.integrity} and tarball {@code SHA-512} digest before returning {@link TarballResult.Fetched};
  * returns {@link TarballResult.Unavailable} on any missing metadata, integrity mismatch, or transport failure.
  */
@@ -207,11 +206,7 @@ public class NpmRegistryCatalog implements AgentReleaseCatalog {
     }
 
     private static byte[] sha512(byte[] data) {
-        try {
-            return MessageDigest.getInstance("SHA-512").digest(data);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-512 algorithm unavailable", ex);
-        }
+        return io.github.jaeseongs95.opermand.domain.id.StreamDigest.sha512().update(data).finish();
     }
 
     private static boolean isHttpsUri(String raw) {

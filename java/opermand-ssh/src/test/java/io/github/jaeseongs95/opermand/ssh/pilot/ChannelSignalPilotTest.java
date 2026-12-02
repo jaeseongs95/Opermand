@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * Pilot P3-3 of docs/migration/stage3-design.md (0.3 item 1, 3.3, decision D3-05): MINA 2.20.1 has no public client method that sends a {@code signal} channel request, so the
+ * Pilot P3-3 of migration notes: MINA 2.20.1 has no public client method that sends a {@code signal} channel request, so the
  * request is written as a packet: {@code Session.createBuffer(SSH_MSG_CHANNEL_REQUEST)}, the recipient channel number, {@code "signal"}, want-reply false, the signal name
  * without the {@code SIG} prefix (RFC 4254 6.9), then {@code Session.writePacket}. These tests check that the MINA test server delivers such a request to the command through
  * {@code Environment.addSignalListener} (what {@code ServerChannelSession.handleSignal} does in the 2.20.1 source), and what the client sees when the command reacts.

@@ -12,8 +12,8 @@ import java.util.Objects;
 
 /**
  * Registers and removes per-user OS autostart definitions for the PC client:
- * Windows HKCU {@code Run} registry entries bounded to {@value #WINDOWS_RUN_COMMAND_MAX_CHARS} characters (S4-IN-04)
- * and Linux {@code systemd --user} service units targeting {@code default.target} (S4-IN-05).
+ * Windows HKCU {@code Run} registry entries bounded to {@value #WINDOWS_RUN_COMMAND_MAX_CHARS} characters
+ * and Linux {@code systemd --user} service units targeting {@code default.target}.
  */
 public final class ClientAutostartManager {
 
@@ -26,7 +26,7 @@ public final class ClientAutostartManager {
         this.runner = Objects.requireNonNull(runner, "runner");
     }
 
-    /** Formats a quoted command line for HKCU {@code Run} and enforces the 260-character cap (S4-IN-04). */
+    /** Formats a quoted command line for HKCU {@code Run} and enforces the 260-character cap. */
     public String buildWindowsRunCommand(AutostartConfig config) {
         Objects.requireNonNull(config, "config");
         StringBuilder sb = new StringBuilder();
@@ -43,7 +43,7 @@ public final class ClientAutostartManager {
         return command;
     }
 
-    /** Renders the Linux {@code systemd --user} unit targeting {@code WantedBy=default.target} (S4-IN-05). */
+    /** Renders the Linux {@code systemd --user} unit targeting {@code WantedBy=default.target}. */
     public String renderSystemdUserUnit(AutostartConfig config) {
         Objects.requireNonNull(config, "config");
         List<String> tokens = new ArrayList<>();

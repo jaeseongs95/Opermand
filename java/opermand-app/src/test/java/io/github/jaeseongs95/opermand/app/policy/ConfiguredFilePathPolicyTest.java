@@ -139,7 +139,7 @@ class ConfiguredFilePathPolicyTest {
     }
 
     @Test
-    @DisplayName("D-0077: enforces Linux target allowedRoot and rejects sibling-prefix escapes")
+    @DisplayName("enforces Linux target allowedRoot and rejects sibling-prefix escapes")
     void enforcesLinuxAllowedRootWhenConfigured() {
         TargetId confinedLinuxId = new TargetId("linux-confined");
         Target linuxWithRoot = new Target(confinedLinuxId, new TargetDisplayName("Linux Confined"), new ProfileAlias("ro"), new ProfileAlias("rw"),

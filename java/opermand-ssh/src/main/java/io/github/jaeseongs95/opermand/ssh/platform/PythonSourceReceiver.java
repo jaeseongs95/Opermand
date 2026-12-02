@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
@@ -68,10 +69,12 @@ public final class PythonSourceReceiver {
 
     private final RemoteScripts scripts;
     private final Digester digester;
+    private final JsonMapper jsonMapper;
 
-    public PythonSourceReceiver(RemoteScripts scripts, Digester digester) {
+    public PythonSourceReceiver(RemoteScripts scripts, Digester digester, JsonMapper jsonMapper) {
         this.scripts = Objects.requireNonNull(scripts, "scripts");
         this.digester = Objects.requireNonNull(digester, "digester");
+        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
     }
 
     /**
@@ -159,8 +162,13 @@ public final class PythonSourceReceiver {
         Objects.requireNonNull(interpreter, "interpreter");
         List<String> arguments = checkedArguments(args);
         byte[] sourceBytes = source.value().getBytes(StandardCharsets.UTF_8);
-        String header = "{\"sourceBytes\":" + sourceBytes.length + ",\"sourceSha256\":" + jsonString(digester.digest(sourceBytes).hex())
-            + ",\"argv\":" + jsonArray(arguments) + ",\"cwd\":" + jsonString(cwd.value()) + ",\"elevate\":" + elevate + "}";
+        String header = jsonMapper.writeValueAsString(new WindowsSourceHeader(
+            sourceBytes.length,
+            digester.digest(sourceBytes).hex(),
+            arguments,
+            cwd.value(),
+            elevate
+        ));
         byte[] frame = (header.getBytes(StandardCharsets.UTF_8).length + "\n" + header + source.value()).getBytes(StandardCharsets.UTF_8);
 
         List<String> receiverArguments = new ArrayList<>(START_FLAGS);
@@ -209,7 +217,7 @@ public final class PythonSourceReceiver {
                 throw refused();
             }
         }
-        if (jsonArray(values).getBytes(StandardCharsets.UTF_8).length > MAX_ARGUMENTS_JSON_BYTES) {
+        if (jsonMapper.writeValueAsString(values).getBytes(StandardCharsets.UTF_8).length > MAX_ARGUMENTS_JSON_BYTES) {
             throw refused();
         }
         return values;
@@ -264,36 +272,6 @@ public final class PythonSourceReceiver {
         return out.append('"').toString();
     }
 
-    /** A JSON array of strings, as {@code JSON.stringify} writes it: no white space. */
-    private static String jsonArray(List<String> values) {
-        return values.stream().map(PythonSourceReceiver::jsonString).collect(Collectors.joining(",", "[", "]"));
-    }
-
-    /**
-     * A JSON string, as {@code JSON.stringify} writes it: the quote and the backslash escaped, the short escapes for BS, FF, LF, CR and TAB, a backslash, a "u" and four
-     * lower case hex digits for the other controls below 0x20, and everything else as it is. The text is well formed UTF-16, so no lone surrogate needs an escape.
-     */
-    private static String jsonString(String value) {
-        StringBuilder json = new StringBuilder(value.length() + 2).append('"');
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> json.append("\\\"");
-                case '\\' -> json.append("\\\\");
-                case '\b' -> json.append("\\b");
-                case '\f' -> json.append("\\f");
-                case '\n' -> json.append("\\n");
-                case '\r' -> json.append("\\r");
-                case '\t' -> json.append("\\t");
-                default -> {
-                    if (c < 0x20) {
-                        json.append("\\u00").append(Character.forDigit(c >> 4, 16)).append(Character.forDigit(c & 0xf, 16));
-                    } else {
-                        json.append(c);
-                    }
-                }
-            }
-        }
-        return json.append('"').toString();
+    private record WindowsSourceHeader(int sourceBytes, String sourceSha256, List<String> argv, String cwd, boolean elevate) {
     }
 }

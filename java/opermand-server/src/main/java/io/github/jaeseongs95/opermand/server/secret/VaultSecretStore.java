@@ -24,7 +24,7 @@ import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.json.JsonFactory;
 
 /**
- * Resolves {@code secret://vault/<name>} references from HashiCorp Vault KV v2 over Spring {@link RestClient} (stage 4 design A.2, S4-RK-05).
+ * Resolves {@code secret://vault/<name>} references from HashiCorp Vault KV v2 over Spring {@link RestClient}.
  * Authenticates using the token referenced by {@code BRIDGE_VAULT_TOKEN_REF} (resolved via {@link LocalFileSecretStore}) and fails closed on HTTP,
  * transport, or payload errors without fallback or secret leakage.
  */

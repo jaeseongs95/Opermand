@@ -260,7 +260,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-13 a server that refuses to open the SFTP channel while the session lives is CHANNEL_OPEN_FAILED, as on the plain path: the session is kept")
+    @DisplayName("a server that refuses to open the SFTP channel while the session lives is CHANNEL_OPEN_FAILED, as on the plain path: the session is kept")
     void serverRefusesTheLookingChannel() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.WORKS, new SftpChannels(), TransferBed.refusingSessionChannels(opening -> true));
 
@@ -275,7 +275,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-14 a server that refuses to open the channel of sudo -n while the session lives is CHANNEL_OPEN_FAILED, not PERMISSION_DENIED: the session is kept")
+    @DisplayName("a server that refuses to open the channel of sudo -n while the session lives is CHANNEL_OPEN_FAILED, not PERMISSION_DENIED: the session is kept")
     void serverRefusesTheSudoChannel() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.WORKS, new SftpChannels(), TransferBed.refusingSessionChannels(opening -> opening == 2));
 
@@ -287,7 +287,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-15 a close of the channel that looked for the server program fails: the elevated download is still Fetched")
+    @DisplayName("a close of the channel that looked for the server program fails: the elevated download is still Fetched")
     void closeFailureOfTheLookDoesNotCoverTheResult() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.WORKS, new SftpDoubles.FaultyChannels(client -> new SftpDoubles().failingToClose(client)), sshd -> { });
         Files.write(root.resolve("secret.txt"), CONTENT);
@@ -301,7 +301,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-16 a refusal of the permission to look for the server program is PERMISSION_DENIED, not a missing program: the session is kept")
+    @DisplayName("a refusal of the permission to look for the server program is PERMISSION_DENIED, not a missing program: the session is kept")
     void refusedLookIsNotAMissingProgram() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.WORKS,
             new SftpDoubles.FaultyChannels(client -> new SftpDoubles().refusingToStat(client, "sftp-server", SftpConstants.SSH_FX_PERMISSION_DENIED)), sshd -> { });
@@ -313,7 +313,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-17 a usual place that holds no program (status no such file) does not end the search: the next place serves the elevated download")
+    @DisplayName("a usual place that holds no program (status no such file) does not end the search: the next place serves the elevated download")
     void missingFirstPlaceGoesOn() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds());
         Files.write(root.resolve("secret.txt"), CONTENT);
@@ -334,7 +334,7 @@ class ElevatedTransferTest {
     private static final Duration LONG_WAIT = Duration.ofSeconds(1);
 
     @Test
-    @DisplayName("S-D0013-18 a program that sudo -n started and that never answers the SFTP version request ends the wait: CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; the session is kept")
+    @DisplayName("a program that sudo -n started and that never answers the SFTP version request ends the wait: CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; the session is kept")
     void initializationThatTimesOutIsNotARefusal() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
         testBed.sessions().sftpInitializationWait(SHORT_WAIT);
@@ -349,7 +349,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-19 the time limit that is reached while the version answer is awaited stays DEADLINE, not PERMISSION_DENIED")
+    @DisplayName("the time limit that is reached while the version answer is awaited stays DEADLINE, not PERMISSION_DENIED")
     void deadlineDuringTheInitializationKeepsItsCause() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
         testBed.sessions().sftpInitializationWait(LONG_WAIT);
@@ -364,7 +364,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-20 a cancel that comes while the version answer is awaited stays CANCELLED, not PERMISSION_DENIED")
+    @DisplayName("a cancel that comes while the version answer is awaited stays CANCELLED, not PERMISSION_DENIED")
     void cancelDuringTheInitializationKeepsItsCause() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
         testBed.sessions().sftpInitializationWait(LONG_WAIT);
@@ -382,7 +382,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-21 a transfer thread that is interrupted while the version answer is awaited gets CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; its interrupt status is kept")
+    @DisplayName("a transfer thread that is interrupted while the version answer is awaited gets CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; its interrupt status is kept")
     void interruptDuringTheInitializationIsNotARefusal() throws Exception {
         TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
         testBed.sessions().sftpInitializationWait(LONG_WAIT);
@@ -405,7 +405,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-22 a program whose channel closes before the version answer (sudo -n that ends at once) is still PERMISSION_DENIED")
+    @DisplayName("a program whose channel closes before the version answer (sudo -n that ends at once) is still PERMISSION_DENIED")
     void closedBeforeTheVersionAnswerIsStillARefusal() throws IOException {
         TransferBed testBed = start(TransferBed.Sudo.CLOSES, ScriptedExecutor.everythingSucceeds());
 
@@ -416,7 +416,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0013-36 a dead session during sudo -n channel opening (Opening.Lost) logs the cause at WARN with the throwable; a cancel before the loss logs no WARN")
+    @DisplayName("a dead session during sudo -n channel opening (Opening.Lost) logs the cause at WARN with the throwable; a cancel before the loss logs no WARN")
     void lostSessionDuringElevatedOpeningLogsTheCauseUnlessStopped() throws IOException {
         TransferBed lostBed = start(TransferBed.Sudo.WORKS, new SftpChannels() {
             @Override
@@ -520,7 +520,7 @@ class ElevatedTransferTest {
     }
 
     @Test
-    @DisplayName("S-D0149-03 an upload with a link probe and Windows administrator elevation invokes the dispatch guard at each of its three remote steps and sends nothing when the first refuses")
+    @DisplayName("an upload with a link probe and Windows administrator elevation invokes the dispatch guard at each of its three remote steps and sends nothing when the first refuses")
     void linkProbeAndAdministratorUploadCheckTheGuardAtEachStep() throws IOException {
         ScriptedExecutor linkExecutor = ScriptedExecutor.everythingSucceeds();
         HiddenLinkProbe linkProbe = new HiddenLinkProbe() {

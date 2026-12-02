@@ -15,7 +15,7 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 class BridgePropertiesValidationTest {
 
     @Test
-    @DisplayName("S4-ST-03: BRIDGE_OIDC_OWNER_SUBJECT rejects comma or whitespace without echoing the configured value")
+    @DisplayName("BRIDGE_OIDC_OWNER_SUBJECT rejects comma or whitespace without echoing the configured value")
     void oidcOwnerSubjectRejectsMultipleValuesWithoutEchoing() {
         assertThatThrownBy(() -> new BridgeProperties.Oidc.Owner("userA,userB"))
             .isInstanceOf(IllegalArgumentException.class)
@@ -30,7 +30,7 @@ class BridgePropertiesValidationTest {
     }
 
     @Test
-    @DisplayName("S4-ST-05: SecretValue properties never reveal secret text through toString()")
+    @DisplayName("SecretValue properties never reveal secret text through toString()")
     void secretPropertiesNeverLeakInToString() {
         String mcpSecret = "mcp-top-secret-token-xyz";
         String adminSecret = "admin-top-secret-token-xyz";

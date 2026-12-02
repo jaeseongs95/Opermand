@@ -106,7 +106,7 @@ class JdbcHistoryQueryTest {
     }
 
     @Test
-    @DisplayName("S4-AT-05: a corrupted attachment fails strict journal.find but read-only history masks only the damaged body per row")
+    @DisplayName("a corrupted attachment fails strict journal.find but read-only history masks only the damaged body per row")
     void historyMasksUnreadableAttachmentPerRow() throws Exception {
         Operation healthy = fx.accept(journal, fx.command("healthy", "alpha", "echo healthy", new ConflictKey.None())).operation();
         Operation damaged = fx.accept(journal, fx.command("damaged", "alpha", "echo secret", new ConflictKey.None())).operation();

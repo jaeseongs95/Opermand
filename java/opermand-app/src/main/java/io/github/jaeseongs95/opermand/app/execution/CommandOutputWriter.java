@@ -32,7 +32,7 @@ import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
  * execution ({@link OutputRendering#maxBytes}); it is not the size of the raw streams, which the renderings can exceed. A cap whose renderings are larger than
  * one output may hold is refused up front as {@code OUTPUT_CAPACITY}, with nothing sent. The reasons of a refusal stay apart: the size of one output
  * and the count of outputs are {@code OUTPUT_CAPACITY}, the byte budget is {@code ARTIFACT_QUOTA}, a disk without room is {@code ARTIFACT_STORAGE_FULL} (defect
- * decision D3-03).
+ *).
  */
 @Component
 public class CommandOutputWriter {

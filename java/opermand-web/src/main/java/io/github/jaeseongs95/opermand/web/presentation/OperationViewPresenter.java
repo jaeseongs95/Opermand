@@ -52,13 +52,11 @@ import io.github.jaeseongs95.opermand.domain.contract.ApprovalData;
 import io.github.jaeseongs95.opermand.domain.contract.ApprovalModeWire;
 import io.github.jaeseongs95.opermand.domain.contract.ArtifactSummary;
 import io.github.jaeseongs95.opermand.domain.contract.CloseData;
-import io.github.jaeseongs95.opermand.domain.contract.CommandShellWire;
 import io.github.jaeseongs95.opermand.domain.contract.DesktopSessionStateWire;
 import io.github.jaeseongs95.opermand.domain.contract.Diagnostic;
 import io.github.jaeseongs95.opermand.domain.contract.DiagnosticOriginWire;
 import io.github.jaeseongs95.opermand.domain.contract.ExecutionData;
 import io.github.jaeseongs95.opermand.domain.contract.ExecutionPhaseWire;
-import io.github.jaeseongs95.opermand.domain.contract.ExecutionReasonWire;
 import io.github.jaeseongs95.opermand.domain.contract.FileAccessModeWire;
 import io.github.jaeseongs95.opermand.domain.contract.FilePlacementWire;
 import io.github.jaeseongs95.opermand.domain.contract.FilePolicyData;
@@ -76,10 +74,7 @@ import io.github.jaeseongs95.opermand.domain.contract.OutputPage;
 import io.github.jaeseongs95.opermand.domain.contract.OutputReference;
 import io.github.jaeseongs95.opermand.domain.contract.OutputReferenceStateWire;
 import io.github.jaeseongs95.opermand.domain.contract.OutputStateWire;
-import io.github.jaeseongs95.opermand.domain.contract.PlatformWire;
 import io.github.jaeseongs95.opermand.domain.contract.RemoteCleanupWire;
-import io.github.jaeseongs95.opermand.domain.contract.RemoteOutcomeWire;
-import io.github.jaeseongs95.opermand.domain.contract.RemoteStateWire;
 import io.github.jaeseongs95.opermand.domain.contract.SessionData;
 import io.github.jaeseongs95.opermand.domain.contract.SignalDeliveryWire;
 import io.github.jaeseongs95.opermand.domain.contract.StagedFile;
@@ -97,6 +92,7 @@ import io.github.jaeseongs95.opermand.domain.contract.TransferStateWire;
 import io.github.jaeseongs95.opermand.domain.contract.TransferStatus;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
@@ -231,10 +227,10 @@ public class OperationViewPresenter {
             case TargetLookup.Disabled ignored -> null;
             case TargetLookup.NotRegistered n -> null;
         };
-        PlatformWire platform = target.os() == TargetOs.WINDOWS ? PlatformWire.WINDOWS : PlatformWire.LINUX;
+        TargetOs platform = target.os();
         TargetCapabilities caps = target.capabilities();
         TargetCapabilitiesData capsData = new TargetCapabilitiesData(
-            caps.commandShell() == CommandShell.WINDOWS_POWERSHELL_5_1 ? CommandShellWire.WINDOWS_POWERSHELL_5_1 : CommandShellWire.POSIX,
+            caps.commandShell(),
             caps.fileTransfer(),
             caps.elevatedFileTransfer(),
             caps.pythonSource(),
@@ -326,7 +322,7 @@ public class OperationViewPresenter {
         Long finishedAt = settlement instanceof Settlement.Settled s ? s.finishedAt().toEpochMilli() : null;
         Boolean failed = computeFailed(op);
         String failureCode = computeFailureCode(op);
-        RemoteOutcomeWire remoteOutcome = settlement instanceof Settlement.Settled s ? toRemoteOutcome(s.certainty()) : null;
+        RemoteOutcome remoteOutcome = settlement instanceof Settlement.Settled s ? toRemoteOutcome(s.certainty()) : null;
         Diagnostic diagnostic = computeDiagnostic(op);
         RemoteCleanupWire remoteCleanup = computeRemoteCleanup(op);
         ExecutionData execution = computeExecution(op);
@@ -359,7 +355,7 @@ public class OperationViewPresenter {
         );
     }
 
-    /** Presents an admin HTTP operation as a strongly-typed {@link AdminOperationView} record (A-WEB, S4-RC-02). */
+    /** Presents an admin HTTP operation as a strongly-typed {@link AdminOperationView} record. */
     public AdminOperationView presentAdminOperationView(Operation op, boolean waitTimedOut, OutputPage outputPage) {
         Objects.requireNonNull(op, "op");
         String command = op.input() instanceof CommandInput cmd ? cmd.command().value() : null;
@@ -760,11 +756,11 @@ public class OperationViewPresenter {
         return null;
     }
 
-    private RemoteOutcomeWire toRemoteOutcome(OutcomeCertainty certainty) {
+    private RemoteOutcome toRemoteOutcome(OutcomeCertainty certainty) {
         return switch (certainty) {
-            case NOT_DISPATCHED -> RemoteOutcomeWire.NOT_STARTED;
-            case EXITED -> RemoteOutcomeWire.COMPLETED;
-            case UNKNOWN -> RemoteOutcomeWire.UNKNOWN;
+            case NOT_DISPATCHED -> RemoteOutcome.NOT_STARTED;
+            case EXITED -> RemoteOutcome.COMPLETED;
+            case UNKNOWN -> RemoteOutcome.UNKNOWN;
         };
     }
 
@@ -792,19 +788,6 @@ public class OperationViewPresenter {
             return null;
         }
         ExecutionOutcome o = exec.outcome();
-        ExecutionReasonWire reason = switch (o.reason()) {
-            case EXIT -> ExecutionReasonWire.EXIT;
-            case DEADLINE -> ExecutionReasonWire.DEADLINE;
-            case CANCEL -> ExecutionReasonWire.CANCEL;
-            case TRANSPORT_LOST -> ExecutionReasonWire.TRANSPORT_LOST;
-            case CHANNEL_OPEN_FAILED -> ExecutionReasonWire.CHANNEL_OPEN_FAILED;
-            case INPUT_FAILED -> ExecutionReasonWire.INPUT_FAILED;
-        };
-        RemoteStateWire remoteState = switch (o.remoteState()) {
-            case NOT_DISPATCHED -> RemoteStateWire.NOT_DISPATCHED;
-            case EXITED -> RemoteStateWire.EXITED;
-            case UNKNOWN -> RemoteStateWire.UNKNOWN;
-        };
         Long exitCode = o.exit() instanceof ExitStatus.Exited ex ? (long) ex.code() : null;
         String signal = o.exit() instanceof ExitStatus.Signaled sig ? sig.name() : null;
         SignalDeliveryWire sigDelivery = switch (o.signalDelivery()) {
@@ -827,8 +810,8 @@ public class OperationViewPresenter {
         };
         return new ExecutionData(
             ExecutionPhaseWire.SETTLED,
-            reason,
-            remoteState,
+            o.reason(),
+            o.remoteState(),
             exitCode,
             signal,
             Boolean.FALSE,

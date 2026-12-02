@@ -53,7 +53,7 @@ import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
-import io.github.jaeseongs95.opermand.app.storage.RunningDigest;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -709,9 +709,9 @@ public class StagedFileService {
     }
 
     private Digest hashOfStoredBytes(ArtifactRecord record) {
-        RunningDigest whole = new RunningDigest();
+        StreamDigest whole = StreamDigest.sha256();
         if (record.spec().sizeBytes() == 0) {
-            return whole.finish();
+            return whole.finishSha256();
         }
         try (PayloadRead read = payloads.open(record.id())) {
             ByteBuffer buffer = ByteBuffer.allocate(ChunkDigest.MAX_CHUNK_BYTES);
@@ -726,7 +726,7 @@ public class StagedFileService {
         } catch (IOException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
         }
-        return whole.finish();
+        return whole.finishSha256();
     }
 
     /** Removes a copy that no operation will ever use. A failure is logged: the row is {@code DELETING} and the start-up check finishes the removal. */

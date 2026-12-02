@@ -43,7 +43,7 @@ import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 
 /**
  * MCP child web context serving {@code POST /mcp} (Streamable HTTP) and unauthenticated Actuator {@code GET /health}
- * on {@code 127.0.0.1:bridge.mcp.port} (stage 4 design A.2, B-5, B-8, S4-WS-01..06, S4-HE-01..04).
+ * on {@code 127.0.0.1:bridge.mcp.port}.
  *
  * <p>Uses explicit {@link ImportAutoConfiguration} only — never {@code @EnableAutoConfiguration} — so admin controllers,
  * OAuth2 client registrations, and admin security filter chains cannot activate in this context (review N14).
@@ -95,7 +95,7 @@ public class McpWebConfiguration {
 
     /**
      * Bridges the parent context's {@link StorageHealthIndicator} and {@link AdmissionHealthIndicator} into this
-     * child context's Actuator health endpoint (stage 4 design B-5, S4-HE-02).
+     * child context's Actuator health endpoint.
      */
     @Bean
     public CompositeHealthContributor portalHealth(

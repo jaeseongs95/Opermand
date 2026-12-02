@@ -1,7 +1,7 @@
 package io.github.jaeseongs95.opermand.server.lifecycle;
 
 /**
- * Contributor to {@link RestartGate} reporting whether a subsystem currently blocks a safe restart (stage 4 design A.10, S4-RS-02).
+ * Contributor to {@link RestartGate} reporting whether a subsystem currently blocks a safe restart.
  */
 public interface RestartBlocker {
 

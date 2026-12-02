@@ -18,7 +18,7 @@ import tools.jackson.core.json.JsonFactory;
 
 /**
  * Product catalog of allowed, removed, and default configuration keys loaded from {@code classpath:settings/settings-keys.json}
- * (stage 4 design A.1, S4-CB-05). Uses Jackson streaming {@link JsonFactory} rather than instantiating a {@code JsonMapper} (rule A-JSON).
+ *. Uses Jackson streaming {@link JsonFactory} rather than instantiating a {@code JsonMapper} (rule A-JSON).
  */
 public final class SettingsKeys {
 

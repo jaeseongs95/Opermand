@@ -25,7 +25,7 @@ class LogMessagesTest {
     private static final Pattern CONCATENATION = Pattern.compile("\"\\s*\\+|\\+\\s*\"");
 
     @Test
-    @DisplayName("S-D0101-01 no log call of opermand-app builds its message with +; every message is a constant text with {} placeholders")
+    @DisplayName("no log call of opermand-app builds its message with +; every message is a constant text with {} placeholders")
     void noLogMessageIsConcatenated() throws IOException {
         Path sources = Path.of("src", "main", "java");
         assertThat(sources).as("the test runs in the folder of the module").isDirectory();

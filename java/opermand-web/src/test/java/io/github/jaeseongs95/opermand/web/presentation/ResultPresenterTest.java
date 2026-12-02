@@ -29,7 +29,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- * S4-ER-03, S4-ER-04, B-9: verifies {@link ResultPresenter} translates {@link PortalException}, {@link ArtifactRefusal},
+ *, B-9: verifies {@link ResultPresenter} translates {@link PortalException}, {@link ArtifactRefusal},
  * and {@code DataAccessException} identically across MCP envelopes and admin {@link ProblemDetail} while exposing
  * artifact refusal numbers only in admin {@link ProblemDetail}.
  */
@@ -38,7 +38,7 @@ class ResultPresenterTest {
     private final ResultPresenter presenter = new ResultPresenter(new HttpStatusTable());
 
     @Test
-    @DisplayName("S4-ER-03: ArtifactRefusal numbers appear in admin ProblemDetail but never in 3-field MCP ErrorData")
+    @DisplayName("ArtifactRefusal numbers appear in admin ProblemDetail but never in 3-field MCP ErrorData")
     void artifactRefusalNumbersAppearOnlyInProblemDetail() {
         ArtifactRefusal budget = ArtifactRefusal.of(new ArtifactReservation.BudgetExceeded(1024L, 4000L, 4096L));
         RefusalResult refusal = RefusalResult.from(budget);
@@ -72,7 +72,7 @@ class ResultPresenterTest {
     }
 
     @Test
-    @DisplayName("S4-ER-04: same PortalException variants yield identical code, retryable, and executionAttempted in MCP and HTTP")
+    @DisplayName("same PortalException variants yield identical code, retryable, and executionAttempted in MCP and HTTP")
     void sameExceptionProducesConsistentMcpAndHttpMetadata() {
         RequestRefusedException req = new RequestRefusedException(OperationErrorCode.OPERATION_RECONCILIATION_CAPACITY);
         RefusalResult reqResult = RefusalResult.from(req);

@@ -99,7 +99,7 @@ class OwnerReconciliationTest {
     }
 
     @Test
-    @DisplayName("S-D0153-01 when the unknown budget is used up a new operation is refused with OPERATION_RECONCILIATION_CAPACITY and the backlog says why; the owner's reconciliation opens the queue again and sends nothing to the target")
+    @DisplayName("when the unknown budget is used up a new operation is refused with OPERATION_RECONCILIATION_CAPACITY and the backlog says why; the owner's reconciliation opens the queue again and sends nothing to the target")
     void theBudgetRefusesNewWorkUntilTheOwnerReconciles() throws Exception {
         Operation first = unknownOperation("one");
         Operation second = unknownOperation("two");
@@ -130,7 +130,7 @@ class OwnerReconciliationTest {
     }
 
     @Test
-    @DisplayName("S4-RC-02 / B-12: owner reconciliation writes OwnerConfirmed evidence and OPERATION_RECONCILED atomically; an audit failure rolls back the reconciliation")
+    @DisplayName("/ B-12: owner reconciliation writes OwnerConfirmed evidence and OPERATION_RECONCILED atomically; an audit failure rolls back the reconciliation")
     void auditFailureRollsBackOwnerReconciliation() throws Exception {
         Operation unknown = unknownOperation("rollback");
         audit.failOn(AuditAction.OPERATION_RECONCILED);
@@ -154,7 +154,7 @@ class OwnerReconciliationTest {
     }
 
     @Test
-    @DisplayName("S-D0153-02 a reconciliation that cannot apply is an answer: an unknown id is NotFound, an operation that is not unknown is NotWaiting, a second call changes nothing; completed and failed evidence settle as such")
+    @DisplayName("a reconciliation that cannot apply is an answer: an unknown id is NotFound, an operation that is not unknown is NotWaiting, a second call changes nothing; completed and failed evidence settle as such")
     void aReconciliationThatCannotApplyIsAnAnswer() throws Exception {
         Operation completed = unknownOperation("completed");
         Operation failed = unknownOperation("failed");
@@ -175,7 +175,7 @@ class OwnerReconciliationTest {
     }
 
     @Test
-    @DisplayName("S-D0153-03 an operation that waits in the queue because the unknown operations use the budget starts when the owner reconciles one, with no other event")
+    @DisplayName("an operation that waits in the queue because the unknown operations use the budget starts when the owner reconciles one, with no other event")
     void aReconciliationWakesTheQueue() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         executor.when("blocker", executor.blocksUntil(release));

@@ -6,7 +6,7 @@ import org.springframework.security.core.AuthenticationException;
 
 /**
  * Raised during OIDC login when the authenticated user's {@code iss} or {@code sub} does not match the single configured
- * owner account ({@code BRIDGE_OIDC_ISSUER} + {@code BRIDGE_OIDC_OWNER_SUBJECT}, stage 4 design A.3, S4-SE-05, S4-SE-06).
+ * owner account.
  */
 public final class OwnerSubjectRejectedException extends AuthenticationException {
 

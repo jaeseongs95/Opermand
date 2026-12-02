@@ -19,7 +19,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 /**
  * Executable entry point of Opermand 3.0.0: one non-web parent context ({@link PortalParentConfiguration}) and
  * two isolated servlet child contexts ({@link McpWebConfiguration} on {@code BRIDGE_MCP_PORT} and
- * {@link AdminWebConfiguration} on {@code BRIDGE_ADMIN_PORT}) (stage 4 design A.2, B-8, B-11, S4-WS-01..06).
+ * {@link AdminWebConfiguration} on {@code BRIDGE_ADMIN_PORT}).
  */
 public final class PortalServerApplication {
 
@@ -182,7 +182,7 @@ public final class PortalServerApplication {
         }
     }
 
-    /** Handle to a running two-port Opermand instance; closing closes the parent and both children (S4-WS-04). */
+    /** Handle to a running two-port Opermand instance; closing closes the parent and both children. */
     public record RunningPortal(
         ConfigurableApplicationContext parent,
         ConfigurableApplicationContext mcp,

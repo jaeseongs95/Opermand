@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * HMAC-SHA256 signer and one-time verifier for download capability tickets and MCP Apps card tickets
- * (stage 4 design A.3, B-2b, S4-AD-11).
+ *.
  *
  * <p>Download tickets bind {@code artifactId}, {@code sha256}, {@code nonce}, {@code targetId}, {@code targetRevision},
  * and expiry (capped at 10 minutes or the artifact's expiry, whichever is earlier). {@code GET} claims and consumes the

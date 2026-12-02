@@ -132,7 +132,7 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-15 the start authority is derived from the stored decision reason and the kind, never from the profile or a missing decision")
+    @DisplayName("the start authority is derived from the stored decision reason and the kind, never from the profile or a missing decision")
     void theAuthorityFollowsFromTheStoredDecision() {
         for (DecisionReason reason : List.of(DecisionReason.READ_ONLY, DecisionReason.COMMAND_SET, DecisionReason.TEST_SERVER_BYPASS)) {
             Operation claimed = claimed(admitted(DecisionReason.READ_ONLY == reason ? "read-only" : reason.name(), reason, OperationKind.COMMAND));

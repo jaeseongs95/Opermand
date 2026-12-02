@@ -7,6 +7,7 @@ import io.github.jaeseongs95.opermand.app.remote.PayloadSink;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
 import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import java.io.IOException;
 import java.util.Arrays;
@@ -20,7 +21,7 @@ import org.springframework.stereotype.Component;
 /**
  * The download over an open SFTP channel (stage 3 design 4.1 and 4.3). It only reads: it creates, renames and removes nothing on the target (the 2.x helper copied the
  * file into a staging folder first, which 3.0 does not have). So no download result leaves the target changed or unknown on its side, and a download that is cut short
- * is a failed read, never an {@code UNKNOWN} outcome (decision D3-17: an 850-byte file that fails to arrive is a failure with its reason).
+ * is a failed read, never an {@code UNKNOWN} outcome.
  *
  * <p>The order: the path is looked at ({@link RemotePathChecker}: no link, a regular file); the size comes from that look and above the limit the answer is
  * {@code TooLarge} before a byte is read; the size is told to the sink ({@link PayloadSink#expect}) before the first block; the bytes flow to the {@link PayloadSink} in blocks while the SHA-256 and the size are counted; the file is looked at again
@@ -70,7 +71,7 @@ public class SftpDownloader {
         return switch (before) {
             case PathInspection.Lost lost -> {
                 // A time limit or a cancel that fires during the first look closes the channel, and the look then fails: the cause stays what stopped the transfer and the
-                // live session is kept, as in the look after the read and in failedReading. Only a loss that nobody caused is a lost connection (case S-D0013-06).
+                // live session is kept, as in the look after the read and in failedReading. Only a loss that nobody caused is a lost connection.
                 yield watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
             }
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
@@ -97,7 +98,7 @@ public class SftpDownloader {
         try {
             // Open the read handle and verify its descriptor with fstat before announcing to the sink or reading a single byte: if the path was
             // swapped to another file or symlink target between lstat and open, fstat catches the mismatch before any sensitive bytes leave the server. The handle is closed
-            // via closeQuietly so a close error after a verified read does not replace Fetched (case S-D0013-01).
+            // via closeQuietly so a close error after a verified read does not replace Fetched.
             SftpClient.CloseableHandle handle = client.open(location.file(), EnumSet.of(SftpClient.OpenMode.Read));
             try {
                 SftpClient.Attributes opened = client.stat(handle);
@@ -145,7 +146,7 @@ public class SftpDownloader {
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
             case PathInspection.Lost lost -> {
                 // A time limit or a cancel that came after the last byte closes the channel, and the look at the file then fails: the cause stays what stopped the transfer
-                // (the same order as in failedReading), and only a loss that nobody caused is a lost connection (case S-D0013-05).
+                // (the same order as in failedReading), and only a loss that nobody caused is a lost connection.
                 yield watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
             }
         };
@@ -190,8 +191,8 @@ public class SftpDownloader {
 
     /**
      * The one place where a download is judged to have lost its connection: the session is discarded, and the exception that showed the loss is logged with its stack and kind,
-     * because the result ({@code Failed(TRANSPORT_LOST)}) carries no cause and the next loss of unknown origin could not be diagnosed otherwise (cases S-D0013-27
-     * to S-D0013-29). The message names no remote path, which the result never repeats either, and no local path or credential value.
+     * because the result ({@code Failed(TRANSPORT_LOST)}) carries no cause and the next loss of unknown origin could not be diagnosed otherwise (
+     * to). The message names no remote path, which the result never repeats either, and no local path or credential value.
      */
     private DownloadResult connectionLost(SessionLease lease, IOException cause) {
         LOG.warn("A download was judged a lost connection (TRANSPORT_LOST); the target was only read and the session is discarded", cause);

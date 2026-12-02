@@ -37,7 +37,7 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 
 /**
- * The {@link SshCredentialSource} that reads the {@code SSH_MCP_*} settings of 2.x from the Spring {@link Environment} (EV-01 to EV-13, decision D3-09). The names are the
+ * The {@link SshCredentialSource} that reads the {@code SSH_MCP_*} settings of 2.x from the Spring {@link Environment}. The names are the
  * names of 2.x, so a secret environment file of 2.x keeps working: for a profile with the prefix {@code SSH_MCP_<NAME>} (see {@link CredentialPrefix}) the variables
  * {@code <prefix>_PASSWORD}, {@code <prefix>_PASSPHRASE}, {@code <prefix>_KEY} and {@code <prefix>_CERT}; for every profile the global {@code SSH_MCP_PASSWORD},
  * {@code SSH_MCP_PASSPHRASE} and {@code SSH_MCP_KEY}; the {@code keyRef} of the profile; and {@code SSH_AUTH_SOCK} for an agent. A variable of the profile wins over the

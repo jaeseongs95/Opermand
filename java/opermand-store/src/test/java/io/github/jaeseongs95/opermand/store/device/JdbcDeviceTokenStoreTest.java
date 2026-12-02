@@ -22,7 +22,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 
 /**
- * S4-DT-08: verifies {@link JdbcDeviceTokenStore} persists only the SHA-256 digest (no raw secret column),
+ * verifies {@link JdbcDeviceTokenStore} persists only the SHA-256 digest (no raw secret column),
  * supports idempotent append-only revocation, and projects summaries without digests.
  */
 @StoreTest
@@ -49,7 +49,7 @@ class JdbcDeviceTokenStoreTest {
     }
 
     @Test
-    @DisplayName("S4-DT-08: stores only SHA-256 hex digest, lists summaries in order, and revokes idempotently without UPDATE/DELETE")
+    @DisplayName("stores only SHA-256 hex digest, lists summaries in order, and revokes idempotently without UPDATE/DELETE")
     void storesDigestOnlyAndRevokesIdempotently() {
         JdbcDeviceTokenStore store = new JdbcDeviceTokenStore(jdbcClient, timestamps);
 

@@ -16,7 +16,7 @@ class SystemdUnitFileTest {
     private final SystemdEntry entry = new SystemdEntry();
 
     @Test
-    @DisplayName("S4-RS-04: detects systemd supervision via Spring Environment INVOCATION_ID without System.getenv")
+    @DisplayName("detects systemd supervision via Spring Environment INVOCATION_ID without System.getenv")
     void detectsSupervisionFromEnvironment() {
         StandardEnvironment none = cleanEnv(Map.of());
         assertThat(entry.isSupervised(none)).isFalse();
@@ -29,7 +29,7 @@ class SystemdUnitFileTest {
     }
 
     @Test
-    @DisplayName("S4-RS-04: renders canonical systemd unit file with Restart=on-failure, SuccessExitStatus=143, RestartPreventExitStatus=78, TimeoutStopSec=60")
+    @DisplayName("renders canonical systemd unit file with Restart=on-failure, SuccessExitStatus=143, RestartPreventExitStatus=78, TimeoutStopSec=60")
     void rendersCanonicalUnitFile() {
         String unit = entry.renderUnitFile(SystemdEntry.UnitOptions.standard());
 

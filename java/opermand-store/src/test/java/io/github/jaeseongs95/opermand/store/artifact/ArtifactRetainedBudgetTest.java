@@ -102,7 +102,7 @@ class ArtifactRetainedBudgetTest {
     }
 
     @Test
-    @DisplayName("S-D0012-03 (replaces): a recovered legacy payload over the budget is shown as 33 retained bytes and charges nothing: a 1 byte begin is accepted, a reap and a second start keep the bytes")
+    @DisplayName("(replaces): a recovered legacy payload over the budget is shown as 33 retained bytes and charges nothing: a 1 byte begin is accepted, a reap and a second start keep the bytes")
     void quarantinedBytesOverTheBudgetAreShownAndDoNotBlock() throws IOException {
         ArtifactId legacy = new ArtifactId("1".repeat(48));
         byte[] bytes = fixtures.bytes(33, 'L');
@@ -124,7 +124,7 @@ class ArtifactRetainedBudgetTest {
     }
 
     @Test
-    @DisplayName("S-D0012-03 (replaces): eight one byte legacy payloads are 8 retained bytes and charge nothing: two live begins of 16 fill the budget of 32, a third is refused with the live 32 only, and a second start, a release and a reap leave the 8 and the files as they were")
+    @DisplayName("(replaces): eight one byte legacy payloads are 8 retained bytes and charge nothing: two live begins of 16 fill the budget of 32, a third is refused with the live 32 only, and a second start, a release and a reap leave the 8 and the files as they were")
     void quarantinedBytesAreChargedWithTheLiveReservationAndNotRewritten() throws IOException {
         List<ArtifactId> legacy = new ArrayList<>();
         List<byte[]> rawLegacy = new ArrayList<>();

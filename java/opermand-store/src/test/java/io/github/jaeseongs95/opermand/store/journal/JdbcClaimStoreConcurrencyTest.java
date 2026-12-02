@@ -174,7 +174,7 @@ class JdbcClaimStoreConcurrencyTest {
         }
     }
 
-    /** The answer of an insert or a write that lost its place: nothing was stored, nothing was attempted, and sending it again is safe (S-D0119-18, -19, -20). */
+    /** The answer of an insert or a write that lost its place: nothing was stored, nothing was attempted, and sending it again is safe. */
     private static void assertRetryableConflict(io.github.jaeseongs95.opermand.domain.error.RequestRefusedException refused) {
         assertThat(refused.code()).isEqualTo(io.github.jaeseongs95.opermand.domain.error.OperationErrorCode.OPERATION_VERSION_CONFLICT);
         assertThat(refused.retryable()).as("a client that does not resend what it cannot place would lose the request").isTrue();
@@ -186,7 +186,7 @@ class JdbcClaimStoreConcurrencyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-18 two queued inserts that took the same place meet at the unique ready position deterministically: one is stored, the other is told OPERATION_VERSION_CONFLICT, never OPERATION_STORE_FAILED")
+    @DisplayName("two queued inserts that took the same place meet at the unique ready position deterministically: one is stored, the other is told OPERATION_VERSION_CONFLICT, never OPERATION_STORE_FAILED")
     void twoQueuedInsertsForTheSamePlaceConflictDeterministically() throws Exception {
         // Both reach the check with the place they read, and neither inserts before both are there: the same place is taken twice, whatever the timing of the threads.
         CyclicBarrier met = new CyclicBarrier(2);
@@ -213,7 +213,7 @@ class JdbcClaimStoreConcurrencyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-19 an insert that commits between the count of the queue and the insert of another cannot take the queue over its room: the late one loses the place and is told OPERATION_VERSION_CONFLICT")
+    @DisplayName("an insert that commits between the count of the queue and the insert of another cannot take the queue over its room: the late one loses the place and is told OPERATION_VERSION_CONFLICT")
     void aCommitBetweenTheCountAndTheInsertCannotExceedTheRoom() throws Exception {
         // The room is one. B counts the queue (0) and waits inside the check; A counts (0), is stored and commits; B goes on. With the place read after the count B would take the
         // next place after A's and both would be queued (two in a queue of one); read before the count, B holds the place A took and loses it.
@@ -250,7 +250,7 @@ class JdbcClaimStoreConcurrencyTest {
     }
 
     @Test
-    @DisplayName("S-D0119-20 an owner's approval reads its place before it counts the queue: an intake that commits in between cannot push the queue over its room, the approval is told a retryable conflict and the operation stays pending")
+    @DisplayName("an owner's approval reads its place before it counts the queue: an intake that commits in between cannot push the queue over its room, the approval is told a retryable conflict and the operation stays pending")
     void anApprovalCannotExceedTheRoomEither() throws Exception {
         io.github.jaeseongs95.opermand.domain.operation.Operation pending = fx.pending(journal, fx.command("waiting-for-the-owner", "alpha", "touch owner", new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None()));
         Runnable roomOfOne = () -> {

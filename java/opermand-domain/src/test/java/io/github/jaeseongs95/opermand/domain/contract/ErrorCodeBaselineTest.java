@@ -66,7 +66,7 @@ class ErrorCodeBaselineTest {
     }
 
     @Test
-    @DisplayName("S2-CO-01 S3-UC-07 S4-CB-12 the categories hold the counted number of codes: 31, 24, 45, 9, 13, 69, 18 and 8 (removed MAINTENANCE_OWNER_USED, contract 3.0 removed the three open request codes)")
+    @DisplayName("S2-CO-01 S3-UC-07 the categories hold the counted number of codes: 31, 24, 45, 9, 13, 69, 18 and 8 (removed MAINTENANCE_OWNER_USED, contract 3.0 removed the three open request codes)")
     void categoriesHoldTheCountedCodes() {
         assertThat(RequestErrorCode.values()).hasSize(31);
         assertThat(OperationErrorCode.values()).hasSize(24);
@@ -80,7 +80,7 @@ class ErrorCodeBaselineTest {
     }
 
     @Test
-    @DisplayName("S3-UC-07 S3-AR-03 the three stored-state codes of D3-13 are in the baseline's stage3Additions and in their enums; ARTIFACT_STORAGE_FULL (D3-03) is a 2.x code in ExecutionErrorCode only")
+    @DisplayName("S3-UC-07 S3-AR-03 the three stored-state codes of are in the baseline's stage3Additions and in their enums; ARTIFACT_STORAGE_FULL is a 2.x code in ExecutionErrorCode only")
     void theStageThreeCodesAreInTheBaselineAndTheEnums() {
         JsonNode additions = readBaseline().path("x-portal-errorCodes").path("stage3Additions").path("entries");
         List<String> listed = new ArrayList<>();
@@ -97,7 +97,7 @@ class ErrorCodeBaselineTest {
     }
 
     @Test
-    @DisplayName("S2-CO-01 S4-CB-12 the union of the eight enums is the baseline codes, less the four groups that are not public codes and the contract 3.0 removals, plus REQUEST_CAPACITY_EXCEEDED (D-07)")
+    @DisplayName("S2-CO-01 the union of the eight enums is the baseline codes, less the four groups that are not public codes and the contract 3.0 removals, plus REQUEST_CAPACITY_EXCEEDED (D-07)")
     void unionIsTheBaselineMinusNonCodesPlusTheNewCode() {
         Set<String> expected = new TreeSet<>(baselineCodes());
         expected.removeAll(GONE);
@@ -111,7 +111,7 @@ class ErrorCodeBaselineTest {
     }
 
     @Test
-    @DisplayName("S4-CB-12 the contract 3.0 removals are the three desktop open request codes: listed in the baseline with a 2.x source and a reason, and in no enum")
+    @DisplayName("the contract 3.0 removals are the three desktop open request codes: listed in the baseline with a 2.x source and a reason, and in no enum")
     void theContractThreeRemovalsAreInNoEnum() {
         JsonNode entries = readBaseline().path("x-portal-errorCodes").path("contract30Removals").path("entries");
         for (JsonNode entry : entries) {

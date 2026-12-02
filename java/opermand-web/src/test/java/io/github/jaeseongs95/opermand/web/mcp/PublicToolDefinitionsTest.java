@@ -791,7 +791,7 @@ class PublicToolDefinitionsTest {
     }
 
     @Test
-    @DisplayName("D-0074: isolates MCP agent callers across submit key collisions and observe/cancel operations")
+    @DisplayName("isolates MCP agent callers across submit key collisions and observe/cancel operations")
     void isolatesMcpAgentCallers() {
         ResolvedTarget linuxDefault = resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop());
         Fixture f = new Fixture(List.of(linuxDefault), null);

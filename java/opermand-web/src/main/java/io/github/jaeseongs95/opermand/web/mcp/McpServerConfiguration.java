@@ -22,7 +22,7 @@ import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /**
  * MCP child web configuration exposing all 24 Contract 3.0 tools (15 public, 3 {@code show-*}, 6 {@code ui-*})
- * and the {@code ui://opermand/card-*.html} MCP Apps resource (stage 4 design A.4, S4-CB-01..03, S4-MC-01).
+ * and the {@code ui://opermand/card-*.html} MCP Apps resource.
  */
 @Configuration(proxyBeanMethods = false)
 @Import({

@@ -19,13 +19,13 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 
 /**
- * S-D0109-29: a run uses the one connection it opened. An error translator made from the data source ({@code new SQLErrorCodeSQLExceptionTranslator(dataSource)}) opens a connection
+ * a run uses the one connection it opened. An error translator made from the data source ({@code new SQLErrorCodeSQLExceptionTranslator(dataSource)}) opens a connection
  * of its own to read the product name, which the runner has already read from its connection; the count of {@code getConnection()} shows whether that is so.
  */
 class MigrationConnectionTest {
 
     @Test
-    @DisplayName("S-D0109-29: a run that applies two scripts calls getConnection() once")
+    @DisplayName("a run that applies two scripts calls getConnection() once")
     void aRunOpensOneConnection() {
         AtomicInteger opened = new AtomicInteger();
         DataSource counting = new DelegatingDataSource(freshDatabase()) {

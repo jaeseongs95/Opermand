@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
 
 /**
- * How a download ended. A download only reads, so no variant leaves the target changed and none is unknown on the target's side (decision D3-17).
+ * How a download ended. A download only reads, so no variant leaves the target changed and none is unknown on the target's side.
  */
 public sealed interface DownloadResult permits DownloadResult.Fetched, DownloadResult.Refused, DownloadResult.TooLarge, DownloadResult.Failed {
 

@@ -1,4 +1,4 @@
--- Idempotent files remove ledger (stage 4 design B-14, S4-MC-13).
+-- Idempotent files remove ledger.
 -- ANSI types only; CASE checks avoid H2 2.4.240 IN(...) session-retention bugs.
 
 CREATE TABLE staged_remove (

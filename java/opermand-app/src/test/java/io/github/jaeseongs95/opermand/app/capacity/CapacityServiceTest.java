@@ -16,7 +16,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 
-import io.github.jaeseongs95.opermand.app.config.AvailableCpus;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;

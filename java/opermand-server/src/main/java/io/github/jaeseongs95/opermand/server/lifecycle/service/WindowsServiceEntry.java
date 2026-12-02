@@ -9,7 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Apache Commons Daemon {@code procrun} {@code jvm}-mode entry point for running Opermand as a Windows Service (stage 4 design A.10, S4-RS-06).
+ * Apache Commons Daemon {@code procrun} {@code jvm}-mode entry point for running Opermand as a Windows Service.
  *
  * <p>{@link #start(String[])} blocks on a {@link CountDownLatch} until {@link #stop(String[])} is called by SCM/procrun, then closes the running
  * application context cleanly.

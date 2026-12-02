@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 
 /**
- * Per-source exponential backoff throttle for admin login attempts (stage 4 design B-4a, S4-SE-15).
+ * Per-source exponential backoff throttle for admin login attempts.
  * After 5 consecutive failures from the same source key, subsequent attempts are blocked with {@code 429 LOGIN_THROTTLED}
  * and a {@code Retry-After} delay that doubles on each additional failure up to 15 minutes.
  * A successful login clears the source's failure record.
@@ -74,7 +74,7 @@ public class LoginThrottle {
         }
     }
 
-    /** Clears throttling state after a successful login from {@code source} (S4-SE-15). */
+    /** Clears throttling state after a successful login from {@code source}. */
     public void recordSuccess(SourceAddressKey source) {
         Objects.requireNonNull(source, "source");
         buckets.remove(source.value());

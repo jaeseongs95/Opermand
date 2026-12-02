@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Evaluates all registered {@link RestartBlocker}s before allowing a supervised restart (stage 4 design A.10, S4-RS-02).
+ * Evaluates all registered {@link RestartBlocker}s before allowing a supervised restart.
  */
 public class RestartGate {
 

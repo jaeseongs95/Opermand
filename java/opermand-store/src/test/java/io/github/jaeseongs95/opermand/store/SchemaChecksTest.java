@@ -220,7 +220,7 @@ class SchemaChecksTest {
     }
 
     @Test
-    @DisplayName("S-D0119-10: there is no accepted and no evaluating state: neither the operation nor its events can hold them, and every state of the domain is accepted")
+    @DisplayName("there is no accepted and no evaluating state: neither the operation nor its events can hold them, and every state of the domain is accepted")
     void noStateBeforeTheJudgement() {
         for (String state : new String[] {"ACCEPTED", "EVALUATING"}) {
             assertThatThrownBy(() -> inSavepoint("UPDATE operation SET state = '" + state + "'")).as(state).isInstanceOf(DataIntegrityViolationException.class);
@@ -233,7 +233,7 @@ class SchemaChecksTest {
     }
 
     @Test
-    @DisplayName("S-D0119-10 TC-D0122-01: every decision reason of the domain is accepted, and removed 2.x model-evaluation values are rejected")
+    @DisplayName("TC-D0122-01: every decision reason of the domain is accepted, and removed 2.x model-evaluation values are rejected")
     void everyDecisionReasonIsAccepted() {
         for (io.github.jaeseongs95.opermand.domain.operation.DecisionReason reason : io.github.jaeseongs95.opermand.domain.operation.DecisionReason.values()) {
             jdbc.update("DELETE FROM operation_decision");

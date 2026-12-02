@@ -82,7 +82,7 @@ import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
- * {@code S4-UI-01..06, S4-UI-08}: Real headless Chromium Playwright UI tests driven end-to-end
+ * {@code }: Real headless Chromium Playwright UI tests driven end-to-end
  * against a live {@link PortalServerApplication} behind an embedded TLS reverse proxy.
  */
 class AdminUiPlaywrightTest {
@@ -114,7 +114,7 @@ class AdminUiPlaywrightTest {
     private static final String TARGETS_JSON = "[{\"id\":\"alpha\",\"readProfile\":\"alpha_ro\",\"writeProfile\":\"alpha_rw\"}]";
 
     @Test
-    @DisplayName("S4-UI-01, 03..06, 08: exercises token login, pre-auth modules, device tokens, reconciliation banners & actions, and footer source URL in real Chromium")
+    @DisplayName("exercises token login, pre-auth modules, device tokens, reconciliation banners & actions, and footer source URL in real Chromium")
     void exercisesTokenModeAndAdminWorkflowsEndToEnd(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-token");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
@@ -166,7 +166,7 @@ class AdminUiPlaywrightTest {
                     Files.createDirectories(screenshotDir);
                 }
 
-                // S4-UI-08: pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
+                // pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
                 Response errorRes = page.navigate(proxy.origin() + "/login?error=access_denied");
                 assertThat(errorRes.status()).isEqualTo(200);
                 Locator loginAlert = page.locator("#view-root [role='alert']");
@@ -183,7 +183,7 @@ class AdminUiPlaywrightTest {
                     page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("01-login-error.png")));
                 }
 
-                // S4-UI-06: Footer AGPL source link points to configured BRIDGE_SOURCE_URL
+                // Footer AGPL source link points to configured BRIDGE_SOURCE_URL
                 Locator footerLink = page.locator("#source-offer-link");
                 assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
                 assertThat(footerLink.getAttribute("href")).isEqualTo(CUSTOM_SOURCE_URL);
@@ -223,7 +223,7 @@ class AdminUiPlaywrightTest {
                 }
 
                 // Verify Work inspector Escape-to-close if inspect/copy control is opened, or open via source if present
-                // S4-UI-04: 26/32 (81.25%) triggers warning banner linking to /reconciliation
+                // 26/32 (81.25%) triggers warning banner linking to /reconciliation
                 Locator recBanner = page.locator("#reconciliation-banner");
                 recBanner.waitFor();
                 assertThat(recBanner.isVisible()).isTrue();
@@ -237,7 +237,7 @@ class AdminUiPlaywrightTest {
                 recBanner.waitFor();
                 assertThat(recBanner.textContent()).contains("Blocked: 32/32");
 
-                // S4-UI-05: Follow banner link to /reconciliation, reconcile one item as completed after confirm dialog
+                // Follow banner link to /reconciliation, reconcile one item as completed after confirm dialog
                 page.locator("#reconciliation-banner a[href='/reconciliation']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Unknown Operations Reconciliation")).waitFor();
                 Locator recSummary = page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 32 / 32"));
@@ -255,7 +255,7 @@ class AdminUiPlaywrightTest {
                 page.locator("#reconciliation-banner-text", new Page.LocatorOptions().setHasText("Warning: 31/32")).waitFor();
                 assertThat(recBanner.textContent()).contains("Warning: 31/32");
 
-                // S4-UI-03: Issue device token (shown once with copy button), reload hides plaintext token, then revoke
+                // Issue device token (shown once with copy button), reload hides plaintext token, then revoke
                 page.locator("nav a[href='/devices']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Device Tokens")).waitFor();
                 Locator deviceGuide = page.locator("#view-root .info-guide");
@@ -433,7 +433,7 @@ class AdminUiPlaywrightTest {
     }
 
     @Test
-    @DisplayName("S4-UI-02, S4-UI-06, S4-UI-08: renders OIDC login button without session cookies and falls back footer URL to version tag when BRIDGE_SOURCE_URL is blank")
+    @DisplayName("renders OIDC login button without session cookies and falls back footer URL to version tag when BRIDGE_SOURCE_URL is blank")
     void exercisesOidcLoginScreenAndDefaultFooterFallback(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-oidc");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
@@ -469,7 +469,7 @@ class AdminUiPlaywrightTest {
                         assertThat(oidcBtn.textContent()).isEqualTo("Sign in with OIDC");
                         assertThat(context.cookies(proxy.origin())).isEmpty();
 
-                        // S4-UI-06 fallback URL when BRIDGE_SOURCE_URL is blank
+                        // fallback URL when BRIDGE_SOURCE_URL is blank
                         Locator footerLink = page.locator("#source-offer-link");
                         assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
                         assertThat(footerLink.getAttribute("href")).contains("https://github.com/jaeseongs95/Opermand/tree/");

@@ -26,7 +26,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 
 /**
- * S-D0109-19 to S-D0109-21 and S4-AT-06: the scripts of the product as they are in the jar. They are ANSI SQL in one folder ({@code db/expand}, no folder per DBMS),
+ * the scripts of the product as they are in the jar. They are ANSI SQL in one folder ({@code db/expand}, no folder per DBMS),
  * numbered from 1 without a gap, and the whole set applies on an embedded H2 database without a compatibility mode. After B5-Crypto1 (U18), there are zero
  * {@code ${long_text}}, CLOB, BLOB, BYTEA, or unbounded text columns, and every string column has length at most 4096.
  */
@@ -43,7 +43,7 @@ class ProductScriptsTest {
     }
 
     @Test
-    @DisplayName("S-D0109-19: the scripts are directly under db/expand, numbered 1 to 14 without a gap; there is no db/migration, no folder per DBMS, and no contract script yet")
+    @DisplayName("the scripts are directly under db/expand, numbered 1 to 14 without a gap; there is no db/migration, no folder per DBMS, and no contract script yet")
     void theScriptsAreOneFolderOfConsecutiveNumbers() throws IOException {
         assertThat(MigrationScript.load(Phase.EXPAND.location())).extracting(MigrationScript::version).containsExactlyElementsOf(LongStream.rangeClosed(1, 14).boxed().toList());
 
@@ -57,7 +57,7 @@ class ProductScriptsTest {
     }
 
     @Test
-    @DisplayName("S-D0109-20: on an embedded H2 database without a compatibility mode the whole set applies: mode REGULAR, 14 scripts, 33 tables, and no Flyway table")
+    @DisplayName("on an embedded H2 database without a compatibility mode the whole set applies: mode REGULAR, 14 scripts, 33 tables, and no Flyway table")
     void theWholeSetAppliesOnPlainH2() {
         assertThat(freshUrl()).doesNotContain("MODE=");
         DataSource database = freshDatabase();
@@ -73,7 +73,7 @@ class ProductScriptsTest {
     }
 
     @Test
-    @DisplayName("S-D0109-21 / S4-AT-06: product scripts contain zero ${long_text}/CLOB/BLOB/BYTEA columns and every remaining character column has max length <= 4096")
+    @DisplayName("product scripts contain zero ${long_text}/CLOB/BLOB/BYTEA columns and every remaining character column has max length <= 4096")
     void noLongTextOrLobColumnsRemainInProductScripts() throws IOException {
         List<String> offenders = new ArrayList<>();
         int placeholders = 0;
@@ -100,6 +100,6 @@ class ProductScriptsTest {
             + "WHERE TABLE_SCHEMA = 'PUBLIC' AND CHARACTER_MAXIMUM_LENGTH IS NOT NULL ORDER BY 1",
             (rows, number) -> rows.getLong(2) > 4096L ? rows.getString(1) + "(" + rows.getLong(2) + ")" : null)
             .stream().filter(java.util.Objects::nonNull).toList();
-        assertThat(oversizedCharColumns).as("every string column in V1..V8 is bounded to <= 4096 characters (S4-AT-06)").isEmpty();
+        assertThat(oversizedCharColumns).as("every string column in V1..V8 is bounded to <= 4096 characters").isEmpty();
     }
 }

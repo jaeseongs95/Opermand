@@ -21,8 +21,8 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 
 /**
- * Quarantines orphaned attachment files that were written before a crash or rollback and have no row in the {@code attachment} table (stage 4 design B-15, S4-AT-04,
- * S4-AT-07).
+ * Quarantines orphaned attachment files that were written before a crash or rollback and have no row in the {@code attachment} table (,
+ *).
  *
  * <p>Safety invariants:
  * <ul>

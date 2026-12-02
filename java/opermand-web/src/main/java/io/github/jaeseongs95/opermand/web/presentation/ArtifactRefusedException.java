@@ -7,7 +7,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 
 /**
  * Unchecked wrapper carrying a typed {@link ArtifactRefusal} across web controller boundaries to {@link AdminExceptionHandler}
- * so the owner sees the structured numeric budget/disk/size-limit detail in {@code ProblemDetail} (stage 4 design B-7, S4-ER-03).
+ * so the owner sees the structured numeric budget/disk/size-limit detail in {@code ProblemDetail}.
  */
 public final class ArtifactRefusedException extends RuntimeException {
 

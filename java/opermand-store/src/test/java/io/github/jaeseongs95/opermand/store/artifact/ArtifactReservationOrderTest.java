@@ -125,7 +125,7 @@ class ArtifactReservationOrderTest {
     }
 
     @Test
-    @DisplayName("S-D0012-15 (store half): the size a target announced for a download is judged by the disk with the scripted usable space: one byte short is DiskSpaceInsufficient (not a budget refusal) and the row keeps its empty reservation; with the margin kept it is Reserved")
+    @DisplayName("(store half): the size a target announced for a download is judged by the disk with the scripted usable space: one byte short is DiskSpaceInsufficient (not a budget refusal) and the row keeps its empty reservation; with the margin kept it is Reserved")
     void anAnnouncedSizeIsJudgedByTheDisk() {
         disk.usable(1_000_000_000_000L);
         ArtifactId download = fixtures.reservedId(registry.reserve(fixtures.download(0), fixtures.at(), diskCheck()));
@@ -174,7 +174,7 @@ class ArtifactReservationOrderTest {
     }
 
     @Test
-    @DisplayName("S-D0012-03 (store half; replaces S3-AR-05): bytes held in quarantine are not charged to the budget, even when they are more than the whole budget: the file is accepted, and the budget view shows the two figures apart")
+    @DisplayName("(store half; replaces S3-AR-05): bytes held in quarantine are not charged to the budget, even when they are more than the whole budget: the file is accepted, and the budget view shows the two figures apart")
     void heldBytesAreShownApartAndNeverRefuseAFile() {
         disk.usable(1_000_000_000_000L);
         disk.retained(BUDGET + 5_000L);

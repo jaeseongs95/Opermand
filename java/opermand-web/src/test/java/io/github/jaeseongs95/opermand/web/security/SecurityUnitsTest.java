@@ -19,14 +19,14 @@ import org.springframework.mock.web.MockHttpSession;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 /**
- * S4-SE-06, S4-SE-11, S4-SE-15, S4-SE-16, B-2b: deterministic unit tests on injected {@link Clock} for
+ *, B-2b: deterministic unit tests on injected {@link Clock} for
  * {@link LoginThrottle}, {@link PreAuthSessionGuard}, {@link BrowserSessionAdapter}, {@link OwnerSubjectPolicy},
  * {@link SourceAddressKey}, and {@link UiTicketSigner}.
  */
 class SecurityUnitsTest {
 
     @Test
-    @DisplayName("S4-SE-15: LoginThrottle blocks on 5th failure, doubles Retry-After up to 15m, and resets on success")
+    @DisplayName("LoginThrottle blocks on 5th failure, doubles Retry-After up to 15m, and resets on success")
     void loginThrottleDoublesBackoffAndResetsOnSuccess() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-30T00:00:00Z"));
         LoginThrottle throttle = new LoginThrottle(clock);
@@ -55,7 +55,7 @@ class SecurityUnitsTest {
     }
 
     @Test
-    @DisplayName("S4-SE-16: PreAuthSessionGuard caps pre-auth sessions at 256 with 5m timeout and frees slots on promotion or destruction")
+    @DisplayName("PreAuthSessionGuard caps pre-auth sessions at 256 with 5m timeout and frees slots on promotion or destruction")
     void preAuthSessionGuardCapsAt256AndFreesOnPromote() {
         PreAuthSessionGuard guard = new PreAuthSessionGuard();
         List<MockHttpSession> sessions = new ArrayList<>();
@@ -79,7 +79,7 @@ class SecurityUnitsTest {
     }
 
     @Test
-    @DisplayName("S4-SE-11: BrowserSessionAdapter enforces 30m idle timeout and 12h absolute lifetime")
+    @DisplayName("BrowserSessionAdapter enforces 30m idle timeout and 12h absolute lifetime")
     void browserSessionExpiresOnIdleAndAbsoluteLimit() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-30T00:00:00Z"));
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(clock);
@@ -102,7 +102,7 @@ class SecurityUnitsTest {
     }
 
     @Test
-    @DisplayName("S4-SE-06: OwnerSubjectPolicy enforces exact issuer and subject and rejects multi-account OIDC configuration")
+    @DisplayName("OwnerSubjectPolicy enforces exact issuer and subject and rejects multi-account OIDC configuration")
     void ownerSubjectPolicyEnforcesSingleIssuerAndSubject() {
         WebSecuritySettings oidc = new WebSecuritySettings(
             AdminAuthMode.OIDC, null, null, "https://admin.example",
@@ -124,7 +124,7 @@ class SecurityUnitsTest {
     }
 
     @Test
-    @DisplayName("B-2b / S4-AD-11: UiTicketSigner enforces one-time GET claim, non-consuming HEAD, target binding, and 10m TTL cap")
+    @DisplayName("B-2b / UiTicketSigner enforces one-time GET claim, non-consuming HEAD, target binding, and 10m TTL cap")
     void uiTicketSignerEnforcesOneTimeAndBinding() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-30T00:00:00Z"));
         WebSecuritySettings settings = new WebSecuritySettings(

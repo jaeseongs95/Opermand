@@ -1,4 +1,4 @@
--- Maintenance reservation and runtime capacity (SSH_PORTAL-D-0124). ANSI types only, see V1.
+-- Maintenance reservation and runtime capacity. ANSI types only, see V1.
 
 CREATE TABLE maintenance_reservation (
     id          INTEGER   NOT NULL,

@@ -249,7 +249,7 @@ class OutputAccountingTest {
     }
 
     @Test
-    @DisplayName("(S-D0117-03: 3.0 does not look at link counts): a payload with a second hard link is measured like any other payload, so the charge is its bytes")
+    @DisplayName(": a payload with a second hard link is measured like any other payload, so the charge is its bytes")
     void aSecondHardLinkKeepsTheReservation(@TempDir Path folder) throws IOException {
         OutputWorld w = factory.create(folder, LIMITS);
         OutputId id = w.reserve(fixture.unbound(), 1024, T0);

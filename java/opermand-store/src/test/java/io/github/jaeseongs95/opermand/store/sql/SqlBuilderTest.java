@@ -65,7 +65,7 @@ class SqlBuilderTest {
     /** the suffix is a number in a statement, not text for the reader: a locale with other digits (Devanagari here) must not change the bound names. */
     @Test
     @ResourceLock(Resources.LOCALE)
-    @DisplayName("S-D0165-01: orGroup numbers its bound names with ASCII digits whatever the default format locale is")
+    @DisplayName("orGroup numbers its bound names with ASCII digits whatever the default format locale is")
     void theBoundNamesDoNotDependOnTheLocale() {
         Locale before = Locale.getDefault(Locale.Category.FORMAT);
         try {
@@ -199,7 +199,7 @@ class SqlBuilderTest {
     }
 
     @Test
-    @DisplayName("S-D0109-29: each of the seven products renders its catalog existence queries, migration history timestamp type, and transactional DDL capability")
+    @DisplayName("each of the seven products renders its catalog existence queries, migration history timestamp type, and transactional DDL capability")
     void rendersCatalogQueriesHistoryTimestampAndDdlCapabilityForAllSevenProducts() {
         assertThat(SqlBuilder.generateSchemaExistsQuery(SqlBuilder.Database.ORACLE)).isEqualTo("SELECT COUNT(*) FROM all_users WHERE LOWER(username) = ?");
         assertThat(SqlBuilder.generateSchemaExistsQuery(SqlBuilder.Database.DB2)).isEqualTo("SELECT COUNT(*) FROM syscat.schemata WHERE LOWER(schemaname) = ?");

@@ -34,7 +34,7 @@ import io.github.jaeseongs95.opermand.store.artifact.FileArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles;
 
 /**
- * S-D0117, S2-DB-10: the stores that write sensitive bytes (artifacts, command outputs) use one rule. They create their folders and files private to
+ *, S2-DB-10: the stores that write sensitive bytes (artifacts, command outputs) use one rule. They create their folders and files private to
  * their owner, they use what exists as it is, whoever else may use it (a folder or a file that others can use is accepted), they refuse what is not a folder or not a
  * regular file, and they refuse a file store on which nothing can be made private. The tests run on whatever file store the machine has (no skip): the folder is opened up
  * with the means of that file store ({@code TestStorage#openUp}), so on a Windows PC they change real NTFS ACLs.
@@ -45,7 +45,7 @@ class PrivateStorageStoresTest {
     private static final OutputId OUTPUT = new OutputId("c".repeat(48));
 
     @Test
-    @DisplayName("S-D0117-06: the artifact store makes its folder and its files private on this file store, and uses them")
+    @DisplayName("the artifact store makes its folder and its files private on this file store, and uses them")
     void theArtifactStoreCreatesPrivatePaths(@TempDir Path directory) throws IOException {
         Path root = directory.resolve("nested").resolve("artifacts");
         FileArtifactPayloadStore store = new FileArtifactPayloadStore(new StorageRoots(root, directory.resolve("outputs")), TestStorage.rules());
@@ -59,7 +59,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: the artifact store uses a root folder and a payload that others can use, changes no right, and answers every operation")
+    @DisplayName("the artifact store uses a root folder and a payload that others can use, changes no right, and answers every operation")
     void theArtifactStoreUsesWideRights(@TempDir Path directory) throws IOException {
         Path root = Files.createDirectory(directory.resolve("artifacts"));
         TestStorage.openUp(root);
@@ -84,7 +84,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04: the artifact store refuses a folder in place of a payload and a plain file in place of its root with ARTIFACT_STORAGE_UNSAFE, and keeps both as they are")
+    @DisplayName("the artifact store refuses a folder in place of a payload and a plain file in place of its root with ARTIFACT_STORAGE_UNSAFE, and keeps both as they are")
     void theArtifactStoreRefusesWhatIsNotAFileOrAFolder(@TempDir Path directory) throws IOException {
         Path root = Files.createDirectory(directory.resolve("artifacts"));
         Path folderInPlace = Files.createDirectory(root.resolve(ARTIFACT.value()));
@@ -103,7 +103,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07, S2-DB-10: a file store that no rule supports is refused by the artifact store with ARTIFACT_STORAGE_UNSAFE, not accepted as not checked, and nothing is created")
+    @DisplayName(", S2-DB-10: a file store that no rule supports is refused by the artifact store with ARTIFACT_STORAGE_UNSAFE, not accepted as not checked, and nothing is created")
     void theArtifactStoreRefusesAFileStoreWithoutARule(@TempDir Path directory) {
         FileArtifactPayloadStore store = new FileArtifactPayloadStore(new StorageRoots(directory.resolve("artifacts"), directory.resolve("outputs")), new PrivateStorages(List.of()));
 
@@ -113,7 +113,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-06, S-D0117-01: the output folder and its files are created private; a folder and a file that others can use are used as they are")
+    @DisplayName("the output folder and its files are created private; a folder and a file that others can use are used as they are")
     void theOutputFilesCreatePrivateAndUseWhatExists(@TempDir Path directory) throws IOException {
         Path created = directory.resolve("created");
         OutputFiles files = new OutputFiles(new StorageRoots(directory, created), TestStorage.rules());
@@ -140,7 +140,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04, S-D0117-07: the output folder refuses a plain file in place of a folder and a folder in place of a payload (OUTPUT_CAPTURE_FAILED, the output has no code of its own), and so does a file store without a rule")
+    @DisplayName("the output folder refuses a plain file in place of a folder and a folder in place of a payload (OUTPUT_CAPTURE_FAILED, the output has no code of its own), and so does a file store without a rule")
     void theOutputFilesRefuseWhatCannotBeUsed(@TempDir Path directory) throws IOException {
         Path plain = Files.writeString(directory.resolve("plain"), "keep");
         OutputFiles onAFile = new OutputFiles(new StorageRoots(directory, plain), TestStorage.rules());
@@ -160,7 +160,7 @@ class PrivateStorageStoresTest {
     }
 
     @Test
-    @DisplayName("S-D0117-11: several first opens of the same new output file at the same moment all succeed; the file system decides who created each, and each file is owner only")
+    @DisplayName("several first opens of the same new output file at the same moment all succeed; the file system decides who created each, and each file is owner only")
     void severalFirstOpensOfOneFileAllSucceed(@TempDir Path directory) throws Exception {
         OutputFiles files = new OutputFiles(new StorageRoots(directory, directory.resolve("outputs")), TestStorage.rules());
         int threads = 8;

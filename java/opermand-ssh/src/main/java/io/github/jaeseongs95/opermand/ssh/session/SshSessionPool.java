@@ -37,7 +37,7 @@ import org.springframework.stereotype.Component;
  * the executor's {@code transportLost}, and the next request gets a new session.</li>
  * <li><b>Channels.</b> A session allows {@code channelPermits} channels at once (below the 10 sessions an OpenSSH server allows by default); a full session answers
  * {@link AcquireResult.NoChannelPermit} without waiting. A channel-open refusal does not kill the session; {@code consecutiveOpenRejections} refusals in a row and no channel in
- * use close it (decision D3-08). There is no retry of a refused open.</li>
+ * use close it. There is no retry of a refused open.</li>
  * </ul>
  *
  * <p>Making a connection runs on the injected executor (it blocks for the connection timeout); a caller waits for it together with its {@link CancelToken}.

@@ -63,7 +63,7 @@ import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
 
 /**
  * Admin child web context serving the admin API, authentication flows, and static UI on {@code 127.0.0.1:bridge.admin.port}
- * (stage 4 design A.2, A.3, B-4, B-8, S4-WS-01..06, S4-HE-03).
+ *.
  *
  * <p>Uses explicit {@link ImportAutoConfiguration} only — never {@code @EnableAutoConfiguration} — so MCP server endpoints
  * and Actuator {@code /health} never activate on the admin port (review N14).

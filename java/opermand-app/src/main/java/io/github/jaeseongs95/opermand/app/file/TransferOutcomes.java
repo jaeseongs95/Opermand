@@ -37,7 +37,7 @@ import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 
 /**
  * Turns what a file transfer answered into the {@link ExecutionOutcome} that the operation settles from. This is the one place that decides which transfer result is a
- * completion, a failure or an unknown outcome, so the decision of (no completed operation without confirming evidence) and of decision D3-17 (a read-only
+ * completion, a failure or an unknown outcome, so the decision of (no completed operation without confirming evidence) and of (a read-only
  * download never leaves the target in doubt) is written once.
  *
  * <ul>
@@ -45,7 +45,7 @@ import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
  * owner approved. A failure after the replacement with the original confirmed back ({@code RolledBack}) is a failure; a result that is not known ({@code Unconfirmed}) is
  * {@code UNKNOWN} with the reconciliation required; a refusal before the replacement is a failure, unless the temporary file could not be removed, which is {@code UNKNOWN}.</li>
  * <li><b>Download.</b> Every failure is {@code NOT_DISPATCHED}, needs no reconciliation and is {@code FAILED}: a download changes nothing on the target, so there is nothing
- * to reconcile (D3-17). A reservation that the budget or the disk refused is the same, with the refusal's own code.</li>
+ * to reconcile. A reservation that the budget or the disk refused is the same, with the refusal's own code.</li>
  * </ul>
  *
  * <p>The sentences are fixed: a code name, a short sentence of the portal and typed numbers, never the text of a server or of an exception.
@@ -308,7 +308,7 @@ public class TransferOutcomes {
             case WINDOWS_COMMAND_TOO_LARGE -> "The command line for the Windows target is too long.";
             case INSTALL_FAILED -> "The installation failed.";
             case UNTRUSTED_OWNER, MISSING_DACL, UNSAFE_ANCESTOR, UNTRUSTED_WRITER, UNSUPPORTED_ACE, SECURITY_DESCRIPTOR_TOO_LARGE ->
-                "The ownership and access checks of the target refused the file (decision D3-02: this version no longer reports this).";
+                "The ownership and access checks of the target refused the file.";
         };
     }
 }

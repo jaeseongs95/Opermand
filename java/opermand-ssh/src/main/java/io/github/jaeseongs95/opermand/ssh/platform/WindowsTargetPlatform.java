@@ -51,7 +51,7 @@ import org.springframework.stereotype.Component;
  * server (docs/external-programs). Nothing here starts a process on this server. The fixed commands hold no text of a caller.
  *
  * <p>{@link #execReply()} is {@link ExecReply#AWAITED} for now, the same as for POSIX targets. Whether Win32-OpenSSH answers the {@code exec} request is shown by the
- * Windows tests against a real server (S3-RW-01); if it does not, this method answers {@link ExecReply#NOT_AWAITED} and nothing else changes (decision D3-06).
+ * Windows tests against a real server (S3-RW-01); if it does not, this method answers {@link ExecReply#NOT_AWAITED} and nothing else changes.
  */
 @Component
 public final class WindowsTargetPlatform implements TargetPlatform {

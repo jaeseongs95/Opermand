@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
 
 /**
  * Use cases for scoped device tokens ({@code pdt1.<id>.<secret>}): issuing, listing, idempotent revoking, and constant-time verification
- * (stage 4 design B-2, S4-DT-01..09). Owns all transaction boundaries above {@link DeviceTokenStore} (Principles 4.4).
+ *. Owns all transaction boundaries above {@link DeviceTokenStore} (Principles 4.4).
  */
 @Service
 public class DeviceTokenService {
@@ -79,7 +79,7 @@ public class DeviceTokenService {
     }
 
     /**
-     * Revokes a device token idempotently (S4-DT-05): if already revoked, returns the first revocation timestamp without creating a duplicate row or audit entry.
+     * Revokes a device token idempotently: if already revoked, returns the first revocation timestamp without creating a duplicate row or audit entry.
      */
     @Transactional
     public DeviceTokenRevocationResult revoke(DeviceTokenId id, String revokedBy) {

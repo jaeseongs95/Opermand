@@ -102,7 +102,7 @@ class JdbcStagedRemoveAndUnifiedStagingTest {
     }
 
     @Test
-    @DisplayName("S4-MC-13: staged_remove records reserve/settle lifecycle and cleans up on artifact release")
+    @DisplayName("staged_remove records reserve/settle lifecycle and cleans up on artifact release")
     void stagedRemoveLifecycleAndReleaseCleanup() {
         byte[] payload = {1, 2, 3};
         ArtifactSpec spec = stagedSpec("remove-key-0000001", payload.length, fixtures.digest(payload));

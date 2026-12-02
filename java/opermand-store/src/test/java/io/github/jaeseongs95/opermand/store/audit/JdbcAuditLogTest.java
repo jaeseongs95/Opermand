@@ -55,7 +55,7 @@ class JdbcAuditLogTest {
     }
 
     @Test
-    @DisplayName("S4-AS-02, S4-AS-04: appends OPERATION, DEVICE, and NONE audit events with typed columns and 48-hex IDs")
+    @DisplayName("appends OPERATION, DEVICE, and NONE audit events with typed columns and 48-hex IDs")
     void appendsAllSubjectKinds() {
         JdbcAuditLog log = new JdbcAuditLog(jdbcClient, CLOCK, timestamps);
 
@@ -88,7 +88,7 @@ class JdbcAuditLogTest {
     }
 
     @Test
-    @DisplayName("S4-AS-03: joins the caller's transaction so rollback removes the audit row and commit persists it")
+    @DisplayName("joins the caller's transaction so rollback removes the audit row and commit persists it")
     void joinsCallerTransaction() {
         JdbcAuditLog log = new JdbcAuditLog(jdbcClient, CLOCK, timestamps);
         TransactionTemplate tx = new TransactionTemplate(txManager);

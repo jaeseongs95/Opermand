@@ -59,7 +59,7 @@ class LocalFileSecretStoreTest {
     }
 
     @Test
-    @DisplayName("S4-RK-04: resolves secret://file/<name> from BRIDGE_SECRET_STORE_DIR and strips trailing line endings")
+    @DisplayName("resolves secret://file/<name> from BRIDGE_SECRET_STORE_DIR and strips trailing line endings")
     void resolvesSecretAndStripsTrailingNewlines(@TempDir Path dir) throws Exception {
         Path secretDir = createPrivateDir(dir);
         writePrivateSecret(secretDir.resolve("ssh-pass"), "s3cr3t-pass\r\n");
@@ -71,7 +71,7 @@ class LocalFileSecretStoreTest {
     }
 
     @Test
-    @DisplayName("S4-RK-04: rejects unconfigured dir, wrong provider, missing file, directory entry, and empty file")
+    @DisplayName("rejects unconfigured dir, wrong provider, missing file, directory entry, and empty file")
     void rejectsInvalidEntriesWithoutLeakingValues(@TempDir Path dir) throws Exception {
         LocalFileSecretStore unconfigured = new LocalFileSecretStore(null);
         assertThatThrownBy(() -> unconfigured.resolve(SecretReference.parse("secret://file/a")))
@@ -106,7 +106,7 @@ class LocalFileSecretStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("S4-RK-04: rejects symbolic links without leaking secret target contents")
+    @DisplayName("rejects symbolic links without leaking secret target contents")
     void rejectsSymbolicLinksWithoutLeakingValues(@TempDir Path dir) throws Exception {
         Path secretDir = createPrivateDir(dir);
         LocalFileSecretStore store = new LocalFileSecretStore(secretDir);

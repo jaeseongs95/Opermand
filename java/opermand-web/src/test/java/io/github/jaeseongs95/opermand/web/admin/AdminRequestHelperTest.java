@@ -399,7 +399,7 @@ class AdminRequestHelperTest {
     }
 
     @Test
-    @DisplayName("D-0080: requireStepUpIfHighRisk allows fresh sessions and low-risk ops but rejects stale browser sessions on high-risk ops")
+    @DisplayName("requireStepUpIfHighRisk allows fresh sessions and low-risk ops but rejects stale browser sessions on high-risk ops")
     void enforcesStepUpWindowOnHighRiskApprovals() {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
         DeviceTokenService deviceService = new DeviceTokenService(store, e -> { }, digester, clock);

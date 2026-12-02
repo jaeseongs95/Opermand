@@ -39,9 +39,8 @@ import tools.jackson.dataformat.toml.TomlMapper;
  * <li><b>The schema</b> is the Jakarta Validation constraints of the records {@code TomlDocument}, {@code TomlDefaults} and {@code TomlProfile}; the failure is
  * {@code Config validation error:} and a line {@code path: message} for each key (PF-07). Every profile name must be a valid {@code ProfileAlias} (a letter, digit or
  * underscore, then up to 79 of {@code A-Z a-z 0-9 _ . + -}), which is stricter than the vendor schema.
- * <li><b>The {@code [policy]} table</b> is checked as the vendor schema did and then not used; the load says so once through {@link ProfileEvents#policyNotEnforced}.
  * <li><b>Credential prefixes</b>: two names that give the same {@code SSH_MCP_} prefix ({@code a-b} and {@code a_b}) are refused, because they would read each other's
- * environment variables (EV-01, decision D3-09).
+ * environment variables.
  * </ul>
  */
 @Component
@@ -50,12 +49,10 @@ public final class TomlProfileLoader {
     private static final String VALIDATION_HEADER = "Config validation error:";
 
     private final Validator validator;
-    private final ProfileEvents events;
     private final TomlMapper mapper;
 
-    public TomlProfileLoader(Validator validator, ProfileEvents events) {
+    public TomlProfileLoader(Validator validator) {
         this.validator = Objects.requireNonNull(validator, "validator");
-        this.events = Objects.requireNonNull(events, "events");
         // A mapper of its own (an exception of the rule "one JsonMapper bean" of Principles 2.2 category 2): that bean reads JSON, and Jackson's TOML module has no Boot bean.
         this.mapper = TomlMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
@@ -75,11 +72,7 @@ public final class TomlProfileLoader {
         String text = read(path);
         TomlDocument document = parse(path, text);
         validate(document);
-        ProfileCatalog catalog = normalize(document);
-        if (document.policy() != null) {
-            events.policyNotEnforced();
-        }
-        return catalog;
+        return normalize(document);
     }
 
     /**

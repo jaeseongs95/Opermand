@@ -80,7 +80,7 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
  * Product configuration assembly binding {@link BridgeProperties} ({@code BRIDGE_*}) to {@link PortalAssembly},
- * secret resolvers (U8), and process lifecycle management (U19) (stage 4 design A.1, S4-AS-01).
+ * secret resolvers (U8), and process lifecycle management (U19).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(BridgeProperties.class)

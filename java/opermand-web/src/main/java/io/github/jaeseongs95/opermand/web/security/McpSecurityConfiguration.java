@@ -24,7 +24,7 @@ import org.springframework.security.web.servletapi.SecurityContextHolderAwareReq
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Stateless security configuration for the MCP child context (stage 4 design A.3, B-4, B-5, S4-SE-01, S4-DT-09).
+ * Stateless security configuration for the MCP child context.
  * Permits unauthenticated {@code GET /health} and requires {@code Authorization: Bearer <BRIDGE_MCP_TOKEN>} on all other paths,
  * rejecting admin tokens and device tokens with a bare 401 response body (and 429 + Retry-After on brute-force attempts).
  */

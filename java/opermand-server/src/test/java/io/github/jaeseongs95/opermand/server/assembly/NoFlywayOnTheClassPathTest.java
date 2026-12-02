@@ -11,8 +11,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * S-D0109-18 on the assembly: Flyway is not on the class path of the product with everything it brings in (runtime and tests), and the product has no Flyway property file
- * (the old {@code spring.flyway.locations} setting of {@code application.properties} is gone with it).
+ * Verifies on the assembly that Flyway is not on the classpath of the product (runtime and tests), and that the product has no Flyway configuration
+ * ({@code spring.flyway.locations} in {@code application.properties}).
  */
 class NoFlywayOnTheClassPathTest {
 
@@ -20,7 +20,7 @@ class NoFlywayOnTheClassPathTest {
         "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration", "org.springframework.boot.flyway.autoconfigure.FlywayMigrationInitializer");
 
     @Test
-    @DisplayName("S-D0109-18: no Flyway class can be loaded on the class path of the assembly, and no entry of it is named flyway")
+    @DisplayName("No Flyway class can be loaded on the classpath of the assembly, and no classpath entry contains flyway")
     void noFlywayClass() throws IOException {
         for (String name : FLYWAY_CLASSES) {
             assertThatThrownBy(() -> Class.forName(name)).as(name).isInstanceOf(ClassNotFoundException.class);

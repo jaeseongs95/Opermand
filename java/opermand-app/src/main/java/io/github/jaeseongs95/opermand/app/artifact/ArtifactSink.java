@@ -9,11 +9,11 @@ import org.springframework.transaction.support.TransactionOperations;
 import io.github.jaeseongs95.opermand.app.remote.PayloadSink;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
-import io.github.jaeseongs95.opermand.app.storage.RunningDigest;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 
 /**
  * Where the bytes of one artifact go as they arrive (a download read from a target, a stream imported, a staged file copied). It is one transfer's state: the offset
@@ -30,7 +30,7 @@ public final class ArtifactSink implements PayloadSink {
     private final ArtifactRegistry registry;
     private final Digester digester;
     private final TransactionOperations writeTx;
-    private final RunningDigest whole = new RunningDigest();
+    private final StreamDigest whole = StreamDigest.sha256();
 
     private long announced = -1L;
     private ArtifactReservation refusal;
@@ -134,7 +134,7 @@ public final class ArtifactSink implements PayloadSink {
 
     /** The SHA-256 of every byte written; read it once, when the transfer ends. */
     public Digest digest() {
-        return whole.finish();
+        return whole.finishSha256();
     }
 
     /** {@link SinkResult.Accepted} while every piece was taken, {@link SinkResult.Failed} with the first failure after that. */

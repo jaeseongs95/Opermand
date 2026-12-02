@@ -20,8 +20,6 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.ssh.exec.ChannelSignals;
 import io.github.jaeseongs95.opermand.ssh.exec.MinaRemoteStreamExecutor;
 import io.github.jaeseongs95.opermand.ssh.forward.MinaRemoteForwarder;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyEvents;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyRefusal;
 import io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy;
 import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import io.github.jaeseongs95.opermand.ssh.session.ChannelOpening;
@@ -72,17 +70,7 @@ final class RealAdapter implements AutoCloseable {
         SecretValue key = SecretValue.of(Files.readString(target.keyFile()));
         ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(profile),
             (alias, found) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(key, Setting.unset(), Setting.unset())));
-        ServerKeyPolicy hostKeys = new ServerKeyPolicy(settings, guard, new HostKeyEvents() {
-            @Override
-            public void refused(HostKeyRefusal refusal) {
-                // the refusal shows in the result of the connection
-            }
-
-            @Override
-            public void insecureModeActive() {
-                // strict mode here
-            }
-        });
+        ServerKeyPolicy hostKeys = new ServerKeyPolicy(settings, guard);
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(2);
         scheduler.setThreadNamePrefix("real-openssh-scheduler-");

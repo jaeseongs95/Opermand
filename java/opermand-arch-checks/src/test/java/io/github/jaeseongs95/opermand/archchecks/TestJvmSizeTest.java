@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
- * Cases S-D0111-01 to S-D0111-03: the processors and the heap of the test JVM that Gradle forked are the ones the run stated with -Pportal.test.cpus and
+ * the processors and the heap of the test JVM that Gradle forked are the ones the run stated with -Pportal.test.cpus and
  * -Pportal.test.heap, and nothing when it stated none (Principles 7.4: the repository does not fix the sizes of this computer). The test looks at the JVM it runs in
  * (its command line and Runtime), not at the build script. The build hands over what the run stated as the system properties portal.test.stated.cpus and
  * portal.test.stated.heap, and leaves them out when the run stated nothing.

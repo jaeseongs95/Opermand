@@ -19,7 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 
 /**
- * S4-CB-01, S4-CB-02, S4-MC-01: verifies the 24 product MCP tool definitions against {@code contract/mcp/tools/*.json}
+ * verifies the 24 product MCP tool definitions against {@code contract/mcp/tools/*.json}
  * (names, descriptions, {@code inputSchema}, {@code outputSchema}, {@code annotations}, {@code _meta}).
  */
 class McpToolListContractTest {
@@ -39,7 +39,7 @@ class McpToolListContractTest {
     private final McpJsonMapper mcpJson = new JacksonMcpJsonMapper(json);
 
     @Test
-    @DisplayName("S4-CB-01 / S4-CB-02 / S4-MC-01: all 24 product tool specs match the contract baseline descriptions, schemas, annotations, and _meta")
+    @DisplayName("all 24 product tool specs match the contract baseline descriptions, schemas, annotations, and _meta")
     void allTwentyFourToolsMatchBaseline() {
         CardResource card = new CardResource();
         McpToolCatalog catalog = new McpToolCatalog(json, card, SourceOffer.resolve("", "3.0.0"));

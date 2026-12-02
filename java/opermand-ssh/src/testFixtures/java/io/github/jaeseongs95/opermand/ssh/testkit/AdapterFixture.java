@@ -2,8 +2,6 @@ package io.github.jaeseongs95.opermand.ssh.testkit;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyEvents;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyRefusal;
 import io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy;
 import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
@@ -117,19 +115,6 @@ public final class AdapterFixture implements AutoCloseable {
     private final MinaRemoteForwarder forwarder;
     private final MinaRemoteStreamExecutor streams;
 
-    /** The host key events of the fixture: nobody listens (the policy's own tests read them). */
-    private static final class QuietHostKeyEvents implements HostKeyEvents {
-        @Override
-        public void refused(HostKeyRefusal refusal) {
-            // Not needed by the session tests: the refusal is seen in the result of the connection.
-        }
-
-        @Override
-        public void insecureModeActive() {
-            // The fixture accepts every host key that is not pinned, on purpose.
-        }
-    }
-
     private AdapterFixture(SshSettings settings, SessionReapSettings reap, UnaryOperator<TaskExecutor> commandExecutor) {
         scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(2);
@@ -143,7 +128,7 @@ public final class AdapterFixture implements AutoCloseable {
         // The mode is insecure, so only a pinned key is checked: it is the pin of a profile that the session tests exercise (the modes are the tests of ServerKeyPolicy).
         SshSettings insecure = new SshSettings(settings.connectTimeout(), settings.heartbeatInterval(), settings.heartbeatNoReplyMax(), settings.idleProbeAfter(),
             settings.execReplyTimeout(), settings.channelPermits(), settings.consecutiveOpenRejections(), HostKeyMode.INSECURE, settings.knownHosts());
-        ServerKeyPolicy hostKeys = new ServerKeyPolicy(insecure, new PrivateFiles(List.of()), new QuietHostKeyEvents());
+        ServerKeyPolicy hostKeys = new ServerKeyPolicy(insecure, new PrivateFiles(List.of()));
         SessionConnector connector = new SessionConnector(new ProxyJumpResolver(profiles, credentials), new MinaClientFactory(settings, algorithms), hostKeys, settings);
         pool = new SshSessionPool(settings, connector, clock, taskExecutor, scheduler, reap);
         pool.afterPropertiesSet();

@@ -41,7 +41,7 @@ import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
  * databases are absorbed by ANSI SQL and {@link SqlBuilder}. Flyway keeps a list of the databases it knows and, from version 10, ships the support of each database as a module of
  * its own ({@code flyway-database-postgresql}, {@code flyway-mysql} ...), so the product would carry a module for every database a user may choose, and a database without one
  * cannot be migrated: that ties the product to the vendors it lists. A runner of this size over the standard needs no such list. This class follows the shared common
- * schema-migration format (edition 4) and replaces product-specific runner types as documented in {@code docs/migration/migration-runner.md}. Version 3.0.0 keeps
+ * schema-migration format (edition 4) and replaces legacy runner types. Version 3.0.0 keeps
  * no compatibility with the 2.x data or with a Flyway history: there is no code that reads {@code flyway_schema_history}.
  *
  * <p><b>The history table</b> {@code portal_meta.<phase>_history} has a row for every <em>attempt</em> at a number, with the key {@code (version, attempt)}: its file, the SHA-256
@@ -66,6 +66,19 @@ import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
  */
 final class MigrationRunner {
     private static final Logger LOG = LoggerFactory.getLogger(MigrationRunner.class);
+
+    /** Historical SHA-256 digests accepted for expand scripts whose header comments were sanitized after v3.2.2. */
+    private static final Map<Long, Set<String>> LEGACY_COMPATIBLE_DIGESTS = Map.of(
+        1L, Set.of("a8f56dc89a44bdaf2cffd565257a49d684a23c350d284306ad8b22279d942214"),
+        6L, Set.of("f164e6a2fab470c282cde88a659e9a31abd40e34e53a27e4dd20f615326996dc"),
+        7L, Set.of("b7d45f2d53b069ffdce80f28ba3795d68dd48652f31f9bf895d1e598cf96e403"),
+        8L, Set.of("9e81f7d0f2801ae34f36af51d86623937656a6ea192b5c9a80c1e409a3e7b7ed"),
+        9L, Set.of("7ad768975fc7ca3e3fbca112319fa0a26ec90da8bd9f21dbc77bf4ed5ea0dac2"),
+        10L, Set.of("44109e009aaeca93b307c82a30998093e4d1f1b6d00473bcf56e4ea7c38ddfcd"),
+        12L, Set.of("42178fa4fba4b12366b924ab166af60d24100c0a04554d878ed1f35efe682d6a"),
+        13L, Set.of("d807d35fad473b0ab9a3233954b2e7e380b1c3e3ea8f275e715c849cf1f156e1"),
+        14L, Set.of("f7e1c731b73edf03e063411b213d4ce57a66b4a634838f13b25b7242ccf54d17")
+    );
 
     /** What a history row says. The column holds the constant's name; it has no CHECK (only the runner writes it) and the value is checked against this enum when it is read. */
     enum Outcome { SUCCEEDED, FAILED }
@@ -335,7 +348,7 @@ final class MigrationRunner {
             if (script == null) {
                 throw new MigrationException(Reason.MIGRATION_MISSING, "The database has applied " + row.script() + " (" + phase.location() + "), which this version has no script for.");
             }
-            if (!script.digest().equals(row.digest().strip())) {
+            if (!matchesDigest(phase, script, row.digest())) {
                 throw new MigrationException(Reason.MIGRATION_CHANGED,
                         "The script " + script.file() + " (" + phase.location() + ") is not the one that was applied: its digest differs from the history.");
             }
@@ -349,6 +362,14 @@ final class MigrationRunner {
             }
         }
         return pending;
+    }
+
+    private static boolean matchesDigest(Phase phase, MigrationScript script, String recordedDigest) {
+        String normalized = recordedDigest.strip();
+        if (script.digest().equals(normalized)) {
+            return true;
+        }
+        return phase == Phase.EXPAND && LEGACY_COMPATIBLE_DIGESTS.getOrDefault(script.version(), Set.of()).contains(normalized);
     }
 
     // ------------------------------------------------------------------------------------------------------------ one script
@@ -542,7 +563,7 @@ final class MigrationRunner {
         connection.rollback();
         for (HistoryRow row : rows) {
             if (row.version() == script.version() && row.outcome() == Outcome.SUCCEEDED) {
-                if (!script.digest().equals(row.digest().strip())) {
+                if (!matchesDigest(phase, script, row.digest())) {
                     throw new MigrationException(Reason.MIGRATION_CHANGED,
                             "The script " + script.file() + " (" + phase.location() + ") was applied by another runner with another text: its digest differs from the history.");
                 }

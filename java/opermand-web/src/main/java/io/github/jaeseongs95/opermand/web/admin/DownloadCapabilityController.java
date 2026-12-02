@@ -8,6 +8,8 @@ import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -32,7 +34,7 @@ import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /**
  * Capability download endpoints ({@code GET} and {@code HEAD /downloads/{id}/{nonce}?ticket=...},
- * {@code auth30: download-capability}, stage 4 design B-2b, {@code S4-AD-11}).
+ * {@code auth30: download-capability},,).
  *
  * <p>{@code HEAD} verifies the signed ticket without consuming it; {@code GET} claims and consumes the ticket once
  * and streams verified bytes with {@code no-store}, {@code no-referrer}, {@code nosniff}, and RFC 5987
@@ -41,6 +43,7 @@ import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 @RestController
 public class DownloadCapabilityController {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DownloadCapabilityController.class);
     private final DirectTransferService directTransfer;
     private final UiTicketSigner ticketSigner;
 
@@ -127,8 +130,8 @@ public class DownloadCapabilityController {
     private static void closeQuietly(DirectTransferService.VerifiedDownload verified) {
         try {
             verified.close();
-        } catch (IOException ignored) {
-            // Best-effort close on refusal path
+        } catch (IOException ex) {
+            LOG.debug("Best-effort close of verified download stream failed", ex);
         }
     }
 }

@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Optional {@code GET /api/environment}, {@code POST /api/environment}, and {@code POST /api/environment/restart}
  * endpoints ({@code auth30: owner}, U9). Registered ONLY when an {@link EnvironmentEditorPort} bean exists
- * ({@code S4-AD-05}: 404 when absent).
+ *.
  */
 @RestController
 @ConditionalOnBean(EnvironmentEditorPort.class)

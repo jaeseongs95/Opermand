@@ -33,10 +33,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *
  * <p>Enforces:
  * <ul>
- *   <li>Single-account owner matching on {@code iss} and {@code sub} via {@link OwnerSubjectPolicy} (S4-SE-04..06).</li>
+ * <li>Single-account owner matching on {@code iss} and {@code sub} via {@link OwnerSubjectPolicy}.</li>
  *   <li>Fixed {@code redirect_uri = BRIDGE_ADMIN_ORIGIN + "/login/oauth2/code/oidc"} independent of {@code Host}/{@code X-Forwarded-*} headers (B-8a).</li>
- *   <li>Pre-authentication session cap (256, 5-minute timeout, {@code 503 LOGIN_BUSY}) via {@link PreAuthSessionGuard} (S4-SE-16).</li>
- *   <li>403 forbidden HTML page without session for non-owner accounts and {@code 302 /login?error} without session for other OIDC flow errors (S4-SE-05, S4-UI-08).</li>
+ * <li>Pre-authentication session cap (256, 5-minute timeout, {@code 503 LOGIN_BUSY}) via {@link PreAuthSessionGuard}.</li>
+ * <li>403 forbidden HTML page without session for non-owner accounts and {@code 302 /login?error} without session for other OIDC flow errors.</li>
  * </ul>
  */
 @Component

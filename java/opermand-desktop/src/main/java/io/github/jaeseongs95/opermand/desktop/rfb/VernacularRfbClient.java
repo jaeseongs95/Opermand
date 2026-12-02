@@ -19,6 +19,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.imageio.ImageIO;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.shinyhut.vernacular.client.VernacularClient;
 import com.shinyhut.vernacular.client.VernacularConfig;
 import com.shinyhut.vernacular.client.VncSession;
@@ -51,6 +54,7 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
  */
 final class VernacularRfbClient implements RfbClientPort {
 
+    private static final Logger LOG = LoggerFactory.getLogger(VernacularRfbClient.class);
     private static final int MAX_HELD_KEYS = 256;
     private static final int POINTER_BUTTON_BITS = 8;
 
@@ -266,8 +270,8 @@ final class VernacularRfbClient implements RfbClientPort {
         if (activeSocket != null && !activeSocket.isClosed()) {
             try {
                 activeSocket.close();
-            } catch (IOException ignored) {
-                // Socket close errors during teardown are non-fatal once client is stopped.
+            } catch (IOException ex) {
+                LOG.debug("Ignoring non-fatal socket close error after RFB stop", ex);
             }
         }
         synchronized (lock) {

@@ -53,7 +53,7 @@ import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
- * {@code S4-RL-03}, {@code S4-RL-04}, {@code S4-RL-06}, {@code S4-RL-07}: tests {@link EnvironmentFileEditor}
+ *,,,: tests {@link EnvironmentFileEditor}
  * and {@link EnvironmentEditorConfiguration}.
  */
 class EnvironmentFileEditorTest {
@@ -64,7 +64,7 @@ class EnvironmentFileEditorTest {
     private static final PortalMessages MESSAGES = new PortalMessages(PortalMessages.defaultMessageSource());
 
     @Test
-    @DisplayName("S4-RL-03, S4-RL-04: reads env without secrets, saves editable keys with owner-only backup and pending marker, and triggers restart")
+    @DisplayName("reads env without secrets, saves editable keys with owner-only backup and pending marker, and triggers restart")
     void readsSavesWithBackupAndRestarts(@TempDir Path root) throws Exception {
         Path envFile = root.resolve("opermand.env");
         Path backupDir = root.resolve("backups");
@@ -167,7 +167,7 @@ class EnvironmentFileEditorTest {
     }
 
     @Test
-    @DisplayName("S4-RL-03, S4-RL-06: rejects disallowed, removed, terminal-only, invalid inputs, conflicts, and preserves original file on atomic move failure")
+    @DisplayName("rejects disallowed, removed, terminal-only, invalid inputs, conflicts, and preserves original file on atomic move failure")
     void rejectsDisallowedKeysAndPreservesOriginalOnAtomicWriteFailure(@TempDir Path root) throws Exception {
         Path envFile = root.resolve("opermand.env");
         Path backupDir = root.resolve("backups");
@@ -272,7 +272,7 @@ class EnvironmentFileEditorTest {
         assertThat(busy.restartRequested()).isFalse();
         assertThat(busy.message()).contains("maintenance");
 
-        // S4-RL-06: atomic replace failure leaves original file intact and cleans up temp file
+        // atomic replace failure leaves original file intact and cleans up temp file
         EnvironmentFileEditor failingReplacerEditor = new EnvironmentFileEditor(
             envFile,
             backupDir,
@@ -297,7 +297,7 @@ class EnvironmentFileEditorTest {
     }
 
     @Test
-    @DisplayName("S4-RL-03, S4-AD-05: EnvironmentEditorConfiguration wires /api/environment when opermand.env.file is configured")
+    @DisplayName("EnvironmentEditorConfiguration wires /api/environment when opermand.env.file is configured")
     void wiresEnvironmentAdminControllerWhenConfigured(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """

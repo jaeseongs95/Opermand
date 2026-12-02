@@ -51,7 +51,7 @@ class PlatformBoundaryTest {
     private final WindowsCommandLineGrammar windowsGrammar = new WindowsCommandLineGrammar();
     private final RemoteScripts scripts = new RemoteScripts();
     private final Sha256Digester digester = new Sha256Digester();
-    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, digester);
+    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, digester, new tools.jackson.databind.json.JsonMapper());
     private final WindowsCommandWrapper wrapper = new WindowsCommandWrapper(scripts);
 
     private CommandLineAnalysis posix(String command) {

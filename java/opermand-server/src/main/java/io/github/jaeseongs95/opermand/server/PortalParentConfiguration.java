@@ -19,7 +19,7 @@ import io.github.jaeseongs95.opermand.server.health.StorageHealthIndicator;
 
 /**
  * Non-web parent context holding all shared domain, app, store, SSH, desktop, and health-indicator beans
- * (stage 4 design A.2, B-8, S4-WS-02). Uses explicit {@link ImportAutoConfiguration} with zero web, security,
+ *. Uses explicit {@link ImportAutoConfiguration} with zero web, security,
  * MCP, or Actuator endpoint auto-configurations.
  */
 @Configuration(proxyBeanMethods = false)

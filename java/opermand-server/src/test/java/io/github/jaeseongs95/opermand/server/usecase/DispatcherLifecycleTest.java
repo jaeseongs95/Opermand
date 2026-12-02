@@ -98,7 +98,7 @@ class DispatcherLifecycleTest {
     }
 
     @Test
-    @DisplayName("S-D0158-01 an executor that refuses the drain does not leave the dispatcher busy for good: the next wake is handed to the executor again")
+    @DisplayName("an executor that refuses the drain does not leave the dispatcher busy for good: the next wake is handed to the executor again")
     void aRefusedDrainDoesNotStopTheDispatcherForGood() {
         List<String> order = new CopyOnWriteArrayList<>();
         AtomicInteger offers = new AtomicInteger();

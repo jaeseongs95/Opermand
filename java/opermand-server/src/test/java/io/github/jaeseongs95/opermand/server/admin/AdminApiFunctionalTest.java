@@ -74,7 +74,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * {@code S4-AD-04}, {@code S4-AD-06..11}, {@code S4-RC-01..07}, {@code S4-DT-01..05}:
+ *, {@code }, {@code }, {@code }:
  * end-to-end functional integration tests for the U6 Admin HTTP API over real embedded Tomcat.
  */
 class AdminApiFunctionalTest {
@@ -117,7 +117,7 @@ class AdminApiFunctionalTest {
     }
 
     @Test
-    @DisplayName("S4-DT-01..05, S4-AD-04, S4-AD-06..11, S4-RC-01..07: exercises devices, reconciliation, approve/deny, transfers, staged uploads, capability downloads, capacity, policy, and maintenance")
+    @DisplayName("exercises devices, reconciliation, approve/deny, transfers, staged uploads, capability downloads, capacity, policy, and maintenance")
     void exercisesAdminApiEndToEnd(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
@@ -149,7 +149,7 @@ class AdminApiFunctionalTest {
             Target target = configuredTargets.entries().getFirst();
             ResolvedTarget resolved = ((TargetLookup.Found) targetSource.lookup(target.id())).target();
 
-            // ---- 1. S4-DT-01..05: Device tokens lifecycle ----
+            // ---- 1. Device tokens lifecycle ----
             Reply issueReply = postJson(http, "/api/devices", ownerAuth, "{\"name\":\"laptop-1\"}", Map.of());
             assertThat(issueReply.status()).isEqualTo(201);
             JsonNode issuedJson = MAPPER.readTree(issueReply.text());
@@ -161,7 +161,7 @@ class AdminApiFunctionalTest {
             assertThat(listDevices.status()).isEqualTo(200);
             assertThat(listDevices.text()).contains(deviceId).contains("laptop-1").doesNotContain(rawDeviceToken);
 
-            // ---- 2. S4-AD-10: Staged file upload via device token + error checks ----
+            // ---- 2. Staged file upload via device token + error checks ----
             String deviceAuth = "Bearer " + rawDeviceToken;
             byte[] stagedBytes = "staged-payload-via-device-token".getBytes(StandardCharsets.UTF_8);
             String stagedSha = digester.digest(stagedBytes).hex();
@@ -199,7 +199,7 @@ class AdminApiFunctionalTest {
             assertThat(statStaged.status()).isEqualTo(200);
             assertThat(MAPPER.readTree(statStaged.text()).get("state").asString()).isEqualTo("ready");
 
-            // ---- 3. S4-AD-11: Direct upload + capability download (HEAD non-consuming, GET one-time consuming) ----
+            // ---- 3. Direct upload + capability download (HEAD non-consuming, GET one-time consuming) ----
             byte[] upBytes = "direct-upload-content".getBytes(StandardCharsets.UTF_8);
             String upSha = digester.digest(upBytes).hex();
             Reply upBegin = postJson(http, "/api/files/uploads", deviceAuth,
@@ -265,7 +265,7 @@ class AdminApiFunctionalTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record WHERE action = 'DEVICE_TOKEN_REVOKED'", Integer.class)).isEqualTo(1);
             assertThat(get(http, "/api/targets", deviceAuth).status()).isEqualTo(401);
 
-            // ---- 4. S4-RC-01..07: Reconciliation of UNKNOWN operations ----
+            // ---- 4. Reconciliation of UNKNOWN operations ----
             Operation unknownCompleted = seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "reconcile-unknown-0001");
             Operation unknownFailed = seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "reconcile-unknown-0002");
             Operation unknownNeverRan = seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "reconcile-unknown-0003");
@@ -310,7 +310,7 @@ class AdminApiFunctionalTest {
             assertThat(rel.status()).isEqualTo(200);
             assertThat(MAPPER.readTree(rel.text()).get("released").asBoolean()).isTrue();
 
-            // ---- 6. S4-AD-04: Approve (Prefer: respond-async -> 202 + Preference-Applied) & Deny ----
+            // ---- 6. Approve (Prefer: respond-async -> 202 + Preference-Applied) & Deny ----
             Operation pending1 = submitCommand(intake, digester, resolved, "admin-approve-key-0001", "echo hi");
             Operation pending2 = submitCommand(intake, digester, resolved, "admin-deny-key-0000002", "echo bye");
 

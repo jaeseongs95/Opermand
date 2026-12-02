@@ -50,7 +50,7 @@ class OutputReaperTest {
     }
 
     @Test
-    @DisplayName("S-D0162-01 an output that is still pending is not removed by the reap even when its reservation time is over; a ready one with the same time is")
+    @DisplayName("an output that is still pending is not removed by the reap even when its reservation time is over; a ready one with the same time is")
     void aPendingOutputIsNotRemoved() {
         outputs.add(id(1), NOW.minusSeconds(1), OutputState.PENDING);
         outputs.add(id(2), NOW.minusSeconds(1), OutputState.READY);

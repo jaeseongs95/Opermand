@@ -15,7 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * S-D0109-08: the runner has no sleep, no poll and no retry: the database makes a second runner wait (a lock wait on the claim row) and the duplicate key it then gets is the
+ * the runner has no sleep, no poll and no retry: the database makes a second runner wait (a lock wait on the claim row) and the duplicate key it then gets is the
  * answer. The check reads the main sources of the package ({@code src/main/java}, relative to the module directory, which is the working directory of a Gradle test task)
  * with the comments removed.
  */
@@ -27,7 +27,7 @@ class MigrationRunnerSourceTest {
     private static final Pattern WAITING = Pattern.compile("\\bsleep\\b|\\bThread\\.|\\bRetry|\\bTimeUnit\\b|\\bExecutor|\\bTimer\\b|\\bAwaitility\\b|\\bScheduled|\\bwait\\s*\\(|\\bLockSupport\\b");
 
     @Test
-    @DisplayName("S-D0109-08: the sources of the migration package have no sleep, thread, retry, timer or executor")
+    @DisplayName("the sources of the migration package have no sleep, thread, retry, timer or executor")
     void noSleepNoPollNoRetry() throws IOException {
         List<String> offenders = new ArrayList<>();
         List<Path> files;
@@ -49,7 +49,7 @@ class MigrationRunnerSourceTest {
     private static final Pattern DBMS_SPECIFIC = Pattern.compile("\\bScriptDialect\\b|\\bLongTextType\\b|\\bgetTypeInfo\\b|\\bcase\\s+" + PRODUCTS + "\\b|\\bDatabase\\." + PRODUCTS + "\\b");
 
     @Test
-    @DisplayName("S-D0109-14: the sources of the migration package have no DBMS-specific branch (no ScriptDialect, no getTypeInfo choice, no case or constant of a product): the dialect is SqlBuilder's")
+    @DisplayName("the sources of the migration package have no DBMS-specific branch (no ScriptDialect, no getTypeInfo choice, no case or constant of a product): the dialect is SqlBuilder's")
     void noDbmsSpecificBranch() throws IOException {
         assertThat(SOURCES.resolve("ScriptDialect.java")).as("ScriptDialect is not ported").doesNotExist();
         assertThat(SOURCES.resolve("LongTextType.java")).as("the long text type is not chosen from the driver's type info").doesNotExist();

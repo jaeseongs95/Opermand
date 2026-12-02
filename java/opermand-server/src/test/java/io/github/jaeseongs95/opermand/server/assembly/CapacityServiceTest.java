@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntSupplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -14,7 +15,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.app.capacity.CapacityService;
 import io.github.jaeseongs95.opermand.app.capacity.CapacityState;
-import io.github.jaeseongs95.opermand.app.config.AvailableCpus;
 import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
@@ -54,18 +54,18 @@ class CapacityServiceTest {
     private final OperationJournal journal;
     private final ClaimStore claims;
     private final MaintenanceStore maintenance;
-    private final AvailableCpus cpus;
+    private final IntSupplier cpus;
     private final Digester digester;
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
-    CapacityServiceTest(CapacityService service, OperationJournal journal, ClaimStore claims, MaintenanceStore maintenance, AvailableCpus cpus, Digester digester,
+    CapacityServiceTest(CapacityService service, OperationJournal journal, ClaimStore claims, MaintenanceStore maintenance, IntSupplier availableCpus, Digester digester,
                         JdbcTemplate jdbc, Clock clock) {
         this.service = service;
         this.journal = journal;
         this.claims = claims;
         this.maintenance = maintenance;
-        this.cpus = cpus;
+        this.cpus = availableCpus;
         this.digester = digester;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -84,8 +84,8 @@ class CapacityServiceTest {
         CapacityState state = service.current();
 
         assertThat(state.version()).isEqualTo(1L);
-        assertThat(state.queueCapacity()).isEqualTo(new Capacity(cpus.count() * 10));
-        assertThat(state.maxConcurrency()).isEqualTo(new Capacity(cpus.count()));
+        assertThat(state.queueCapacity()).isEqualTo(new Capacity(cpus.getAsInt() * 10));
+        assertThat(state.maxConcurrency()).isEqualTo(new Capacity(cpus.getAsInt()));
         assertThat(state.targets()).extracting(CapacityState.TargetCapacity::targetId).containsExactlyInAnyOrder(FakeTargets.LINUX_ID, FakeTargets.WINDOWS_ID);
         assertThat(service.current()).isEqualTo(state);
     }

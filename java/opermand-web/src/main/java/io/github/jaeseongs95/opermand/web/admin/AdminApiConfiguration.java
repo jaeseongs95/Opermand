@@ -11,7 +11,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /**
  * Registers all U6 Admin HTTP API controllers, helper beans, and default extension fallbacks inside the admin child context
- * (stage 4 design A.4, B-2, B-10, {@code S4-AD-01..11}).
+ *.
  */
 @Configuration(proxyBeanMethods = false)
 @Import({

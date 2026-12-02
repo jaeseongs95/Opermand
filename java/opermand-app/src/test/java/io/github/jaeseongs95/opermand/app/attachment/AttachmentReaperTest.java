@@ -27,7 +27,7 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 
 /**
- * Unit tests for {@link AttachmentReaper}: ReapGate suspension, 1-hour grace window, referenced-attachment immunity (S4-AT-07), and quarantine fault isolation.
+ * Unit tests for {@link AttachmentReaper}: ReapGate suspension, 1-hour grace window, referenced-attachment immunity, and quarantine fault isolation.
  */
 class AttachmentReaperTest {
 
@@ -54,7 +54,7 @@ class AttachmentReaperTest {
     }
 
     @Test
-    @DisplayName("S4-AT-07: AttachmentReaper never quarantines referenced files or files inside the 1-hour grace window, and isolates individual quarantine errors")
+    @DisplayName("AttachmentReaper never quarantines referenced files or files inside the 1-hour grace window, and isolates individual quarantine errors")
     void quarantinesOnlyStaleUnreferencedFilesAndIsolatesErrors() {
         FakeAttachmentStore store = new FakeAttachmentStore();
         AttachmentId referenced = new AttachmentId("a".repeat(48));

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 class StartupFailureGuardTest {
 
     @Test
-    @DisplayName("S4-RS-03, S4-RL-07: restores backup once with exit code 75 on first startup failure, then halts loop with exit code 78")
+    @DisplayName("restores backup once with exit code 75 on first startup failure, then halts loop with exit code 78")
     void rollsBackOnceThenHaltsRestartLoop(@TempDir Path dir) throws Exception {
         StartupFailureGuard guard = new StartupFailureGuard(dir);
         Path envFile = Files.writeString(dir.resolve("opermand.env"), "BROKEN=true\n", StandardCharsets.UTF_8);
@@ -32,7 +32,7 @@ class StartupFailureGuardTest {
     }
 
     @Test
-    @DisplayName("S4-RS-03: returns exit code 78 when no pending marker exists or marker is corrupted, and clears marker on healthy startup")
+    @DisplayName("returns exit code 78 when no pending marker exists or marker is corrupted, and clears marker on healthy startup")
     void handlesMissingAndCorruptedMarker(@TempDir Path dir) throws Exception {
         StartupFailureGuard guard = new StartupFailureGuard(dir);
         assertThat(guard.hasPending()).isFalse();

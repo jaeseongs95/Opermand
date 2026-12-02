@@ -27,7 +27,7 @@ class CallerContextTest {
     }
 
     @Test
-    @DisplayName("S-D0169-01 a sensitive place written with the separators of a Windows path is sensitive as well (the text of a command is not tied to the server's operating system)")
+    @DisplayName("a sensitive place written with the separators of a Windows path is sensitive as well (the text of a command is not tied to the server's operating system)")
     void sensitivePlacesWithWindowsSeparators() {
         for (String path : List.of("C:\\Users\\operator\\.ssh\\id_ed25519", "C:\\ProgramData\\service\\secrets\\db", "\\secrets", "D:\\work\\.env", "D:\\work\\.env\\local")) {
             assertThat(new SensitiveText("type " + path).isSensitive()).as(path).isTrue();

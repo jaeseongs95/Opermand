@@ -34,7 +34,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
 
 /**
- * S-D0109-01 to S-D0109-05, 09 to 13 and 15: the migration runner on a real embedded H2 database (no compatibility mode), with scripts the test writes. The format is the
+ * the migration runner on a real embedded H2 database (no compatibility mode), with scripts the test writes. The format is the
  * common one of the three products: one history row per attempt, the first statement claims the number as FAILED, the last turns the own row to SUCCEEDED, numbers are
  * consecutive, a changed file stops before anything is applied.
  */
@@ -55,10 +55,10 @@ class MigrationRunnerTest {
         return new Sha256Digester().digest(text.getBytes(StandardCharsets.UTF_8)).hex();
     }
 
-    // ---- S-D0109-01, 02: the history ----
+    // ---- the history ----
 
     @Test
-    @DisplayName("S-D0109-01: every attempt is one history row with the file name, the SHA-256 of the file, the time of the injected Clock and SUCCEEDED; the key is (version, attempt)")
+    @DisplayName("every attempt is one history row with the file name, the SHA-256 of the file, the time of the injected Clock and SUCCEEDED; the key is (version, attempt)")
     void everyAttemptIsOneRow() {
         String first = "CREATE TABLE t1 (id INTEGER NOT NULL)";
         String second = "CREATE TABLE t2 (id INTEGER NOT NULL)";
@@ -81,7 +81,7 @@ class MigrationRunnerTest {
     }
 
     @Test
-    @DisplayName("S-D0109-02: a number that was applied is not read again: the second run applies nothing and adds no row")
+    @DisplayName("a number that was applied is not read again: the second run applies nothing and adds no row")
     void aSecondRunAppliesNothing() {
         List<MigrationScript> scripts = List.of(script(1, "CREATE TABLE t1 (id INTEGER NOT NULL)"), script(2, "CREATE TABLE t2 (id INTEGER NOT NULL)"));
         assertThat(runner.run(Phase.EXPAND, scripts)).isEqualTo(2);
@@ -91,10 +91,10 @@ class MigrationRunnerTest {
         assertThat(history(jdbc, Phase.EXPAND)).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED");
     }
 
-    // ---- S-D0109-03, 04, 05: failure, retry, claim ----
+    // ---- failure, retry, claim ----
 
     @Test
-    @DisplayName("S-D0109-03: a failing script leaves a FAILED row that holds its number, the script's own effects are rolled back, and the rows of the others stay")
+    @DisplayName("a failing script leaves a FAILED row that holds its number, the script's own effects are rolled back, and the rows of the others stay")
     void aFailedScriptLeavesAFailedRow() {
         MigrationScript good = script(1, "CREATE TABLE t1 (id INTEGER NOT NULL)");
         MigrationScript bad = script(2, "INSERT INTO t1 (id) VALUES (1); INSERT INTO no_such_table (id) VALUES (1)");
@@ -107,7 +107,7 @@ class MigrationRunnerTest {
     }
 
     @Test
-    @DisplayName("S-D0109-04: a retry is the next attempt, a FAILED row is never deleted or changed, and a number that failed twice succeeds as attempt 3")
+    @DisplayName("a retry is the next attempt, a FAILED row is never deleted or changed, and a number that failed twice succeeds as attempt 3")
     void aRetryIsTheNextAttempt() {
         MigrationScript good = script(1, "CREATE TABLE t1 (id INTEGER NOT NULL)");
         MigrationScript bad = script(2, "INSERT INTO no_such_table (id) VALUES (1)");
@@ -128,7 +128,7 @@ class MigrationRunnerTest {
     }
 
     @Test
-    @DisplayName("S-D0109-05: the first statement claims the number as FAILED, the last turns only the own row to SUCCEEDED; a FAILED row of an earlier attempt is not touched")
+    @DisplayName("the first statement claims the number as FAILED, the last turns only the own row to SUCCEEDED; a FAILED row of an earlier attempt is not touched")
     void theClaimIsFirstAndOnlyTheOwnRowIsTurned() {
         MigrationScript tables = script(1, "CREATE TABLE seen (version BIGINT NOT NULL, attempt INTEGER NOT NULL, outcome VARCHAR(10) NOT NULL)");
         MigrationScript failing = script(2, "INSERT INTO no_such_table (id) VALUES (1)");
@@ -144,10 +144,10 @@ class MigrationRunnerTest {
         assertThat(history(jdbc, Phase.EXPAND)).containsExactly("1/1/SUCCEEDED", "2/1/FAILED", "2/2/SUCCEEDED");
     }
 
-    // ---- S-D0109-09, 10, 11: numbers and files ----
+    // ---- numbers and files ----
 
     @Test
-    @DisplayName("S-D0109-09: numbers are consecutive from 1: a missing number, a start above 1 and a lower number that was never applied are refused with MIGRATION_OUT_OF_ORDER")
+    @DisplayName("numbers are consecutive from 1: a missing number, a start above 1 and a lower number that was never applied are refused with MIGRATION_OUT_OF_ORDER")
     void numbersAreConsecutive() {
         MigrationScript one = script(1, "CREATE TABLE t1 (id INTEGER NOT NULL)");
         MigrationScript two = script(2, "CREATE TABLE t2 (id INTEGER NOT NULL)");
@@ -170,7 +170,7 @@ class MigrationRunnerTest {
     }
 
     @Test
-    @DisplayName("S-D0109-10: a changed file stops the run with MIGRATION_CHANGED before anything is applied, and adds no history row")
+    @DisplayName("a changed file stops the run with MIGRATION_CHANGED before anything is applied, and adds no history row")
     void aChangedFileStopsBeforeAnything() {
         runner.run(Phase.EXPAND, List.of(script(1, "CREATE TABLE t1 (id INTEGER NOT NULL)")));
 
@@ -182,7 +182,7 @@ class MigrationRunnerTest {
     }
 
     @Test
-    @DisplayName("S-D0109-11: a number of the history whose file is not in the jar stops the run with MIGRATION_MISSING and changes nothing")
+    @DisplayName("a number of the history whose file is not in the jar stops the run with MIGRATION_MISSING and changes nothing")
     void aMissingFileStopsTheRun() {
         MigrationScript one = script(1, "CREATE TABLE t1 (id INTEGER NOT NULL)");
         runner.run(Phase.EXPAND, List.of(one, script(2, "CREATE TABLE t2 (id INTEGER NOT NULL)")));
@@ -193,10 +193,10 @@ class MigrationRunnerTest {
         assertThat(history(jdbc, Phase.EXPAND)).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED");
     }
 
-    // ---- S-D0109-12: expand and contract ----
+    // ---- expand and contract ----
 
     @Test
-    @DisplayName("S-D0109-12: expand and contract have their own history table; the contract table does not exist until a contract run")
+    @DisplayName("expand and contract have their own history table; the contract table does not exist until a contract run")
     void expandAndContractAreSeparate() {
         runner.run(Phase.EXPAND, List.of(script(1, "CREATE TABLE gone_later (id INTEGER NOT NULL)")));
         assertThat(tableExists(jdbc, Migrations.SCHEMA, "expand_history")).isTrue();
@@ -211,10 +211,10 @@ class MigrationRunnerTest {
         assertThat(Phase.CONTRACT.location()).isEqualTo("db/contract");
     }
 
-    // ---- S-D0109-13: placeholder ----
+    // ---- placeholder ----
 
     @Test
-    @DisplayName("S-D0109-13: ${long_text} becomes the declaration that the SqlBuilder dialect gives for the product; a 400,000 character text with Korean survives, and the digest is that of the file before the replacement")
+    @DisplayName("${long_text} becomes the declaration that the SqlBuilder dialect gives for the product; a 400,000 character text with Korean survives, and the digest is that of the file before the replacement")
     void theLongTextPlaceholderIsReplaced() {
         String text = "한글 text ".repeat(40_000);
         String sql = "CREATE TABLE long_t (id INTEGER NOT NULL, body ${long_text} NOT NULL)";
@@ -229,10 +229,10 @@ class MigrationRunnerTest {
         assertThat(jdbc.queryForObject("SELECT digest FROM " + Phase.EXPAND.table() + " WHERE version = 1", String.class).strip()).isEqualTo(sha256(sql));
     }
 
-    // ---- S-D0109-15: encoding ----
+    // ---- encoding ----
 
     @Test
-    @DisplayName("S-D0109-15: the encoding check passes on the embedded H2 database (the negative path needs a database in another encoding and is not tested here)")
+    @DisplayName("the encoding check passes on the embedded H2 database (the negative path needs a database in another encoding and is not tested here)")
     void theEncodingCheckPasses() throws SQLException {
         try (Connection connection = database.getConnection()) {
             connection.setAutoCommit(false);
@@ -274,5 +274,46 @@ class MigrationRunnerTest {
         assertThatThrownBy(() -> runner.run(Phase.EXPAND, List.of(script(1, richSql), script(2, failingDdl))))
             .isInstanceOfSatisfying(MigrationException.class, failure -> assertThat(failure.reason()).isEqualTo(Reason.MIGRATION_FAILED));
         assertThat(tableExists(jdbc, "PUBLIC", "comp_tbl")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Legacy pre-sanitization digests are accepted for sanitized expand scripts only, while tampered digests still fail")
+    void acceptsLegacyPreSanitizationDigestsForExpandOnly() {
+        List<MigrationScript> scripts = java.util.stream.LongStream.rangeClosed(1, 14)
+            .mapToObj(version -> script(version, "CREATE TABLE legacy_t_" + version + " (id INTEGER NOT NULL)"))
+            .toList();
+        runner.run(Phase.EXPAND, List.of(scripts.get(0)));
+
+        Map<Long, String> legacyDigests = Map.of(
+            1L, "a8f56dc89a44bdaf2cffd565257a49d684a23c350d284306ad8b22279d942214",
+            6L, "f164e6a2fab470c282cde88a659e9a31abd40e34e53a27e4dd20f615326996dc",
+            7L, "b7d45f2d53b069ffdce80f28ba3795d68dd48652f31f9bf895d1e598cf96e403",
+            8L, "9e81f7d0f2801ae34f36af51d86623937656a6ea192b5c9a80c1e409a3e7b7ed",
+            9L, "7ad768975fc7ca3e3fbca112319fa0a26ec90da8bd9f21dbc77bf4ed5ea0dac2",
+            10L, "44109e009aaeca93b307c82a30998093e4d1f1b6d00473bcf56e4ea7c38ddfcd",
+            12L, "42178fa4fba4b12366b924ab166af60d24100c0a04554d878ed1f35efe682d6a",
+            13L, "d807d35fad473b0ab9a3233954b2e7e380b1c3e3ea8f275e715c849cf1f156e1",
+            14L, "f7e1c731b73edf03e063411b213d4ce57a66b4a634838f13b25b7242ccf54d17"
+        );
+        jdbc.update("DELETE FROM " + Phase.EXPAND.table());
+        for (MigrationScript s : scripts) {
+            String digest = legacyDigests.getOrDefault(s.version(), s.digest());
+            jdbc.update(
+                "INSERT INTO " + Phase.EXPAND.table() + " (version, attempt, script, digest, applied_at, outcome) VALUES (?, 1, ?, ?, ?, 'SUCCEEDED')",
+                s.version(), s.file(), digest, LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+        }
+
+        assertThat(runner.run(Phase.EXPAND, scripts)).isZero();
+
+        // Contract phase must NOT accept expand legacy digests
+        runner.run(Phase.CONTRACT, List.of(script(1, "CREATE TABLE c_t1 (id INTEGER NOT NULL)")));
+        jdbc.update("UPDATE " + Phase.CONTRACT.table() + " SET digest = ? WHERE version = 1", legacyDigests.get(1L));
+        assertThatThrownBy(() -> runner.run(Phase.CONTRACT, List.of(script(1, "CREATE TABLE c_t1 (id INTEGER NOT NULL)"))))
+            .isInstanceOfSatisfying(MigrationException.class, failure -> assertThat(failure.reason()).isEqualTo(Reason.MIGRATION_CHANGED));
+
+        // Wrong legacy digest mapped to another version or completely tampered digest still fails
+        jdbc.update("UPDATE " + Phase.EXPAND.table() + " SET digest = ? WHERE version = 2", legacyDigests.get(1L));
+        assertThatThrownBy(() -> runner.run(Phase.EXPAND, scripts))
+            .isInstanceOfSatisfying(MigrationException.class, failure -> assertThat(failure.reason()).isEqualTo(Reason.MIGRATION_CHANGED));
     }
 }

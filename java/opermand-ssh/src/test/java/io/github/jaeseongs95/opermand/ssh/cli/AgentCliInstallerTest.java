@@ -118,7 +118,7 @@ class AgentCliInstallerTest {
     private final RemoteScripts scripts = new RemoteScripts();
     private final LinuxTargetPlatform platform = new LinuxTargetPlatform(command -> {
         throw new IllegalStateException("not used");
-    }, new PosixCommandLineGrammar(), new PythonSourceReceiver(scripts, new Sha256Digester()));
+    }, new PosixCommandLineGrammar(), new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper()));
     private final List<AutoCloseable> toClose = new ArrayList<>();
 
     @AfterEach
@@ -633,7 +633,7 @@ class AgentCliInstallerTest {
     }
 
     @Test
-    @DisplayName("S-D0149-03 an agent CLI installation invokes the dispatch guard at SFTP preparation, tarball upload and unpack, and sends nothing when the first refuses")
+    @DisplayName("an agent CLI installation invokes the dispatch guard at SFTP preparation, tarball upload and unpack, and sends nothing when the first refuses")
     void installationChecksTheGuardAcrossAllThreeSteps() throws IOException {
         Bed bed = bed();
         Release release = release("package guarded");

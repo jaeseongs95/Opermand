@@ -49,7 +49,7 @@ import io.github.jaeseongs95.opermand.ssh.sftp.SessionAcquisition;
 import io.github.jaeseongs95.opermand.ssh.sftp.SessionLease;
 import io.github.jaeseongs95.opermand.ssh.sftp.SessionSource;
 import io.github.jaeseongs95.opermand.ssh.sftp.SftpChannels;
-import io.github.jaeseongs95.opermand.ssh.sftp.StreamDigest;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;

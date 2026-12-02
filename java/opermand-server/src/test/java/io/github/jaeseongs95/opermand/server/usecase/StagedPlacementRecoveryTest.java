@@ -135,7 +135,7 @@ class StagedPlacementRecoveryTest {
     // an action whose outcome is not known stops a move ----
 
     @Test
-    @DisplayName("S-D0156-01 after a copy whose operation is UNKNOWN a move with another key is OPAQUE_ACTION_RECONCILIATION_REQUIRED, remove is busy, the same copy answers the same operation; once the owner reconciled, the move is accepted")
+    @DisplayName("after a copy whose operation is UNKNOWN a move with another key is OPAQUE_ACTION_RECONCILIATION_REQUIRED, remove is busy, the same copy answers the same operation; once the owner reconciled, the move is accepted")
     void anUnknownCopyStopsANewMoveUntilTheOwnerReconciles() throws Exception {
         transfer.onUpload(transfer.losesTheOriginal());
         ArtifactUuid uuid = stage(bytes(300, 1));
@@ -159,7 +159,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0156-02 a submitted copy that is not in the journal stops a move as well; a copy that is only pending does not (each action has a copy of its own)")
+    @DisplayName("a submitted copy that is not in the journal stops a move as well; a copy that is only pending does not (each action has a copy of its own)")
     void aMissingCopyStopsAMoveAndAPendingCopyDoesNot() {
         ArtifactUuid uuid = stage(bytes(200, 2));
         OperationId pending = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-pending-key-00001", "/srv/pending.bin")));
@@ -182,7 +182,7 @@ class StagedPlacementRecoveryTest {
     // the order, and a key that is sent again ----
 
     @Test
-    @DisplayName("S-D0155-01 a call cut off after the admission leaves the action reserved; the same key again is the same operation, the action is submitted and the copy is pinned by it, and no second operation exists")
+    @DisplayName("a call cut off after the admission leaves the action reserved; the same key again is the same operation, the action is submitted and the copy is pinned by it, and no second operation exists")
     void theSameKeyAfterACutOffCallConvergesOnTheSameOperation() {
         ArtifactUuid uuid = stage(bytes(400, 4));
         AtomicBoolean blind = new AtomicBoolean(true);
@@ -207,7 +207,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0156-03 the start settles a reserved action by the journal: the one whose operation is there is submitted and pins its copy, the one whose operation never reached the journal is refused and nothing is sent")
+    @DisplayName("the start settles a reserved action by the journal: the one whose operation is there is submitted and pins its copy, the one whose operation never reached the journal is refused and nothing is sent")
     void theStartSettlesReservedActionsByTheJournal() {
         AtomicBoolean blind = new AtomicBoolean(true);
         ArtifactUuid accepted = stage(bytes(150, 5));
@@ -238,7 +238,7 @@ class StagedPlacementRecoveryTest {
     // the settlement does not depend on the call in memory ----
 
     @Test
-    @DisplayName("S-D0157-01 an operation that ended while nobody told the listeners leaves its copy pinned and its action submitted; the settlement finds both in the stored state and gives the copy back and settles the action")
+    @DisplayName("an operation that ended while nobody told the listeners leaves its copy pinned and its action submitted; the settlement finds both in the stored state and gives the copy back and settles the action")
     void anEndedOperationWhoseListenersWereNotToldIsSettledFromTheStoredState() {
         ArtifactUuid uuid = stage(bytes(250, 7));
         OperationId id = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-lost-call-key-001", "/srv/lost-call.bin")));
@@ -258,7 +258,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0157-02 the sweep of every minute leaves an operation that ended a moment ago to the call that ended it; the settlement of the start does not wait")
+    @DisplayName("the sweep of every minute leaves an operation that ended a moment ago to the call that ended it; the settlement of the start does not wait")
     void aYoungEndIsLeftToTheCallThatMadeIt() {
         ArtifactUuid uuid = stage(bytes(120, 8));
         OperationId id = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-young-end-key-001", "/srv/young.bin")));
@@ -273,7 +273,7 @@ class StagedPlacementRecoveryTest {
     }
 
     @Test
-    @DisplayName("S-D0157-03 a copy whose operation is still pending stays pinned and its action submitted whatever the settlement does")
+    @DisplayName("a copy whose operation is still pending stays pinned and its action submitted whatever the settlement does")
     void aPendingOperationKeepsItsCopyPinned() {
         ArtifactUuid uuid = stage(bytes(120, 9));
         OperationId id = placed(staged.place(request(uuid, StagedActionKind.COPY, "copy-still-pending-key1", "/srv/still.bin")));

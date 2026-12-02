@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 class ClientAutostartManagerTest {
 
     @Test
-    @DisplayName("S4-IN-04: Windows HKCU Run enforces 260-char ceiling and invokes reg.exe add/delete")
+    @DisplayName("Windows HKCU Run enforces 260-char ceiling and invokes reg.exe add/delete")
     void windowsRunRespects260CharCeiling(@TempDir Path tempDir) {
         RecordingRunner runner = new RecordingRunner();
         ClientAutostartManager manager = new ClientAutostartManager(runner);
@@ -55,7 +55,7 @@ class ClientAutostartManagerTest {
     }
 
     @Test
-    @DisplayName("S4-IN-05: Linux systemd --user installs WantedBy=default.target unit and cleans up on unregister")
+    @DisplayName("Linux systemd --user installs WantedBy=default.target unit and cleans up on unregister")
     void linuxSystemdUserRegistersWantedByDefaultTarget(@TempDir Path tempDir) throws Exception {
         RecordingRunner runner = new RecordingRunner();
         ClientAutostartManager manager = new ClientAutostartManager(runner);

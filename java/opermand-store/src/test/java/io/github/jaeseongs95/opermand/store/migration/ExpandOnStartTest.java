@@ -26,7 +26,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 
 /**
- * S-D0109-12 (start-up half), S-D0109-16 and S-D0109-17: the product has one database account (the {@code spring.datasource.*} of Boot), so the expand scripts are applied at
+ * (start-up half), the product has one database account (the {@code spring.datasource.*} of Boot), so the expand scripts are applied at
  * every start by the {@link ExpandOnStart} bean, before any bean that uses the database is initialised; the contract scripts are never applied at start. The context is the
  * one a Boot application gets: the auto-configured pool and {@link JdbcClient} and the configuration of the migration.
  */
@@ -69,7 +69,7 @@ class ExpandOnStartTest {
     }
 
     @Test
-    @DisplayName("S-D0109-16: every start applies the expand scripts of the jar (14 the first time, 0 on a start after that), over the one data source, and never makes a contract history")
+    @DisplayName("every start applies the expand scripts of the jar (14 the first time, 0 on a start after that), over the one data source, and never makes a contract history")
     void everyStartAppliesExpand() {
         String url = freshUrl();
 
@@ -89,7 +89,7 @@ class ExpandOnStartTest {
     }
 
     @Test
-    @DisplayName("S-D0109-17: a bean that reads the schema while it is initialised finds it: the migration runs before the beans that use the database")
+    @DisplayName("a bean that reads the schema while it is initialised finds it: the migration runs before the beans that use the database")
     void theMigrationRunsBeforeTheBeansThatUseTheDatabase() {
         runnerOn(freshUrl()).run(context -> {
             assertThat(context).hasNotFailed();

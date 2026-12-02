@@ -14,7 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 class RestartRequesterTest {
 
     @Test
-    @DisplayName("S4-RS-01, S4-RS-07: accepts restart when supervised and idle, invoking shutdown with exit code 75")
+    @DisplayName("accepts restart when supervised and idle, invoking shutdown with exit code 75")
     void acceptsRestartWhenSupervisedAndIdle() {
         AtomicInteger exitCode = new AtomicInteger(-1);
         ExitCodeRestartRequester requester = new ExitCodeRestartRequester(
@@ -29,7 +29,7 @@ class RestartRequesterTest {
     }
 
     @Test
-    @DisplayName("S4-RS-02, S4-RS-08: refuses restart when unsupervised (NO_SUPERVISOR) or when blockers are busy (BUSY)")
+    @DisplayName("refuses restart when unsupervised (NO_SUPERVISOR) or when blockers are busy (BUSY)")
     void refusesWhenUnsupervisedOrBusy() {
         AtomicInteger exitCode = new AtomicInteger(-1);
 

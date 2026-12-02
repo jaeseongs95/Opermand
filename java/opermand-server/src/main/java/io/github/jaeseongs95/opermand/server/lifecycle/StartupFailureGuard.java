@@ -16,7 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Guards startup against broken environment changes via {@code <dataDir>/environment-change.pending} (stage 4 design A.10, S4-RS-03, S4-RL-07).
+ * Guards startup against broken environment changes via {@code <dataDir>/environment-change.pending}.
  *
  * <ul>
  *   <li>When startup fails and a pending marker exists with {@code attempts=0}, restores the backup file atomically, increments {@code attempts} to {@code 1},

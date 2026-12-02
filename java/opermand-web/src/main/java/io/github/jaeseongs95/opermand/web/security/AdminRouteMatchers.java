@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Exact route matchers corresponding to every {@code auth30} category in {@code contract/http/admin-routes.json}
- * (stage 4 design B-1.5, B-2, S4-SE-02, S4-SE-12, S4-DT-02, S4-DT-03).
+ *.
  */
 @Component
 public class AdminRouteMatchers {

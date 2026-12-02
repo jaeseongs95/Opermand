@@ -32,7 +32,7 @@ import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 
 /**
- * {@code S4-RL-01}: tests {@link NpmRegistryCatalog} with both {@link MockRestServiceServer} and embedded {@link HttpServer}.
+ *: tests {@link NpmRegistryCatalog} with both {@link MockRestServiceServer} and embedded {@link HttpServer}.
  */
 class NpmRegistryCatalogTest {
 
@@ -71,7 +71,7 @@ class NpmRegistryCatalogTest {
     };
 
     @Test
-    @DisplayName("S4-RL-01: fetches verified tarball when metadata integrity and SHA-512 bytes match")
+    @DisplayName("fetches verified tarball when metadata integrity and SHA-512 bytes match")
     void fetchesVerifiedTarballOverHttpsRestClient() throws Exception {
         byte[] tgzBytes = "synthetic-tgz-payload-v1.0.0".getBytes(StandardCharsets.UTF_8);
         String integrity = sriSha512(tgzBytes);
@@ -112,7 +112,7 @@ class NpmRegistryCatalogTest {
     }
 
     @Test
-    @DisplayName("S4-RL-01: returns Unavailable when registry metadata omits integrity, mismatches integrity/tarball, or fails HTTP")
+    @DisplayName("returns Unavailable when registry metadata omits integrity, mismatches integrity/tarball, or fails HTTP")
     void returnsUnavailableOnMissingOrMismatchedIntegrityAndFailures() throws Exception {
         byte[] tgzBytes = "tarball-bytes".getBytes(StandardCharsets.UTF_8);
         String integrity = sriSha512(tgzBytes);
@@ -199,7 +199,7 @@ class NpmRegistryCatalogTest {
     }
 
     @Test
-    @DisplayName("S4-RL-01: real HTTP server integration verifies metadata + tarball download and non-200 tarball refusal")
+    @DisplayName("real HTTP server integration verifies metadata + tarball download and non-200 tarball refusal")
     void exercisesRealHttpRoundTripAndTarballError() throws Exception {
         byte[] tgzBytes = "real-http-tarball".getBytes(StandardCharsets.UTF_8);
         String integrity = sriSha512(tgzBytes);

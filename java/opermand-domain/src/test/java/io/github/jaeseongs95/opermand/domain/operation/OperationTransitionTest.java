@@ -38,7 +38,7 @@ class OperationTransitionTest {
     private static final Instant HOUR_AFTER_T0 = T0.plus(Duration.ofHours(1));
 
     @Test
-    @DisplayName("S-D0119-12 a request no rule covers is stored as pending (there is no accepted), is queued by the owner's start, then claimed, run and completed with its evidence")
+    @DisplayName("a request no rule covers is stored as pending (there is no accepted), is queued by the owner's start, then claimed, run and completed with its evidence")
     void lifeOfAnOwnerApprovedCommand() {
         Operation pending = pending();
         assertThat(pending.version()).as("the first stored state is the judgement").isEqualTo(1);
@@ -406,7 +406,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("S-D0119-10 an operation is stored once, in the state its admission decided: queued under a policy, denied by a rule, or pending for the owner")
+    @DisplayName("an operation is stored once, in the state its admission decided: queued under a policy, denied by a rule, or pending for the owner")
     void admissionDecidesTheFirstState() {
         NewOperation spec = command("admission-key-0001", "ls /tmp");
         Operation queued = Operation.admit(spec, id('3'), T0, Admission.of(DecisionReason.COMMAND_SET, OperationKind.COMMAND, 7));
@@ -433,7 +433,7 @@ class OperationTransitionTest {
     }
 
     @Test
-    @DisplayName("S-D0119-15 the authority of a queued operation covers its kind; the admission of a reason fixes the kind of decision")
+    @DisplayName("the authority of a queued operation covers its kind; the admission of a reason fixes the kind of decision")
     void admissionKindsAndAuthority() {
         assertThat(Admission.of(DecisionReason.READ_ONLY, OperationKind.COMMAND, 0)).isInstanceOfSatisfying(Admission.Queue.class,
             queue -> assertThat(queue.authority()).isEqualTo(new StartAuthority.Policy(StartAuthority.PolicyScope.READ)));

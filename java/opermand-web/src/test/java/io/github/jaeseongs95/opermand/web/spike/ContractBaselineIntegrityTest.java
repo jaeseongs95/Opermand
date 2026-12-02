@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The smallest test that reads the files of the 3.0 contract baseline ({@code contract/**}), docs/migration/stage4-design.md F.3 (review N21). It pins the facts that
+ * The smallest test that reads the files of the 3.0 contract baseline ({@code contract/**}), migration notes F.3 (review N21). It pins the facts that
  * the units U3 to U9 build on, so that a later edit of the baseline that breaks one of them fails here and not in a unit that was written against the old value. It
  * does not replace the tests of the units: {@code AdminRoutesContractTest} (U6) compares the routes the server really registers, {@code McpToolListContractTest}
  * (U5) compares the tools the server really lists, {@code SettingsContractTest} (U2) compares the keys the product really reads. When one of them exists it takes
@@ -30,7 +30,7 @@ class ContractBaselineIntegrityTest {
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     @Test
-    @DisplayName("S4-CB-20 every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
+    @DisplayName("every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
     void everyRouteHasACategory() {
         JsonNode routes = read("contract/http/admin-routes.json");
         assertThat(routes.size()).as("routes: 54 of the first revision, plus the four staged-file routes, the download split and the assets route").isEqualTo(60);
@@ -51,7 +51,7 @@ class ContractBaselineIntegrityTest {
     }
 
     @Test
-    @DisplayName("S4-CB-22 the settings contract: 32 allowed keys, every default is allowed, the twelve removed 2.x keys are not allowed and are listed with a reason")
+    @DisplayName("the settings contract: 32 allowed keys, every default is allowed, the twelve removed 2.x keys are not allowed and are listed with a reason")
     void settingsContractIsConsistent() {
         JsonNode settings = read("contract/settings/settings-contract.json");
         List<String> allowed = new ArrayList<>();
@@ -76,7 +76,7 @@ class ContractBaselineIntegrityTest {
     }
 
     @Test
-    @DisplayName("S4-CB-24 the web layer codes are not in the eight enums' count and each has an HTTP status")
+    @DisplayName("the web layer codes are not in the eight enums' count and each has an HTTP status")
     void webLayerCodesAreListed() {
         JsonNode entries = read("contract/mcp/envelope.schema.json").path("x-portal-errorCodes").path("webLayerCodes").path("entries");
         List<String> codes = new ArrayList<>();

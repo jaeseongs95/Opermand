@@ -1,6 +1,6 @@
 name: Java real OpenSSH
 
-# The SSH adapter of the Java 3.0 line against a real OpenSSH server (stage 3 design 7.2, 7.3 and decision D3-11).
+# The SSH adapter of the Java 3.0 line against a real OpenSSH server.
 # The tests (:opermand-ssh:realOpenSshTest) are Java; only the preparation of the server (an OS account, a sudoers rule, sshd) is a script, because the JDK has no API for it:
 #   Linux   java/ci/openssh-linux.sh     a second sshd on the runner, an account that may run sftp-server through sudo -n
 #   Windows java/ci/openssh-windows.cmd  the OpenSSH Server capability, a non-administrator account, sshd as SYSTEM in a scheduled task
@@ -55,12 +55,12 @@ jobs:
             -Pportal.test.openssh.key-file="$PORTAL_OPENSSH_KEY_FILE" \
             -Pportal.test.openssh.known-hosts="$PORTAL_OPENSSH_KNOWN_HOSTS" \
             -Pportal.test.openssh.platform=linux
-      # Case S-D0111-01: without any -Pportal.test.* property the test JVM carries no processor limit and no heap of the repository's own (TestJvmSizeTest checks the JVM it runs in).
+      # without any -Pportal.test.* property the test JVM carries no processor limit and no heap of the repository's own (TestJvmSizeTest checks the JVM it runs in).
       # No -P is given here on purpose.
       - name: Test JVM sizes without -P properties
         working-directory: java
         run: ./gradlew --no-daemon --console=plain :opermand-arch-checks:test
-      # Case S-D0117-09: the unit tests of the file rules need permission bits and symbolic links, which this runner has and a Windows user token does not. The property says so:
+      # the unit tests of the file rules need permission bits and symbolic links, which this runner has and a Windows user token does not. The property says so:
       # a test that needs one of them and does not find it fails here instead of skipping (the build hands the property to the test JVM, the test code reads it). The property
       # is not one of the sizes of the test JVM (portal.test.cpus, heap, forks), so the step above is not affected. Every Java module (including full opermand-ssh, opermand-migrate,
       # opermand-desktop and opermand-client) runs here so permission-bit assertions run on Linux as well as Windows. The embedded SFTP server rename race
@@ -123,7 +123,7 @@ jobs:
             -Pportal.test.openssh.known-hosts="$PORTAL_OPENSSH_KNOWN_HOSTS" \
             -Pportal.test.openssh.platform=windows \
             -Pportal.test.openssh.windows-python="$PORTAL_OPENSSH_WINDOWS_PYTHON"
-      # Case S-D0117-09: the tests of the access control list rules need an NTFS volume, which only this job has (the Linux job has permission bits and runs the tests for those;
+      # the tests of the access control list rules need an NTFS volume, which only this job has (the Linux job has permission bits and runs the tests for those;
       # its ACL tests are skipped there). -Pportal.test.require=acl,links makes a test that needs an access control list or a symbolic link fail instead of skipping. Links are in
       # the list because this runner's administrator token can make them (the report of the run before this change had no skipped test that needed one), so a runner that can no
       # longer make them is a failure and not a quiet skip. Permission bits (posix) cannot be required here: an NTFS volume has none, and a FIFO (mkfifo) does not exist; the tests
@@ -145,7 +145,7 @@ jobs:
         run: java java/ci/TestSummary.java java/*/build/test-results
       # Diagnostic: the server log (LogLevel VERBOSE, no command text) of the sshd the preparation script started.
       # It runs whatever the tests did and cannot fail the job (continue-on-error), so it never hides the result of the tests. First it prints, for reference only, how many ping commands
-      # started after the prepared sshd are running and how many sshd processes exist. The ping count is not evidence for case S-D0038-02: a 15 s command ends by itself
+      # started after the prepared sshd are running and how many sshd processes exist. The ping count is not evidence for a 15 s command ends by itself
       # before the step counts, so zero proves nothing. Nothing is ended before the counts are printed. The log is read with a sharing mode first; on this job that read
       # is usually refused while the prepared sshd runs, so the usual path is the one in the catch block: the step says so, ends the sshd processes and the ping commands
       # it counted, then reads the file once more. This is a diagnostic of the CI job, not product or test code.

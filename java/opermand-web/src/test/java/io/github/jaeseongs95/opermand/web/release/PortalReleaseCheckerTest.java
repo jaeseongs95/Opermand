@@ -21,13 +21,13 @@ import org.springframework.web.client.RestClient;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 
 /**
- * {@code S4-RL-02}: tests {@link PortalReleaseChecker} over embedded {@link HttpServer} with injected {@link Clock}
+ *: tests {@link PortalReleaseChecker} over embedded {@link HttpServer} with injected {@link Clock}
  * for semver comparison, TTL caching, {@code refresh=1} bypass, and honest {@code unavailable} failure reporting.
  */
 class PortalReleaseCheckerTest {
 
     @Test
-    @DisplayName("S4-RL-02: checks GitHub Releases API, caches within TTL, bypasses cache on refresh=1, and reports unavailable honestly")
+    @DisplayName("checks GitHub Releases API, caches within TTL, bypasses cache on refresh=1, and reports unavailable honestly")
     void checksReleasesWithCachingRefreshAndFailureHandling() throws Exception {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-30T10:00:00Z"));
         AtomicInteger requests = new AtomicInteger();

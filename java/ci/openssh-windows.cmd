@@ -1,6 +1,6 @@
 @echo off
 rem Prepares a real Windows OpenSSH server on a one-shot GitHub Windows runner for the Gradle task :opermand-ssh:realOpenSshTest
-rem (stage 3 design 7.3, decision D3-11). Modelled on the 2.x test/windows-ssh-ci.ps1.
+rem. Modelled on the 2.x test/windows-ssh-ci.ps1.
 rem
 rem Why this is a cmd script and not Java: creating a local Windows account, installing the OpenSSH Server feature and running sshd as SYSTEM (a scheduled task) are
 rem operating system administration. The JDK has no API for any of them, and the product has no business doing them, so the job that prepares the test environment does
@@ -13,7 +13,7 @@ rem   2. creates a throw-away non-administrator account (portalci + a number) wi
 rem   3. generates an ed25519 client key pair (in %RUNNER_TEMP%\portal-openssh-ci, with known_hosts) and an ed25519 host key (in %ProgramData%\portal-openssh-ci, readable
 rem      by SYSTEM and Administrators only, as sshd requires; the account must also be able to reach authorized_keys, which is why the server side is not in the runner temp);
 rem   4. writes an sshd_config for a random loopback port and a second one, the idle port, with a "Match LocalPort <idle port>" block that sets "UnusedConnectionTimeout 3"
-rem      for the connections to the idle port only (the server closes a connection that has no open channel for 3 s; case S-D0038-01 uses it), prints the OpenSSH version
+rem for the connections to the idle port only, prints the OpenSSH version
 rem      and what "sshd -T -C" resolves for both ports (3 on the idle port, none, the default, on the other, or the script fails), and starts that sshd as SYSTEM in a scheduled task;
 rem      the system sshd service is not touched;
 rem   5. writes known_hosts with the host public key only (for both ports), so that host key checking stays on in the tests;
@@ -105,7 +105,7 @@ if errorlevel 1 goto :keyfail
 
 rem 4. Two random loopback ports that nothing listens on (bound to port 0 together, so they differ, and released again): the one of the tests and the idle port. The same sshd
 rem listens on both; a "Match LocalPort <idle port>" block (step 5) gives only the connections to the idle port "UnusedConnectionTimeout 3" (sshd_config(5), OpenSSH 9.2 and later:
-rem the server closes a connection that has had no open channel for that long). Case S-D0038-01 connects to the idle port, so the real server closes its session by itself.
+rem the server closes a connection that has had no open channel for that long). connects to the idle port, so the real server closes its session by itself.
 set "PORT="
 set "IDLE_PORT="
 for /f %%p in ('powershell -NoProfile -NonInteractive -Command "$a = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $b = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $a.Start(); $b.Start(); $a.LocalEndpoint.Port; $b.LocalEndpoint.Port; $a.Stop(); $b.Stop()"') do if not defined PORT (set "PORT=%%p") else set "IDLE_PORT=%%p"

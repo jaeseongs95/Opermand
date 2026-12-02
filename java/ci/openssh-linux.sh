@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepares a real OpenSSH server on a one-shot GitHub Linux runner for the Gradle task :opermand-ssh:realOpenSshTest (stage 3 design 7.3, decision D3-11).
+# Prepares a real OpenSSH server on a one-shot GitHub Linux runner for the Gradle task:opermand-ssh:realOpenSshTest.
 #
 # Why this is a shell script and not Java: creating an operating system account, writing a sudoers rule and starting an sshd are operating system administration.
 # The JDK has no API for any of them, and the product has no business doing them, so the job that prepares the test environment does it (the same category as the
@@ -12,7 +12,7 @@
 #      this is what the elevate tests need (sudo -n sftp-server over an exec channel, stage 3 design 6.1, pilot P3-4);
 #   4. a second sshd on a random loopback port with its own configuration; the system sshd, if any, is not touched. The same sshd listens on one more random loopback
 #      port, the idle port, and a "Match LocalPort <idle port>" block gives only the connections to that port "UnusedConnectionTimeout 3" (sshd_config(5), OpenSSH 9.2 and
-#      later: the server closes a connection that has had no open channel for that long). Case S-D0038-01 connects to the idle port, so a real server closes its session
+# later: the server closes a connection that has had no open channel for that long). connects to the idle port, so a real server closes its session
 #      by itself and no other test is affected;
 #   5. a known_hosts file that holds only the host public key of that sshd, for both ports (host key checking stays on in the tests).
 # It prints the OpenSSH version and what "sshd -T -C" resolves for both ports (the keyword must be 3 s on the idle port and "none", the default, on the other: the script fails otherwise).

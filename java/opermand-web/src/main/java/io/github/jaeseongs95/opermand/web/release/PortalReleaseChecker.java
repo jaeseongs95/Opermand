@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 
 /**
  * {@link ReleaseCheckPort} querying the GitHub Releases API over Spring {@link RestClient} with TTL caching and
- * explicit {@code refresh=1} bypass (stage 4 design A.8, {@code S4-RL-02}).
+ * explicit {@code refresh=1} bypass.
  * Never throws or fabricates an {@code up_to_date} result when upstream cannot be reached.
  */
 public class PortalReleaseChecker implements ReleaseCheckPort {

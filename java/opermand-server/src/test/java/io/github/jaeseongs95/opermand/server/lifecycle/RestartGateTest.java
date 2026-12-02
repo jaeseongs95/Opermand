@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 class RestartGateTest {
 
     @Test
-    @DisplayName("S4-RS-02: reports idle when all blockers are idle and lists every busy subsystem otherwise")
+    @DisplayName("reports idle when all blockers are idle and lists every busy subsystem otherwise")
     void evaluatesAllRegisteredBlockers() {
         RestartGate emptyGate = new RestartGate(List.of());
         assertThat(emptyGate.isIdle()).isTrue();

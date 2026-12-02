@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 /**
  * Serves the static admin UI shell ({@code classpath:/static/index.html}), ES module entry point
  * ({@code classpath:/static/app.js}), and AGPL-3.0-or-later {@link SourceOffer} metadata with zero server-side HTML
- * templating (stage 4 design A.6, B-9, {@code S4-UI-01..08}).
+ * templating.
  */
 @RestController
 public class StaticPageController {

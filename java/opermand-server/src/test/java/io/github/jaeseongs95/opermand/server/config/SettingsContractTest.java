@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * S4-CB-05: verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
+ * verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
  * ({@code settings-contract.json}) and that every one of the 32 allowed keys binds cleanly into {@link BridgeProperties}.
  */
 class SettingsContractTest {
@@ -28,7 +28,7 @@ class SettingsContractTest {
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     @Test
-    @DisplayName("S4-CB-05: product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 32 allowed keys, defaults, and 12 removed keys")
+    @DisplayName("product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 32 allowed keys, defaults, and 12 removed keys")
     void productCatalogMatchesContractBaseline() throws Exception {
         SettingsKeys catalog = SettingsKeys.loadDefault();
         Path contractPath = Path.of("..", "opermand-web", "src", "test", "resources", "contract", "settings", "settings-contract.json").normalize();
@@ -56,7 +56,7 @@ class SettingsContractTest {
     }
 
     @Test
-    @DisplayName("S4-CB-05: every single key in allowedKeys binds cleanly into BridgeProperties with no unbound keys")
+    @DisplayName("every single key in allowedKeys binds cleanly into BridgeProperties with no unbound keys")
     void everyAllowedKeyBindsIntoBridgeProperties() {
         SettingsKeys catalog = SettingsKeys.loadDefault();
         Map<String, Object> env = new LinkedHashMap<>();

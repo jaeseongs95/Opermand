@@ -29,7 +29,7 @@ class TestPlatformTest {
     private final TestPlatform platform = new TestPlatform(TargetOs.LINUX, command -> CommandClassification.of(CommandClass.SAFE));
 
     @Test
-    @DisplayName("S-D0119-02 the use case platform finds a denied name in the line, also behind sudo and a path, and does not deny an unlisted one")
+    @DisplayName("the use case platform finds a denied name in the line, also behind sudo and a path, and does not deny an unlisted one")
     void itDeniesWhatTheRuleDenies() {
         TargetRule rule = new TargetRule(new TargetId("web-1"), TargetConnection.of("a".repeat(64)), new ProfileAlias("web-rw"), TargetOs.LINUX, CommandNames.none(),
             new CommandNames(List.of(new LinuxPolicyName("rm"))), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);

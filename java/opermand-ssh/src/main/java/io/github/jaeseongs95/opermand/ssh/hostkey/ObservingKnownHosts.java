@@ -11,7 +11,7 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.AttributeRepository;
 
 /**
- * MINA's known-hosts verifier, which keeps the record in an OpenSSH {@code known_hosts} file (decision D3-10), with one addition: when it refuses a key it leaves the reason
+ * MINA's known-hosts verifier, which keeps the record in an OpenSSH {@code known_hosts} file, with one addition: when it refuses a key it leaves the reason
  * on the session, so the policy can report why (MINA answers only {@code false}). The behavior is MINA's own and is the one the stage 1 spike tested ({@code s07},
  * {@code s08}): a host that is not in the file is put to {@code unknownHosts} and recorded when that accepts; a host whose recorded key differs is refused and the file
  * stays as it was. MINA's {@code strict} flag is off: with it MINA calls {@code validateStrictConfigFilePermissions} before every read and distrusts a file or a folder

@@ -25,14 +25,14 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
-/** Domain invariants for {@link CompletionEvidence.OwnerConfirmed} and {@link ReconciledAs} (stage 4 design B-10a, S4-RC-08). */
+/** Domain invariants for {@link CompletionEvidence.OwnerConfirmed} and {@link ReconciledAs}. */
 class OperationReconciliationInvariantsTest {
 
     private static final Instant T0 = Instant.parse("2026-11-30T00:00:00Z");
     private static final Sha256Digester DIGEST = new Sha256Digester();
 
     @Test
-    @DisplayName("S4-RC-08: ExecutionOutcome rejects OwnerConfirmed evidence")
+    @DisplayName("ExecutionOutcome rejects OwnerConfirmed evidence")
     void executionOutcomeRejectsOwnerConfirmed() {
         assertThatThrownBy(() -> new ExecutionOutcome(
             ExecutionReason.EXIT, RemoteState.EXITED, new ExitStatus.Exited(0), SignalDelivery.NOT_SENT, CleanupState.COMPLETE,
@@ -43,7 +43,7 @@ class OperationReconciliationInvariantsTest {
     }
 
     @Test
-    @DisplayName("S4-RC-02: Operation.reconcile populates ReconciledAs while preserving finishedAt and prior NoResult")
+    @DisplayName("Operation.reconcile populates ReconciledAs while preserving finishedAt and prior NoResult")
     void reconcilePopulatesReconciledAs() {
         NewOperation spec = NewOperation.of(DIGEST, new RequestKey("reconcile-key-00001"), new OwnerId("owner"),
             new TargetId("alpha"), TargetRevision.of("a".repeat(64)), new ProfileAlias("default"),

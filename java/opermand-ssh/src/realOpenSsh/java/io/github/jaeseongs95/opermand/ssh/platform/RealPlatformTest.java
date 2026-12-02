@@ -26,7 +26,7 @@ class RealPlatformTest {
 
     private final RemoteScripts scripts = new RemoteScripts();
     private final WindowsCommandWrapper wrapper = new WindowsCommandWrapper(scripts);
-    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester());
+    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper());
 
     private RealServer.Result run(RealServer server, PreparedCommand prepared) throws IOException {
         return server.exec(prepared.commandLine(), prepared.stdin().bytes());

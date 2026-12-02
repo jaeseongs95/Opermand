@@ -24,7 +24,7 @@ import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
 
 /**
  * Formats every MCP tool outcome into the Contract 3.0 wire structure ({@code structuredContent} + identical JSON {@code content[0]},
- * plus optional PNG {@code content[1]} for {@code desktop-observe}) and maps refusals through {@link ResultPresenter} (stage 4 design B-7, S4-MC-08, S4-ER-03..04).
+ * plus optional PNG {@code content[1]} for {@code desktop-observe}) and maps refusals through {@link ResultPresenter}.
  */
 @Component
 public class McpEnvelopeFormatter {

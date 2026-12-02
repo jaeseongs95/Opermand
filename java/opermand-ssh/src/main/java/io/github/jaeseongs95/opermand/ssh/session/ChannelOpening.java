@@ -75,7 +75,7 @@ public final class ChannelOpening {
      * Blocks until the open is answered or given up.
      *
      * @param lease the lease the channel was opened on; it learns the answer of the server (accepted or refused) before the channel can be closed, so the pool counts the
-     *     refusals in a row (decision D3-08)
+     * refusals in a row
      * @param refusalIsTheSessions true when a refusal says something about the session (a session channel: the server is at its limit of sessions); false when it says
      *     something about the far end (a {@code direct-tcpip} channel: the target refused the connection), which is no reason to count it against the session
      * @param channel the registered channel whose open request was written (or is being written)

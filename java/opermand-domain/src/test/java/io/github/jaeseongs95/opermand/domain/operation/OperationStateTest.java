@@ -54,7 +54,7 @@ class OperationStateTest {
     }
 
     @Test
-    @DisplayName("S2-ST-01 S-D0119-13 no state skips the approval, and an execution is not undone")
+    @DisplayName("S2-ST-01 no state skips the approval, and an execution is not undone")
     void forbiddenMoves() {
         assertThat(PENDING.canMoveTo(STARTING)).isFalse();
         assertThat(PENDING.canMoveTo(RUNNING)).isFalse();
@@ -76,7 +76,7 @@ class OperationStateTest {
     }
 
     @Test
-    @DisplayName("S2-CO-04 S-D0119-13 the wire values are the eleven of public-contract.mjs:15 without accepted and evaluating, in that order, written by Jackson as lowercase JSON text")
+    @DisplayName("S2-CO-04 the wire values are the eleven of public-contract.mjs:15 without accepted and evaluating, in that order, written by Jackson as lowercase JSON text")
     void wireValues() throws Exception {
         List<String> contract = List.of("pending", "queued", "starting", "running", "terminating", "completed", "failed", "cancelled", "denied", "expired", "unknown");
         assertThat(Arrays.stream(OperationState.values()).map(OperationState::wire)).containsExactlyElementsOf(contract);

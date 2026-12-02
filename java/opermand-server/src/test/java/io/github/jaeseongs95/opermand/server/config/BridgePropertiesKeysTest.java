@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 class BridgePropertiesKeysTest {
 
     @Test
-    @DisplayName("S4-ST-01, S4-ST-02: default values match settings-keys.json defaults and empty config binds cleanly")
+    @DisplayName("default values match settings-keys.json defaults and empty config binds cleanly")
     void defaultsMatchCatalog() {
         SettingsKeys catalog = SettingsKeys.loadDefault();
         BridgeProperties props = bind(Map.of());
@@ -38,7 +38,7 @@ class BridgePropertiesKeysTest {
     }
 
     @Test
-    @DisplayName("S4-ST-02: resolves supported HostKeyMode values (strict, tofu) case-insensitively and rejects insecure")
+    @DisplayName("resolves supported HostKeyMode values (strict, tofu) case-insensitively and rejects insecure")
     void resolvesAllHostKeyModes() {
         assertThat(bind(Map.of("BRIDGE_HOST_KEY_MODE", "STRICT")).host().resolvedMode()).isEqualTo(HostKeyMode.STRICT);
         assertThat(bind(Map.of("BRIDGE_HOST_KEY_MODE", "tofu")).host().resolvedMode()).isEqualTo(HostKeyMode.TOFU);

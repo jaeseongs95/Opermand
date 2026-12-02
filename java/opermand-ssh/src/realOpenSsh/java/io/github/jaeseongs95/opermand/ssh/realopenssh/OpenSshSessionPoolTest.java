@@ -32,8 +32,6 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.ssh.exec.ChannelSignals;
 import io.github.jaeseongs95.opermand.ssh.exec.ExecOutcomes;
 import io.github.jaeseongs95.opermand.ssh.exec.MinaRemoteExecutor;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyEvents;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyRefusal;
 import io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
@@ -64,7 +62,7 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
- * Case S-D0038-01 (docs/migration/regression-cases.part-b.md, section 2, "S cases"): the session pool of the product ({@link SshSessionPool} with its
+ * the session pool of the product ({@link SshSessionPool} with its
  * {@link SessionConnector} and the {@link MinaRemoteExecutor}, wired as the Spring context wires them) against a real OpenSSH server that closes an idle session by itself.
  *
  * <p><b>This test fixes a category; it does not explain the defect.</b> Defect was recorded against 2.x as "the next request fails after the SSH session
@@ -124,17 +122,7 @@ class OpenSshSessionPoolTest {
         SecretValue key = SecretValue.of(Files.readString(target.keyFile()));
         ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(profile),
             (alias, found) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(key, Setting.unset(), Setting.unset())));
-        ServerKeyPolicy hostKeys = new ServerKeyPolicy(settings, guard, new HostKeyEvents() {
-            @Override
-            public void refused(HostKeyRefusal refusal) {
-                // the refusal shows in the result of the connection
-            }
-
-            @Override
-            public void insecureModeActive() {
-                // strict mode here
-            }
-        });
+        ServerKeyPolicy hostKeys = new ServerKeyPolicy(settings, guard);
 
         scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(2);
@@ -174,7 +162,7 @@ class OpenSshSessionPoolTest {
     }
 
     @Test
-    @DisplayName("S-D0038-01 (cause of not confirmed; this fixes the category) the real sshd closes the idle session of the pool: the next request through the pool succeeds on a session other than the closed one and runs once")
+    @DisplayName("(cause of not confirmed; this fixes the category) the real sshd closes the idle session of the pool: the next request through the pool succeeds on a session other than the closed one and runs once")
     void aRequestAfterTheServerClosedTheSession() throws Exception {
         startAdapter();
 

@@ -25,7 +25,7 @@ public sealed interface UnconfirmedCause permits UnconfirmedCause.TransportLost,
         }
     }
 
-    /** The replacement is in place and confirmed, and the step that makes it durable (a flush of the directory) failed (decision D3-15). */
+    /** The replacement is in place and confirmed, and the step that makes it durable (a flush of the directory) failed. */
     record DurabilityUnconfirmed() implements UnconfirmedCause {
     }
 

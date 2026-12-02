@@ -8,7 +8,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Supervisor-based {@link RestartRequester} that closes the process with exit code {@value #RESTART_EXIT_STATUS} so systemd ({@code Restart=on-failure})
- * or Windows Service recovery restarts Opermand cleanly (stage 4 design A.10, S4-RS-01,02,07,08).
+ * or Windows Service recovery restarts Opermand cleanly.
  */
 public class ExitCodeRestartRequester implements RestartRequester {
 

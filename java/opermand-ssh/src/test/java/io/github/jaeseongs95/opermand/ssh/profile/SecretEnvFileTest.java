@@ -89,7 +89,7 @@ class SecretEnvFileTest {
     }
 
     @Test
-    @DisplayName("EV-02, D3-09: an empty value is no entry, and the text of the entries and of the property source holds no secret")
+    @DisplayName("EV-02, an empty value is no entry, and the text of the entries and of the property source holds no secret")
     void noSecretIsInTheText() {
         Map<String, SecretValue> entries = reader.parse("SSH_MCP_A=correct horse\nSSH_MCP_EMPTY=\n");
 

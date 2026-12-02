@@ -56,7 +56,7 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  *       operation and one admission). The owner's rule judges it at once ({@link ApprovalJudge}) and the first stored state is the judgement: queued, denied, or pending
  * . A queued operation needs room in the execution queue before anything is written; a full queue is a capacity error and nothing is stored.
  *   <li>{@link #approve}: the owner's button for a pending operation: the guards of the start, the room in the execution queue, then the audit that must be durable
- *       <em>before</em> the operation is queued (fail-closed, decision D3-14), then the queue.
+ * <em>before</em> the operation is queued, then the queue.
  *   <li>{@link #deny}: the owner refuses a pending operation; the audit of the outcome follows the stored outcome.
  * </ul>
  */
@@ -143,7 +143,7 @@ public class OperationIntake {
      * target must still be at the revision the request holds; maintenance and a full request store refuse before anything is written, each with its own code. The operation
      * is judged by the owner's rule and stored once, in the state the judgement gives: {@code queued}, {@code denied} or {@code pending}.
      *
-     * <p>The audit comes first (decision D3-14, as for the owner's approval): the id and the time are made here, the lines {@code submitted} and then {@code execution-queued}
+     * <p>The audit comes first: the id and the time are made here, the lines {@code submitted} and then {@code execution-queued}
      * or {@code denied} are written, and only then is the row stored, so a row that a dispatcher can claim never exists without its audit, and an audit that does not become
      * durable stores nothing. When the row is not stored after its audit (the room in the queue was gone at the moment of the insert, a lost race, a second line that did not
      * become durable), a {@code not-stored} line is tried once ({@link AuditAction#NOT_STORED}); if that line fails too, its failure is added to the exception that is thrown.

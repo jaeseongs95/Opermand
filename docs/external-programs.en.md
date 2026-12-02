@@ -4,7 +4,7 @@
 
 Version 3.0.0 is implemented in Java 25 and Spring Boot. As a rule, work that Java can do is done in Java and is not delegated to an external program. This document lists the external programs that remain, and states for each one where it runs and why Java cannot replace it. A program that is not listed here is not used. The Java classes that start or send these programs carry the same reason in their class documentation.
 
-The list follows the migration decisions on external programs and on installation, the feature map (items Q9, Q10 and Q12) and the stage 3 design (sections 2.3, 2.4, 6.2 and 7.3) in `java/docs/migration/`. Programs and classes marked "planned" belong to a later migration stage and do not exist in the source yet.
+The list follows the Java migration decisions on external programs and on installation. Every local or remote binary invoked by the portal is listed below along with its ArchUnit-guarded entry point.
 
 ## What is not an external program
 

@@ -70,7 +70,7 @@ class PrivateStoragesTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07, S2-DB-10: a file store that no rule supports is refused, never accepted as not checked, and nothing is created with the rights of the parent")
+    @DisplayName(", S2-DB-10: a file store that no rule supports is refused, never accepted as not checked, and nothing is created with the rights of the parent")
     void aFileStoreWithoutARuleIsRefused(@TempDir Path directory) {
         PrivateStorages storages = new PrivateStorages(List.of(new Rule(false)));
         Path folder = directory.resolve("new");
@@ -87,7 +87,7 @@ class PrivateStoragesTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04: what is not a regular file is refused as a file and what is not a folder as a folder; a missing path is neither; the reason says nothing of rights or owners")
+    @DisplayName("what is not a regular file is refused as a file and what is not a folder as a folder; a missing path is neither; the reason says nothing of rights or owners")
     void kindsAreChecked(@TempDir Path directory) throws IOException {
         PrivateStorages storages = TestStorage.rules();
         Path file = Files.createFile(directory.resolve("plain"));
@@ -102,7 +102,7 @@ class PrivateStoragesTest {
     }
 
     @Test
-    @DisplayName("S-D0117-11: a file is created only with CREATE_NEW (CREATE alone is refused and creates nothing), and an existing file that is opened with CREATE_NEW is not taken for created: it stays as it is, with its rights")
+    @DisplayName("a file is created only with CREATE_NEW (CREATE alone is refused and creates nothing), and an existing file that is opened with CREATE_NEW is not taken for created: it stays as it is, with its rights")
     void theFileSystemDecidesWhetherTheCallCreatedTheFile(@TempDir Path directory) throws IOException {
         PrivateStorages storages = TestStorage.rules();
         Path file = directory.resolve("payload.part");
@@ -122,7 +122,7 @@ class PrivateStoragesTest {
     }
 
     @Test
-    @DisplayName("S-D0117-10: several first starts that create the same new folder at the same moment all succeed (the one that loses a creation does not fail, and does not judge what the other made); the folder is owner only")
+    @DisplayName("several first starts that create the same new folder at the same moment all succeed (the one that loses a creation does not fail, and does not judge what the other made); the folder is owner only")
     void severalCreationsOfTheSameFolderAllSucceed(@TempDir Path directory) throws Exception {
         PrivateStorages storages = TestStorage.rules();
         int threads = 8;
@@ -150,7 +150,7 @@ class PrivateStoragesTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: a file and a folder that others can use are accepted, and so is an empty file (an empty payload is a normal state)")
+    @DisplayName("a file and a folder that others can use are accepted, and so is an empty file (an empty payload is a normal state)")
     void wideAndEmptyPathsAreAccepted(@TempDir Path directory) throws IOException {
         PrivateStorages storages = TestStorage.rules();
         Path folder = Files.createDirectory(directory.resolve("wide"));
@@ -163,7 +163,7 @@ class PrivateStoragesTest {
     }
 
     @Test
-    @DisplayName("S-D0117-02: a file that another account owns is accepted")
+    @DisplayName("a file that another account owns is accepted")
     void aForeignOwnedFileIsAccepted() throws IOException {
         Path foreign = TestStorage.foreignOwnedFile();
 

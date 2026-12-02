@@ -12,11 +12,18 @@ import java.util.List;
 
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.config.keys.PublicKeyEntry;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
@@ -32,7 +39,7 @@ import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import io.github.jaeseongs95.opermand.ssh.testkit.SshTestClient;
 
 /**
- * The host key policy against a real MINA client and the embedded MINA server of the test kit (stage 3 design 3.6, decision D3-10; vendor CR-18 to CR-23, cases VR-438 to
+ * The host key policy against a real MINA client and the embedded MINA server of the test kit (,; vendor CR-18 to CR-23, cases VR-438 to
  * VR-451 of vendor-ssh-mcp-rules.md, section 5.6). The record of known hosts is a real {@code known_hosts} file in a private folder; a refused key is a refused connection.
  * The expectations were traced from vendor ssh/host-key.js; where 3.0 differs (a record on disk, blank pin, mode as a type) the test says so.
  */
@@ -45,12 +52,22 @@ class ServerKeyPolicyTest {
     Path root;
 
     private Path knownHosts;
-    private RecordingHostKeyEvents events;
+    private Logger policyLogger;
+    private ListAppender<ILoggingEvent> appender;
 
     @BeforeEach
     void aPrivateFolderForTheRecord() throws IOException {
         knownHosts = Files.createDirectory(root.resolve("state")).resolve("known_hosts");
-        events = new RecordingHostKeyEvents();
+        policyLogger = (Logger) LoggerFactory.getLogger(ServerKeyPolicy.class);
+        appender = new ListAppender<>();
+        appender.start();
+        policyLogger.addAppender(appender);
+    }
+
+    @AfterEach
+    void stopListening() {
+        policyLogger.detachAppender(appender);
+        appender.stop();
     }
 
     private SshSettings settings(HostKeyMode mode) {
@@ -60,7 +77,14 @@ class ServerKeyPolicyTest {
     }
 
     private ServerKeyPolicy policy(HostKeyMode mode) {
-        return new ServerKeyPolicy(settings(mode), TestFiles.privateFiles(), events);
+        return new ServerKeyPolicy(settings(mode), TestFiles.privateFiles());
+    }
+
+    private List<String> warnMessages() {
+        return appender.list.stream()
+            .filter(event -> event.getLevel() == Level.WARN)
+            .map(ILoggingEvent::getFormattedMessage)
+            .toList();
     }
 
     private EmbeddedSshServer server(KeyPair hostKey) throws IOException {
@@ -102,7 +126,7 @@ class ServerKeyPolicyTest {
             List<String> lines = Files.readAllLines(knownHosts);
             assertThat(lines).hasSize(1);
             assertThat(lines.get(0)).startsWith("[" + server.host() + "]:" + server.port()).contains(PublicKeyEntry.toString(hostKey.getPublic()));
-            assertThat(events.refusals()).isEmpty();
+            assertThat(warnMessages()).isEmpty();
         }
     }
 
@@ -114,14 +138,12 @@ class ServerKeyPolicyTest {
         try (EmbeddedSshServer server = server(hostKey)) {
             assertRefused(policy(HostKeyMode.INSECURE), server, profile(server, pinOf(pinned)));
 
-            assertThat(events.refusals()).singleElement().satisfies(refusal -> {
-                assertThat(refusal.reason()).isEqualTo(HostKeyRefusal.Reason.PIN_MISMATCH);
-                assertThat(refusal.reason().code()).isEqualTo("HOST_KEY_PIN_MISMATCH");
-                assertThat(refusal.host()).isEqualTo(server.host());
-                assertThat(refusal.port()).isEqualTo(server.port());
-                assertThat(refusal.received()).isEqualTo(HostKeyFingerprint.of(hostKey.getPublic()));
-                assertThat(refusal.expected()).isEqualTo(pinOf(pinned));
-            });
+            assertThat(warnMessages())
+                .anySatisfy(msg -> assertThat(msg)
+                    .contains("HOST_KEY_PIN_MISMATCH")
+                    .contains(server.host() + ":" + server.port())
+                    .contains(HostKeyFingerprint.of(hostKey.getPublic()).text())
+                    .contains(pinOf(pinned).orElse("")));
             assertThat(knownHosts).as("insecure mode keeps no record").doesNotExist();
         }
     }
@@ -150,7 +172,7 @@ class ServerKeyPolicyTest {
             connect(policy, server, profile(server, pinOf(hostKey)));
 
             assertThat(Files.readAllLines(knownHosts)).isEqualTo(before);
-            assertThat(events.refusals()).as("what the record says is not the business of a pinned connection").isEmpty();
+            assertThat(warnMessages()).as("what the record says is not the business of a pinned connection").isEmpty();
         }
     }
 
@@ -166,11 +188,10 @@ class ServerKeyPolicyTest {
 
             assertRefused(policy, server, profile(server, Setting.unset()));
 
-            assertThat(events.refusals()).singleElement().satisfies(refusal -> {
-                assertThat(refusal.reason().code()).isEqualTo("HOST_KEY_MISMATCH");
-                assertThat(refusal.received()).isEqualTo(HostKeyFingerprint.of(hostKey.getPublic()));
-                assertThat(refusal.expected()).isEqualTo(Setting.given(HostKeyFingerprint.of(recorded.getPublic()).text()));
-            });
+            assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg)
+                .contains("HOST_KEY_MISMATCH")
+                .contains(HostKeyFingerprint.of(hostKey.getPublic()).text())
+                .contains(HostKeyFingerprint.of(recorded.getPublic()).text()));
         }
     }
 
@@ -195,7 +216,7 @@ class ServerKeyPolicyTest {
             connect(policy(HostKeyMode.INSECURE), server, profile(server, Setting.unset()));
 
             assertThat(Files.readAllLines(knownHosts)).isEqualTo(before);
-            assertThat(events.refusals()).isEmpty();
+            assertThat(warnMessages()).hasSize(1); // insecure mode startup warning only
         }
     }
 
@@ -212,13 +233,10 @@ class ServerKeyPolicyTest {
             assertRefused(policy, server, profile(server, Setting.unset()));
 
             assertThat(Files.readAllLines(knownHosts)).isEqualTo(before);
-            assertThat(events.refusals()).singleElement().satisfies(refusal -> {
-                assertThat(refusal.reason()).isEqualTo(HostKeyRefusal.Reason.CHANGED);
-                assertThat(refusal.reason().code()).isEqualTo("HOST_KEY_MISMATCH");
-                assertThat(refusal.expected()).isEqualTo(Setting.given(HostKeyFingerprint.of(recorded.getPublic()).text()));
-                assertThat(refusal.received()).isEqualTo(HostKeyFingerprint.of(hostKey.getPublic()));
-                assertThat(refusal.describe()).contains("HOST_KEY_MISMATCH").contains("expected SHA256:").contains("received SHA256:");
-            });
+            assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg)
+                .contains("HOST_KEY_MISMATCH")
+                .contains("expected " + HostKeyFingerprint.of(recorded.getPublic()).text())
+                .contains("received " + HostKeyFingerprint.of(hostKey.getPublic()).text()));
         }
     }
 
@@ -233,7 +251,7 @@ class ServerKeyPolicyTest {
             connect(policy(HostKeyMode.TOFU), server, profile(server, Setting.unset()));
 
             assertThat(Files.readAllLines(knownHosts)).isEqualTo(before);
-            assertThat(events.refusals()).isEmpty();
+            assertThat(warnMessages()).isEmpty();
         }
     }
 
@@ -243,11 +261,7 @@ class ServerKeyPolicyTest {
         try (EmbeddedSshServer server = server(EmbeddedSshServer.newKeyPair())) {
             assertRefused(policy(HostKeyMode.STRICT), server, profile(server, Setting.unset()));
 
-            assertThat(events.refusals()).singleElement().satisfies(refusal -> {
-                assertThat(refusal.reason()).isEqualTo(HostKeyRefusal.Reason.UNKNOWN);
-                assertThat(refusal.reason().code()).isEqualTo("HOST_KEY_UNKNOWN");
-                assertThat(refusal.expected().isGiven()).isFalse();
-            });
+            assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("HOST_KEY_UNKNOWN"));
             assertThat(Files.readAllLines(knownHosts)).isEmpty();
         }
     }
@@ -261,7 +275,7 @@ class ServerKeyPolicyTest {
 
             connect(policy(HostKeyMode.STRICT), server, profile(server, Setting.unset()));
 
-            assertThat(events.refusals()).isEmpty();
+            assertThat(warnMessages()).isEmpty();
         }
     }
 
@@ -277,7 +291,7 @@ class ServerKeyPolicyTest {
 
             assertRefused(policy, server, profile(server, Setting.unset()));
 
-            assertThat(events.refusals()).singleElement().satisfies(refusal -> assertThat(refusal.reason()).isEqualTo(HostKeyRefusal.Reason.UNKNOWN));
+            assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("HOST_KEY_UNKNOWN"));
         }
     }
 
@@ -291,7 +305,7 @@ class ServerKeyPolicyTest {
 
             connect(policy, server, profile(server, Setting.unset()));
 
-            assertThat(events.refusals()).isEmpty();
+            assertThat(warnMessages()).isEmpty();
         }
     }
 
@@ -315,7 +329,7 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("D3-10 (s07): a key that was trusted stays trusted when the policy is built again, as after a restart")
+    @DisplayName("(s07): a key that was trusted stays trusted when the policy is built again, as after a restart")
     void theRecordSurvivesARestart() throws IOException {
         KeyPair hostKey = EmbeddedSshServer.newKeyPair();
         try (EmbeddedSshServer server = server(hostKey)) {
@@ -330,7 +344,7 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("D3-10 (s08): a host that comes back with another key after a restart is refused, and the record stays as it was")
+    @DisplayName("(s08): a host that comes back with another key after a restart is refused, and the record stays as it was")
     void aChangedKeyAfterARestartIsRefused() throws IOException {
         EmbeddedSshServer first = server(EmbeddedSshServer.newKeyPair());
         int port = first.port();
@@ -345,19 +359,19 @@ class ServerKeyPolicyTest {
             assertRefused(policy(HostKeyMode.TOFU), second, profile(second, Setting.unset()));
 
             assertThat(Files.readAllLines(knownHosts)).isEqualTo(recorded);
-            assertThat(events.refusals()).singleElement().satisfies(refusal -> assertThat(refusal.reason()).isEqualTo(HostKeyRefusal.Reason.CHANGED));
+            assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("HOST_KEY_MISMATCH"));
         }
     }
 
     @Test
-    @DisplayName("D3-10, S-D0117-06: the file and its missing folders are made when they are missing, and only the owner can use them")
+    @DisplayName("the file and its missing folders are made when they are missing, and only the owner can use them")
     void theFileIsCreatedPrivate() throws IOException {
         Path missingFolder = root.resolve("outer").resolve("created-by-the-policy");
         Path file = missingFolder.resolve("known_hosts");
         TestFiles.openUp(root);
         TestFiles.assertTheOpenEntryIsInherited(root); // the condition is real: a plain file below this folder has the entry for others
 
-        new ServerKeyPolicy(settingsWithFile(HostKeyMode.TOFU, file), TestFiles.privateFiles(), events);
+        new ServerKeyPolicy(settingsWithFile(HostKeyMode.TOFU, file), TestFiles.privateFiles());
 
         assertThat(file).exists();
         TestFiles.assertOwnerOnly(file);
@@ -370,7 +384,7 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: a file of known hosts that other accounts may change is used as it is: the policy is built, a first key is recorded and nobody is refused for the rights")
+    @DisplayName("a file of known hosts that other accounts may change is used as it is: the policy is built, a first key is recorded and nobody is refused for the rights")
     void aFileOthersMayChangeIsUsed() throws IOException {
         Files.writeString(knownHosts, "");
         TestFiles.openUp(knownHosts);
@@ -381,12 +395,12 @@ class ServerKeyPolicyTest {
             connect(policy(HostKeyMode.TOFU), server, profile(server, Setting.unset()));
 
             assertThat(Files.readAllLines(knownHosts)).singleElement().satisfies(line -> assertThat(line).contains(PublicKeyEntry.toString(hostKey.getPublic())));
-            assertThat(events.refusals()).isEmpty();
+            assertThat(warnMessages()).isEmpty();
         }
     }
 
     @Test
-    @DisplayName("S-D0117-04: a folder in place of the file of known hosts is refused when the policy is built (KNOWN_HOSTS_UNSAFE) and stays a folder")
+    @DisplayName("a folder in place of the file of known hosts is refused when the policy is built (KNOWN_HOSTS_UNSAFE) and stays a folder")
     void aFolderInPlaceOfTheFileIsRefused() throws IOException {
         Files.createDirectory(knownHosts);
 
@@ -409,11 +423,11 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: a file store on which nothing can be made private refuses to build the policy, and the file and its folder are not created")
+    @DisplayName("a file store on which nothing can be made private refuses to build the policy, and the file and its folder are not created")
     void aFileStoreWithoutARuleRefusesTheStart() {
         Path file = root.resolve("no-rule").resolve("known_hosts");
 
-        assertThatThrownBy(() -> new ServerKeyPolicy(settingsWithFile(HostKeyMode.TOFU, file), new PrivateFiles(List.of()), events)).isInstanceOf(UncheckedIOException.class);
+        assertThatThrownBy(() -> new ServerKeyPolicy(settingsWithFile(HostKeyMode.TOFU, file), new PrivateFiles(List.of()))).isInstanceOf(UncheckedIOException.class);
         assertThat(file.getParent()).doesNotExist();
     }
 
@@ -424,14 +438,14 @@ class ServerKeyPolicyTest {
     }
 
     @Test
-    @DisplayName("D3-10: the insecure mode is reported once when the policy is built, and the other modes say nothing")
+    @DisplayName("the insecure mode is reported once when the policy is built, and the other modes say nothing")
     void insecureModeIsReported() {
         policy(HostKeyMode.TOFU);
         policy(HostKeyMode.STRICT);
-        assertThat(events.insecureReports()).isZero();
+        assertThat(warnMessages()).isEmpty();
 
         policy(HostKeyMode.INSECURE);
 
-        assertThat(events.insecureReports()).isEqualTo(1);
+        assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("insecure"));
     }
 }

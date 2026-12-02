@@ -49,7 +49,7 @@ public final class SettingsContract {
     static final String TARGETS = "BRIDGE_TARGETS";
     static final String SECRET_STORE_DIR = "BRIDGE_SECRET_STORE_DIR";
 
-    /** The profile credentials 2.x took from the environment file: kept under the same names (decision D3-09). */
+    /** The profile credentials 2.x took from the environment file: kept under the same names. */
     private static final Pattern PROFILE_CREDENTIAL = Pattern.compile("SSH_MCP_[A-Z0-9_]+");
 
     /** The settings 2.4.2 accepted as keys of its environment file. */

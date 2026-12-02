@@ -162,7 +162,7 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
-    @DisplayName("(S-D0117-01, S-D0117-03: a second hard link and rights that others have are no longer refused): only verified bytes are returned: a damaged byte is refused "
+    @DisplayName(": only verified bytes are returned: a damaged byte is refused "
         + "and an output id cannot leave the folder; the authorization check per read belongs to the output-read use case")
     void onlyVerifiedBytesAreReturned(@TempDir Path folder) throws IOException {
         FileOutputPayloadStore store = store(folder, 1024 * 1024);
@@ -190,7 +190,7 @@ class FileOutputPayloadStoreTest {
         Files.write(out, original);
         assertThat(readAll(store.openFormat(id, OutputFormat.JSON, span))).isEqualTo(json);
 
-        // S-D0117-03, S-D0117-01: a second hard link and rights that others have are not reasons to refuse a read (3.0 does not look at them); what the store made is owner only.
+        // a second hard link and rights that others have are not reasons to refuse a read (3.0 does not look at them); what the store made is owner only.
         TestStorage.assertOwnerOnly(out);
         Path extra = folder.resolve("extra-link");
         Files.createLink(extra, out);

@@ -21,7 +21,7 @@ class AgentCliPlansTest {
 
     private final PlatformFixtures fixtures = new PlatformFixtures();
     private final RemoteScripts scripts = new RemoteScripts();
-    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester());
+    private final PythonSourceReceiver receiver = new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper());
     private final LinuxTargetPlatform linux = new LinuxTargetPlatform(command -> {
         throw new IllegalStateException("the plan does not classify");
     }, new PosixCommandLineGrammar(), receiver);

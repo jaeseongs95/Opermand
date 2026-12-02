@@ -9,6 +9,8 @@ import java.util.Objects;
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier;
 import org.apache.sshd.client.keyverifier.RejectAllServerKeyVerifier;
 import org.apache.sshd.client.keyverifier.ServerKeyVerifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
@@ -18,7 +20,7 @@ import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import io.github.jaeseongs95.opermand.ssh.profile.ProfileConfigException;
 
 /**
- * The host key policy of the SSH adapter (stage 3 design 3.6, decision D3-10): it gives the session code the MINA {@link ServerKeyVerifier} to use for a profile.
+ * The host key policy of the SSH adapter: it gives the session code the MINA {@link ServerKeyVerifier} to use for a profile.
  *
  * <ul>
  * <li><b>A pinned key wins.</b> A profile with a {@code trustedHostKey} accepts only the key with that fingerprint, in every mode ({@link PinnedFingerprintVerifier},
@@ -37,22 +39,23 @@ import io.github.jaeseongs95.opermand.ssh.profile.ProfileConfigException;
 @Component
 public final class ServerKeyPolicy {
 
-    private final HostKeyEvents events;
+    private static final Logger LOG = LoggerFactory.getLogger(ServerKeyPolicy.class);
+
     private final RecordedKeyVerifier recorded;
 
-    public ServerKeyPolicy(SshSettings settings, PrivateFiles privateFiles, HostKeyEvents events) {
+    public ServerKeyPolicy(SshSettings settings, PrivateFiles privateFiles) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(privateFiles, "privateFiles");
-        this.events = Objects.requireNonNull(events, "events");
         // The verifiers below are made with new, not as beans (Principles 3.1): they hold the settings of this one installation (the mode and the file) and the MINA classes
         // cannot carry an annotation; the policy is the one bean that owns them.
         this.recorded = switch (settings.hostKeyMode()) {
             case INSECURE -> {
-                events.insecureModeActive();
-                yield new RecordedKeyVerifier(settings.hostKeyMode(), AcceptAllServerKeyVerifier.INSTANCE, events);
+                LOG.warn("The SSH host key mode is insecure: every host key is accepted, so a connection can be taken over by a machine that poses as the target. "
+                    + "Use tofu or strict, or pin the key of the profile with trustedHostKey.");
+                yield new RecordedKeyVerifier(settings.hostKeyMode(), AcceptAllServerKeyVerifier.INSTANCE);
             }
-            case TOFU -> new RecordedKeyVerifier(settings.hostKeyMode(), new ObservingKnownHosts(AcceptAllServerKeyVerifier.INSTANCE, preparedFile(settings.knownHosts(), privateFiles)), events);
-            case STRICT -> new RecordedKeyVerifier(settings.hostKeyMode(), new ObservingKnownHosts(RejectAllServerKeyVerifier.INSTANCE, preparedFile(settings.knownHosts(), privateFiles)), events);
+            case TOFU -> new RecordedKeyVerifier(settings.hostKeyMode(), new ObservingKnownHosts(AcceptAllServerKeyVerifier.INSTANCE, preparedFile(settings.knownHosts(), privateFiles)));
+            case STRICT -> new RecordedKeyVerifier(settings.hostKeyMode(), new ObservingKnownHosts(RejectAllServerKeyVerifier.INSTANCE, preparedFile(settings.knownHosts(), privateFiles)));
         };
     }
 
@@ -63,9 +66,13 @@ public final class ServerKeyPolicy {
     public ServerKeyVerifier verifierFor(ConnectionProfile profile) {
         Objects.requireNonNull(profile, "profile");
         return switch (profile.pinnedHostKey()) {
-            case Setting.Given<String> given -> new PinnedKeyVerifier(new PinnedFingerprintVerifier(given.value()), recorded, events);
+            case Setting.Given<String> given -> new PinnedKeyVerifier(new PinnedFingerprintVerifier(given.value()), recorded);
             case Setting.Unset<String> unset -> recorded;
         };
+    }
+
+    static void logRefusal(HostKeyRefusal refusal) {
+        LOG.warn("{}", refusal.describe());
     }
 
     /**

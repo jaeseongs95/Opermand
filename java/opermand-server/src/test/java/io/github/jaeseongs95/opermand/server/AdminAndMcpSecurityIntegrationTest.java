@@ -33,7 +33,7 @@ import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
- * S4-SE-01..16, S4-DT-02..09: end-to-end integration tests over real embedded Tomcat ports
+ * end-to-end integration tests over real embedded Tomcat ports
  * for MCP Bearer isolation, admin Bearer/device-token scopes, token login with cookie attributes/fixation/throttling,
  * CSRF & Origin enforcement, anonymous {@code GET /api/session} zero-session guarantee, and OIDC redirect URI pinning +
  * pre-auth session cap.
@@ -82,7 +82,7 @@ class AdminAndMcpSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("S4-SE-01..03, 07..10, 12, 14, 15 & S4-DT-02..09: enforces MCP token, admin Bearer, device token scope, browser session/CSRF/Origin, and login throttle")
+    @DisplayName("& enforces MCP token, admin Bearer, device token scope, browser session/CSRF/Origin, and login throttle")
     void enforcesTokenModeAndDeviceTokenSecurityEndToEnd(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-token");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
@@ -103,7 +103,7 @@ class AdminAndMcpSecurityIntegrationTest {
             JdbcTemplate jdbc = portal.parent().getBean(JdbcTemplate.class);
             IssuedDeviceToken issued = deviceTokens.issue("workstation-a", "owner");
 
-            // S4-SE-01 & S4-DT-09: MCP port accepts only MCP token; rejects admin & device tokens with bare 401
+            // & MCP port accepts only MCP token; rejects admin & device tokens with bare 401
             String initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
             assertThat(postJson(mcpHttp, "/mcp", "Bearer " + MCP_TOKEN, null, initBody).status()).isEqualTo(200);
             Reply mcpAdminReject = postJson(mcpHttp, "/mcp", "Bearer " + ADMIN_TOKEN, null, initBody);
@@ -113,18 +113,18 @@ class AdminAndMcpSecurityIntegrationTest {
             assertThat(mcpDeviceReject.status()).isEqualTo(401);
             assertThat(mcpDeviceReject.body()).isEmpty();
 
-            // S4-SE-02: Admin Bearer token accesses owner routes without setting a session cookie (reaches controller: 404 OPERATION_NOT_FOUND, not 401/403)
+            // Admin Bearer token accesses owner routes without setting a session cookie (reaches controller: 404 OPERATION_NOT_FOUND, not 401/403)
             Reply ownerBearer = postJson(adminHttp, "/api/" + OP_ID + "/approve", "Bearer " + ADMIN_TOKEN, null, "{}");
             assertThat(ownerBearer.status()).isEqualTo(404);
             assertThat(MAPPER.readTree(ownerBearer.body()).get("code").asString()).isEqualTo("OPERATION_NOT_FOUND");
             assertThat(ownerBearer.headers().get(HttpHeaders.SET_COOKIE)).isNull();
 
-            // S4-SE-02 optional Origin mismatch rejected with 403 ORIGIN_REJECTED
+            // optional Origin mismatch rejected with 403 ORIGIN_REJECTED
             Reply badOriginBearer = postJson(adminHttp, "/api/targets", "Bearer " + ADMIN_TOKEN, "https://evil.example", "{}");
             assertThat(badOriginBearer.status()).isEqualTo(403);
             assertThat(MAPPER.readTree(badOriginBearer.body()).get("code").asString()).isEqualTo("ORIGIN_REJECTED");
 
-            // S4-DT-02 & S4-DT-03: Device token allowed on owner-or-device + download-capability, forbidden on owner, 401 on maintenance
+            // & Device token allowed on owner-or-device + download-capability, forbidden on owner, 401 on maintenance
             assertThat(get(adminHttp, "/api/targets", "Bearer " + issued.token(), null).status()).isEqualTo(200);
             assertThat(postJson(adminHttp, "/api/" + OP_ID + "/download", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(404);
             assertThat(postJson(adminHttp, "/api/artifacts", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(400);
@@ -141,19 +141,19 @@ class AdminAndMcpSecurityIntegrationTest {
             assertThat(deviceMaint.status()).isEqualTo(401);
             assertThat(postJson(adminHttp, "/api/maintenance/status", "Bearer " + ADMIN_TOKEN, null, "{}").status()).isEqualTo(200);
 
-            // S4-DT-06: malformed or unknown device token -> 401 and zero audit_refusal_streak rows
+            // malformed or unknown device token -> 401 and zero audit_refusal_streak rows
             assertThat(get(adminHttp, "/api/targets", "Bearer pdt1.bad.format", null).status()).isEqualTo(401);
             assertThat(get(adminHttp, "/api/targets", "Bearer pdt1." + "Z".repeat(22) + "." + "Y".repeat(43), null).status()).isEqualTo(401);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_refusal_streak WHERE kind = 'DEVICE_TOKEN_REFUSED'", Integer.class)).isZero();
 
-            // S4-DT-04: after revoke, immediate 401 and single aggregated DEVICE_TOKEN_REFUSED streak row
+            // after revoke, immediate 401 and single aggregated DEVICE_TOKEN_REFUSED streak row
             deviceTokens.revoke(issued.id(), "owner");
             assertThat(get(adminHttp, "/api/targets", "Bearer " + issued.token(), null).status()).isEqualTo(401);
             assertThat(get(adminHttp, "/api/targets", "Bearer " + issued.token(), null).status()).isEqualTo(401);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_refusal_streak WHERE kind = 'DEVICE_TOKEN_REFUSED'", Integer.class)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT attempt_count FROM audit_refusal_streak WHERE kind = 'DEVICE_TOKEN_REFUSED'", Long.class)).isEqualTo(2L);
 
-            // S4-SE-14: anonymous GET /api/session never creates a session or returns csrfToken
+            // anonymous GET /api/session never creates a session or returns csrfToken
             for (int i = 0; i < 10; i++) {
                 Reply anon = get(adminHttp, "/api/session", null, null);
                 assertThat(anon.status()).isEqualTo(200);
@@ -163,7 +163,7 @@ class AdminAndMcpSecurityIntegrationTest {
                 assertThat(node.has("csrfToken")).isFalse();
             }
 
-            // S4-SE-03 & S4-SE-10: POST /login/token succeeds with Origin -> 302 / + __Host-portal-admin Secure HttpOnly SameSite=Lax
+            // & POST /login/token succeeds with Origin -> 302 / + __Host-portal-admin Secure HttpOnly SameSite=Lax
             Reply loginOk = postForm(adminHttp, "/login/token", ADMIN_ORIGIN, null, null, "token=" + ADMIN_TOKEN);
             assertThat(loginOk.status()).isEqualTo(302);
             assertThat(loginOk.headers().getFirst(HttpHeaders.LOCATION)).isEqualTo("/");
@@ -181,24 +181,24 @@ class AdminAndMcpSecurityIntegrationTest {
             String csrfToken = sessionJson.get("csrfToken").asString();
             assertThat(csrfToken).isNotBlank();
 
-            // S4-SE-07: browser POST without CSRF -> 403 CSRF_REJECTED
+            // browser POST without CSRF -> 403 CSRF_REJECTED
             Reply noCsrf = postWithCookie(adminHttp, "/api/" + OP_ID + "/approve", cookiePair, ADMIN_ORIGIN, null);
             assertThat(noCsrf.status()).isEqualTo(403);
             assertThat(MAPPER.readTree(noCsrf.body()).get("code").asString()).isEqualTo("CSRF_REJECTED");
 
-            // S4-SE-08: browser POST with CSRF but wrong/missing Origin -> 403 ORIGIN_REJECTED
+            // browser POST with CSRF but wrong/missing Origin -> 403 ORIGIN_REJECTED
             Reply badOrigin = postWithCookie(adminHttp, "/api/" + OP_ID + "/approve", cookiePair, "https://other.example", csrfToken);
             assertThat(badOrigin.status()).isEqualTo(403);
             assertThat(MAPPER.readTree(badOrigin.body()).get("code").asString()).isEqualTo("ORIGIN_REJECTED");
             Reply noOrigin = postWithCookie(adminHttp, "/api/" + OP_ID + "/approve", cookiePair, null, csrfToken);
             assertThat(noOrigin.status()).isEqualTo(403);
 
-            // S4-SE-09: browser POST with CSRF + matching Origin passes security and reaches controller (404 OPERATION_NOT_FOUND)
+            // browser POST with CSRF + matching Origin passes security and reaches controller (404 OPERATION_NOT_FOUND)
             Reply approved = postWithCookie(adminHttp, "/api/" + OP_ID + "/approve", cookiePair, ADMIN_ORIGIN, csrfToken);
             assertThat(approved.status()).isEqualTo(404);
             assertThat(MAPPER.readTree(approved.body()).get("code").asString()).isEqualTo("OPERATION_NOT_FOUND");
 
-            // S4-SE-12: browser session + CSRF + Origin on owner-token maintenance route -> 401 UNAUTHENTICATED
+            // browser session + CSRF + Origin on owner-token maintenance route -> 401 UNAUTHENTICATED
             Reply sessionMaint = postWithCookie(adminHttp, "/api/maintenance/status", cookiePair, ADMIN_ORIGIN, csrfToken);
             assertThat(sessionMaint.status()).isEqualTo(401);
 
@@ -232,7 +232,7 @@ class AdminAndMcpSecurityIntegrationTest {
             assertThat(bearerThrottled2.status()).isEqualTo(429);
             assertThat(MAPPER.readTree(bearerThrottled2.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
 
-            // S4-SE-15: wrong tokens -> 401 then 429 LOGIN_THROTTLED on 5th attempt + single streak row
+            // wrong tokens -> 401 then 429 LOGIN_THROTTLED on 5th attempt + single streak row
             for (int i = 1; i <= 4; i++) {
                 Reply fail = postForm(adminHttp, "/login/token", ADMIN_ORIGIN, null, null, "token=wrong-" + i);
                 assertThat(fail.status()).isEqualTo(401);
@@ -248,7 +248,7 @@ class AdminAndMcpSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("S4-SE-05, S4-SE-16, B-8a: OIDC mode pins redirect_uri to BRIDGE_ADMIN_ORIGIN regardless of Host/X-Forwarded-Host and returns 503 LOGIN_BUSY at pre-auth ceiling")
+    @DisplayName(", B-8a: OIDC mode pins redirect_uri to BRIDGE_ADMIN_ORIGIN regardless of Host/X-Forwarded-Host and returns 503 LOGIN_BUSY at pre-auth ceiling")
     void enforcesOidcRedirectUriPinningAndPreAuthCeiling(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-oidc");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
@@ -270,7 +270,7 @@ class AdminAndMcpSecurityIntegrationTest {
         )) {
             RestClient adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
 
-            // B-8a / S4-SE-05: tampered X-Forwarded-Host / X-Forwarded-Proto cannot change redirect_uri
+            // B-8a / tampered X-Forwarded-Host / X-Forwarded-Proto cannot change redirect_uri
             Reply authRedirect = adminHttp.get().uri("/oauth2/authorization/oidc")
                 .header("X-Forwarded-Host", "evil.attacker.example")
                 .header("X-Forwarded-Proto", "http")
@@ -287,7 +287,7 @@ class AdminAndMcpSecurityIntegrationTest {
                 .contains("scope=openid")
                 .doesNotContain("evil.attacker.example");
 
-            // S4-SE-16: saturating PreAuthSessionGuard produces 503 LOGIN_BUSY on new OIDC start
+            // saturating PreAuthSessionGuard produces 503 LOGIN_BUSY on new OIDC start
             PreAuthSessionGuard guard = portal.admin().getBean(PreAuthSessionGuard.class);
             for (int i = 0; i < PreAuthSessionGuard.MAX_PRE_AUTH_SESSIONS; i++) {
                 guard.registerPreAuthSession(new org.springframework.mock.web.MockHttpSession());

@@ -106,7 +106,7 @@ public class ArtifactStartupCheck {
 
     /**
      * Deletes the bytes of a row that is being removed. A file that cannot be deleted (locked, a failing disk) must not refuse the start of the whole application: the failure is logged
-     * with its cause, the row stays as it is and the reap tries it again on every run (S-D0012-19). Returns whether the bytes are gone.
+     * with its cause, the row stays as it is and the reap tries it again on every run. Returns whether the bytes are gone.
      */
     private boolean deleteBytes(ArtifactRecord record) {
         try {

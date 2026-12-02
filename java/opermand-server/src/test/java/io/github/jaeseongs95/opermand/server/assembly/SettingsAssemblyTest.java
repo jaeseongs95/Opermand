@@ -49,7 +49,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
 
 /**
- * S4-AS-01: verifies {@link SettingsAssembly} binds all {@code BRIDGE_*} properties into the real product beans
+ * verifies {@link SettingsAssembly} binds all {@code BRIDGE_*} properties into the real product beans
  * without any test-only defaults class.
  */
 class SettingsAssemblyTest {
@@ -76,7 +76,7 @@ class SettingsAssemblyTest {
     }
 
     @Test
-    @DisplayName("S4-AS-01: binds BRIDGE_* properties into StorageSettings, SshSettings, ConcurrencyLimits, TargetSource (with jump host), SecretResolver, AuditLog, and PortalLifecycle")
+    @DisplayName("binds BRIDGE_* properties into StorageSettings, SshSettings, ConcurrencyLimits, TargetSource (with jump host), SecretResolver, AuditLog, and PortalLifecycle")
     void bindsCompleteProductContextFromBridgeProperties(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));

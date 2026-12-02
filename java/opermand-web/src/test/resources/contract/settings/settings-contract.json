@@ -35,7 +35,7 @@
   ],
   "adminAuthModes": ["token", "oidc"],
   "keyPrefix": "BRIDGE_",
-  "unknownKeyPolicy": "Startup fails when the environment or an environment file holds a key with the prefix BRIDGE_ that is neither in allowedKeys nor in removedKeys, and fails with the reason below when any key in removedKeys is present. The check is a LegacyKeyGuard run before binding (stage4-design.md B-1.6a); it is not left to ConfigurationProperties ignoreUnknownFields, which does not apply to environment variables.",
+  "unknownKeyPolicy": "Startup fails when the environment or an environment file holds a key with the prefix BRIDGE_ that is neither in allowedKeys nor in removedKeys, and fails with the reason below when any key in removedKeys is present. The check is a LegacyKeyGuard run before binding; it is not left to ConfigurationProperties ignoreUnknownFields, which does not apply to environment variables.",
   "removedKeys": [
     {"key": "BRIDGE_ACCESS_TEAM_DOMAIN", "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"},
     {"key": "BRIDGE_ACCESS_AUD", "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"},

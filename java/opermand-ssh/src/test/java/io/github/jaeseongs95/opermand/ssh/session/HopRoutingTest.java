@@ -12,8 +12,6 @@ import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyEvents;
-import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyRefusal;
 import io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy;
 import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import java.lang.reflect.Proxy;
@@ -70,16 +68,7 @@ class HopRoutingTest {
             SshSettings.DEFAULT_CONNECT_TIMEOUT, SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_HEARTBEAT_NO_REPLY_MAX,
             SshSettings.DEFAULT_IDLE_PROBE_AFTER, SshSettings.DEFAULT_EXEC_REPLY_TIMEOUT, SshSettings.DEFAULT_CHANNEL_PERMITS,
             SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.INSECURE, Path.of("unused-known-hosts"));
-        HostKeyEvents noOpEvents = new HostKeyEvents() {
-            @Override
-            public void refused(HostKeyRefusal refusal) {
-            }
-
-            @Override
-            public void insecureModeActive() {
-            }
-        };
-        ServerKeyPolicy alwaysAccept = new ServerKeyPolicy(insecureSettings, new PrivateFiles(List.of()), noOpEvents);
+        ServerKeyPolicy alwaysAccept = new ServerKeyPolicy(insecureSettings, new PrivateFiles(List.of()));
         HopHostKeyVerifier verifier = new HopHostKeyVerifier(routing, alwaysAccept, attempt);
 
         ClientSession nullAddress = stubSession(null, "prod-user");

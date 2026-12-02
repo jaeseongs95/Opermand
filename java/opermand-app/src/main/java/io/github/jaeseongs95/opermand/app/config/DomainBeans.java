@@ -2,13 +2,14 @@ package io.github.jaeseongs95.opermand.app.config;
 
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.function.IntSupplier;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Core infrastructure beans ({@link Clock}, {@link SecureRandom}, {@link AvailableCpus}) plus component scanning
+ * Core infrastructure beans ({@link Clock}, {@link SecureRandom}, {@code availableCpus}) plus component scanning
  * of {@code opermand-domain} {@code @Component} services ({@code Sha256Digester}, ID generators, {@code VendorCommandClassifier},
  * {@code VendorOutputRedactor}, {@code OperationScheduler}, {@code RuleApprovalPolicy}).
  *
@@ -31,9 +32,9 @@ public class DomainBeans {
         return new SecureRandom();
     }
 
-    /** The JVM's processor count; the interface lets a test answer another one. */
+    /** The JVM's processor count; an {@link IntSupplier} lets a test supply another count without a custom single-impl interface. */
     @Bean
-    public AvailableCpus availableCpus() {
+    public IntSupplier availableCpus() {
         return () -> Runtime.getRuntime().availableProcessors();
     }
 }

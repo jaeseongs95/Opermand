@@ -55,7 +55,7 @@ class RealElevationTest {
     void probeEndsWithAnExitCode() throws IOException {
         RemoteScripts scripts = new RemoteScripts();
         WindowsTargetPlatform windows = new WindowsTargetPlatform(new WindowsCommandLineGrammar(), new WindowsCommandWrapper(scripts),
-            new PythonSourceReceiver(scripts, new Sha256Digester()));
+            new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper()));
         try (RealServer server = RealServer.open()) {
             FixedRemoteCommand probe = server.isWindows()
                 ? ((ElevationPlan.WindowsAdministratorCheck) windows.elevationPlan()).probe()

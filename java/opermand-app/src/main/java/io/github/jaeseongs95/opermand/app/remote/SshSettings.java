@@ -5,7 +5,7 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * The settings of the SSH adapter (stage 3 design 2.2, 3.5, 3.6; the 2.x values of decision D3-07). The binding from {@code bridge.*} properties is stage 4's; stage 3
+ * The settings of the SSH adapter. The binding from {@code bridge.*} properties is stage 4's; stage 3
  * builds the value from settings it is given. No path has a default here: the file of known hosts is an argument, because where it lives is the installation's
  * choice.
  *

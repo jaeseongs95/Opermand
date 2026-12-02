@@ -130,7 +130,7 @@ class JdbcAgentCliRequestStoreTest {
 
     @Test
     @Tag("zone")
-    @DisplayName("S-D0161-04: requests created in the hour that daylight saving time repeats are listed newest first with their own moments, and a cursor at the newer one finds the older")
+    @DisplayName("requests created in the hour that daylight saving time repeats are listed newest first with their own moments, and a cursor at the newer one finds the older")
     void historyKeepsTheMomentsOfTheRepeatedHourApart() {
         assertThat(ZoneId.systemDefault()).as("the zoneTest task starts this JVM in a zone with daylight saving time").isEqualTo(ZoneId.of("America/Los_Angeles"));
         Instant first = Instant.parse("2027-11-07T08:30:00Z");

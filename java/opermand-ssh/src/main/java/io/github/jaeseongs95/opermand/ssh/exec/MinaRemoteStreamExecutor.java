@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>The answer is a value and every way of not starting is a value of its own: no session {@code Refused(CONNECT_FAILED)}, a full session or a refusal of the server
  * {@code Refused(CHANNEL_OPEN_FAILED)}, the time limit {@code Refused(DEADLINE)}, the owner's cancel {@code Refused(CANCELLED)}, a session lost after the request
- * {@code Unconfirmed(TransportLost)}. The request is sent at most once and nothing here retries it (decision D3-08). A cancel or a time limit never drops a live session.
+ * {@code Unconfirmed(TransportLost)}. The request is sent at most once and nothing here retries it. A cancel or a time limit never drops a live session.
  */
 @Component
 public final class MinaRemoteStreamExecutor implements RemoteStreamExecutor {

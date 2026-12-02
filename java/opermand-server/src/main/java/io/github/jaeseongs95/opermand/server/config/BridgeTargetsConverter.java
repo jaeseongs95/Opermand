@@ -32,7 +32,7 @@ import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.json.JsonFactory;
 
 /**
- * {@link ConfigurationPropertiesBinding} converter for {@code BRIDGE_TARGETS} JSON (stage 4 design A.1, B-3, S4-ST-06).
+ * {@link ConfigurationPropertiesBinding} converter for {@code BRIDGE_TARGETS} JSON.
  * Uses Jackson streaming {@link JsonFactory} to obey rule A-JSON while strictly validating every target field and failing startup on malformed JSON.
  */
 @Component

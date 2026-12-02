@@ -27,7 +27,7 @@ import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
  * refused a profile file that others could use, and 3.0 does not). The tests go through the file system of the machine they run on, whichever kind it is: the rule is chosen
  * by what the file store offers, so a volume with permission bits and an NTFS volume with an access control list are served by the same calls. The creation tests run on both
  * kinds; the tests that need one kind (the read-back of permission bits, the denial of an access control list) say so with {@code TestFiles#requireOrSkip}: without the property
- * {@code portal.test.require} they are skipped where the ability is missing, and a run that requires the ability (the Linux CI: {@code posix,links}) fails instead (case S-D0117-09).
+ * {@code portal.test.require} they are skipped where the ability is missing, and a run that requires the ability (the Linux CI: {@code posix,links}) fails instead.
  */
 class PrivateFileRuleTest {
 
@@ -35,7 +35,7 @@ class PrivateFileRuleTest {
     Path directory;
 
     @Test
-    @DisplayName("S-D0117-06: a file made by the creator is empty and private to its owner, and so are the folders that it had to make, even below a folder that others may use")
+    @DisplayName("a file made by the creator is empty and private to its owner, and so are the folders that it had to make, even below a folder that others may use")
     void newPathsAreOwnerOnly() throws IOException {
         Path open = Files.createDirectory(directory.resolve("open"));
         TestFiles.openUp(open);
@@ -55,7 +55,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
-    @DisplayName("S-D0117-01: a file and a folder that exist are left as they are, with their bytes, even when other accounts may use them")
+    @DisplayName("a file and a folder that exist are left as they are, with their bytes, even when other accounts may use them")
     void existingPathsAreLeftAlone() throws IOException {
         Path folder = Files.createDirectory(directory.resolve("shared"));
         Path file = Files.writeString(folder.resolve("known_hosts"), "kept\n");
@@ -68,7 +68,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
-    @DisplayName("S-D0117-10: several first starts that create the same new folder and file at the same moment all succeed (the one that loses a creation does not fail, and does not judge what the other made)")
+    @DisplayName("several first starts that create the same new folder and file at the same moment all succeed (the one that loses a creation does not fail, and does not judge what the other made)")
     void severalCreationsOfTheSameFileAllSucceed() throws Exception {
         int threads = 8;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -97,7 +97,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
-    @DisplayName("S-D0117-04: a folder in the way of the file is not an error of the creator on any file system (Windows answers an access denial, not 'exists'): it is left as it is and judged by the caller")
+    @DisplayName("a folder in the way of the file is not an error of the creator on any file system (Windows answers an access denial, not 'exists'): it is left as it is and judged by the caller")
     void aFolderInTheWayOfTheFileIsLeftForTheCaller() throws IOException {
         Path folder = Files.createDirectories(directory.resolve("state").resolve("known_hosts"));
 
@@ -108,7 +108,7 @@ class PrivateFileRuleTest {
     }
 
     @Test
-    @DisplayName("S-D0117-07: a file store that no rule supports is refused with an IOException that says why, and nothing is created")
+    @DisplayName("a file store that no rule supports is refused with an IOException that says why, and nothing is created")
     void aFileStoreWithoutARuleIsRefused() {
         Path file = directory.resolve("new").resolve("known_hosts");
 
@@ -118,7 +118,7 @@ class PrivateFileRuleTest {
 
     @Test
     @Tag("fs-posix")
-    @DisplayName("S-D0117-07: a file store that ignores the mode of what is created: the new folders and the new file are removed and the answer is an IOException (the read-back is the value of the test, see the case)")
+    @DisplayName("a file store that ignores the mode of what is created: the new folders and the new file are removed and the answer is an IOException (the read-back is the value of the test, see the case)")
     void newPathsWithWideRightsAreRemoved() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
@@ -140,7 +140,7 @@ class PrivateFileRuleTest {
 
     @Test
     @Tag("fs-acl")
-    @DisplayName("S-D0117-07: when the list of a new folder or file cannot be set, what the call created is removed and the answer is an IOException (a real denial of the right to change the list)")
+    @DisplayName("when the list of a new folder or file cannot be set, what the call created is removed and the answer is an IOException (a real denial of the right to change the list)")
     void whatCannotBeMadePrivateOnAnAclStoreIsRemoved() throws IOException {
         TestFiles.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
             "the file store of the test folder has no acl view (it is a posix store); a run on a machine with ACLs states -Pportal.test.require=acl and fails instead of skipping");
@@ -164,7 +164,7 @@ class PrivateFileRuleTest {
 
     @Test
     @Tag("fs-acl")
-    @DisplayName("S-D0117-07: the folder that forbids changing the list is never locked itself: with the denial in place the account deletes it with what is below it; with the denial undone the same call works")
+    @DisplayName("the folder that forbids changing the list is never locked itself: with the denial in place the account deletes it with what is below it; with the denial undone the same call works")
     void theAccountDeletesAFolderThatForbidsChangingTheList() throws IOException {
         TestFiles.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
             "the file store of the test folder has no acl view (it is a posix store); a run on a machine with ACLs states -Pportal.test.require=acl and fails instead of skipping");
@@ -190,7 +190,7 @@ class PrivateFileRuleTest {
     @Test
     @Tag("fs-acl")
     @Tag("fs-acl-delete-blocked")
-    @DisplayName("S-D0117-07: a folder and a file that cannot be removed again after the list could not be set are named in the message and stay; the owner gives the rights back and deletes them afterwards")
+    @DisplayName("a folder and a file that cannot be removed again after the list could not be set are named in the message and stay; the owner gives the rights back and deletes them afterwards")
     void whatCannotBeRemovedAgainOnAnAclStoreIsNamed() throws IOException {
         TestFiles.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
             "the file store of the test folder has no acl view (it is a posix store); a run on a machine with ACLs states -Pportal.test.require=acl and fails instead of skipping");
@@ -210,7 +210,7 @@ class PrivateFileRuleTest {
 
     @Test
     @Tag("fs-posix")
-    @DisplayName("S-D0117-07: a file with wide rights that cannot be removed again (its folder is not writable) is named in the message and stays; nothing is claimed to be removed that was not")
+    @DisplayName("a file with wide rights that cannot be removed again (its folder is not writable) is named in the message and stays; nothing is claimed to be removed that was not")
     void aWideFileThatCannotBeRemovedIsNamed() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
@@ -233,7 +233,7 @@ class PrivateFileRuleTest {
 
     @Test
     @Tag("fs-posix")
-    @DisplayName("S-D0117-07, S-D0117-01: the read-back is of what the call created: a file and a folder that exist are not read at all, whatever their rights")
+    @DisplayName("the read-back is of what the call created: a file and a folder that exist are not read at all, whatever their rights")
     void existingPathsAreNeverReadBack() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");

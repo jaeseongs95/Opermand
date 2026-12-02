@@ -20,7 +20,7 @@ import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 
 /**
  * Loads the product MCP server metadata ({@code mcp/server.json}) and 24 tool definitions ({@code mcp/tools/*.json}),
- * substituting {@code {sourceUrl}} in {@code instructions} and the runtime card resource URI in tool {@code _meta} (stage 4 design A.4, B-9, S4-CB-01..03).
+ * substituting {@code {sourceUrl}} in {@code instructions} and the runtime card resource URI in tool {@code _meta}.
  */
 @Component
 public class McpToolCatalog {

@@ -91,8 +91,8 @@ import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * What the judge hands to the rule: S-D0119-05 (a read-only command runs by rule only on the read profile, and the owner's deny list reaches it),
- * S-D0119-08 and -09 (the elevation and the overwrite of a file operation are the arguments of the judgement), S-D0119-14 (an agent CLI operation is always the owner's)
+ * What the judge hands to the rule: (a read-only command runs by rule only on the read profile, and the owner's deny list reaches it),
+ * (the elevation and the overwrite of a file operation are the arguments of the judgement), (an agent CLI operation is always the owner's)
  * and the deny list read by the target's platform (D5).
  */
 class ApprovalJudgeTest {
@@ -138,7 +138,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-05 a read-only command runs by rule on the read profile only; on the write profile it is judged like any other command")
+    @DisplayName("a read-only command runs by rule on the read profile only; on the write profile it is judged like any other command")
     void readOnlyRunsOnTheReadProfileOnly() {
         assertThat(judge.judge(command(READ, "cat /tmp/a"), target)).isInstanceOf(Admission.Queue.class);
         assertThat(reasonOf(judge.judge(command(READ, "cat /tmp/a"), target))).isEqualTo(DecisionReason.READ_ONLY);
@@ -150,7 +150,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-05 the owner's deny list is looked up with the write profile and stops a read-only command on the read profile")
+    @DisplayName("the owner's deny list is looked up with the write profile and stops a read-only command on the read profile")
     void theDenyListReachesTheReadProfile() {
         rule(false, false, false, false, List.of(), List.of("cat"));
         Admission read = judge.judge(command(READ, "cat /tmp/a"), target);
@@ -170,7 +170,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-05 D5 the deny list is read by the target's platform: the judge asks the platform, which for Windows compares the last path segment in lower case")
+    @DisplayName("D5 the deny list is read by the target's platform: the judge asks the platform, which for Windows compares the last path segment in lower case")
     void theDenyListIsReadByThePlatform() {
         rule(false, false, false, false, List.of(), List.of("rm"));
         int before = deniesAsked.get();
@@ -180,7 +180,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-08 the elevation and the overwrite of an upload are the arguments of the judgement")
+    @DisplayName("the elevation and the overwrite of an upload are the arguments of the judgement")
     void anUploadIsJudgedByItsElevationAndOverwrite() {
         rule(false, true, false, false, List.of(), List.of());
         assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), target))).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
@@ -189,7 +189,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-09 the elevation of a download is the argument of the judgement: elevation also needs the sudo switch")
+    @DisplayName("the elevation of a download is the argument of the judgement: elevation also needs the sudo switch")
     void aDownloadIsJudgedByItsElevation() {
         rule(false, false, true, false, List.of(), List.of());
         assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), target))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
@@ -199,7 +199,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0119-14 an agent CLI operation is always the owner's, whatever the rule says, even the test server switch")
+    @DisplayName("an agent CLI operation is always the owner's, whatever the rule says, even the test server switch")
     void anAgentCliOperationIsAlwaysReviewed() {
         rule(true, true, true, true, List.of("touch"), List.of());
         Admission admission = judge.judge(spec(WRITE, new AgentCliInput(new Digest("e".repeat(64)))), target);
@@ -208,7 +208,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-01 the decision keeps the target rule's own ruleRevision, or 0 when no rule applies")
+    @DisplayName("the decision keeps the target rule's own ruleRevision, or 0 when no rule applies")
     void theDecisionKeepsThePolicyRevision() {
         assertThat(judge.judge(command(WRITE, "touch x"), target).decision().policyRevision()).isZero();
         rule(false, false, false, false, List.of("touch"), List.of());
@@ -217,7 +217,7 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("S-D0121-02 S-D0121-03 checkBeforeDispatch and checkBeforeOwnerApprove enforce POLICY_DENIED (unless testServer=ON) and POLICY_CHANGED while preserving READ_ONLY")
+    @DisplayName("checkBeforeDispatch and checkBeforeOwnerApprove enforce POLICY_DENIED (unless testServer=ON) and POLICY_CHANGED while preserving READ_ONLY")
     void preDispatchAndOwnerApproveReevaluateCurrentRule() {
         Instant now = Instant.parse("2026-11-19T00:00:00Z");
         // Automatic upload revoked before dispatch -> POLICY_CHANGED

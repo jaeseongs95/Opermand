@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 
 /**
- * S4-CB-03 & S4-UI-07: verifies {@code mcp/server.json} instructions templating with {@link SourceOffer}
+ * & verifies {@code mcp/server.json} instructions templating with {@link SourceOffer}
  * and the {@link CardResource} MCP Apps URI, MIME type, and CSP {@code _meta}.
  */
 class McpServerInfoTest {
@@ -24,7 +24,7 @@ class McpServerInfoTest {
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
-    @DisplayName("S4-CB-03 / S4-UI-07: server instructions substitute {sourceUrl} cleanly and card resource matches baseline CSP _meta")
+    @DisplayName("server instructions substitute {sourceUrl} cleanly and card resource matches baseline CSP _meta")
     void serverInstructionsAndCardResourceMatchBaseline() {
         SourceOffer offer = SourceOffer.resolve("https://example.org/custom-source", "3.0.0");
         CardResource card = new CardResource();

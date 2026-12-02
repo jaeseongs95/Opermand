@@ -15,10 +15,10 @@ import io.github.jaeseongs95.opermand.domain.contract.ErrorData;
 
 /**
  * Single translation point turning a {@link RefusalResult} into either an MCP {@link ErrorData} / {@link Envelope}
- * or an RFC 9457 {@link ProblemDetail} for the admin HTTP API (stage 4 design B-7, S4-ER-01..04).
+ * or an RFC 9457 {@link ProblemDetail} for the admin HTTP API.
  *
  * <p>{@link ArtifactReservation.Failure} numbers are included only in the admin {@link ProblemDetail} {@code detail} extension
- * and never leak into the 3-field MCP {@link ErrorData} envelope (S4-ER-03).
+ * and never leak into the 3-field MCP {@link ErrorData} envelope.
  */
 @Component
 public class ResultPresenter {
@@ -31,7 +31,7 @@ public class ResultPresenter {
         this.httpStatusTable = Objects.requireNonNull(httpStatusTable, "httpStatusTable");
     }
 
-    /** Renders the 3-field MCP {@link ErrorData} object without any extra detail fields (S4-ER-03, S4-ER-04). */
+    /** Renders the 3-field MCP {@link ErrorData} object without any extra detail fields. */
     public ErrorData toErrorData(RefusalResult refusal) {
         Objects.requireNonNull(refusal, "refusal");
         return new ErrorData(refusal.code(), refusal.retryable(), refusal.executionAttempted());

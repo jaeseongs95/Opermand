@@ -1,4 +1,4 @@
--- Domain storage quota accounting table (SSH_PORTAL-D-0058). ANSI types only, see V1.
+-- Domain storage quota accounting table. ANSI types only, see V1.
 -- Each scope row holds the live charged byte total and item count for its storage domain.
 -- Reservations atomically verify and charge the budget in a single conditional UPDATE (first write of the transaction),
 -- preventing concurrent oversubscription without dummy lock tables, triggers, or vendor isolation levels.

@@ -7,6 +7,9 @@ import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.Objects;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
@@ -20,6 +23,8 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
  * {@link RfbClientFactory} creating {@link VernacularRfbClient} connections over TCP loopback sockets.
  */
 public final class VernacularRfbClientFactory implements RfbClientFactory {
+
+    private static final Logger LOG = LoggerFactory.getLogger(VernacularRfbClientFactory.class);
 
     private final DesktopFailureClassifier classifier;
     private final SocketConnector socketConnector;
@@ -107,8 +112,8 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
     private static void closeQuietly(Socket socket) {
         try {
             socket.close();
-        } catch (IOException ignored) {
-            // Cleanup after failed/cancelled connect.
+        } catch (IOException ex) {
+            LOG.debug("Ignoring socket close failure during failed or cancelled connect cleanup", ex);
         }
     }
 }

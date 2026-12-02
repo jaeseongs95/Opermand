@@ -24,7 +24,7 @@ import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 /**
- * Strongly-typed binding of all 32 {@code BRIDGE_*} keys defined in {@code settings/settings-keys.json} (stage 4 design A.1, S4-ST-01..06).
+ * Strongly-typed binding of all 32 {@code BRIDGE_*} keys defined in {@code settings/settings-keys.json}.
  * Every nested record segment matches an underscore segment of the environment variable name so Spring Boot relaxed binding maps 1-to-1.
  */
 @Validated
@@ -278,7 +278,7 @@ public record BridgeProperties(
             }
         }
 
-        /** Single owner subject only; commas or whitespace are rejected without echoing the configured value (S4-ST-03). */
+        /** Single owner subject only; commas or whitespace are rejected without echoing the configured value. */
         public record Owner(@DefaultValue("") String subject) {
             public Owner {
                 subject = subject != null ? subject : "";

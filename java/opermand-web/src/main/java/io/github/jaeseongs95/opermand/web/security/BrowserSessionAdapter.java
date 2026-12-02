@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Enforces the 3.0.0 browser session lifecycle on the servlet container's in-memory {@link HttpSession}
- * (stage 4 design B-4, S4-SE-10, S4-SE-11): cookie {@code __Host-portal-admin} ({@code Secure}, {@code HttpOnly},
+ *: cookie {@code __Host-portal-admin} ({@code Secure}, {@code HttpOnly},
  * {@code SameSite=Lax}, {@code Path=/}), 30-minute idle timeout, and 12-hour absolute lifetime measured on the injected {@link Clock}.
  */
 @Component
