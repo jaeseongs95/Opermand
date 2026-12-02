@@ -305,6 +305,98 @@ class AdminPersistentSessionServiceTest {
         }
         assertThat(rawToken).hasSize(43);
         service.revokeAll(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "owner");
+
+        // Session fixation defense: issueSession revokes any stale cookie attached to the login request
+        MockHttpServletResponse fixRes1 = new MockHttpServletResponse();
+        AdminSessionFamily staleFam = service.issueSession(reqWithUa(CHROME_WIN), fixRes1, "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        MockHttpServletRequest fixLoginReq = reqWithUa(CHROME_WIN);
+        fixLoginReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, extractCookieValue(fixRes1)));
+        service.issueSession(fixLoginReq, new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        assertThat(store.findFamily(staleFam.familyId())).get().satisfies(f -> assertThat(f.isRevoked()).isTrue());
+
+        // revokeFamily null/blank returns false; verifyActiveHttpSessionFamily revokes expired session
+        assertThat(service.revokeFamily(null, "owner")).isFalse();
+        assertThat(service.revokeFamily("  ", "owner")).isFalse();
+
+        // CAS loss in markTokenRotated: within 5s grace returns Authenticated(rotated=false), past grace revokes COMPROMISED
+        MockHttpServletResponse casRes = new MockHttpServletResponse();
+        AdminSessionFamily casFam = service.issueSession(reqWithUa(CHROME_WIN), casRes, "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        String casRaw = extractCookieValue(casRes);
+        var casGraceStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }
+            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return store.savePolicy(m, b, t); }
+            @Override public void insertFamily(AdminSessionFamily f) { store.insertFamily(f); }
+            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { store.insertToken(t); }
+            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return store.findFamily(id); }
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return store.findToken(h); }
+            @Override public boolean markTokenRotated(String h, Instant at) {
+                store.markTokenRotated(h, at.minusSeconds(2));
+                return false;
+            }
+            @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
+            @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
+            @Override public boolean revokeFamily(String id, Instant at, String r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, String r) { return store.revokeAllLive(at, r); }
+            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
+            @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
+        };
+        AdminPersistentSessionService casGraceService = new AdminPersistentSessionService(baseSettings, casGraceStore, clock);
+        MockHttpServletRequest casGraceReq = reqWithUa(CHROME_WIN);
+        casGraceReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, casRaw));
+        var casOut = (AdminPersistentSessionService.AuthOutcome.Authenticated) casGraceService.authenticate(casGraceReq, new MockHttpServletResponse());
+        assertThat(casOut.cookieRotated()).isFalse();
+
+        // Now lose CAS with rotatedAt outside grace (>5s ago) -> COMPROMISED
+        MockHttpServletResponse casPastRes = new MockHttpServletResponse();
+        AdminSessionFamily casPastFam = service.issueSession(reqWithUa(CHROME_WIN), casPastRes, "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        String casPastRaw = extractCookieValue(casPastRes);
+        var casExpiredStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }
+            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return store.savePolicy(m, b, t); }
+            @Override public void insertFamily(AdminSessionFamily f) { store.insertFamily(f); }
+            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { store.insertToken(t); }
+            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return store.findFamily(id); }
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return store.findToken(h); }
+            @Override public boolean markTokenRotated(String h, Instant at) {
+                store.markTokenRotated(h, at.minusSeconds(20));
+                return false;
+            }
+            @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
+            @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
+            @Override public boolean revokeFamily(String id, Instant at, String r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, String r) { return store.revokeAllLive(at, r); }
+            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
+            @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
+        };
+        AdminPersistentSessionService casExpiredService = new AdminPersistentSessionService(baseSettings, casExpiredStore, clock);
+        MockHttpServletRequest casExpiredReq = reqWithUa(CHROME_WIN);
+        casExpiredReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, casPastRaw));
+        assertThat(casExpiredService.authenticate(casExpiredReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.COMPROMISED);
+        assertThat(store.findFamily(casPastFam.familyId())).get().satisfies(f -> assertThat(f.revocationReason()).isEqualTo("REUSE_DETECTED"));
+
+        // BrowserSessionAdapter edge helpers
+        BrowserSessionAdapter adapter = new BrowserSessionAdapter(clock, baseSettings, store);
+        assertThat(adapter.createdAt(null)).isNull();
+        assertThat(adapter.expiresAt(null)).isNull();
+        MockHttpSession unauth = new MockHttpSession();
+        assertThat(adapter.isStepUpFresh(unauth, Duration.ofMinutes(5))).isFalse();
+        assertThat(adapter.createdAt(unauth)).isNull();
+        assertThat(adapter.expiresAt(unauth)).isNull();
+        adapter.markRestored(unauth, null);
+        assertThat(adapter.isStepUpFresh(unauth, Duration.ofMinutes(5))).isFalse();
+        assertThat(adapter.createdAt(unauth)).isNotNull();
+        assertThat(adapter.expiresAt(unauth)).isNotNull();
+        for (String attr : java.util.Collections.list(unauth.getAttributeNames())) {
+            if (!attr.endsWith("authenticated")) {
+                unauth.removeAttribute(attr);
+            }
+        }
+        assertThat(adapter.isStepUpFresh(unauth, Duration.ofMinutes(5))).isFalse();
+        assertThat(adapter.createdAt(unauth)).isNull();
+        assertThat(adapter.expiresAt(unauth)).isNull();
+        assertThat(adapter.isStepUpFresh((Instant) null, Duration.ofMinutes(5))).isFalse();
+        assertThat(adapter.isStepUpFresh(clock.instant(), Duration.ZERO)).isTrue();
     }
 
     private static final class MutableClock extends Clock {

@@ -284,6 +284,40 @@ class PortalReleaseUpdaterTest {
             assertThatThrownBy(() -> refusedRestart.triggerUpdate("3.4.0"))
                 .isInstanceOf(AdminApiException.class)
                 .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("UPDATE_IN_PROGRESS"));
+
+            // 16. CodeSource URI parsing, default host allowlist, and production constructor
+            String jarUriStr = currentJar.toUri().toString();
+            String rawPath = currentJar.toUri().getRawPath();
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:nested:" + jarUriStr + "!/BOOT-INF/classes!/"))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:nested:" + rawPath + "/!BOOT-INF/classes!/"))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:" + jarUriStr + "!/BOOT-INF/lib/x.jar"))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec(jarUriStr))
+                .isEqualTo(currentJar.toAbsolutePath().normalize());
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec(jarDir.toUri().toString())).isNull();
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec("https://github.com/jaeseongs95/Opermand")).isNull();
+            assertThat(PortalReleaseUpdater.parseCodeSourceSpec(" ")).isNull();
+
+            PortalReleaseUpdater.validateDownloadUri(URI.create("https://github.com/jaeseongs95/Opermand/releases/download/v3.4.0/SHA256SUMS.txt"), null);
+            PortalReleaseUpdater.validateDownloadUri(URI.create("https://objects.githubusercontent.com/artifact/opermand-server.jar"), null);
+            assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("http://github.com/jaeseongs95/Opermand"), null))
+                .isInstanceOf(AdminApiException.class);
+            assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("https://evil.example/payload"), null))
+                .isInstanceOf(AdminApiException.class);
+
+            PortalReleaseUpdater prodCtor = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> new RestartOutcome.Accepted(75, reason),
+                new RestartGate(List.of()),
+                guard,
+                new io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry(),
+                new org.springframework.mock.env.MockEnvironment(),
+                immediateScheduler(),
+                FIXED_CLOCK
+            );
+            assertThat(prodCtor.capability().supported()).isFalse();
         } finally {
             server.stop(0);
         }

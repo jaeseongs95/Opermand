@@ -285,6 +285,49 @@ class ClientMainTest {
         );
         assertThat(regAuto.exitCode).isZero();
         assertThat(regAuto.out).contains("\"registered\":true", "\"platform\":\"windows\"");
+
+        InvocationResult unregAuto = invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(),
+            new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+                @Override public CommandResult run(java.util.List<String> command) { return new CommandResult(0, "", ""); }
+                @Override public long spawnDetached(java.util.List<String> command, Path workingDirectory) { return 42L; }
+            },
+            "autostart", "unregister", "--platform", "linux", "--name", "opermand-watch",
+            "--executable", exePath.toString(), "--home", tempDir.toAbsolutePath().toString()
+        );
+        assertThat(unregAuto.exitCode).isZero();
+        assertThat(unregAuto.out).contains("\"unregistered\":true", "\"platform\":\"linux\"");
+
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "badaction", "--platform", "windows", "--executable", exePath.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "register", "--platform", "darwin", "--executable", exePath.toString()).exitCode).isEqualTo(1);
+
+        // Origin & token resolution boundary checks on upload
+        Path sampleUpload = tempDir.resolve("sample.bin");
+        java.nio.file.Files.writeString(sampleUpload, "payload");
+        Path emptyTokFile = tempDir.resolve("empty.tok");
+        java.nio.file.Files.writeString(emptyTokFile, "  \n");
+        Environment bareEnv = testEnv(Map.of());
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "https://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "https://user:pass@example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "ftp://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+            "--token-file", emptyTokFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+            "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(bareEnv, new ByteArrayInputStream("  ".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+            "upload", "--origin", "https://bridge.internal", "--operation-key", "k1", "--file", sampleUpload.toString(),
+            "--token-stdin").exitCode).isEqualTo(1);
+
+        // LOCALAPPDATA default inbox path resolution
+        Environment localAppDataEnv = testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("localappdata").toString()));
+        assertThat(invoke(localAppDataEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", "req-none", "--host", "codex", "--session", "s1").exitCode).isZero();
     }
 
     private static StandardEnvironment testEnv(Map<String, Object> properties) {

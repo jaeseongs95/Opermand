@@ -574,6 +574,17 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
                 assertThat(JsonMapper.builder().build().readTree(probe2).path("stepUpFresh").asBoolean()).isTrue();
+
+                // 4. Stale auth_time on unauthenticated ?stepUp=1 clears pre-auth session & context
+                StartSession unauthStep = startOidcFlow(mvc, nonceHolder, null, null, true);
+                authTimeHolder.set(Instant.now().minusSeconds(600));
+                mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(unauthStep.session())
+                        .param("code", "c-unauth-stale")
+                        .param("state", unauthStep.state()))
+                    .andExpect(status().isForbidden());
+                assertThat(unauthStep.session().isInvalid()).isTrue();
             }
         } finally {
             idpServer.stop(0);

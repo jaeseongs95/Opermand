@@ -274,16 +274,26 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort {
     private static Path resolveRunningJarPath() {
         try {
             var source = PortalReleaseUpdater.class.getProtectionDomain().getCodeSource();
-            URL location = source != null ? source.getLocation() : null;
-            if (location == null) {
+            if (source == null || source.getLocation() == null) {
                 return null;
             }
-            String spec = location.toString();
+            return parseCodeSourceSpec(source.getLocation().toString());
+        } catch (RuntimeException ex) {
+            LOG.debug("Could not resolve running JAR location from CodeSource: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    static Path parseCodeSourceSpec(String spec) {
+        if (spec == null || spec.isBlank()) {
+            return null;
+        }
+        try {
             if (spec.startsWith("jar:")) {
                 String inner = spec.substring("jar:".length());
                 if (inner.startsWith("nested:")) {
                     inner = inner.substring("nested:".length());
-                    int bang = inner.indexOf("/!");
+                    int bang = firstJarDelimiter(inner);
                     if (bang >= 0) {
                         inner = inner.substring(0, bang);
                     }
@@ -296,14 +306,26 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort {
                 String outer = bang >= 0 ? inner.substring(0, bang) : inner;
                 return pathIfJar(URI.create(outer));
             }
-            if ("file".equalsIgnoreCase(location.getProtocol())) {
-                return pathIfJar(location.toURI());
+            URI direct = URI.create(spec);
+            if ("file".equalsIgnoreCase(direct.getScheme())) {
+                return pathIfJar(direct);
             }
             return null;
-        } catch (RuntimeException | java.net.URISyntaxException ex) {
-            LOG.debug("Could not resolve running JAR location from CodeSource: {}", ex.getMessage());
+        } catch (RuntimeException ex) {
             return null;
         }
+    }
+
+    private static int firstJarDelimiter(String inner) {
+        int slashBang = inner.indexOf("/!");
+        int bangSlash = inner.indexOf("!/");
+        if (slashBang < 0) {
+            return bangSlash;
+        }
+        if (bangSlash < 0) {
+            return slashBang;
+        }
+        return Math.min(slashBang, bangSlash);
     }
 
     private static Path pathIfJar(URI fileUri) {
@@ -389,12 +411,16 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort {
     }
 
     private void validateDownloadUri(URI uri) {
+        validateDownloadUri(uri, customDownloadBase ? downloadBaseUri : null);
+    }
+
+    static void validateDownloadUri(URI uri, URI customDownloadBaseUri) {
         String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
         String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
-        if (customDownloadBase) {
-            String baseScheme = downloadBaseUri.getScheme() != null ? downloadBaseUri.getScheme().toLowerCase(Locale.ROOT) : "";
-            String baseHost = downloadBaseUri.getHost() != null ? downloadBaseUri.getHost().toLowerCase(Locale.ROOT) : "";
-            if (!baseScheme.equals(scheme) || !baseHost.equals(host) || downloadBaseUri.getPort() != uri.getPort()) {
+        if (customDownloadBaseUri != null) {
+            String baseScheme = customDownloadBaseUri.getScheme() != null ? customDownloadBaseUri.getScheme().toLowerCase(Locale.ROOT) : "";
+            String baseHost = customDownloadBaseUri.getHost() != null ? customDownloadBaseUri.getHost().toLowerCase(Locale.ROOT) : "";
+            if (!baseScheme.equals(scheme) || !baseHost.equals(host) || customDownloadBaseUri.getPort() != uri.getPort()) {
                 throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_HOST_REJECTED");
             }
             return;
