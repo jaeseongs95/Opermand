@@ -22,7 +22,7 @@ public record SourceOffer(String url) {
         if (configuredUrl != null && !configuredUrl.isBlank()) {
             return new SourceOffer(configuredUrl.trim());
         }
-        String version = (projectVersion == null || projectVersion.isBlank()) ? "3.2.1" : projectVersion.trim();
+        String version = (projectVersion == null || projectVersion.isBlank()) ? "3.2.2" : projectVersion.trim();
         return new SourceOffer(REPOSITORY_BASE + "/tree/v" + version);
     }
 }

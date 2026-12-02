@@ -8,6 +8,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-02
+
+> Detailed EN/KO release notes for `v3.2.2` are available in [docs/releases/v3.2.2.md](docs/releases/v3.2.2.md) ([한국어](docs/releases/v3.2.2.ko.md)).
+
+### Fixed
+- **OIDC Admin Session Principal Resolution**: Resolved authenticated OIDC owner browser sessions (carrying the owner authority and a non-blank `sub` claim) cleanly across operation inspection, observation, device token management, remote desktop leases, and file transfer endpoints so clicking Inspect in Operation History and managing tokens/transfers in OIDC mode no longer returns `UNAUTHENTICATED`.
+
 ## [3.2.1] - 2026-12-02
 
 > Detailed EN/KO release notes for `v3.2.1` are available in [docs/releases/v3.2.1.md](docs/releases/v3.2.1.md) ([한국어](docs/releases/v3.2.1.ko.md)).
@@ -208,7 +215,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.2.2...develop
+[3.2.2]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jaeseongs95/Opermand/compare/v3.0.1...v3.1.0
