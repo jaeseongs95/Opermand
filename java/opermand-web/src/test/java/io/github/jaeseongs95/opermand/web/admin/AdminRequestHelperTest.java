@@ -204,6 +204,18 @@ class AdminRequestHelperTest {
             .isInstanceOf(AdminApiException.class)
             .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
 
+        AdminRequestHelper helperNullProvider = new AdminRequestHelper(
+            mapper,
+            deviceService,
+            sessionAdapter,
+            persistentSettings,
+            () -> List.of(),
+            id -> new TargetLookup.NotRegistered(id),
+            (org.springframework.beans.factory.ObjectProvider<AdminPersistentSessionService>) null
+        );
+        assertThat(helperNullProvider.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
+            .isInstanceOf(AdminPrincipal.OwnerSession.class);
+
         OidcIdToken blankSubToken = OidcIdToken.withTokenValue("id-token-2")
             .claim("sub", "   ")
             .issuedAt(NOW)

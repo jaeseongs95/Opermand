@@ -426,6 +426,31 @@ class AdminPersistentSessionServiceTest {
         revokedSessionReq.setSession(revokedHttpSession);
         assertThat(activeSvc.authenticate(revokedSessionReq, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+
+        // isFamilyStillActive rejects unstored family and authMode mismatch
+        AdminSessionFamily unstored = new AdminSessionFamily(
+            "missing-family", issued.principalSubject(), issued.authMode(), issued.configFingerprint(),
+            issued.csrfToken(), issued.clientFamily(), issued.clientHash(),
+            issued.createdAt(), issued.lastSeenAt(), issued.authTime(), issued.expiresAt(), null, null
+        );
+        assertThat(activeSvc.isFamilyStillActive(unstored)).isFalse();
+
+        AdminSessionFamily modeMismatch = new AdminSessionFamily(
+            "mode-mismatch-fam", issued.principalSubject(), "oidc", issued.configFingerprint(),
+            issued.csrfToken(), issued.clientFamily(), issued.clientHash(),
+            issued.createdAt(), issued.lastSeenAt(), issued.authTime(), issued.expiresAt(), null, null
+        );
+        activeStore.insertFamily(modeMismatch);
+        assertThat(activeSvc.isFamilyStillActive(modeMismatch)).isFalse();
+
+        // revokeCurrentSession via HttpSession FAMILY_ID_ATTR fallback when REQ_ATTR_SESSION is absent
+        AdminSessionFamily httpRevoked = activeSvc.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, T0);
+        MockHttpServletRequest httpRevokeReq = reqWithUa(CHROME_WIN);
+        MockHttpSession httpRevokeSess = new MockHttpSession();
+        httpRevokeSess.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, httpRevoked.familyId());
+        httpRevokeReq.setSession(httpRevokeSess);
+        activeSvc.revokeCurrentSession(httpRevokeReq, new MockHttpServletResponse());
+        assertThat(activeSvc.isFamilyStillActive(httpRevoked)).isFalse();
     }
 
     private static final class MutableClock extends Clock {

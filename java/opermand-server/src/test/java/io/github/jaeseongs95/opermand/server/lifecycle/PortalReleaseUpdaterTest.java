@@ -488,8 +488,10 @@ class PortalReleaseUpdaterTest {
 
         // pruneOldBackups defensive guards and non-numeric suffix tie-breaking
         PortalReleaseUpdater.pruneOldBackups(null, "opermand.jar", 2);
+        PortalReleaseUpdater.pruneOldBackups(jarDir, null, 2);
         PortalReleaseUpdater.pruneOldBackups(jarDir, " ", 2);
         PortalReleaseUpdater.pruneOldBackups(jarDir, "opermand.jar", 0);
+        PortalReleaseUpdater.pruneOldBackups(currentJar, "opermand.jar", 2);
         PortalReleaseUpdater.pruneOldBackups(jarDir.resolve("missing"), "opermand.jar", 2);
         Files.writeString(jarDir.resolve("opermand.jar.bak.abc"), "a");
         Files.writeString(jarDir.resolve("opermand.jar.bak.def"), "b");
@@ -552,6 +554,69 @@ class PortalReleaseUpdaterTest {
                 assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
                 assertThat(apiEx.code()).isEqualTo("RELEASE_DOWNLOAD_FAILED");
             });
+
+        // Delayed restart refusal when backup JAR has been removed clears pending marker without throwing
+        byte[] validJarBytes = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
+        String validJarSha = StreamDigest.sha256().update(validJarBytes).finishSha256().hex();
+        HttpServer refusedServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        refusedServer.createContext("/dl/v3.5.1/SHA256SUMS.txt", ex -> respond(ex, 200, (validJarSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+        refusedServer.createContext("/dl/v3.5.1/opermand-server.jar", ex -> respond(ex, 200, validJarBytes));
+        refusedServer.start();
+        try {
+            AtomicReference<Runnable> scheduledTask = new AtomicReference<>();
+            TaskScheduler capturingScheduler = new TaskScheduler() {
+                @Override
+                public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Trigger trigger) {
+                    scheduledTask.set(task);
+                    return null;
+                }
+
+                @Override
+                public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                    scheduledTask.set(task);
+                    return null;
+                }
+
+                @Override
+                public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, java.time.Duration period) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, java.time.Duration period) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, java.time.Duration delay) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, java.time.Duration delay) {
+                    throw new UnsupportedOperationException();
+                }
+            };
+            PortalReleaseUpdater missingBackupRollbackUpdater = new PortalReleaseUpdater(
+                refresh -> available("3.4.0", "3.5.1"),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("live-session")),
+                new RestartGate(List.of()),
+                guard,
+                SupervisorKind.SYSTEMD,
+                capturingScheduler,
+                FIXED_CLOCK,
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                currentJar,
+                URI.create("http://127.0.0.1:" + refusedServer.getAddress().getPort() + "/dl/")
+            );
+            assertThat(missingBackupRollbackUpdater.triggerUpdate("v3.5.1").restartScheduled()).isTrue();
+            Path backupPath = jarDir.resolve("opermand.jar.bak." + FIXED_CLOCK.instant().getEpochSecond());
+            Files.deleteIfExists(backupPath);
+            scheduledTask.get().run();
+            assertThat(guard.hasPending()).isFalse();
+        } finally {
+            refusedServer.stop(0);
+        }
     }
 
     private static byte[] buildSyntheticBootJar(String startClass) throws IOException {

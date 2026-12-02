@@ -240,10 +240,15 @@ class SensitiveTextTest {
             "grep --file pat.txt app.log",
             "grep --exclude-dir .git foo app.log",
             "grep - foo app.log",
+            "grep --directories",
             "grep --directories skip foo app.log",
             "grep --directories=skip foo app.log",
+            "grep --file",
             "grep -A 1 foo app.log",
             "grep -A1 foo app.log",
+            "grep -B 1 foo app.log",
+            "grep -C 1 foo app.log",
+            "grep -e",
             "grep -efoo app.log",
             "grep --context=1 foo app.log",
             "grep -- -r app.log",
@@ -254,6 +259,12 @@ class SensitiveTextTest {
         }
         assertThat(new SensitiveText("cat /proc/ /etc/hosts").isSensitive()).isFalse();
         assertThat(new SensitiveText("cat /proc/self/root/etc/shadow").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat /proc/thread-self/environ").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat /proc/1-2/status").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat /proc/net/tcp").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat .hidden*").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat *shadow*").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat *notes*").isSensitive()).isFalse();
     }
 
     @Test
