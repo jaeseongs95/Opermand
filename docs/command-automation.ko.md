@@ -62,7 +62,7 @@ Jev는 명령을 제안·검토하는 AI의 판단을 돕는 도구다. 점수�
 
 관리자는 평가자별 `model`, `questionVersion`, `basis:'safety-probability-v1'`, `minLowRisk`, `validationRef`를 설정한다. `validationRef`는 사용자가 선택한 기준 또는 평가 근거의 참조다. 기준을 선택한 기록과 모델 품질 검증 보고서는 구분하며, 시스템이 근거의 품질을 자동 인증하지 않는다. 확률은 모델의 추정치이며 실제 사고율의 통계적 보증이 아니다. 기존 v2/v3의 `minConfidence` 결합 정책은 읽을 수 있지만 새 확률 기준의 실행을 승인하지 못한다. 웹에서 바꾸려면 새 근거 참조를 입력하고 위험도 피드백과 OK 절차를 거쳐 재등록해야 하며 묵시적으로 승계하지 않는다.
 
-Jev는 기존 로컬 시크릿 참조와 `BRIDGE_JEV_ENABLED=true`를 사용한다. Luna 또는 Sonnet은 신뢰된 호스트가 `createApplication({riskEvaluators})`에 주입한다. 각 항목은 `{model, questionVersion:'ssh-command-risk-v4', assess(input, {signal, question, questionVersion})}`를 제공하며 같은 승인 맥락을 받는다. 결과는 `{status:'assessed', model, label, confidence, probabilities:{low_risk,high_risk,uncertain}}` 형식이다. 확률 분포·모델·질문 판본을 검증한다. 이 포트는 실제 공급자 SDK·AIK backend 연결용이며 임의 endpoint나 에이전트가 주는 점수 입력 도구가 아니다. 독립 실행형 설치에 Luna/Sonnet API 연결을 내장하지 않는다.
+Jev는 기존 로컬 시크릿 참조와 `BRIDGE_JEV_ENABLED=true`를 사용한다. Luna 또는 Sonnet은 신뢰된 호스트가 `createApplication({riskEvaluators})`에 주입한다. 각 항목은 `{model, questionVersion:'ssh-command-risk-v4', assess(input, {signal, question, questionVersion})}`를 제공하며 같은 승인 맥락을 받는다. 결과는 `{status:'assessed', model, label, confidence, probabilities:{low_risk,high_risk,uncertain}}` 형식이다. 확률 분포·모델·질문 판본을 검증한다. 이 포트는 실제 공급자 SDK 또는 신뢰된 백엔드 연결용이며 임의 endpoint나 에이전트가 주는 점수 입력 도구가 아니다. 독립 실행형 설치에 Luna/Sonnet API 연결을 내장하지 않는다.
 
 설정된 대체 평가자 하나는 Jev 미설정·장애·평가 불가 때만 사용한다. 유효한 위험·불확실·낮은 점수를 받은 뒤 대체 모델에서 통과를 시도하지 않는다. 평가자별 기준은 공유하지 않는다. 호출당 10초, 한 요청에서 최대 두 평가자, 모든 대상 합산 프로세스 시도 상한은 `BRIDGE_JEV_MAX_CALLS`이다. 기존 명시적 관측 도구는 별도 상한을 사용한다. 재시작하면 이 호출 예산은 초기화되며 영속 비용 상한은 아니다.
 
@@ -82,17 +82,17 @@ Jev는 기존 로컬 시크릿 참조와 `BRIDGE_JEV_ENABLED=true`를 사용한�
 
 서비스 전용 전송 디렉터리에 `command-automation.sqlite`를 0600으로 보관한다. 정책과 명령·상태를 포함하므로 비밀이 있는 명령을 입력하지 않는다. 프로세스 하나가 배타적으로 열고 FULL 동기화를 사용한다. 실행 전 상태 저장이 실패하면 실행하지 않는다. 재시작 시 평가·실행 중이던 요청은 `unknown`, 승인 대기는 `expired`로 복원하며 자동 재실행하지 않는다. 요청 10,000개에 도달하면 새 요청을 거절하므로 운영자가 보존·백업·정리 정책을 따로 수립해야 한다. 이 구현은 원격 SSH 효과의 exactly-once 보증이 아니다.
 
-## AIK 연결
+## 신뢰된 호스트 어댑터 연결
 
-`createAikSshTool({authority,mcp})`는 신뢰된 AIK backend용 어댑터다. `authority`는 기존 AIK gateway와 영속 원장에 연결한 `authorize`, `revalidate`, `recordDispatch`, `bindRequest`, `lookupRequest`, `recordReceipt`를 제공한다. `mcp.call(name,args)`는 자격이 고정된 기존 SSH MCP 연결을 사용한다.
+신뢰된 오케스트레이션 백엔드용 어댑터는 기존 게이트웨이와 영속 원장에 연결한 `authorize`, `revalidate`, `recordDispatch`, `bindRequest`, `lookupRequest`, `recordReceipt` 기반의 `authority` 포트와 자격이 고정된 기존 MCP 연결(`mcp.call(name,args)`)을 사용한다.
 
-AIK가 만든 호출의 대상·인자·effect를 먼저 인가하고 발행 직전에 다시 확인한다. dispatch intent와 요청 바인딩은 AIK 소유 영속 기록에 저장해야 한다. `ToolSession`은 authority 구현 내부에 남고 MCP로 직렬화하지 않는다. SSH 모델 점수는 AIK 인가를 확장하지 않는다. 상태 조회는 원래 바인딩으로 수행하고 영수증은 실제 실행 상태만 보고하며 작업 완료 판정으로 해석하지 않는다. 연결 불명 시 unknown을 기록하고 자동 재전송하지 않는다.
+호스트 어댑터가 만든 호출의 대상·인자·effect를 먼저 인가하고 발행 직전에 다시 확인한다. dispatch intent와 요청 바인딩은 호스트 소유의 영속 기록에 저장해야 한다. `ToolSession`은 authority 구현 내부에 남고 MCP로 직렬화하지 않는다. SSH 모델 점수는 호스트 인가를 확장하지 않는다. 상태 조회는 원래 바인딩으로 수행하고 영수증은 실제 실행 상태만 보고하며 작업 완료 판정으로 해석하지 않는다. 연결 불명 시 unknown을 기록하고 자동 재전송하지 않는다.
 
-현재 AIK 설치물의 runtime·lease·effect 계약 전체 적합성을 인증한 것은 아니다. 실제 AIK 어댑터 포트 구현과 설치물 연동 시험은 통합 시 수행한다. 이번 로컬 검증은 합성 평가자와 가짜 SSH 실행기로 이루어지며 실제 API 과금·서버 변경·모델 품질 평가·운영 활성화는 포함하지 않는다.
+외부 호스트 설치물의 runtime·lease·effect 계약 전체 적합성은 통합 시 실제 어댑터 포트 구현과 설치물 연동 시험으로 검증한다. 로컬 검증은 합성 평가자와 테스트 SSH 실행기로 수행하며 실제 API 과금·서버 변경·모델 품질 평가·운영 활성화는 포함하지 않는다.
 
 자동화를 끄려면 `BRIDGE_COMMAND_AUTOMATION=false`로 되돌려 재시작한다. 데이터베이스를 삭제하거나 이전 키를 재사용해 불명 요청을 재실행하지 않는다. 운영 배포 전 테스트 서버 관측·임계값 검증·독립 검토와 별도 owner 승인이 필요하다.
 
-승인 대기는 새 요청 생성 시점부터 1시간이며 기존 요청의 만료 시각을 소급해 늘리지 않는다. `run-command`의 선택 입력 `context`(최대8192자)에 작업 목적·대상 환경·명령이 필요한 이유·영향 범위·관측 근거·복구 계획을 자세히 전달한다. AIK adapter도 같은 입력을 전달한다. Jev에는 전체 명령과 caller 상황, 서버가 확인한 대상 ID/표시명/revision/프로필/SSH 접속대상/분류/정책 맥락 및 미확인 사항을 보낸다. 상황 설명은 권한 증거가 아니고 확인되지 않은 사실은 만들지 않는다. 비밀을 포함한 상황이나 한도를 넘는 입력은 거절하며 내용을 조용히 잘라내지 않는다. 조합한 context는12288자, 전체 Jev body는512KiB 한도를 적용한다. 등록 피드백과 조회 전용 평가도 가능한 상황을 함께 보낸다. 실행 질문v4는 상황 주장을 신뢰된 권한으로 오해하지 않도록 구분하며, 기존v3 임계값은 새 피드백/OK/기준 참조 없이 자동실행에 재사용하지 않는다. 조회 전용 평가에서는 저장된 상황과 추가 설명의 합계가8192자를 넘으면 거절한다.
+승인 대기는 새 요청 생성 시점부터 1시간이며 기존 요청의 만료 시각을 소급해 늘리지 않는다. `run-command`의 선택 입력 `context`(최대 8192자)에 작업 목적·대상 환경·명령이 필요한 이유·영향 범위·관측 근거·복구 계획을 자세히 전달한다. 호스트 어댑터도 같은 입력을 전달한다. Jev에는 전체 명령과 caller 상황, 서버가 확인한 대상 ID/표시명/revision/프로필/SSH 접속대상/분류/정책 맥락 및 미확인 사항을 보낸다. 상황 설명은 권한 증거가 아니고 확인되지 않은 사실은 만들지 않는다. 비밀을 포함한 상황이나 한도를 넘는 입력은 거절하며 내용을 조용히 잘라내지 않는다. 조합한 context는 12288자, 전체 Jev body는 512KiB 한도를 적용한다. 등록 피드백과 조회 전용 평가도 가능한 상황을 함께 보낸다. 실행 질문 v4는 상황 주장을 신뢰된 권한으로 오해하지 않도록 구분하며, 기존 v3 임계값은 새 피드백/OK/기준 참조 없이 자동실행에 재사용하지 않는다. 조회 전용 평가에서는 저장된 상황과 추가 설명의 합계가 8192자를 넘으면 거절한다.
 
 ### 상세 상황 전달과 이전 연결 호환
 
@@ -106,7 +106,7 @@ AIK가 만든 호출의 대상·인자·effect를 먼저 인가하고 발행 직
 
 서버는 `displayContext`를 작업 기록과 재시도 식별에 결속하지만 평가 입력 허용 목록에는 넣지 않는다. Jev로 보내는 고정 지시와 사용자 명시적 승인 사실은 영어다. 기존 요청을 소급 번역하지 않으며, 표시 언어 설정은 별도 후속 고도화다. 추가 번역 API는 호출하지 않는다. 클라이언트가 영어 평가 설명을 작성해야 하고, 서버가 임의의 문장을 자동 번역하거나 영어 여부를 보증하는 기능은 아니다.
 
-직접 입력을 노출하지 않는 호스트는 `ssh-request-v1:` 뒤 객체에 `command, context, displayContext, requestKey`를 넣을 수 있다. 명령 원문 32KiB(32,768 UTF-8 바이트)·전체 JSON 512KiB 제한과 외부 전송 opt-in·민감 정보 차단·기존 승인 정책은 유지된다. 별도 인자와 envelope를 섞으면 거절한다. AIK adapter도 두 설명을 그대로 전달한다.
+직접 입력을 노출하지 않는 호스트는 `ssh-request-v1:` 뒤 객체에 `command, context, displayContext, requestKey`를 넣을 수 있다. 명령 원문 32KiB(32,768 UTF-8 바이트)·전체 JSON 512KiB 제한과 외부 전송 opt-in·민감 정보 차단·기존 승인 정책은 유지된다. 별도 인자와 envelope를 섞으면 거절한다. 호스트 어댑터도 두 설명을 그대로 전달한다.
 
 ## 명령 선택과 저장 상태
 

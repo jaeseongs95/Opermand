@@ -483,7 +483,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("U20: cancelling a Windows execution invokes ProcessTreeKill on a separate SSH channel and observes COMPLETE cleanup")
+    @DisplayName("cancelling a Windows execution invokes ProcessTreeKill on a separate SSH channel and observes COMPLETE cleanup")
     void windowsCancelRunsProcessTreeKillAndObservesCleanup() throws Exception {
         RemoteScripts scripts = new RemoteScripts();
         WindowsTargetPlatform platform = new WindowsTargetPlatform(
@@ -524,7 +524,7 @@ class MinaRemoteExecutorTest {
     }
 
     @Test
-    @DisplayName("U20: when remote ProcessTreeKill fails with non-zero exit code, cleanup stays INCOMPLETE")
+    @DisplayName("when remote ProcessTreeKill fails with non-zero exit code, cleanup stays INCOMPLETE")
     void windowsCancelCleanupFailureReportsIncomplete() throws Exception {
         RemoteScripts scripts = new RemoteScripts();
         WindowsTargetPlatform platform = new WindowsTargetPlatform(

@@ -11,7 +11,7 @@
 | runtime 일반파일 | manifest 제외 11개, 17,607,870 bytes |
 | 원시 근거 archive SHA256 | `31bc7520b804c1d1db9bda2a41a57c3560ed7d8ba5dca032e74820a43863ae2b` |
 
-전용 컨테이너 `ags-native-input-child78-r1`은 CPU1 / RAM2GiB / pids512로 제한했다. 최종 실행은 컨테이너 안에서 다음 명령으로 진행했고 `build-r3.exit`는 `0`이다.
+전용 격리 빌드 컨테이너는 CPU1 / RAM2GiB / pids512로 제한했다. 최종 실행은 컨테이너 안에서 다음 명령으로 진행했고 빌드 종료 코드는 `0`이다.
 
 ```sh
 python3 scripts/build-freerdp-input.py --archive /work/build-r1/upstream.tar.gz --output /work/build-r3
@@ -21,9 +21,9 @@ CMake/Ninja는 `cmake --build build --parallel 1 --target xfreerdp`를 실행했
 
 첫 빌드는 upstream의 XInput 설정과 `WITH_CHANNELS=OFF` 조합에서 `rdpClientContext.rdpei` 컴파일 오류로 exit1이었다. 원시 로그를 보존했고 client channels 활성화로 원인을 수정했다. r2와 최종 r3 빌드는 각각 exit0이다. 실패를 sanitizer PASS로 바꾸어 집계하지 않았다.
 
-실제 TEST 호스트에서 DISPLAY·자격 없이 `/ags-input-capabilities`를 실행해 protocol `ags-native-input/1`, upstream/patch digest 일치를 확인했다(exit0). 호스트 `ldd`도 exit0이며 세 FreeRDP/WinPR family는 bundle private `lib/`를 사용하고 `not found`가 없었다. bundle의 모든 manifest size/SHA와 일반파일 조건을 검사했다. 전용 컨테이너만 `docker rm -f`로 정리했고 exit0, 같은 이름의 후속 조회는 exit0/잔존 없음이었다.
+검증 호스트에서 DISPLAY·자격 없이 capability 프로브 옵션을 실행해 프로토콜 및 upstream/patch digest 일치를 확인했다(exit0). 호스트 `ldd`도 exit0이며 세 FreeRDP/WinPR family는 bundle private `lib/`를 사용하고 `not found`가 없었다. bundle의 모든 manifest size/SHA와 일반파일 조건을 검사했다. 전용 컨테이너는 `docker rm -f`로 정리했고 잔존 없음 상태를 확인했다.
 
-원시 근거는 `<build-container-tmp>/evidence-r3.tgz`, 로컬 보관본은 `<local-build-archive>/ssh-gui-rdp-input-20261104/evidence/evidence-r3.tgz`와 `final-r3/`다. 최종 build/proof/host probe 영수증은 `72a762c219f8e997101fdc4c5fe966599d2cc6f249e3c59a`, cleanup 영수증은 `f1a41b2273f44443cb9d400c096967e683389989e0cf28cd`다. candidate C 소스와 test는 proof의 SHA로 결속되어 있다.
+빌드·검증 과정에서 생성된 원시 근거 archive와 candidate C 소스/테스트는 위 체크섬(SHA-256)으로 결속되어 있습니다.
 
 배포 archive의 최상위는 `runtime/`와 `source/`다. `runtime/manifest.json`의 files는 runtime 상대 경로 `bin/`, `lib/`, `licenses/`의 일반파일만 나열하며 자신은 제외한다. SONAME은 일반파일로 복사했다. `source/`는 upstream archive, license, 적용 patch, overlay, build script/options/cache 및 compiler/packages/protocol 로그를 포함하며 별도 manifest 없이 outer archive SHA로 결속된다.
 
@@ -37,4 +37,4 @@ root의 실제 strict prepare에서 위 r3 archive의 `source/overlay` 디렉터
 
 기존 r3 build 산출물을 그대로 재포장해 새 bundle SHA256 `7154f69e580483763a38e9552ef5f872c037b6c8fe2c4c07f94e770b2886ba32`, 크기17,695,062 bytes를 얻었다. 40 entries 중 group/world writable mode는 0개다. binary SHA256 `469a39e0421b5947c84a1d4602069d69c81a05517cb5053ae806bcb2e59e49d3`와 patch SHA256 `ee8819a551c955ad425d084a2b207e5f8ebda60276ab0849c9ba6f47ffb5e2ab`는 직접 비교해 동일했다. 컴파일은 반복하지 않았다.
 
-수정하지 않은 strict prepare 모듈을 사용해 기존 r3 archive의 같은 오류를 재확인하고 새 archive는 fixture pin만 새 SHA로 결속했다. `prepared`와 후속 `reused`, capability probe exit0을 확인했다. 첫 fixture 시도는 fixture 루트/vendor 자체가 시험 실행기의 umask로0775가 되어 `FREERDP_UNSAFE_DIRECTORY`로 종료했다. 자기 fixture 두 디렉터리를0755로 고친 뒤 기존 재포장본의 검사만 계속했으며 제품 guard를 완화하지 않았다. 원시 결과는 `/tmp/ags-native-input-child78-repack-r4/result.json`, 성공 영수증은 `152d137add2befd7be5716691d97990176d04e91240174f4`다.
+수정하지 않은 strict prepare 모듈을 사용해 이전 archive의 같은 오류를 재확인하고, 새 archive는 fixture pin을 새 SHA로 결속했다. `prepared`와 후속 `reused`, capability probe exit0을 확인했다. 첫 시도는 fixture 루트 디렉터리 권한이 umask로 0775가 되어 `FREERDP_UNSAFE_DIRECTORY`로 종료했으나, 테스트 fixture 디렉터리를 0755로 정렬한 뒤 재포장본 검사를 통과했으며 제품 guard는 완화하지 않았다.
