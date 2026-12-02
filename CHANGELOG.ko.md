@@ -8,6 +8,14 @@
 
 ## [미발행]
 
+## [3.4.3] - 2026-12-03
+
+> `v3.4.3` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.4.3.ko.md](docs/releases/v3.4.3.ko.md)([English](docs/releases/v3.4.3.md))에서 확인할 수 있습니다.
+
+### 수정됨
+- **기존 `profiles.toml` 업그레이드 호환성 복원**: `[defaults]` 및 레거시 프로필 키(`group`, `role`, `announceAgent`, `timeout`, `maxChars`, `maxOutputBytes`, `approvalPolicy`, `session*`, `commandQuotaPerDay`, `transfer*`)를 폐기 경고와 함께 정상 수용하되 미등록 키와 타입 불일치는 계속 엄격히 거부하도록 복원했습니다.
+- **DB 마이그레이션 전 설정 선검증 순서 보장**: `ExpandOnStart` 스키마 마이그레이션 실행 전 대상·프로필 설정을 먼저 검증하도록 초기화 순서를 강제해 설정 오류 시 DB 선적용으로 인한 롤백 충돌을 차단했습니다.
+
 ## [3.4.2] - 2026-12-02
 
 > `v3.4.2` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.4.2.ko.md](docs/releases/v3.4.2.ko.md)([English](docs/releases/v3.4.2.md))에서 확인할 수 있습니다.

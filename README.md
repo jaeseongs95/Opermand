@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.4.2 .
+docker build -f docker/Dockerfile.java -t opermand:3.4.3 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.4.2
+  opermand:3.4.3
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 3.4.2:
+Core environment variables supported by Opermand 3.4.3:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -126,7 +126,7 @@ Core environment variables supported by Opermand 3.4.2:
 | `BRIDGE_VAULT_URL` | No | `""` | Optional `https://` HashiCorp Vault endpoint for secret references (`BRIDGE_VAULT_MOUNT`, default `secret`) |
 | `BRIDGE_SOURCE_URL` | No | `""` | Optional `https://` Corresponding Source URL shown in the Admin UI footer and MCP instructions |
 
-> **Upgrading from 2.x or earlier 3.x**: Opermand `3.4.2` adds persistent rotating administrator browser sessions (`15m–30d` policy, default `1d`), one-click release self-update with automatic rollback on systemd deployments, Flyway `V16` session expiration tracking, and stricter `strict` host key (`BRIDGE_HOST_KEY_MODE=strict`), client CLI, and command/path inspection defaults. See [v3.4.2 Release Notes](docs/releases/v3.4.2.md), [v3.4.1 Release Notes](docs/releases/v3.4.1.md), [v3.4.0 Release Notes](docs/releases/v3.4.0.md), [v3.3.0 Release Notes](docs/releases/v3.3.0.md), [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
+> **Upgrading from 2.x or earlier 3.x**: Opermand `3.4.3` adds persistent rotating administrator browser sessions (`15m–30d` policy, default `1d`), one-click release self-update with automatic rollback and pre-migration config validation on systemd deployments, Flyway `V16` session expiration tracking, and stricter `strict` host key (`BRIDGE_HOST_KEY_MODE=strict`), client CLI, and command/path inspection defaults. See [v3.4.3 Release Notes](docs/releases/v3.4.3.md), [v3.4.2 Release Notes](docs/releases/v3.4.2.md), [v3.4.1 Release Notes](docs/releases/v3.4.1.md), [v3.4.0 Release Notes](docs/releases/v3.4.0.md), [v3.3.0 Release Notes](docs/releases/v3.3.0.md), [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
 
 ## Security Model
 - **Strict Separation of Boundaries**: MCP authentication, administrator authentication (`token` or `oidc`), target SSH account permissions, and optional remote desktop credentials are enforced independently.
@@ -139,7 +139,8 @@ Core environment variables supported by Opermand 3.4.2:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v3.4.2 Release Notes](docs/releases/v3.4.2.md) | Latest 3.4.2 session, auth, command, SQL/LRU, installer hardening, and bilingual docs parity ([한국어](docs/releases/v3.4.2.ko.md)) |
+| [v3.4.3 Release Notes](docs/releases/v3.4.3.md) | Latest 3.4.3 legacy `profiles.toml` upgrade compatibility & pre-migration validation hotfix ([한국어](docs/releases/v3.4.3.ko.md)) |
+| [v3.4.2 Release Notes](docs/releases/v3.4.2.md) | 3.4.2 session, auth, command, SQL/LRU, installer hardening, and bilingual docs parity ([한국어](docs/releases/v3.4.2.ko.md)) |
 | [v3.4.1 Release Notes](docs/releases/v3.4.1.md) | 3.4.1 OIDC `iat` fallback fix for providers omitting `auth_time` ([한국어](docs/releases/v3.4.1.ko.md)) |
 | [v3.4.0 Release Notes](docs/releases/v3.4.0.md) | 3.4.0 persistent rotating admin sessions, one-click self-update, mobile History layout, and hardening ([한국어](docs/releases/v3.4.0.ko.md)) |
 | [v3.3.0 Release Notes](docs/releases/v3.3.0.md) | 3.3.0 security hardening, strict host key default, scoped MCP tokens, and client packaging ([한국어](docs/releases/v3.3.0.ko.md)) |
