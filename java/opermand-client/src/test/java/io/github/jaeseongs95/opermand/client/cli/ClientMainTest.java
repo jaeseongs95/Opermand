@@ -219,6 +219,25 @@ class ClientMainTest {
             "--uuid=12345678-1234-4234-8234-123456789abc"
         );
         assertThat(statEq.exitCode).isZero();
+
+        // Missing required option, null array elements in args, watch without --wait, and IOException from stdin
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "record", "--host=codex"
+        ).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            null, "--help"
+        ).exitCode).isZero();
+        InvocationResult watchNoWait = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "watch", "req-nowait", "--host=codex", "--session=s-eq"
+        );
+        assertThat(watchNoWait.exitCode).isZero();
+        InputStream failingIn = new InputStream() {
+            @Override public int available() throws java.io.IOException { throw new java.io.IOException("broken-pipe"); }
+            @Override public int read() { return -1; }
+        };
+        assertThat(invoke(env, failingIn, new StubTransport(),
+            "--inbox=" + inboxFile, "--host=codex"
+        ).exitCode).isZero();
     }
 
     private static StandardEnvironment testEnv(Map<String, Object> properties) {

@@ -466,6 +466,136 @@ class AdminRequestHelperTest {
         assertThatThrownBy(() -> helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, riskyOp, classifier))
             .isInstanceOf(AdminApiException.class)
             .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
+
+        // Null operation or null auth is a no-op
+        helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, null, classifier);
+        helper.requireStepUpIfHighRisk(staleReq, null, riskyOp, classifier);
+
+        // SourceInput, AgentCliInput, UploadInput (REPLACE/SUDO), and DownloadInput (SUDO) all require step-up;
+        // safe UploadInput (FAIL_IF_EXISTS + NONE) and DownloadInput (NONE) do not.
+        var sampleDigest = digester.digestUtf8("intent");
+        var sourceOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
+            io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
+                digester, new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-src-op-000001"),
+                new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
+                t.id(), resolved.revision(), t.writeProfile(),
+                new io.github.jaeseongs95.opermand.domain.operation.SourceInput(
+                    new io.github.jaeseongs95.opermand.domain.text.CommandText("python3 -c 'pass'"),
+                    sampleDigest, sampleDigest, 4,
+                    new io.github.jaeseongs95.opermand.domain.text.Utf8Text("[]"),
+                    new io.github.jaeseongs95.opermand.domain.text.Utf8Text("/tmp"),
+                    io.github.jaeseongs95.opermand.domain.operation.Elevation.NONE,
+                    sampleDigest,
+                    new io.github.jaeseongs95.opermand.domain.text.Utf8Text(""),
+                    new io.github.jaeseongs95.opermand.domain.text.Utf8Text("")
+                ),
+                new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
+                new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
+            ),
+            new io.github.jaeseongs95.opermand.domain.id.OperationId("c".repeat(48)), NOW, admission
+        );
+        var cliOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
+            io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
+                digester, new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-cli-op-000001"),
+                new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
+                t.id(), resolved.revision(), t.writeProfile(),
+                new io.github.jaeseongs95.opermand.domain.operation.AgentCliInput(sampleDigest),
+                new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
+                new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
+            ),
+            new io.github.jaeseongs95.opermand.domain.id.OperationId("d".repeat(48)), NOW, admission
+        );
+        var uploadSafeOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
+            io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
+                digester, new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-upl-safe-0001"),
+                new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
+                t.id(), resolved.revision(), t.writeProfile(),
+                new io.github.jaeseongs95.opermand.domain.operation.UploadInput(
+                    new io.github.jaeseongs95.opermand.domain.id.ArtifactId("a".repeat(48)),
+                    new io.github.jaeseongs95.opermand.domain.path.PosixRemotePath("/tmp/safe.txt"),
+                    new io.github.jaeseongs95.opermand.domain.file.FileName("safe.txt"),
+                    12L, sampleDigest,
+                    io.github.jaeseongs95.opermand.domain.operation.OverwriteMode.FAIL_IF_EXISTS,
+                    io.github.jaeseongs95.opermand.domain.operation.Elevation.NONE,
+                    new io.github.jaeseongs95.opermand.domain.file.FileBinding.Unbound(),
+                    io.github.jaeseongs95.opermand.domain.operation.UploadProtocol.MCP_JSON_V1
+                ),
+                new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
+                new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
+            ),
+            new io.github.jaeseongs95.opermand.domain.id.OperationId("e".repeat(48)), NOW, admission
+        );
+        var uploadReplaceOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
+            io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
+                digester, new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-upl-repl-0001"),
+                new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
+                t.id(), resolved.revision(), t.writeProfile(),
+                new io.github.jaeseongs95.opermand.domain.operation.UploadInput(
+                    new io.github.jaeseongs95.opermand.domain.id.ArtifactId("b".repeat(48)),
+                    new io.github.jaeseongs95.opermand.domain.path.PosixRemotePath("/tmp/repl.txt"),
+                    new io.github.jaeseongs95.opermand.domain.file.FileName("repl.txt"),
+                    12L, sampleDigest,
+                    io.github.jaeseongs95.opermand.domain.operation.OverwriteMode.REPLACE,
+                    io.github.jaeseongs95.opermand.domain.operation.Elevation.NONE,
+                    new io.github.jaeseongs95.opermand.domain.file.FileBinding.Unbound(),
+                    io.github.jaeseongs95.opermand.domain.operation.UploadProtocol.MCP_JSON_V1
+                ),
+                new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
+                new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
+            ),
+            new io.github.jaeseongs95.opermand.domain.id.OperationId("f".repeat(48)), NOW, admission
+        );
+        var downloadSudoOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
+            io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
+                digester, new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-dnl-sudo-0001"),
+                new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
+                t.id(), resolved.revision(), t.writeProfile(),
+                new io.github.jaeseongs95.opermand.domain.operation.DownloadInput(
+                    new io.github.jaeseongs95.opermand.domain.path.PosixRemotePath("/etc/shadow"),
+                    io.github.jaeseongs95.opermand.domain.operation.Elevation.SUDO,
+                    new io.github.jaeseongs95.opermand.domain.file.FileBinding.Unbound(),
+                    new io.github.jaeseongs95.opermand.domain.text.Utf8Text(""),
+                    new io.github.jaeseongs95.opermand.domain.text.Utf8Text("")
+                ),
+                new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
+                new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
+            ),
+            new io.github.jaeseongs95.opermand.domain.id.OperationId("1".repeat(48)), NOW, admission
+        );
+
+        helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, uploadSafeOp, classifier);
+        for (var highOp : List.of(sourceOp, cliOp, uploadReplaceOp, downloadSudoOp)) {
+            assertThatThrownBy(() -> helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, highOp, classifier))
+                .isInstanceOf(AdminApiException.class)
+                .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
+            helper.requireStepUpIfHighRisk(freshReq, ownerSessionAuth, highOp, classifier);
+        }
+
+        // OperatorToken and ViewerToken reverifyPrincipal paths
+        WebSecuritySettings multiRoleSettings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
+            "", "", null, "", null, "", "", false, false, false,
+            SecretValue.of("viewer_token_for_helper_test_0123456"),
+            SecretValue.of("operator_token_for_helper_test_01234"),
+            java.time.Duration.ofMinutes(15), Map.of()
+        );
+        AdminRequestHelper multiRoleHelper = new AdminRequestHelper(mapper, deviceService, sessionAdapter, multiRoleSettings, () -> List.of(), id -> new TargetLookup.NotRegistered(id));
+
+        TestingAuthenticationToken opAuth = new TestingAuthenticationToken(new AdminPrincipal.OperatorToken(), null, "ROLE_OPERATOR");
+        opAuth.setAuthenticated(true);
+        MockHttpServletRequest opOkReq = new MockHttpServletRequest();
+        opOkReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer operator_token_for_helper_test_01234");
+        assertThat(multiRoleHelper.reverifyPrincipal(opOkReq, opAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.OperatorToken.class);
+        assertThatThrownBy(() -> multiRoleHelper.reverifyPrincipal(new MockHttpServletRequest(), opAuth, "UNAUTHENTICATED"))
+            .isInstanceOf(AdminApiException.class);
+
+        TestingAuthenticationToken vwAuth = new TestingAuthenticationToken(new AdminPrincipal.ViewerToken(), null, "ROLE_VIEWER");
+        vwAuth.setAuthenticated(true);
+        MockHttpServletRequest vwOkReq = new MockHttpServletRequest();
+        vwOkReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer viewer_token_for_helper_test_0123456");
+        assertThat(multiRoleHelper.reverifyPrincipal(vwOkReq, vwAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.ViewerToken.class);
+        assertThatThrownBy(() -> multiRoleHelper.reverifyPrincipal(new MockHttpServletRequest(), vwAuth, "UNAUTHENTICATED"))
+            .isInstanceOf(AdminApiException.class);
     }
 
     private AdminRequestHelper defaultHelper(List<Target> targets, TargetSource source) {
