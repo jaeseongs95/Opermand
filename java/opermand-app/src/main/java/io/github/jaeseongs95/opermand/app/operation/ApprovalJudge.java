@@ -33,8 +33,12 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
+import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 
 /**
@@ -119,9 +123,27 @@ public class ApprovalJudge {
                 ApprovalSubject subject = submitted(platform, source);
                 yield rules.decideCommand(lookup, subject, lookup instanceof RuleLookup.Rule found && subject.deniedBy(found.rule()), false);
             }
-            case UploadInput upload -> rules.decideUpload(lookup, upload.elevation() == Elevation.SUDO, upload.overwrite() == OverwriteMode.REPLACE);
-            case DownloadInput download -> rules.decideDownload(lookup, download.elevation() == Elevation.SUDO);
+            case UploadInput upload -> rules.decideUpload(
+                lookup,
+                upload.elevation() == Elevation.SUDO,
+                upload.overwrite() == OverwriteMode.REPLACE,
+                hasConfinedTransferRoot(target)
+            );
+            case DownloadInput download -> rules.decideDownload(
+                lookup,
+                download.elevation() == Elevation.SUDO,
+                hasConfinedTransferRoot(target)
+            );
             case AgentCliInput agentCli -> DecisionReason.AGENT_CLI_REVIEW;
+        };
+    }
+
+    /** Automatic uploads/downloads fail closed unless the target confines transfers to a non-root directory (or testServer bypasses policy). */
+    private static boolean hasConfinedTransferRoot(ResolvedTarget target) {
+        return switch (target.target().os()) {
+            case LINUX -> target.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root
+                && !root.value().basename().isEmpty();
+            case WINDOWS -> target.target().windows().workdir() instanceof Setting.Given<WindowsDirectory>;
         };
     }
 

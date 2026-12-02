@@ -177,6 +177,10 @@ public final class ClientCommand {
         HookContext context = readHookContext();
         String sessionId = firstNonBlank(parsed.sessionId, context.sessionId);
         String event = firstNonBlank(parsed.event, context.event);
+        if ("claude-code".equals(host) && "PostToolUse".equals(event)
+            && context.toolName != null && !isOpermandToolName(context.toolName)) {
+            return 0;
+        }
 
         CompletionInbox inbox = openInbox(parsed.inbox);
         List<CompletionNotice> pending;
@@ -424,11 +428,11 @@ public final class ClientCommand {
         try {
             byte[] raw = in.readNBytes(MAX_STDIN_BYTES);
             if (raw.length == 0) {
-                return new HookContext(null, null);
+                return new HookContext(null, null, null);
             }
             String text = new String(raw, StandardCharsets.UTF_8).trim();
             if (text.isEmpty()) {
-                return new HookContext(null, null);
+                return new HookContext(null, null, null);
             }
             JsonNode node = jsonMapper.readTree(text);
             if (!node.isObject()) {
@@ -436,10 +440,17 @@ public final class ClientCommand {
             }
             String sessionId = firstNonBlank(textField(node, "session_id"), textField(node, "sessionId"));
             String event = firstNonBlank(textField(node, "hook_event_name"), textField(node, "event"));
-            return new HookContext(sessionId, event);
+            String toolName = firstNonBlank(textField(node, "tool_name"), textField(node, "toolName"));
+            return new HookContext(sessionId, event, toolName);
         } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Failed reading/parsing hook stdin context: " + ex.getMessage(), ex);
         }
+    }
+
+    private static boolean isOpermandToolName(String toolName) {
+        String lower = toolName.toLowerCase(Locale.ROOT);
+        return lower.startsWith("mcp__")
+            && (lower.contains("ssh") || lower.contains("opermand") || lower.contains("portal"));
     }
 
     private static String textField(JsonNode node, String field) {
@@ -689,7 +700,7 @@ public final class ClientCommand {
         }
     }
 
-    private record HookContext(String sessionId, String event) {
+    private record HookContext(String sessionId, String event, String toolName) {
     }
 
     private static final class ParsedArgs {

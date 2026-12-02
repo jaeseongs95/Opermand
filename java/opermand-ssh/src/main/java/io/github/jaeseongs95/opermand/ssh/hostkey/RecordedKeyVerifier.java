@@ -11,15 +11,15 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
 
 /**
  * Checks the host key of a profile that pins none, by the mode of the installation: {@code tofu} records the first key of a host and refuses a different one later,
- * {@code strict} accepts only a host that is already recorded, {@code insecure} accepts every key (CR-20 to CR-22). The record is the {@code known_hosts} file behind
- * {@link ObservingKnownHosts}; in {@code insecure} mode there is none. A refusal is reported to {@link HostKeyEvents} once.
+ * and {@code strict} accepts only a host that is already recorded. The record is the {@code known_hosts} file behind
+ * {@link ObservingKnownHosts}. A refusal is reported to {@link ServerKeyPolicy} once.
  */
 final class RecordedKeyVerifier implements ServerKeyVerifier {
 
     private final HostKeyMode mode;
     private final ServerKeyVerifier knownHosts;
 
-    /** @param knownHosts the verifier that holds the record; not asked in {@code insecure} mode */
+    /** @param knownHosts the verifier that holds the record */
     RecordedKeyVerifier(HostKeyMode mode, ServerKeyVerifier knownHosts) {
         this.mode = mode;
         this.knownHosts = knownHosts;
@@ -27,9 +27,6 @@ final class RecordedKeyVerifier implements ServerKeyVerifier {
 
     @Override
     public boolean verifyServerKey(ClientSession session, SocketAddress remoteAddress, PublicKey serverKey) {
-        if (mode == HostKeyMode.INSECURE) {
-            return true;
-        }
         boolean accepted = knownHosts.verifyServerKey(session, remoteAddress, serverKey);
         if (!accepted) {
             HostKeyRefusal.Reason reason = session.getAttribute(ObservingKnownHosts.REASON);

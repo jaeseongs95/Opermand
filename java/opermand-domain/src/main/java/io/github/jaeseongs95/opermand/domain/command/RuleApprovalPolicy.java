@@ -53,28 +53,28 @@ public final class RuleApprovalPolicy {
         return DecisionReason.NO_MATCHING_RULE;
     }
 
-    /** An upload runs by rule only when the switch is on and it neither replaces a file nor uses elevated rights (2.x app.mjs:273-278). */
-    public DecisionReason decideUpload(RuleLookup lookup, boolean elevated, boolean overwrites) {
+    /** An upload runs by rule only when the switch is on, transfers are confined to a target root, and it neither replaces a file nor uses elevated rights (2.x app.mjs:273-278). */
+    public DecisionReason decideUpload(RuleLookup lookup, boolean elevated, boolean overwrites, boolean rootConfined) {
         Objects.requireNonNull(lookup, "lookup");
         if (lookup instanceof RuleLookup.Rule found) {
             if (found.rule().testServer().isOn()) {
                 return DecisionReason.TEST_SERVER_BYPASS;
             }
-            if (found.rule().automaticUploads().isOn() && !elevated && !overwrites) {
+            if (found.rule().automaticUploads().isOn() && !elevated && !overwrites && rootConfined) {
                 return DecisionReason.AUTOMATIC_UPLOAD;
             }
         }
         return DecisionReason.NO_MATCHING_RULE;
     }
 
-    /** A download runs by rule when the switch is on; elevated rights also need the sudo switch (2.x app.mjs:279-284). */
-    public DecisionReason decideDownload(RuleLookup lookup, boolean elevated) {
+    /** A download runs by rule when the switch is on and transfers are confined to a target root; elevated rights also need the sudo switch (2.x app.mjs:279-284). */
+    public DecisionReason decideDownload(RuleLookup lookup, boolean elevated, boolean rootConfined) {
         Objects.requireNonNull(lookup, "lookup");
         if (lookup instanceof RuleLookup.Rule found) {
             if (found.rule().testServer().isOn()) {
                 return DecisionReason.TEST_SERVER_BYPASS;
             }
-            if (found.rule().automaticDownloads().isOn() && (!elevated || found.rule().automaticSudo().isOn())) {
+            if (found.rule().automaticDownloads().isOn() && (!elevated || found.rule().automaticSudo().isOn()) && rootConfined) {
                 return DecisionReason.AUTOMATIC_DOWNLOAD;
             }
         }

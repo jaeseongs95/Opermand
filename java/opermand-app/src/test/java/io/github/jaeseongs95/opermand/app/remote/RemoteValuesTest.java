@@ -10,11 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
-import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
-import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
-import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
-import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
@@ -145,21 +141,6 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> new UploadRequest(TARGET, null, 1, DIGEST, OverwriteMode.REPLACE, new FileAccess.Direct(), none, TransferLimits.defaults()))
             .isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new DownloadRequest(TARGET, path, null, none, TransferLimits.defaults())).isInstanceOf(NullPointerException.class);
-    }
-
-    @Test
-    @DisplayName("a stream's end is EXITED exactly when an exit was seen, and the close of a channel alone never makes the cleanup complete")
-    void streamEndHoldsTheEvidenceRule() {
-        assertThat(new StreamEnd(ExecutionReason.EXIT, RemoteState.EXITED, new ExitStatus.Exited(0), CleanupState.COMPLETE).cleanup()).isEqualTo(CleanupState.COMPLETE);
-        assertThat(new StreamEnd(ExecutionReason.CANCEL, RemoteState.UNKNOWN, new ExitStatus.NoExit(), CleanupState.INCOMPLETE).remoteState()).isEqualTo(RemoteState.UNKNOWN);
-        assertThat(new StreamEnd(ExecutionReason.TRANSPORT_LOST, RemoteState.UNKNOWN, new ExitStatus.NoExit(), CleanupState.COMPLETE).reason())
-            .isEqualTo(ExecutionReason.TRANSPORT_LOST);
-        assertThatThrownBy(() -> new StreamEnd(ExecutionReason.CANCEL, RemoteState.UNKNOWN, new ExitStatus.NoExit(), CleanupState.COMPLETE))
-            .as("a close without an exit and with the session alive proves nothing").isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new StreamEnd(ExecutionReason.CANCEL, RemoteState.EXITED, new ExitStatus.NoExit(), CleanupState.INCOMPLETE)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new StreamEnd(ExecutionReason.CANCEL, RemoteState.UNKNOWN, new ExitStatus.Exited(1), CleanupState.INCOMPLETE)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new StreamEnd(ExecutionReason.EXIT, RemoteState.UNKNOWN, new ExitStatus.NoExit(), CleanupState.INCOMPLETE)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new StreamEnd(ExecutionReason.DEADLINE, RemoteState.EXITED, new ExitStatus.Exited(0), CleanupState.COMPLETE)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

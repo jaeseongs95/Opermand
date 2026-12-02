@@ -44,7 +44,6 @@ import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.ssh.platform.AgentCliLayout;
-import io.github.jaeseongs95.opermand.ssh.platform.AgentCliStep;
 import io.github.jaeseongs95.opermand.ssh.sftp.SessionAcquisition;
 import io.github.jaeseongs95.opermand.ssh.sftp.SessionLease;
 import io.github.jaeseongs95.opermand.ssh.sftp.SessionSource;
@@ -75,7 +74,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Installs an agent CLI on a target and reads its state (stage 3 design 6.2, decision Q3, ruling of the review of external programs). It works over SFTP and in Java; the
- * one command it runs on the target is the unpacking of the package ({@link AgentCliStep#UNPACK}). The order is the one that makes the result honest:
+ * one command it runs on the target is the unpacking of the package ({@link AgentCliPlan#unpackCommand()}). The order is the one that makes the result honest:
  * <ol>
  *   <li>this server checks the SHA-512 integrity of the package against the release the owner approved, before anything is sent: a package that does not match is
  *       {@code Refused(PACKAGE_INTEGRITY_MISMATCH)} and the target is never contacted;</li>
@@ -307,7 +306,7 @@ public class AgentCliInstaller implements AgentCliInstallerPort {
 
         /** The unpack command, sent once; null when it ended with 0. */
         private AgentCliInstallResult unpack() {
-            PreparedCommand command = new PreparedCommand(AgentCliStep.UNPACK.in(plan).commandLine(), StdinBytes.none(), CommandKind.COMMAND);
+            PreparedCommand command = new PreparedCommand(plan.unpackCommand().commandLine(), StdinBytes.none(), CommandKind.COMMAND);
             ExecutionLimits limits = new ExecutionLimits(remaining(), ExecutionLimits.DEFAULT_STOP_GRACE, SMALL_OUTPUT);
             Collected output = new Collected();
             ExecutionOutcome outcome = executor.run(new RemoteExecution(request.target(), command, limits, ExecReply.NOT_AWAITED), output, control).outcome();

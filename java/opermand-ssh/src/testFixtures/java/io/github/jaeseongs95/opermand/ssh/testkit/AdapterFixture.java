@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.ssh.testkit;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy;
 import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
@@ -12,7 +14,6 @@ import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
 import io.github.jaeseongs95.opermand.app.remote.ForwardRequest;
-import io.github.jaeseongs95.opermand.app.remote.StreamRequest;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.ProfileLookup;
 import io.github.jaeseongs95.opermand.app.remote.ProfileSource;
@@ -35,7 +36,6 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.ssh.exec.ChannelSignals;
 import io.github.jaeseongs95.opermand.ssh.exec.ExecOutcomes;
 import io.github.jaeseongs95.opermand.ssh.exec.MinaRemoteExecutor;
-import io.github.jaeseongs95.opermand.ssh.exec.MinaRemoteStreamExecutor;
 import io.github.jaeseongs95.opermand.ssh.forward.MinaRemoteForwarder;
 import io.github.jaeseongs95.opermand.ssh.session.ChannelOpening;
 import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
@@ -44,6 +44,9 @@ import io.github.jaeseongs95.opermand.ssh.session.SessionConnector;
 import io.github.jaeseongs95.opermand.ssh.session.SshAlgorithmPolicy;
 import io.github.jaeseongs95.opermand.ssh.session.SessionReapSettings;
 import io.github.jaeseongs95.opermand.ssh.session.SshSessionPool;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
@@ -113,7 +116,7 @@ public final class AdapterFixture implements AutoCloseable {
     private final SshSessionPool pool;
     private final MinaRemoteExecutor executor;
     private final MinaRemoteForwarder forwarder;
-    private final MinaRemoteStreamExecutor streams;
+    private final Path tempKnownHostsDir;
 
     private AdapterFixture(SshSettings settings, SessionReapSettings reap, UnaryOperator<TaskExecutor> commandExecutor) {
         scheduler = new ThreadPoolTaskScheduler();
@@ -125,17 +128,21 @@ public final class AdapterFixture implements AutoCloseable {
         taskExecutor.setDaemon(true);
         Clock clock = this.clock;
         SshAlgorithmPolicy algorithms = new SshAlgorithmPolicy();
-        // The mode is insecure, so only a pinned key is checked: it is the pin of a profile that the session tests exercise (the modes are the tests of ServerKeyPolicy).
-        SshSettings insecure = new SshSettings(settings.connectTimeout(), settings.heartbeatInterval(), settings.heartbeatNoReplyMax(), settings.idleProbeAfter(),
-            settings.execReplyTimeout(), settings.channelPermits(), settings.consecutiveOpenRejections(), HostKeyMode.INSECURE, settings.knownHosts());
-        ServerKeyPolicy hostKeys = new ServerKeyPolicy(insecure, new PrivateFiles(List.of()));
+        try {
+            tempKnownHostsDir = Files.createTempDirectory("opermand-adapter-kh-");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        // Tests with unpinned profiles use TOFU against an isolated temporary known_hosts file (the modes are tested by ServerKeyPolicy).
+        SshSettings tofuSettings = new SshSettings(settings.connectTimeout(), settings.heartbeatInterval(), settings.heartbeatNoReplyMax(), settings.idleProbeAfter(),
+            settings.execReplyTimeout(), settings.channelPermits(), settings.consecutiveOpenRejections(), HostKeyMode.TOFU, tempKnownHostsDir.resolve("known_hosts"));
+        ServerKeyPolicy hostKeys = new ServerKeyPolicy(tofuSettings, new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
         SessionConnector connector = new SessionConnector(new ProxyJumpResolver(profiles, credentials), new MinaClientFactory(settings, algorithms), hostKeys, settings);
         pool = new SshSessionPool(settings, connector, clock, taskExecutor, scheduler, reap);
         pool.afterPropertiesSet();
         executor = new MinaRemoteExecutor(pool, scheduler, commandExecutor.apply(taskExecutor), clock, new ChannelSignals(), settings, new ExecOutcomes());
         ChannelOpening opening = new ChannelOpening(scheduler, clock);
         forwarder = new MinaRemoteForwarder(pool, opening, scheduler, taskExecutor, clock);
-        streams = new MinaRemoteStreamExecutor(pool, opening, scheduler, clock, new ChannelSignals(), settings);
     }
 
     /** The 2.x defaults of {@link SshSettings} with a file of known hosts that is never read (the verifier of the fixture decides). */
@@ -186,18 +193,9 @@ public final class AdapterFixture implements AutoCloseable {
         return forwarder;
     }
 
-    public MinaRemoteStreamExecutor streams() {
-        return streams;
-    }
-
     /** A request to forward a loopback port to {@code host}:{@code port} through the profile {@code alias}. */
     public static ForwardRequest forwardTo(String alias, String host, int port, ExecutionLimits limits) {
         return new ForwardRequest(target(alias), host, port, limits);
-    }
-
-    /** A request to start the command line through the profile {@code alias} with its streams open; no standard input to start with. */
-    public static StreamRequest streamOf(String alias, String commandLine, ExecutionLimits limits, ExecReply reply) {
-        return new StreamRequest(target(alias), new PreparedCommand(commandLine, StdinBytes.none(), CommandKind.COMMAND), limits, reply);
     }
 
     private static RemoteTarget target(String alias) {
@@ -257,5 +255,11 @@ public final class AdapterFixture implements AutoCloseable {
     public void close() {
         pool.destroy();
         scheduler.shutdown();
+        try {
+            Files.deleteIfExists(tempKnownHostsDir.resolve("known_hosts"));
+            Files.deleteIfExists(tempKnownHostsDir);
+        } catch (IOException ignored) {
+            // Best-effort cleanup of test fixture temp directory.
+        }
     }
 }

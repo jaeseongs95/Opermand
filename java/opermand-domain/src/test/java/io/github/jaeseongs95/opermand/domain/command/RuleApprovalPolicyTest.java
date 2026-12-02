@@ -67,8 +67,8 @@ class RuleApprovalPolicyTest {
         TargetRule rule = RuleFixture.rule().denied("rm").testServer().build();
         assertThat(command(rule, "rm -rf /tmp/x", complete("rm"), false)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
         assertThat(command(rule, "sudo id", sudoNames("sudo", "id"), false)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
-        assertThat(policy.decideUpload(new RuleLookup.Rule(rule), true, true)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
-        assertThat(policy.decideDownload(new RuleLookup.Rule(rule), true)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
+        assertThat(policy.decideUpload(new RuleLookup.Rule(rule), true, true, false)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
+        assertThat(policy.decideDownload(new RuleLookup.Rule(rule), true, false)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
         assertThat(command(RuleFixture.rule().denied("rm").build(), "rm x", complete("rm"), false)).isEqualTo(DecisionReason.POLICY_DENIED);
     }
 
@@ -89,26 +89,29 @@ class RuleApprovalPolicyTest {
     }
 
     @Test
-    @DisplayName("an upload runs by rule only under its switch without overwriting or elevation; it is never refused")
+    @DisplayName("an upload runs by rule only under its switch with a confined root, without overwriting or elevation; it is never refused")
     void uploads() {
         RuleLookup on = new RuleLookup.Rule(RuleFixture.rule().uploads().build());
-        assertThat(policy.decideUpload(on, false, false)).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
-        assertThat(policy.decideUpload(on, false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
-        assertThat(policy.decideUpload(on, true, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
-        assertThat(policy.decideUpload(new RuleLookup.Rule(RuleFixture.rule().build()), false, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
-        assertThat(policy.decideUpload(new RuleLookup.NoRule(), false, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideUpload(on, false, false, true)).isEqualTo(DecisionReason.AUTOMATIC_UPLOAD);
+        assertThat(policy.decideUpload(on, false, false, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideUpload(on, false, true, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideUpload(on, true, false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideUpload(new RuleLookup.Rule(RuleFixture.rule().build()), false, false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideUpload(new RuleLookup.NoRule(), false, false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         assertThat(DecisionReason.AUTOMATIC_UPLOAD.kind()).isEqualTo(DecisionKind.EXECUTE);
     }
 
     @Test
-    @DisplayName("a download runs by rule under its switch; elevation also needs the sudo switch")
+    @DisplayName("a download runs by rule under its switch with a confined root; elevation also needs the sudo switch")
     void downloads() {
         RuleLookup on = new RuleLookup.Rule(RuleFixture.rule().downloads().build());
-        assertThat(policy.decideDownload(on, false)).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
-        assertThat(policy.decideDownload(on, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
-        assertThat(policy.decideDownload(new RuleLookup.Rule(RuleFixture.rule().downloads().sudo().build()), true)).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
-        assertThat(policy.decideDownload(new RuleLookup.Rule(RuleFixture.rule().build()), false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
-        assertThat(policy.decideDownload(new RuleLookup.NoRule(), false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideDownload(on, false, true)).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
+        assertThat(policy.decideDownload(on, false, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideDownload(on, true, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideDownload(new RuleLookup.Rule(RuleFixture.rule().downloads().sudo().build()), true, true)).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
+        assertThat(policy.decideDownload(new RuleLookup.Rule(RuleFixture.rule().downloads().sudo().build()), true, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideDownload(new RuleLookup.Rule(RuleFixture.rule().build()), false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThat(policy.decideDownload(new RuleLookup.NoRule(), false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
     private DecisionReason command(TargetRule rule, String text, CommandLineAnalysis analysis, boolean readOnly) {

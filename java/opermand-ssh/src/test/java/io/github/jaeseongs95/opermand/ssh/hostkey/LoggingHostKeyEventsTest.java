@@ -57,19 +57,6 @@ class LoggingHostKeyEventsTest {
     }
 
     @Test
-    @DisplayName("building the policy in insecure mode logs one WARN that says every host key is accepted")
-    void insecureModeIsAWarningAtStart() throws IOException {
-        Path knownHosts = Files.createDirectory(root.resolve("state")).resolve("known_hosts");
-
-        new ServerKeyPolicy(settings(HostKeyMode.INSECURE, knownHosts), TestFiles.privateFiles());
-
-        assertThat(appender.list).singleElement().satisfies(event -> {
-            assertThat(event.getLevel()).isEqualTo(Level.WARN);
-            assertThat(event.getFormattedMessage()).contains("insecure").contains("every host key is accepted");
-        });
-    }
-
-    @Test
     @DisplayName("the tofu and strict modes log nothing when the policy is built")
     void theOtherModesAreSilentAtStart() throws IOException {
         Path knownHosts = Files.createDirectory(root.resolve("state")).resolve("known_hosts");

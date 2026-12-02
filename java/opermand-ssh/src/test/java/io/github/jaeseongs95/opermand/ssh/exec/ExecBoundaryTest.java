@@ -13,13 +13,7 @@ import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
 import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
-import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
-import io.github.jaeseongs95.opermand.app.remote.StreamEnd;
-import io.github.jaeseongs95.opermand.app.remote.StreamOpenResult;
-import io.github.jaeseongs95.opermand.app.remote.StreamRequest;
-import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
-import io.github.jaeseongs95.opermand.app.remote.UnconfirmedCause;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.CaptureState;
@@ -37,13 +31,9 @@ import io.github.jaeseongs95.opermand.domain.operation.Truncation;
 import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
-import io.github.jaeseongs95.opermand.ssh.session.ChannelOpening;
 import io.github.jaeseongs95.opermand.ssh.session.TestChannelLeases;
-import io.github.jaeseongs95.opermand.ssh.sftp.TransferWatch;
 import io.github.jaeseongs95.opermand.ssh.testkit.AdapterFixture;
-import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -74,7 +64,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.util.unit.DataSize;
 
 @Timeout(60)
@@ -487,198 +476,5 @@ class ExecBoundaryTest {
         Field confirmed = ExecSupervisor.class.getDeclaredField("processTreeCleanupConfirmed");
         confirmed.setAccessible(true);
         assertThat(confirmed.getBoolean(sup)).isFalse();
-    }
-
-    // ---- StreamSession & MinaRemoteStreamExecutor boundary tests ----
-
-    @Test
-    @DisplayName("StreamSession maps registerChannel failures, reply silence/cancel/close, initial stdin errors, and release timeouts")
-    void streamSessionBoundaryAndFailurePaths() throws Exception {
-        StreamRequest req = new StreamRequest(
-            TARGET,
-            new PreparedCommand("cat", new StdinBytes("hello".getBytes(StandardCharsets.UTF_8)), CommandKind.COMMAND),
-            new ExecutionLimits(Duration.ofSeconds(2), Duration.ofMillis(30), DataSize.ofKilobytes(64)),
-            ExecReply.AWAITED);
-
-        ThreadPoolTaskScheduler realSched = new ThreadPoolTaskScheduler();
-        realSched.setPoolSize(2);
-        realSched.initialize();
-        try {
-            ChannelOpening opening = new ChannelOpening(realSched, Clock.systemUTC());
-
-            // 1. registerChannel fails on live session -> Refused(CHANNEL_OPEN_FAILED)
-            ClientSession liveFail = stubClientSession(true, failingConnectionService(new IOException("reg fail")), null, null);
-            TestChannelLeases.Handle hLive = TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK);
-            StreamSession ssLive = new StreamSession(req, hLive.lease(), opening,
-                new RecordingScheduler(new ArrayList<>()), FIXED_CLOCK, new ChannelSignals(), AdapterFixture.defaultSettings());
-            assertThat(ssLive.open(new ExecutionControl(new CancelSource(), () -> { })))
-                .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
-
-            // 2. registerChannel fails on dead session -> sessionLost + Refused(TRANSPORT_LOST)
-            ClientSession deadFail = stubClientSession(false, failingConnectionService(new RuntimeException("dead")), null, null);
-            TestChannelLeases.Handle hDead = TestChannelLeases.create(deadFail, false, 3, FIXED_CLOCK);
-            StreamSession ssDead = new StreamSession(req, hDead.lease(), opening,
-                new RecordingScheduler(new ArrayList<>()), FIXED_CLOCK, new ChannelSignals(), AdapterFixture.defaultSettings());
-            assertThat(ssDead.open(new ExecutionControl(new CancelSource(), () -> { })))
-                .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.TRANSPORT_LOST));
-            assertThat(hDead.retired()).isTrue();
-
-            // 3. decide() for Rejected, Stopped (post-write), Lost (pre-write & post-write)
-            Method decide = StreamSession.class.getDeclaredMethod("decide", ChannelOpening.Outcome.class, TransferWatch.class);
-            decide.setAccessible(true);
-            StreamSession ss = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), AdapterFixture.defaultSettings());
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), new CancelSource())) {
-                assertThat(decide.invoke(ss, new ChannelOpening.Outcome.Rejected(), watch))
-                    .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
-                assertThat(decide.invoke(ss, new ChannelOpening.Outcome.Lost(), watch))
-                    .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.TRANSPORT_LOST));
-            }
-
-            StreamSession ssPost = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), AdapterFixture.defaultSettings());
-            Field chF = StreamSession.class.getDeclaredField("channel");
-            chF.setAccessible(true);
-            SupervisedExecChannel ch = (SupervisedExecChannel) chF.get(ssPost);
-            Field rsF = SupervisedExecChannel.class.getDeclaredField("requestStarted");
-            rsF.setAccessible(true);
-            rsF.setBoolean(ch, true);
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), new CancelSource())) {
-                assertThat(decide.invoke(ssPost, new ChannelOpening.Outcome.Stopped(TransferFailureCause.CANCELLED), watch))
-                    .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CANCELLED));
-                assertThat(decide.invoke(ssPost, new ChannelOpening.Outcome.Lost(), watch))
-                    .isEqualTo(new StreamOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost()));
-            }
-
-            // 4. afterOpen: SILENT, STOPPED, CLOSED
-            Method afterOpen = StreamSession.class.getDeclaredMethod("afterOpen", TransferWatch.class);
-            afterOpen.setAccessible(true);
-
-            SshSettings fastReply = new SshSettings(Duration.ofSeconds(5), Duration.ofSeconds(5), 3, Duration.ofSeconds(30),
-                Duration.ofMillis(20), 4, 3, AdapterFixture.defaultSettings().hostKeyMode(), AdapterFixture.defaultSettings().knownHosts());
-            StreamSession ssSilent = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), fastReply);
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), new CancelSource())) {
-                assertThat(afterOpen.invoke(ssSilent, watch))
-                    .isEqualTo(new StreamOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost()));
-            }
-
-            CancelSource cancelNow = new CancelSource();
-            cancelNow.cancel();
-            StreamSession ssStopped = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), AdapterFixture.defaultSettings());
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), cancelNow)) {
-                assertThat(afterOpen.invoke(ssStopped, watch))
-                    .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CANCELLED));
-            }
-
-            StreamSession ssClosed = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), AdapterFixture.defaultSettings());
-            SupervisedExecChannel chClosed = (SupervisedExecChannel) chF.get(ssClosed);
-            chClosed.close(true);
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), new CancelSource())) {
-                assertThat(afterOpen.invoke(ssClosed, watch))
-                    .isEqualTo(new StreamOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost()));
-            }
-
-            // 5. writeInitialInput IOException (without watch fired -> Unconfirmed, and with watch fired -> Refused)
-            Method writeInit = StreamSession.class.getDeclaredMethod("writeInitialInput", TransferWatch.class);
-            writeInit.setAccessible(true);
-            StreamSession ssWriteFail = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), AdapterFixture.defaultSettings());
-            SupervisedExecChannel chWf = (SupervisedExecChannel) chF.get(ssWriteFail);
-            setInvertedIn(chWf, new OutputStream() {
-                @Override public void write(int b) throws IOException { throw new IOException("broken"); }
-                @Override public void write(byte[] b, int off, int len) throws IOException { throw new IOException("broken"); }
-            });
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), new CancelSource())) {
-                assertThat(writeInit.invoke(ssWriteFail, watch))
-                    .isEqualTo(new StreamOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost()));
-            }
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), cancelNow)) {
-                assertThat(writeInit.invoke(ssWriteFail, watch))
-                    .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CANCELLED));
-            }
-
-            // 5b. awaitReply interrupted -> restores interrupt flag and returns Refused(CANCELLED)
-            StreamSession ssIntReply = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), AdapterFixture.defaultSettings());
-            try (TransferWatch watch = new TransferWatch(realSched, Clock.systemUTC(), Duration.ofSeconds(5), new CancelSource())) {
-                Thread.currentThread().interrupt();
-                assertThat(afterOpen.invoke(ssIntReply, watch))
-                    .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CANCELLED));
-                assertThat(Thread.interrupted()).isTrue();
-            }
-
-            // 6. release() interrupted -> restores interrupt flag and settles; second settle() is a no-op
-            StreamRequest tinyGrace = new StreamRequest(TARGET, new PreparedCommand("x", StdinBytes.none(), CommandKind.COMMAND),
-                new ExecutionLimits(Duration.ofMillis(50), Duration.ofMillis(10), DataSize.ofKilobytes(16)), ExecReply.NOT_AWAITED);
-            StreamSession ssTimeout = new StreamSession(tinyGrace, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                new RecordingScheduler(new ArrayList<>()), FIXED_CLOCK, new ChannelSignals(), AdapterFixture.defaultSettings());
-            Field closeTimeoutF = StreamSession.class.getDeclaredField("closeTimeout");
-            closeTimeoutF.setAccessible(true);
-            closeTimeoutF.set(ssTimeout, Duration.ofMillis(10));
-            Thread.currentThread().interrupt();
-            StreamEnd interruptedEnd = ssTimeout.release();
-            assertThat(Thread.interrupted()).isTrue();
-            assertThat(interruptedEnd.reason()).isEqualTo(ExecutionReason.CANCEL);
-            Method settleSs = StreamSession.class.getDeclaredMethod("settle");
-            settleSs.setAccessible(true);
-            settleSs.invoke(ssTimeout);
-
-            // 6b. release() when scheduler never completes settles on TimeoutException
-            StreamSession ssWaitTimeout = new StreamSession(tinyGrace, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                new RecordingScheduler(new ArrayList<>()), FIXED_CLOCK, new ChannelSignals(), AdapterFixture.defaultSettings());
-            closeTimeoutF.set(ssWaitTimeout, Duration.ofMillis(10));
-            assertThat(ssWaitTimeout.release().reason()).isEqualTo(ExecutionReason.CANCEL);
-
-            // 6c. openRegistered when channel.open() throws RuntimeException -> closes channel and returns notSent()
-            StreamSession ssOpenThrow = new StreamSession(req, TestChannelLeases.create(liveFail, false, 3, FIXED_CLOCK).lease(), opening,
-                realSched, Clock.systemUTC(), new ChannelSignals(), AdapterFixture.defaultSettings());
-            Method openReg = StreamSession.class.getDeclaredMethod("openRegistered", ExecutionControl.class);
-            openReg.setAccessible(true);
-            assertThat(openReg.invoke(ssOpenThrow, new ExecutionControl(new CancelSource(), () -> { })))
-                .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
-
-            Method closeQuietly = StreamSession.class.getDeclaredMethod("closeQuietly", java.io.Closeable.class);
-            closeQuietly.setAccessible(true);
-            closeQuietly.invoke(null, new Object[] {null});
-            closeQuietly.invoke(null, (java.io.Closeable) () -> {
-                throw new IOException("close fail");
-            });
-        } finally {
-            realSched.shutdown();
-        }
-    }
-
-    private static void setInvertedIn(ChannelExec channel, OutputStream stream) throws Exception {
-        Class<?> c = channel.getClass();
-        while (c != null) {
-            try {
-                Field f = c.getDeclaredField("invertedIn");
-                f.setAccessible(true);
-                f.set(channel, stream);
-                return;
-            } catch (NoSuchFieldException ignored) {
-                c = c.getSuperclass();
-            }
-        }
-        throw new AssertionError("invertedIn field not found");
-    }
-
-    @Test
-    @DisplayName("MinaRemoteStreamExecutor refuses pre-cancelled requests and pool connect failures")
-    void streamExecutorPreCancelAndPoolRefusals() throws Exception {
-        try (AdapterFixture adapter = AdapterFixture.start(AdapterFixture.defaultSettings())) {
-            CancelSource cancelled = new CancelSource();
-            cancelled.cancel();
-            StreamRequest req = AdapterFixture.streamOf("unknown-profile", "echo hi",
-                new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(100), DataSize.ofKilobytes(64)), ExecReply.NOT_AWAITED);
-            assertThat(adapter.streams().open(req, new ExecutionControl(cancelled, () -> { })))
-                .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CANCELLED));
-
-            assertThat(adapter.streams().open(req, AdapterFixture.control()))
-                .isEqualTo(new StreamOpenResult.Refused(TransferFailureCause.CONNECT_FAILED));
-        }
     }
 }

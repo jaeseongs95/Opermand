@@ -16,6 +16,9 @@ import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
  */
 public record AgentCliPlan(AgentCliProviderId provider, AgentRelease release, List<FixedRemoteCommand> commands) {
 
+    /** Label of the unpack command required in every agent CLI installation plan. */
+    public static final String UNPACK_STEP = "unpack";
+
     public AgentCliPlan {
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(release, "release");
@@ -26,5 +29,14 @@ public record AgentCliPlan(AgentCliProviderId provider, AgentRelease release, Li
         if (commands.isEmpty()) {
             throw new IllegalArgumentException("A plan has at least one command");
         }
+    }
+
+    /** Returns the unique unpack command for this plan; fails if the platform produced zero or multiple matching steps. */
+    public FixedRemoteCommand unpackCommand() {
+        List<FixedRemoteCommand> matching = commands.stream().filter(command -> command.label().equals(UNPACK_STEP)).toList();
+        if (matching.size() != 1) {
+            throw new IllegalStateException("The agent CLI plan has " + matching.size() + " commands for the step " + UNPACK_STEP);
+        }
+        return matching.get(0);
     }
 }

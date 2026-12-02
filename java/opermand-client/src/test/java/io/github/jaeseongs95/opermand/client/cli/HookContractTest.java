@@ -49,7 +49,14 @@ class HookContractTest {
         assertThat(waitHook.path("async").booleanValue()).isTrue();
         assertThat(waitHook.path("asyncRewake").booleanValue()).isTrue();
         assertThat(waitHook.path("timeout").intValue()).isEqualTo(86400);
-        assertThat(claudeHooks.path("Stop").get(0).path("hooks").get(0).path("asyncRewake").booleanValue()).isTrue();
+
+        JsonNode postToolUse = claudeHooks.path("PostToolUse").get(0);
+        assertThat(postToolUse.path("matcher").stringValue()).isEqualTo("mcp__.*(ssh|opermand).*");
+
+        JsonNode stopHook = claudeHooks.path("Stop").get(0).path("hooks").get(0);
+        assertThat(stopHook.path("args").toString()).doesNotContain("--wait");
+        assertThat(stopHook.has("asyncRewake")).isFalse();
+        assertThat(stopHook.path("timeout").intValue()).isEqualTo(10);
 
         JsonNode codex = JSON.readTree(readResource("/hooks/codex.json"));
         assertThat(codex.path("hooks").path("SessionStart").get(0).path("hooks").get(0).path("command").stringValue())

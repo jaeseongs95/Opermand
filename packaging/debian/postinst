@@ -1,6 +1,13 @@
 #!/bin/sh
 set -eu
 
+refuse_symlink() {
+    if [ -L "$1" ]; then
+        echo "Error: refusing symlink path: $1" >&2
+        exit 1
+    fi
+}
+
 case "${1:-}" in
     configure)
         if ! getent group opermand >/dev/null 2>&1; then
@@ -12,15 +19,33 @@ case "${1:-}" in
                 --shell /usr/sbin/nologin opermand
         fi
 
-        install -d -m 0700 -o opermand -g opermand /var/lib/opermand /etc/opermand
+        refuse_symlink /var/lib/opermand
+        refuse_symlink /etc/opermand
+        refuse_symlink /etc/opermand/opermand.env
+        refuse_symlink /usr/lib/opermand
+        refuse_symlink /usr/lib/opermand/opermand.jar
+
+        install -d -m 0700 -o opermand -g opermand /var/lib/opermand
+        install -d -m 0750 -o root -g opermand /etc/opermand
+        chown -h opermand:opermand /var/lib/opermand
+        chmod 0700 /var/lib/opermand
+        chown -h root:opermand /etc/opermand
+        chmod 0750 /etc/opermand
+
         if [ -d /usr/lib/opermand ]; then
-            chown -R opermand:opermand /usr/lib/opermand
+            refuse_symlink /usr/lib/opermand
+            chown -h opermand:opermand /usr/lib/opermand
             chmod 0750 /usr/lib/opermand
-            if [ -f /usr/lib/opermand/opermand.jar ]; then
-                chmod 0640 /usr/lib/opermand/opermand.jar
+            if [ -e /usr/lib/opermand/opermand.jar ] || [ -L /usr/lib/opermand/opermand.jar ]; then
+                refuse_symlink /usr/lib/opermand/opermand.jar
+                if [ -f /usr/lib/opermand/opermand.jar ]; then
+                    chown -h opermand:opermand /usr/lib/opermand/opermand.jar
+                    chmod 0640 /usr/lib/opermand/opermand.jar
+                fi
             fi
         fi
 
+        refuse_symlink /etc/opermand/opermand.env
         if [ ! -f /etc/opermand/opermand.env ]; then
             cat <<'EOF' > /etc/opermand/opermand.env
 # Opermand environment configuration
@@ -32,7 +57,8 @@ BRIDGE_ADMIN_PORT=39125
 BRIDGE_DATA_DIR=/var/lib/opermand
 EOF
         fi
-        chown opermand:opermand /etc/opermand/opermand.env
+        refuse_symlink /etc/opermand/opermand.env
+        chown -h root:root /etc/opermand/opermand.env
         chmod 0600 /etc/opermand/opermand.env
 
         if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then

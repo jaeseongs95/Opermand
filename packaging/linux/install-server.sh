@@ -59,11 +59,18 @@ if [[ -n "$SHA256_EXPECTED" ]]; then
     fi
 fi
 
+refuse_symlink() {
+    if [[ -L "$1" ]]; then
+        echo "Error: refusing symlink path: $1" >&2
+        exit 1
+    fi
+}
+
 if [[ "$DRY_RUN" == "true" ]]; then
     printf '[dry-run] Would ensure user/group %s:%s\n' "$SERVICE_USER" "$SERVICE_GROUP"
-    printf '[dry-run] Would install JAR %s -> %s (0644)\n' "$JAR_SRC" "$INSTALL_JAR"
-    printf '[dry-run] Would provision %s (0700) and %s (0700)\n' "$DATA_DIR" "$ENV_DIR"
-    printf '[dry-run] Would ensure template %s (0600) and systemd unit %s (0644)\n' "$ENV_FILE" "$SYSTEMD_UNIT"
+    printf '[dry-run] Would install JAR %s -> %s (0640)\n' "$JAR_SRC" "$INSTALL_JAR"
+    printf '[dry-run] Would provision %s (0700) and %s (0750 root:%s)\n' "$DATA_DIR" "$ENV_DIR" "$SERVICE_GROUP"
+    printf '[dry-run] Would ensure template %s (0600 root:root) and systemd unit %s (0644)\n' "$ENV_FILE" "$SYSTEMD_UNIT"
     exit 0
 fi
 
@@ -100,11 +107,28 @@ if ! getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
         --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
 
+refuse_symlink /usr/lib/opermand
+refuse_symlink "$DATA_DIR"
+refuse_symlink "$ENV_DIR"
+refuse_symlink "$INSTALL_JAR"
+refuse_symlink "$SYSTEMD_UNIT"
+refuse_symlink "$ENV_FILE"
+
 install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" /usr/lib/opermand
-install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$DATA_DIR" "$ENV_DIR"
+install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$DATA_DIR"
+install -d -m 0750 -o root -g "$SERVICE_GROUP" "$ENV_DIR"
+chown -h "$SERVICE_USER:$SERVICE_GROUP" /usr/lib/opermand "$DATA_DIR"
+chmod 0750 /usr/lib/opermand
+chmod 0700 "$DATA_DIR"
+chown -h root:"$SERVICE_GROUP" "$ENV_DIR"
+chmod 0750 "$ENV_DIR"
+
+refuse_symlink "$INSTALL_JAR"
+refuse_symlink "$SYSTEMD_UNIT"
 install -m 0640 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$JAR_SRC" "$INSTALL_JAR"
 install -m 0644 -o root -g root "$UNIT_SRC" "$SYSTEMD_UNIT"
 
+refuse_symlink "$ENV_FILE"
 if [[ ! -f "$ENV_FILE" ]]; then
     cat <<'EOF' > "$ENV_FILE"
 # Opermand environment configuration
@@ -121,7 +145,8 @@ BRIDGE_STEP_UP_WINDOW_SECONDS=900
 BRIDGE_DATA_DIR=/var/lib/opermand
 EOF
 fi
-chown "$SERVICE_USER:$SERVICE_GROUP" "$ENV_FILE"
+refuse_symlink "$ENV_FILE"
+chown -h root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 
 if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then

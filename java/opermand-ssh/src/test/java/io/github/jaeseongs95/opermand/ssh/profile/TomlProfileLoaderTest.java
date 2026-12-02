@@ -88,14 +88,11 @@ class TomlProfileLoaderTest {
         ProfileEntry build = catalog.entries().get(0);
         assertThat(build.connection()).isEqualTo(new ConnectionProfile("build.example.test", 2222, "deploy", Setting.given("SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
             Setting.unset(), AuthMethod.KEY, Setting.given("keys/deploy"), Setting.given("/srv/build"), AccessMode.READ_ONLY, TtyMode.TTY));
-        assertThat(build.options().group()).isEqualTo(Setting.given("ci"));
-        assertThat(build.options().role()).isEqualTo("builder");
         assertThat(build.options().cert()).isTrue();
-        assertThat(build.options().announceAgent()).isFalse();
+        assertThat(catalog.wantsCertificate(new ProfileAlias("build"))).isTrue();
         assertThat(catalog.entries().get(2).connection().via()).isEqualTo(Setting.given(new ProfileAlias("jump")));
         assertThat(catalog.entries().get(2).connection().auth()).isEqualTo(AuthMethod.KEYCHAIN);
-        assertThat(catalog.defaults().transferRoot()).isEqualTo(Setting.given("/srv/transfer"));
-        assertThat(catalog.defaults().approval()).isEqualTo(ProfileApproval.ASK_ALL);
+        assertThat(catalog.entries().get(2).options().keychainEntry()).isEqualTo(Setting.given("ssh-mcp/db"));
     }
 
     @Test
@@ -200,9 +197,10 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("VR-331: an unknown key in [defaults] is refused with Config validation error and the path of the key")
-    void anUnknownDefaultsKeyIsRefused() throws IOException {
-        assertValidationError(document("foo = 1", ""), "defaults.foo");
+    @DisplayName("Legacy [defaults] table and removed unused profile keys are rejected strictly as unrecognized keys")
+    void anUnknownDefaultsTableOrRemovedProfileKeyIsRefused() throws IOException {
+        assertValidationError("[defaults]\ncommandTimeoutMs = 1000\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n", "defaults");
+        assertValidationError(document(null, "approvalPolicy = \"auto\""), "profiles.0.approvalPolicy");
     }
 
     @Test
@@ -226,17 +224,15 @@ class TomlProfileLoaderTest {
     @Test
     @DisplayName("VR-335: a file without [[profiles]] and a file with profiles = [] are refused")
     void thereMustBeAProfile() throws IOException {
-        assertValidationError("[defaults]\ncommandTimeoutMs = 1000\n", "profiles");
+        assertValidationError("# no profiles\n", "profiles");
         assertValidationError("profiles = []\n", "profiles");
     }
 
     @Test
-    @DisplayName("VR-336: a file without [defaults] and with one profile that has a name, a host and a user loads with every default")
+    @DisplayName("VR-336: a minimal profile with name, host and user loads with default connection attributes")
     void aMinimalFileLoadsWithTheDefaults() throws IOException {
         ProfileCatalog catalog = load(document(null, ""));
 
-        assertThat(catalog.defaults().sessionMaxPerConnection()).isEqualTo(5);
-        assertThat(catalog.defaults().commandTimeout()).isEqualTo(Duration.ofMillis(60_000));
         ConnectionProfile connection = connectionOfFirst(catalog);
         assertThat(connection).isEqualTo(new ConnectionProfile("h", 22, "u", Setting.unset(), Setting.unset(), AuthMethod.AGENT, Setting.unset(), Setting.unset(),
             AccessMode.READ_WRITE, TtyMode.NO_TTY));
@@ -250,50 +246,6 @@ class TomlProfileLoaderTest {
             + ("user".equals(missing) ? "" : "user = \"u\"\n");
 
         assertValidationError(body, "profiles.0." + missing);
-    }
-
-    @Test
-    @DisplayName("VR-338: an empty [defaults] gives every default of the vendor schema, and no transferRoot and no defaultProfile")
-    void anEmptyDefaultsTableGivesTheDefaults() throws IOException {
-        ProfileDefaults defaults = load("[defaults]\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n").defaults();
-
-        assertThat(defaults).isEqualTo(new ProfileDefaults(Setting.unset(), 5, Duration.ofMillis(600_000), Duration.ofMillis(3_600_000), Duration.ofMillis(60_000), 5000,
-            1_048_576, Duration.ofMillis(900_000), 0, Duration.ZERO, ProfileApproval.ASK_DESTRUCTIVE, Setting.unset(), 268_435_456, Duration.ofMillis(300_000)));
-    }
-
-    @Test
-    @DisplayName("VR-339: commandMaxChars = 0 means no limit, 9007199254740991, in the defaults and in the profile")
-    void zeroCharactersIsUnlimited() throws IOException {
-        ProfileCatalog catalog = load(document("commandMaxChars = 0", ""));
-
-        assertThat(catalog.defaults().commandMaxChars()).isEqualTo(9_007_199_254_740_991L);
-        assertThat(optionsOfFirst(catalog).commandMaxChars()).isEqualTo(9_007_199_254_740_991L);
-    }
-
-    @ParameterizedTest(name = "VR-340: {0} is refused")
-    @ValueSource(strings = {"sessionMaxPerConnection = 0", "commandTimeoutMs = -1", "commandMaxChars = -1", "transferTimeoutMs = 2147483648", "commandMaxOutputBytes = 0"})
-    @DisplayName("VR-340")
-    void numbersOutOfRangeAreRefused(String line) throws IOException {
-        assertValidationError(document(line, ""), "defaults." + line.substring(0, line.indexOf(' ')));
-    }
-
-    @Test
-    @DisplayName("VR-341: transferMaxBytes = 9007199254740991, the largest integer of a JavaScript number, is accepted")
-    void theLargestTransferSizeIsAccepted() throws IOException {
-        assertThat(load(document("transferMaxBytes = 9007199254740991", "")).defaults().transferMaxBytes()).isEqualTo(9_007_199_254_740_991L);
-    }
-
-    @Test
-    @DisplayName("VR-342: transferTimeoutMs = 2147483647 is accepted and 2147483648 is refused")
-    void theLargestTransferTimeoutIsTheLargest32BitNumber() throws IOException {
-        assertThat(load(document("transferTimeoutMs = 2147483647", "")).defaults().transferTimeout()).isEqualTo(Duration.ofMillis(2_147_483_647L));
-        assertValidationError(document("transferTimeoutMs = 2147483648", ""), "defaults.transferTimeoutMs");
-    }
-
-    @Test
-    @DisplayName("VR-343: an approval mode that is not auto, ask-destructive, ask-all or deny is refused")
-    void anUnknownApprovalModeIsRefused() throws IOException {
-        assertValidationError(document("approvalMode = \"ask-everything\"", ""), "defaults.approvalMode");
     }
 
     @Test
@@ -317,22 +269,14 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("VR-346, VR-402 (profile half): tty, readOnly and cert are false and announceAgent is true when left out")
+    @DisplayName("VR-346, VR-402 (profile half): tty, readOnly and cert are false when left out")
     void theSwitchesHaveTheirDefaults() throws IOException {
         ProfileCatalog catalog = load(document(null, ""));
 
         assertThat(connectionOfFirst(catalog).tty()).isEqualTo(TtyMode.NO_TTY);
         assertThat(connectionOfFirst(catalog).access()).isEqualTo(AccessMode.READ_WRITE);
         assertThat(optionsOfFirst(catalog).cert()).isFalse();
-        assertThat(optionsOfFirst(catalog).announceAgent()).isTrue();
-        assertThat(optionsOfFirst(load(document(null, "announceAgent = false"))).announceAgent()).isFalse();
-    }
-
-    @Test
-    @DisplayName("VR-347: the role is operator when left out")
-    void theRoleDefaultsToOperator() throws IOException {
-        assertThat(optionsOfFirst(load(document(null, ""))).role()).isEqualTo("operator");
-        assertThat(optionsOfFirst(load(document(null, "role = \"reader\""))).role()).isEqualTo("reader");
+        assertThat(optionsOfFirst(load(document(null, "cert = true"))).cert()).isTrue();
     }
 
     @Test
@@ -379,68 +323,6 @@ class TomlProfileLoaderTest {
     @DisplayName("VR-353: a via that names no profile is not checked when the file is loaded")
     void aViaIsNotCheckedAtLoad() throws IOException {
         assertThat(connectionOfFirst(load(document(null, "via = \"no-such-profile\""))).via()).isEqualTo(Setting.given(new ProfileAlias("no-such-profile")));
-    }
-
-    @Test
-    @DisplayName("VR-357, VR-358: the command timeout of a profile that has none is the default, and one that has its own keeps it")
-    void theTimeoutIsMerged() throws IOException {
-        assertThat(optionsOfFirst(load(document("commandTimeoutMs = 45000", ""))).commandTimeout()).isEqualTo(Duration.ofMillis(45_000));
-        assertThat(optionsOfFirst(load(document("commandTimeoutMs = 45000", "timeout = 1000"))).commandTimeout()).isEqualTo(Duration.ofMillis(1000));
-    }
-
-    @Test
-    @DisplayName("VR-359, VR-360: maxChars is 5000 when neither file part says, and 0 of a profile is unlimited")
-    void theMaximumCharactersAreMerged() throws IOException {
-        assertThat(optionsOfFirst(load(document(null, ""))).commandMaxChars()).isEqualTo(5000);
-        assertThat(optionsOfFirst(load(document(null, "maxChars = 0"))).commandMaxChars()).isEqualTo(9_007_199_254_740_991L);
-    }
-
-    @Test
-    @DisplayName("VR-361: maxOutputBytes of a profile that has none is the default")
-    void theOutputLimitIsMerged() throws IOException {
-        assertThat(optionsOfFirst(load(document("commandMaxOutputBytes = 2048", ""))).commandMaxOutputBytes()).isEqualTo(2048);
-    }
-
-    @Test
-    @DisplayName("VR-362: the approval policy of a profile that has none is the approval mode of the defaults")
-    void theApprovalIsMerged() throws IOException {
-        assertThat(optionsOfFirst(load(document("approvalMode = \"ask-all\"", ""))).approval()).isEqualTo(ProfileApproval.ASK_ALL);
-        assertThat(optionsOfFirst(load(document("approvalMode = \"ask-all\"", "approvalPolicy = \"auto\""))).approval()).isEqualTo(ProfileApproval.AUTO);
-    }
-
-    @Test
-    @DisplayName("VR-363, VR-364, VR-365: the session values of a profile that has none are the defaults")
-    void theSessionValuesAreMerged() throws IOException {
-        ProfileOptions options = optionsOfFirst(load(document("sessionMaxPerConnection = 7\nsessionIdleTimeoutMs = 1000\nsessionBackgroundMaxMs = 2000", "")));
-
-        assertThat(options.sessionMaxPerConnection()).isEqualTo(7);
-        assertThat(options.sessionIdleTimeout()).isEqualTo(Duration.ofMillis(1000));
-        assertThat(options.sessionBackgroundMax()).isEqualTo(Duration.ofMillis(2000));
-    }
-
-    @Test
-    @DisplayName("VR-366: a quota of 0 in the profile wins over the default quota of 10")
-    void anExplicitZeroWins() throws IOException {
-        assertThat(optionsOfFirst(load(document("commandQuotaPerDay = 10", "commandQuotaPerDay = 0"))).commandQuotaPerDay()).isZero();
-    }
-
-    @Test
-    @DisplayName("VR-367, VR-368: the transfer values of a profile that has none are the defaults, and 300000 ms when no default is given either")
-    void theTransferValuesAreMerged() throws IOException {
-        assertThat(optionsOfFirst(load(document("transferMaxBytes = 1024", ""))).transferMaxBytes()).isEqualTo(1024);
-        assertThat(optionsOfFirst(load(document(null, ""))).transferTimeout()).isEqualTo(Duration.ofMillis(300_000));
-    }
-
-    @Test
-    @DisplayName("VR-369: a quota of 0 in the defaults stays 0 and is not turned into a limit")
-    void theQuotaZeroIsNotChanged() throws IOException {
-        assertThat(optionsOfFirst(load(document("commandQuotaPerDay = 0", ""))).commandQuotaPerDay()).isZero();
-    }
-
-    @Test
-    @DisplayName("VR-370: connectionIdleReapMs stays in the defaults and is not copied to the profiles")
-    void someDefaultsStayInTheDefaults() throws IOException {
-        assertThat(load(document("connectionIdleReapMs = 5000", "")).defaults().connectionIdleReap()).isEqualTo(Duration.ofMillis(5000));
     }
 
     @Test

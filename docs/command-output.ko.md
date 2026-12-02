@@ -42,7 +42,7 @@ manifest는 SQLite의 private 저장소에 결속된 형식·범위·전체/청�
 
 Prompt cache는 별개입니다. 플러그인이 현재 호스트의 모델 요청 설정을 제어하거나 cache hit·구독 차감을 보장하지 않습니다. 실제 효과는 기본 응답의 직렬화 bytes와 명시적 조회 bytes·SSH 호출 수로 측정하며 모델 token 절감과 구분합니다.
 
-## AIK 관측 계약
+## 외부 호스트 관측 계약
 
 기존 `run`과 `status`의 요청 결속·receipt 흐름을 유지합니다. 새 `output(requestId, range)`에는 trusted authority의 `revalidateObservation(authorization, observation)` capability가 필요합니다. 이 함수는 실행 lease와 별도로 원 요청에 대한 **현재 관측 권한**을 검사해야 합니다. capability가 없으면 출력 조회를 거절하며 실행 권한을 대신 사용하지 않습니다.
 

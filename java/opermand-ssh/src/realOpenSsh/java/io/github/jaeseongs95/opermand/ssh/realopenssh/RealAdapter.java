@@ -17,8 +17,6 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
-import io.github.jaeseongs95.opermand.ssh.exec.ChannelSignals;
-import io.github.jaeseongs95.opermand.ssh.exec.MinaRemoteStreamExecutor;
 import io.github.jaeseongs95.opermand.ssh.forward.MinaRemoteForwarder;
 import io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy;
 import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
@@ -38,7 +36,7 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
- * The forwarder and the stream executor of the product, wired by hand as the Spring context wires them, over the real OpenSSH server of an {@link OpenSshTarget}: key login,
+ * The forwarder of the product, wired by hand as the Spring context wires it, over the real OpenSSH server of an {@link OpenSshTarget}: key login,
  * host key checking on (strict, the known_hosts of the target), the main port of the server. Closing it closes the pool.
  */
 final class RealAdapter implements AutoCloseable {
@@ -48,13 +46,11 @@ final class RealAdapter implements AutoCloseable {
     private final ThreadPoolTaskScheduler scheduler;
     private final SshSessionPool pool;
     private final MinaRemoteForwarder forwarder;
-    private final MinaRemoteStreamExecutor streams;
 
-    private RealAdapter(ThreadPoolTaskScheduler scheduler, SshSessionPool pool, MinaRemoteForwarder forwarder, MinaRemoteStreamExecutor streams) {
+    private RealAdapter(ThreadPoolTaskScheduler scheduler, SshSessionPool pool, MinaRemoteForwarder forwarder) {
         this.scheduler = scheduler;
         this.pool = pool;
         this.forwarder = forwarder;
-        this.streams = streams;
     }
 
     static RealAdapter start(OpenSshTarget target, Path root) throws IOException {
@@ -83,16 +79,11 @@ final class RealAdapter implements AutoCloseable {
         pool.afterPropertiesSet();
         ChannelOpening opening = new ChannelOpening(scheduler, Clock.systemUTC());
         return new RealAdapter(scheduler, pool,
-            new MinaRemoteForwarder(pool, opening, scheduler, taskExecutor, Clock.systemUTC()),
-            new MinaRemoteStreamExecutor(pool, opening, scheduler, Clock.systemUTC(), new ChannelSignals(), settings));
+            new MinaRemoteForwarder(pool, opening, scheduler, taskExecutor, Clock.systemUTC()));
     }
 
     MinaRemoteForwarder forwarder() {
         return forwarder;
-    }
-
-    MinaRemoteStreamExecutor streams() {
-        return streams;
     }
 
     /** The target of the requests: the profile of this adapter. */

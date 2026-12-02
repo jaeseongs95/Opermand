@@ -63,8 +63,11 @@ jobs:
             test -f /usr/lib/opermand/opermand.jar
             test -f /lib/systemd/system/opermand.service
             test "$(stat -c %a /var/lib/opermand)" = "700"
-            test "$(stat -c %a /etc/opermand/opermand.env)" = "600"
+            test "$(stat -c %U:%G:%a /etc/opermand)" = "root:opermand:750"
+            test "$(stat -c %U:%G:%a /etc/opermand/opermand.env)" = "root:root:600"
             dpkg --force-depends -i /pkg/opermand_*_all.deb
+            test "$(stat -c %U:%G:%a /etc/opermand)" = "root:opermand:750"
+            test "$(stat -c %U:%G:%a /etc/opermand/opermand.env)" = "root:root:600"
             dpkg --purge opermand
             test ! -e /var/lib/opermand
             test ! -e /etc/opermand/opermand.env
@@ -104,7 +107,8 @@ jobs:
             rpm -ivh --nodeps "$RPM_FILE"
             test -f /usr/lib/opermand/opermand.jar
             test "$(stat -c %a /var/lib/opermand)" = "700"
-            test "$(stat -c %a /etc/opermand/opermand.env)" = "600"
+            test "$(stat -c %U:%G:%a /etc/opermand)" = "root:opermand:750"
+            test "$(stat -c %U:%G:%a /etc/opermand/opermand.env)" = "root:root:600"
             rpm -e opermand
           '
 
