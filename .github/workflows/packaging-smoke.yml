@@ -1,0 +1,150 @@
+name: Packaging & Install Smoke
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'packaging/**'
+      - 'java/**'
+      - '.github/workflows/packaging-smoke.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'packaging/**'
+      - 'java/**'
+      - '.github/workflows/packaging-smoke.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: packaging-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deb-smoke:
+    name: Debian package build & lifecycle smoke
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build server and client boot JARs
+        working-directory: java
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --console=plain :opermand-server:bootJar :opermand-client:bootJar
+      - name: Build .deb and verify metadata and lifecycle scripts
+        run: |
+          sh -n packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm packaging/debian/build-deb.sh
+          bash -n packaging/linux/install-server.sh
+          DRY_RUN=true bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server-*-exec.jar
+          sh packaging/debian/build-deb.sh build/packages
+          DEB_FILE=$(ls build/packages/opermand_*_all.deb)
+          dpkg-deb --info "$DEB_FILE"
+          dpkg-deb -f "$DEB_FILE" Depends | grep -q 'openjdk-25-jre-headless'
+          if dpkg-deb -f "$DEB_FILE" Depends | grep -q 'java21'; then
+            echo "Unexpected Java 21 dependency in Debian control" >&2
+            exit 1
+          fi
+          dpkg-deb --contents "$DEB_FILE"
+          docker run --rm -v "$PWD/build/packages:/pkg:ro" ubuntu:24.04 sh -eu -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends adduser systemd >/dev/null
+            dpkg --force-depends -i /pkg/opermand_*_all.deb
+            test -f /usr/lib/opermand/opermand.jar
+            test -f /lib/systemd/system/opermand.service
+            test "$(stat -c %a /var/lib/opermand)" = "700"
+            test "$(stat -c %a /etc/opermand/opermand.env)" = "600"
+            dpkg --force-depends -i /pkg/opermand_*_all.deb
+            dpkg --purge opermand
+            test ! -e /var/lib/opermand
+            test ! -e /etc/opermand/opermand.env
+          '
+
+  rpm-smoke:
+    name: RPM package build & lifecycle smoke
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build server boot JAR
+        working-directory: java
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --console=plain :opermand-server:bootJar
+      - name: Build .rpm and verify install/remove in Fedora container
+        run: |
+          sh -n packaging/rpm/build-rpm.sh
+          docker run --rm -v "$PWD:/work" -w /work fedora:41 sh -eu -c '
+            dnf install -y -q rpm-build systemd-rpm-macros shadow-utils >/dev/null
+            sh packaging/rpm/build-rpm.sh build/packages
+            RPM_FILE=$(ls build/packages/opermand-*.noarch.rpm)
+            rpm -qp --requires "$RPM_FILE" | grep -q "java-25-openjdk-headless"
+            if rpm -qp --requires "$RPM_FILE" | grep -q "java-21"; then
+              echo "Unexpected Java 21 dependency in RPM spec" >&2
+              exit 1
+            fi
+            rpm -ivh --nodeps "$RPM_FILE"
+            test -f /usr/lib/opermand/opermand.jar
+            test "$(stat -c %a /var/lib/opermand)" = "700"
+            test "$(stat -c %a /etc/opermand/opermand.env)" = "600"
+            rpm -e opermand
+          '
+
+  linux-arm64-smoke:
+    name: Linux ARM64 build & package smoke
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify architecture, unit tests, and package assembly on ARM64
+        working-directory: java
+        run: |
+          uname -m
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --console=plain :opermand-domain:test :opermand-client:test :opermand-server:bootJar :opermand-client:bootJar
+      - name: Build Debian package on ARM64
+        run: sh packaging/debian/build-deb.sh build/packages
+
+  windows-service-smoke:
+    name: Windows service installer & AST smoke
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Run Windows packaging & dangling-junction checks
+        working-directory: java
+        run: ./gradlew.bat --no-daemon --console=plain :opermand-server:test --tests "*PackagingDeliverables*"

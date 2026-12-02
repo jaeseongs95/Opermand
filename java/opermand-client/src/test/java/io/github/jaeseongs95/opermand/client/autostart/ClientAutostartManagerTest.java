@@ -64,7 +64,7 @@ class ClientAutostartManagerTest {
         AutostartConfig config = new AutostartConfig(
             "opermand-watch",
             exe,
-            List.of("scripts/portal-files.mjs", "daemon"),
+            List.of("opermand-client.jar", "watch"),
             home,
             tempDir.resolve("work dir").toAbsolutePath()
         );

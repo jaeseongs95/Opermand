@@ -13,7 +13,7 @@ Source0:        opermand.jar
 Source1:        opermand.service
 
 BuildRequires:  systemd-rpm-macros
-Requires:       (java-25-openjdk-headless or java-21-openjdk-headless)
+Requires:       java-25-openjdk-headless
 Requires(pre):  shadow-utils
 Requires(post): systemd
 Requires(preun): systemd

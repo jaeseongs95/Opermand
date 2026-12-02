@@ -1,10 +1,10 @@
-# PC 파일 전송 클라이언트 2.4.2
+# PC 파일 전송 클라이언트 3.3.0
 
 ## 완료 알림을 hook으로 받기
 
-기존 원격 MCP 연결은 그대로 사용합니다. 로컬 클라이언트가 owner HTTP로 요청 완료를 관찰하고, 완료 metadata를 로컬 SQLite 수신함에 먼저 저장합니다. 같은 세션의 네이티브 hook이 본문을 인수해 에이전트 문맥에 넣습니다. Codex·agy의 별도 깨우기는 `[ssh-mcp:completion:UUID]` 표식만 보냅니다. Claude Code는 공식 `asyncRewake` 백그라운드 hook이 새 본문을 stderr에 출력하고 exit 2로 종료해 유휴 세션을 깨웁니다. 별도 외부 에이전트 런타임 설치나 추가 MCP 연결은 필요하지 않습니다.
+기존 원격 MCP 연결은 그대로 사용합니다. 로컬 Java 클라이언트(`opermand-client.jar`)가 완료 metadata를 로컬 JSONL 수신함에 먼저 저장하고, 같은 세션의 네이티브 hook이 본문을 인수해 에이전트 문맥에 넣습니다. Claude Code는 공식 `asyncRewake` 백그라운드 hook이 새 본문을 stderr에 출력하고 exit 2로 종료해 유휴 세션을 깨웁니다. 별도 외부 에이전트 런타임이나 추가 MCP 연결은 필요하지 않습니다.
 
-배포본에는 `scripts/portal-files.mjs`와 호스트별 `hooks/*.json`이 포함됩니다. Codex용 `.codex-plugin/plugin.json`은 hook만 등록합니다. 호스트가 실행할 로컬 hook 정의를 신뢰·재적재해야 하며, 파일을 압축 해제한 것만으로 현재 세션에 적재됐다고 판단하지 않습니다. 기존 다른 hook·인증 설정을 덮어쓰지 마세요.
+배포본에는 `opermand-client.jar`와 호스트별 `hooks/*.json`(및 플러그인 매니페스트 `claude-plugin.json`, `codex-plugin.json`)이 포함됩니다. 호스트가 실행할 로컬 hook 정의를 신뢰·재적재해야 하며, 파일을 압축 해제한 것만으로 현재 세션에 적재됐다고 판단하지 않습니다. 기존 다른 hook·인증 설정을 덮어쓰지 마세요.
 
 설치기에 TEST/PROD origin과 기존 cloudflared를 지정하면 `completion-watch.json`을 만들고 기존 호스트 hook에 연결합니다. 등록된 SSH MCP의 `submit`·`observe` 호출이 끝나면 훅이 같은 작업의 관찰을 자동으로 시작합니다. 에이전트는 별도 watch 명령이나 추가 MCP 연결 없이 다른 일을 계속합니다. 관찰은 기존 클라이언트의 유한한 백그라운드 작업이며 원격 명령을 다시 실행하지 않습니다.
 
@@ -13,7 +13,7 @@ Codex·Claude Code는 호스트가 전달한 MCP 응답의 ID를 사용합니다
 각 호스트 hook을 등록한 다음 실제 `SessionStart` 또는 도구 경계에서 세션 결속을 만듭니다. 세션은 호스트가 제공한 현재 세션 ID만 사용합니다. 다른 세션의 기록을 탐색해 ID를 찾거나 임의 세션을 대신 등록하지 않습니다. 아래 명령은 자동 연결을 지원하지 않는 호스트에서 사용하는 명시적 대체 경로입니다.
 
 ```bash
-node scripts/portal-files.mjs --origin https://YOUR-PORTAL watch REQUEST_ID --notify-hook --host codex --session EXACT_SESSION_ID --wake-executable /absolute/path/to/codex
+java -jar opermand-client.jar --origin https://YOUR-PORTAL watch REQUEST_ID --notify-hook --host codex --session EXACT_SESSION_ID
 ```
 
 이 명령은 호스트의 백그라운드 실행 기능으로 시작하고 에이전트는 다른 작업을 계속합니다. Claude Code는 `--host claude-code`, agy는 `--host antigravity`를 사용합니다. Claude socket/token을 읽거나 복사하지 않습니다. agy의 project/LS 환경은 해당 호스트가 자식 프로세스에 제공한 현재 환경만 사용합니다. 다른 설정·인증 파일을 찾아 복사하지 않습니다.
@@ -27,7 +27,7 @@ Claude Code는 같은 client 폴더를 `claude --plugin-dir /absolute/path/to/cl
 hook은 출력 후 자동 ACK하지 않습니다. 에이전트가 기록을 처리한 뒤 본문의 정확한 receipt·claim으로 다음 명령을 실행합니다. 다른 세션이나 오래된 claim의 ACK는 거절됩니다.
 
 ```bash
-node scripts/portal-files.mjs ack --host codex --session EXACT_SESSION_ID --receipt RECEIPT_UUID --claim CLAIM_UUID
+java -jar opermand-client.jar ack --host codex --session EXACT_SESSION_ID --receipt RECEIPT_UUID --claim CLAIM_UUID
 ```
 
 저장 완료·wake 요청·hook 인수·모델 수신·ACK·원격 업무 완료는 각각 다릅니다. Claude의 `notification.wake.state=deferred`는 네이티브 hook이 수신함에서 처리할 예정이라는 뜻이며, 실제 모델 수신을 확인한 값이 아닙니다. 성공한 watch와 수신함 저장의 exit 0 역시 모델 수신을 보장하지 않습니다. wake 실패에도 기록은 남습니다. 중단·충돌로 ACK하지 못한 기록은 lease 뒤 다음 사용자 입력·재개 hook에서 다시 전달될 수 있습니다. Claude의 백그라운드 대기는 새 pending만 인수하므로, 같은 미ACK 건으로 계속 자동 재개하지 않습니다. 이를 원격 작업 재실행으로 해석하지 마세요. hook에는 원격 HTTP 대기·모델 호출·원격 명령 제출이 없습니다.
@@ -46,20 +46,14 @@ node scripts/portal-files.mjs ack --host codex --session EXACT_SESSION_ID --rece
 
 ## 실행 준비
 
-Node.js 24.2 이상인 24.x와 신뢰하는 기존 cloudflared 실행 파일이 필요합니다. 이 배포본은 Node·cloudflared·인증 정보를 포함하지 않습니다. npm 의존성·전역 설치·설치 프로그램은 필요 없습니다. 기존 cloudflared owner 로그인 캐시만 사용하며 로그인이나 설치를 자동 실행하지 않습니다.
+Java 25 런타임(JRE/JDK 25)이 필요합니다. 기존 owner/agent 인증 토큰을 사용하며 로그인이나 설치를 자동 실행하지 않습니다.
 
-관리자 HTTPS origin의 인증(`token` 또는 `oidc` 소유자 로그인)과 일치하는 유효한 인증 수단을 사용해야 합니다. 기본 관리자 인증과 MCP 연결용 bearer 토큰은 용도가 구분되며, `--origin`은 MCP 도구 URL이 아니라 관리자 사이트의 origin입니다. 클라이언트는 인증 모드·설정·로그인을 자동으로 바꾸지 않습니다. [관리자 로그인 안내](admin-login.ko.md)를 참고하세요.
-
-tar.gz 또는 zip을 새 작업 폴더에 풀고 그 폴더에서 아래 명령을 실행합니다. 예시 origin과 파일 경로는 실제 허용 대상으로 바꿉니다. cloudflared는 절대 경로로 지정할 수 있고, 생략하면 PORTAL_CLOUDFLARED와 PATH 순서로 기존 실행 파일을 확인합니다.
+관리자 HTTPS origin의 인증(`token` 또는 `oidc` 소유자 로그인)과 일치하는 유효한 인증 수단을 사용해야 합니다. `--origin`은 관리자 사이트의 origin이며, 토큰은 `BRIDGE_MCP_TOKEN` 또는 `--token`으로 전달합니다.
 
 ```powershell
-$portalFiles = @(
-  'scripts/portal-files.mjs',
-  '--origin', 'https://approve.example.test',
-  '--cloudflared', 'C:/tools/cloudflared.exe'
-)
-node @portalFiles doctor
-node @portalFiles upload --file 'C:/work/package.tar.gz' --operation-key 'package-upload-20261104-r1'
+$clientJar = 'C:/tools/opermand-client.jar'
+java -jar $clientJar --origin 'https://approve.example.test' doctor
+java -jar $clientJar --origin 'https://approve.example.test' upload --file 'C:/work/package.tar.gz' --operation-key 'package-upload-20261104-r1'
 ```
 
 doctor는 기존 owner 인증과 연결 상태만 확인합니다. 파일 전송·SSH 실행·승인·설치를 하지 않습니다. 캐시가 만료됐다면 소유자가 해당 origin의 기존 로그인 절차를 완료해야 합니다. 토큰 값을 복사하거나 에이전트에게 전달하지 않습니다.
@@ -81,7 +75,7 @@ upload는 파일의 불변 스냅샷·전체 크기·SHA-256을 먼저 확정하
 서버가 명시적인 안전 코드를 반환하면 기존 오류 코드와 별도로 serverCode를 표시합니다. 예를 들어 PORTAL_REQUEST_REFUSED의 원인이 ARTIFACT_QUOTA인지 CHUNK_HASH_MISMATCH인지 구분할 수 있습니다. 응답 원문·스택·경로는 전달하지 않으며, 잘못된 JSON이나 네트워크 결과 불명에서 원인을 만들어 넣지 않습니다. 401은 기존 OWNER_REAUTH_REQUIRED로 처리합니다.
 
 ```powershell
-node @portalFiles status '12345678-1234-4234-8234-123456789abc'
+java -jar $clientJar --origin 'https://approve.example.test' status '12345678-1234-4234-8234-123456789abc'
 ```
 
 status는 같은 UUID의 state·size·sha256·expiresAt·received·sequence만 읽습니다. staging은 수신 중, ready는 서버 임시 보관 완료, expired는 만료입니다. 후속 파일 동작의 consuming·moved·removed도 상태로 관측할 수 있습니다. ready는 PC나 SSH 목적지에 저장됐다는 뜻이 아닙니다.
@@ -101,7 +95,7 @@ status는 같은 UUID의 state·size·sha256·expiresAt·received·sequence만 �
 원격 MCP의 `submit`에서 받은 요청 ID를 `watch`에 전달합니다. UUID 파일 ID와는 다릅니다. 이 명령은 기존 owner 인증을 재사용하고 상태만 기다리며, 작업을 제출·승인·취소·재실행하지 않습니다. 서버도 2.1.0 이상이어야 합니다.
 
 ```powershell
-node @portalFiles watch 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' --timeout-ms 600000
+java -jar $clientJar --host codex --session EXACT_SESSION_ID watch 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' --wait-timeout-ms 600000
 ```
 
 에이전트는 위 명령을 **호스트의 백그라운드 프로세스 실행 도구**로 시작한 뒤 독립 작업을 계속합니다. 일반 포그라운드 실행이나 모델의 반복 `observe` 호출로 대체하면 대기 문제가 해결되지 않습니다. 클라이언트가 25초 단위 상태 대기를 수행하며, 완료 시 stdout에 `operation.finished` JSON 한 줄과 원래 요청 ID·대상 revision·상태·종료 코드·출력 준비 상태만 반환합니다. 명령 본문·출력 본문·서버 내부 경로·인증 정보는 포함하지 않습니다. 필요한 출력은 이후 원격 MCP `observe`에서 같은 ID와 `includeOutput=true`로 읽습니다.
@@ -113,17 +107,15 @@ node @portalFiles watch 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' --tim
 Codex에서 백그라운드 프로세스의 완료 통지를 지원하지 않는 실행 경로라면, 설치된 Codex 실행 파일의 절대경로와 **현재 자신의 세션 UUID**를 명시해 선택적으로 전달할 수 있습니다.
 
 ```powershell
-node scripts/portal-files.mjs --origin https://approve.example.test --cloudflared C:\tools\cloudflared.exe watch REQUEST_ID --notify-codex C:\tools\codex.exe --thread CURRENT_SESSION_UUID
+java -jar C:\tools\opermand-client.jar watch REQUEST_ID --notify-hook --host codex --session CURRENT_SESSION_UUID
 ```
 
-이 옵션도 호스트의 백그라운드 실행으로 시작합니다. 클라이언트는 완료 메타데이터만 `codex queue --thread ... --resume`으로 한 번 전달합니다. `notification.state=queued`는 큐 접수이며, 에이전트의 수신·처리 완료를 뜻하지 않습니다. `resumption=requested`도 재개 요청만 뜻합니다. 살아 있는 Codex 호스트가 없거나 경고가 발생하면 자동 재개를 보장하지 않습니다. 전달 실패는 원래 SSH 결과와 구분해 `COMPLETION_NOTIFICATION_FAILED`로 보고하며 자동 재전송하지 않습니다. 다른 세션 UUID로 보내지 마세요.
+이 옵션도 호스트의 백그라운드 실행으로 시작합니다. 다른 세션 UUID로 보내지 마세요.
 
-Claude Code처럼 백그라운드 작업 완료를 자체적으로 통지하는 호스트는 공통 `watch` 명령의 stdout을 그 기능으로 받으면 됩니다. 호스트별 동작을 확인하기 전에는 자동 재개를 가정하지 않습니다. 파일 업로드와 기본 관찰 기능에는 Codex가 필요하지 않습니다.
+Claude Code처럼 백그라운드 작업 완료를 자체적으로 통지하는 호스트는 공통 `watch` 및 hook 명령을 그 기능으로 받으면 됩니다. 호스트별 동작을 확인하기 전에는 자동 재개를 가정하지 않습니다. 파일 업로드와 기본 관찰 기능에는 Codex가 필요하지 않습니다.
 
 ## 배포 파일
 
-opermand-client-2.4.2.tar.gz와 같은 이름의.zip은 동일 클라이언트 소스를 담습니다. client-manifest.json은 포함 파일의 크기·SHA-256과 Node 요구사항을 기록합니다. SHA256SUMS-client-2.4.2은 두 압축 파일의 전체 해시입니다. 서버 설치 파일이나 인증 캐시는 포함하지 않습니다. 실행 진입점은 `scripts/portal-files.mjs`이며 명령은 `doctor`·`upload`·`status`·`watch`입니다. 별도 `scripts/portal-client.mjs`·`scripts/portal-file-mcp.mjs` 실행 스크립트는 이 client 자산에 포함하지 않습니다.
-
-개발자는 python scripts/package-client.py --output 새출력폴더로 같은 진입점의 소스 의존 그래프를 묶습니다. 기존 결과물은 덮어쓰지 않습니다. 로컬 생성 허용과 제품 동작 시험은 구분하며, 동작 회귀와 압축 해제 사본의 실행 검사는 승인된 TEST 환경에서 수행합니다.
+실행 진입점은 `opermand-client.jar`(내장 hook/플러그인 매니페스트 `hooks/*.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`)이며 하위 명령은 `doctor`·`upload`·`status`·`record`·`watch`·`ack`입니다. 서버 설치 파일이나 인증 캐시는 포함하지 않습니다.
 
 자동 설치·호스트 등록은 [클라이언트 설치 안내](client-install.ko.md)를 따릅니다. background watch·native 수신·receipt/claim ACK 순서는 [완료 훅 안내](mcp-tools.ko.md#완료-훅으로-다른-작업과-병행하기)를 참고하세요.

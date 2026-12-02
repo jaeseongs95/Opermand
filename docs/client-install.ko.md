@@ -1,44 +1,14 @@
 # 클라이언트 설치 및 호스트 등록
 
-배포 ZIP 또는 tar.gz를 일반 사용자 디렉터리에 풀고 Node 설치기를 실행합니다. Python·npm 설치는 필요하지 않습니다. 기본 동작은 읽기 전용 설치 계획(plan)이며 `--apply`를 명시해야 버전 디렉터리와 선택한 호스트 설정을 씁니다. Windows·Linux·macOS 경로를 지원하지만 각 OS의 실제 호스트 hook 동작은 해당 호스트에서 별도로 확인해야 합니다.
+`opermand-client.jar`와 Java 25 런타임만으로 호스트 hook(Claude Code, Codex, Antigravity)과 로컬 완료 수신함을 구성할 수 있습니다. Python·Node·npm 설치는 필요하지 않습니다.
 
-## 준비 및 계획
+## 준비 및 구성
 
-미리 설치된 Node `>=24.2.0 <25`가 필요합니다. 설치기는 Node나 cloudflared를 다운로드·설치하지 않습니다. `--node`를 생략하면 설치기를 실행한 Node의 실제 절대 경로를 launcher와 hook에 고정합니다. `--cloudflared`와 `--claude`는 절대 경로로 지정할 수 있으며, 생략하면 `PORTAL_CLOUDFLARED` 환경변수와 `PATH`(및 `~/.local/bin`)에서 기존 실행 파일을 자동 탐색합니다.
+미리 설치된 Java 25(JDK/JRE 25)가 필요합니다. 공개 릴리즈 자산의 `SHA256SUMS.txt`와 대조해 내려받은 `opermand-client.jar`의 SHA-256을 확인한 뒤 안전한 전용 디렉터리(예: Windows `%LOCALAPPDATA%/Programs/opermand-client`, Linux/macOS `~/.local/share/opermand-client`)에 배치합니다.
 
-공개 배포본의 SHA256SUMS와 대조해 내려받은 archive의 SHA-256을 확인한 다음 풀어야 합니다. `--manifest-sha256`에는 신뢰를 확인한 배포본의 `client-manifest.json` SHA-256(또는 로컬 배포본 자동 계산 시 `auto`)을 넣습니다. 설치기는 그 manifest 핀과 모든 명시 파일의 size/SHA-256을 대조하고 링크·경로 탈출·Windows 예약명·중복 경로를 거부합니다. manifest 밖의 파일은 설치하지 않습니다.
+내장 매니페스트(`hooks/claude-code.json`, `hooks/codex.json`, `hooks/antigravity.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`)를 기준으로 각 호스트 hook을 연결하며, 기존 다른 hook·인증 설정을 덮어쓰지 않습니다.
 
-Windows PowerShell 예시입니다. 경로와 origin은 실제 값을 사용합니다.
-
-```powershell
-$node = 'C:/Program Files/nodejs/node.exe'
-$source = 'C:/Downloads/opermand-client-2.4.2'
-$pin = (Get-FileHash -LiteralPath "$source/client-manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
-& $node "$source/scripts/install-client.mjs" --source $source --manifest-sha256 $pin --hosts codex,claude-code,antigravity --claude 'C:/Users/USER/.local/bin/claude.exe' --cloudflared 'C:/Tools/cloudflared.exe' --test-origin 'https://test-approve.example.com' --prod-origin 'https://approve.example.com'
-```
-
-Linux/macOS 예시입니다. Node·Claude 경로는 해당 PC의 실제 절대 경로로 바꿉니다.
-
-```sh
-node /downloads/opermand-client-2.4.2/scripts/install-client.mjs \
-  --manifest-sha256 TRUSTED_MANIFEST_SHA256 \
-  --node /opt/node/bin/node \
-  --hosts codex,claude-code,antigravity --claude /home/USER/.local/bin/claude \
-  --cloudflared /usr/local/bin/cloudflared \
-  --test-origin https://test-approve.example.com --prod-origin https://approve.example.com
-```
-
-`--hosts` 기본값은 `none`입니다. 원하는 호스트만 쉼표로 나열합니다. Antigravity Native는 `antigravity`이며 Gemini CLI로 대체하지 않습니다. `--install-root`를 지정하지 않으면 Windows에서는 `%LOCALAPPDATA%/Programs/opermand-client`, Linux/macOS에서는 `~/.local/share/opermand-client`를 사용하고 그 아래 manifest 버전의 새 디렉터리를 만듭니다. 다른 버전은 보존합니다. `--home`으로 Codex·Antigravity 설정 기준 디렉터리를 바꿀 수 있습니다. Claude 등록에는 현재 사용자의 실제 home만 지원합니다.
-
-plan JSON에서 설치 대상, 각 파일 해시, 설정 변경 여부, 백업 대상, Claude argv와 재적재 안내를 확인합니다. Claude를 선택하면 공식 `plugin list --json`과 `plugin marketplace list --json`의 읽기 전용 선택 메타데이터도 조회해 plan SHA에 고정합니다. 그 뒤 선택 상태·source·다른 plugin 상태가 바뀌면 새 계획을 검토하도록 중단합니다. 계획은 인증 값·기존 설정 본문을 출력하지 않습니다. `--test-origin` 또는 `--prod-origin`을 주면 `--cloudflared`도 필요합니다. HTTPS origin만 허용하며 URL의 인증정보·경로·query·fragment는 거부합니다.
-
-## 적용 및 보존
-
-동일 명령 끝에 `--apply`를 붙여 적용합니다. 검토한 계획에 고정하려면 함께 출력된 `planSha256`을 `--expect-plan SHA256`으로 전달합니다. 그 사이 원본이나 설정이 바뀌면 새 계획을 검토하도록 중단합니다.
-
-설치 파일은 Node 절대 경로를 사용하는 `portal-files` launcher와 선택한 TEST/PROD launcher를 포함합니다. Windows에서는 `.cmd`와 `.ps1`(origin launcher는 `.ps1`), Linux/macOS에서는 `.sh`를 만듭니다. Windows `.ps1`은 PowerShell 5.1에서 한글 경로를 읽도록 UTF-8 BOM을 포함하며 ASCII `.cmd`는 같은 디렉터리의 `.ps1`로 위임합니다. 기존 PowerShell 실행 정책을 따르며 우회하지 않습니다. 공백과 한글 경로를 인용합니다. Windows cmd 셸 해석이 모호한 경로 문자(`"`, `%`, `!`, `^`)는 거부합니다. PATH를 바꾸지 않으므로 생성된 launcher의 경로를 직접 사용합니다.
-
-Codex는 `~/.codex/hooks.json`의 해당 `portal-files.mjs` handler만 갱신하고, 같은 그룹에 있는 다른 handler도 보존합니다. Antigravity는 [공식 Native hook 경로](https://antigravity.google/docs/hooks)인 `~/.gemini/config/hooks.json`의 `ssh-completion-inbox` 항목만 갱신합니다. 이 이름에 다른 handler가 있으면 충돌로 중단합니다. 기존 Antigravity hook이 `enabled:false`이면 그 선택을 보존합니다. JSON 원문은 byte 단위로 백업하고, BOM·CRLF/LF를 보존해 새 설정을 씁니다. 기존 주석을 포함한 JSONC는 지원하지 않으므로 JSON 문법 오류로 중단합니다.
+Codex는 `~/.codex/hooks.json`에 `java -jar ... opermand-client.jar --host codex` handler를 등록하고 같은 그룹의 다른 handler를 보존합니다. Antigravity는 [공식 Native hook 경로](https://antigravity.google/docs/hooks)인 `~/.gemini/config/hooks.json`의 `ssh-completion-inbox` 항목에 `java -jar ... opermand-client.jar --host antigravity --event ...`를 등록합니다. Claude Code는 `claude-plugin.json` / `hooks/claude-code.json`의 `java -jar ... opermand-client.jar --host claude-code [--wait]` 구성을 사용합니다.
 
 Claude Code는 기존 marketplace identity `ssh-mcp-client-local`을 사용해 버전 디렉터리의 로컬 wrapper를 등록합니다. [공식 marketplace 등록](https://code.claude.com/docs/en/plugin-marketplaces)과 qualified plugin 명령을 사용합니다. 같은 marketplace 이름의 source 변경에는 `install --marketplace NEW`가 충돌할 수 있으므로 삭제 없이 공식 `marketplace add NEW --scope user`로 source를 추가·교체하고 기존 user 설치에는 `update`, 새 설치에는 `install`을 실행합니다. 이 경로는 TEST Claude Code 2.1.314에서 실측했습니다. 기존 플러그인 권한과 조직 정책을 우회하지 않습니다.
 

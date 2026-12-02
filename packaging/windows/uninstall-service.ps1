@@ -42,6 +42,13 @@ function Resolve-SafeLocalPath {
         throw "$Label must be a rooted drive-letter path (for example C:\...): $InputPath"
     }
 
+    $segments = ($trimmed.Substring(3)) -split '[\\/]'
+    foreach ($seg in $segments) {
+        if ($seg -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$') {
+            throw "$Label contains a reserved Windows device name: $seg"
+        }
+    }
+
     $fullPath = [System.IO.Path]::GetFullPath($trimmed)
     $uri = [System.Uri]::new($fullPath)
     if ($uri.IsUnc -or $fullPath.StartsWith('\\')) {
@@ -50,11 +57,13 @@ function Resolve-SafeLocalPath {
 
     $current = $fullPath
     while (-not [string]::IsNullOrEmpty($current)) {
-        if (Test-Path -LiteralPath $current) {
+        try {
             $attrs = [System.IO.File]::GetAttributes($current)
             if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
                 throw "Refusing reparse point / symbolic link / junction in path: $current"
             }
+        } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+            # Path segment does not exist yet.
         }
         $parent = [System.IO.Path]::GetDirectoryName($current)
         if ($parent -eq $current) {

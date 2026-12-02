@@ -48,7 +48,7 @@
 
 ## 모델 밖 파일 전송과 UUID files 계약
 
-배포본의 `scripts/portal-files.mjs`가 로컬 경로를 읽어 owner 인증 HTTP로 바이트를 직접 전송한다. 성공 stdout은 `{"uuid":"..."}` 하나다. 모델은 UUID만 받아 원격 MCP의 `files`를 호출한다. 특정 벤더의 첨부파일 ID나 두 번째 로컬 MCP 서버를 요구하지 않는다. 원격 MCP는 PC 경로를 직접 열 수 없다. 인증 준비·CLI 옵션은 [파일 클라이언트 안내](client-files.ko.md)를 참고한다.
+배포본의 Java 클라이언트(`opermand-client.jar`)가 로컬 경로를 읽어 owner 인증 HTTP로 바이트를 직접 전송한다. 성공 stdout은 `{"uuid":"..."}` 하나다. 모델은 UUID만 받아 원격 MCP의 `files`를 호출한다. 특정 벤더의 첨부파일 ID나 두 번째 로컬 MCP 서버를 요구하지 않는다. 원격 MCP는 PC 경로를 직접 열 수 없다. 인증 준비·CLI 옵션은 [파일 클라이언트 안내](client-files.ko.md)를 참고한다.
 
 | raw owner API | 의미 |
 | --- | --- |

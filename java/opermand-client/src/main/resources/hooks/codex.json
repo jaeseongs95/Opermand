@@ -1,0 +1,53 @@
+{
+  "description": "SSH completion inbox; metadata only, explicit handling ACK.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "timeout": 10,
+            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "timeout": 10,
+            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "timeout": 10,
+            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "timeout": 10,
+            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+          }
+        ]
+      }
+    ]
+  }
+}
