@@ -42,7 +42,7 @@ install -d -m 0755 %{buildroot}%{_unitdir}
 install -m 0644 %{SOURCE1} %{buildroot}%{_unitdir}/opermand.service
 
 install -d -m 0700 %{buildroot}/var/lib/opermand
-install -d -m 0700 %{buildroot}/etc/opermand
+install -d -m 0750 %{buildroot}/etc/opermand
 
 cat <<'EOF' > %{buildroot}/etc/opermand/opermand.env
 # Opermand environment configuration
@@ -63,9 +63,26 @@ getent passwd opermand >/dev/null || \
 exit 0
 
 %post
-install -d -m 0700 -o opermand -g opermand /var/lib/opermand /etc/opermand
+refuse_symlink() {
+    if [ -L "$1" ]; then
+        echo "Error: refusing symlink path: $1" >&2
+        exit 1
+    fi
+}
+refuse_symlink /var/lib/opermand
+refuse_symlink /etc/opermand
+refuse_symlink /etc/opermand/opermand.env
+refuse_symlink /usr/lib/opermand
+refuse_symlink /usr/lib/opermand/opermand.jar
+install -d -m 0700 -o opermand -g opermand /var/lib/opermand
+install -d -m 0750 -o root -g opermand /etc/opermand
+chown -h opermand:opermand /var/lib/opermand
+chmod 0700 /var/lib/opermand
+chown -h root:opermand /etc/opermand
+chmod 0750 /etc/opermand
 if [ -f /etc/opermand/opermand.env ]; then
-    chown opermand:opermand /etc/opermand/opermand.env
+    refuse_symlink /etc/opermand/opermand.env
+    chown -h root:root /etc/opermand/opermand.env
     chmod 0600 /etc/opermand/opermand.env
 fi
 %systemd_post opermand.service
@@ -81,8 +98,8 @@ fi
 %attr(0640,opermand,opermand) /usr/lib/opermand/opermand.jar
 %attr(0644,root,root) %{_unitdir}/opermand.service
 %dir %attr(0700,opermand,opermand) /var/lib/opermand
-%dir %attr(0700,opermand,opermand) /etc/opermand
-%config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env
+%dir %attr(0750,root,opermand) /etc/opermand
+%config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.1-1

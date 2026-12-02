@@ -100,8 +100,13 @@ class PackagingDeliverablesTest {
         assertThat(postinst).startsWith("#!/bin/sh\n");
         assertThat(postinst).contains("adduser --system");
         assertThat(postinst).contains("opermand");
-        assertThat(postinst).contains("install -d -m 0700 -o opermand -g opermand /var/lib/opermand /etc/opermand");
-        assertThat(postinst).contains("chown -R opermand:opermand /usr/lib/opermand");
+        assertThat(postinst).contains("refuse_symlink()");
+        assertThat(postinst).contains("[ -L \"$1\" ]");
+        assertThat(postinst).contains("install -d -m 0700 -o opermand -g opermand /var/lib/opermand");
+        assertThat(postinst).contains("install -d -m 0750 -o root -g opermand /etc/opermand");
+        assertThat(postinst).contains("chown -h opermand:opermand /usr/lib/opermand");
+        assertThat(postinst).doesNotContain("chown -R");
+        assertThat(postinst).contains("chown -h root:root /etc/opermand/opermand.env");
         assertThat(postinst).contains("chmod 0600 /etc/opermand/opermand.env");
         assertThat(postinst).contains("systemctl daemon-reload");
 
@@ -132,7 +137,7 @@ class PackagingDeliverablesTest {
     }
 
     @Test
-    @DisplayName("RPM spec and builder enforce systemd scriptlets, non-root account, and 0700/0600 permissions")
+    @DisplayName("RPM spec and builder enforce systemd scriptlets, ownership separation, and symlink checks")
     void rpmSpecAndBuilderEnforcePermissionsAndScriptlets() throws IOException {
         String spec = readRepoFile("packaging/rpm/opermand.spec");
         assertThat(spec).contains("Name:           opermand");
@@ -141,13 +146,17 @@ class PackagingDeliverablesTest {
         assertThat(spec).contains("java-25-openjdk-headless");
         assertThat(spec).doesNotContain("java-21");
         assertThat(spec).contains("useradd -r -g opermand -d /var/lib/opermand");
+        assertThat(spec).contains("refuse_symlink()");
+        assertThat(spec).contains("[ -L \"$1\" ]");
         assertThat(spec).contains("install -d -m 0700");
+        assertThat(spec).contains("install -d -m 0750");
+        assertThat(spec).contains("chown -h root:root /etc/opermand/opermand.env");
         assertThat(spec).contains("chmod 0600 %{buildroot}/etc/opermand/opermand.env");
         assertThat(spec).contains("%attr(0750,opermand,opermand) %dir /usr/lib/opermand");
         assertThat(spec).contains("%attr(0640,opermand,opermand) /usr/lib/opermand/opermand.jar");
         assertThat(spec).contains("%attr(0700,opermand,opermand) /var/lib/opermand");
-        assertThat(spec).contains("%attr(0700,opermand,opermand) /etc/opermand");
-        assertThat(spec).contains("%config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env");
+        assertThat(spec).contains("%dir %attr(0750,root,opermand) /etc/opermand");
+        assertThat(spec).contains("%config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env");
         assertThat(spec).contains("%systemd_post opermand.service");
         assertThat(spec).contains("%systemd_preun opermand.service");
         assertThat(spec).contains("%systemd_postun_with_restart opermand.service");
@@ -197,6 +206,11 @@ class PackagingDeliverablesTest {
         String installSh = readRepoFile("packaging/linux/install-server.sh");
         assertThat(installSh).startsWith("#!/usr/bin/env bash\n");
         assertThat(installSh).contains("umask 077");
+        assertThat(installSh).contains("refuse_symlink()");
+        assertThat(installSh).contains("[[ -L \"$1\" ]]");
+        assertThat(installSh).contains("install -d -m 0750 -o root -g \"$SERVICE_GROUP\" \"$ENV_DIR\"");
+        assertThat(installSh).contains("chown -h root:root \"$ENV_FILE\"");
+        assertThat(installSh).doesNotContain("chown -R");
         assertThat(installSh).contains("SHA256_EXPECTED");
         assertThat(installSh).contains("JAVA_MAJOR");
         assertThat(installSh).doesNotContain("JDK 21+");
