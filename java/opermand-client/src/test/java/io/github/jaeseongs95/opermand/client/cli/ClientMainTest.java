@@ -206,6 +206,31 @@ class ClientMainTest {
         assertThat(wakeClaude.exitCode).isEqualTo(2);
         assertThat(wakeClaude.err).contains("\"event\":\"Stop\"");
 
+        // Claude Code PostToolUse ignores non-Opermand tools and emits notices only for matching MCP tools
+        InvocationResult nonOpermandTool = invoke(env,
+            new ByteArrayInputStream("{\"session_id\":\"sc\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "--inbox=" + inboxFile, "--host=claude-code"
+        );
+        assertThat(nonOpermandTool.exitCode).isZero();
+        assertThat(nonOpermandTool.out).isBlank();
+
+        InvocationResult nonSshMcpTool = invoke(env,
+            new ByteArrayInputStream("{\"session_id\":\"sc\",\"hook_event_name\":\"PostToolUse\",\"toolName\":\"mcp__other__read\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "--inbox=" + inboxFile, "--host=claude-code"
+        );
+        assertThat(nonSshMcpTool.exitCode).isZero();
+        assertThat(nonSshMcpTool.out).isBlank();
+
+        InvocationResult opermandTool = invoke(env,
+            new ByteArrayInputStream("{\"session_id\":\"sc\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh-approval-bridge__submit\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "--inbox=" + inboxFile, "--host=claude-code"
+        );
+        assertThat(opermandTool.exitCode).isZero();
+        assertThat(opermandTool.out).contains("\"requestId\":\"req-c\"");
+
         InvocationResult badStdin = invoke(env,
             new ByteArrayInputStream("not-json".getBytes(StandardCharsets.UTF_8)),
             new StubTransport(),
