@@ -93,6 +93,17 @@ public class StartupFailureGuard {
     /** Removes the pending marker once the server has started and passed readiness checks. */
     public void clearPendingOnHealthyStartup() {
         try {
+            if (Files.isRegularFile(markerPath)) {
+                try {
+                    PendingState state = readMarker();
+                    String fileName = state.target().getFileName() != null ? state.target().getFileName().toString() : "";
+                    if (fileName.endsWith(".jar")) {
+                        PortalReleaseUpdater.pruneOldBackups(state.target().getParent(), fileName, 2);
+                    }
+                } catch (IOException | RuntimeException ex) {
+                    LOG.debug("Skipping JAR backup pruning while clearing pending marker '{}': {}", markerPath, ex.getMessage());
+                }
+            }
             if (Files.deleteIfExists(markerPath)) {
                 LOG.info("Cleared pending environment-change marker '{}' after healthy startup", markerPath);
             }

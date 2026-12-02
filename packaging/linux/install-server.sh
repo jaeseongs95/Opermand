@@ -125,7 +125,14 @@ chmod 0750 "$ENV_DIR"
 
 refuse_symlink "$INSTALL_JAR"
 refuse_symlink "$SYSTEMD_UNIT"
-install -m 0640 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$JAR_SRC" "$INSTALL_JAR"
+JAR_STAGE_DIR=$(mktemp -d /usr/lib/.opermand-stage.XXXXXX)
+trap 'rm -rf "$JAR_STAGE_DIR"' EXIT INT TERM
+chown root:root "$JAR_STAGE_DIR"
+chmod 0700 "$JAR_STAGE_DIR"
+install -m 0640 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$JAR_SRC" "$JAR_STAGE_DIR/opermand.jar"
+mv -f "$JAR_STAGE_DIR/opermand.jar" "$INSTALL_JAR"
+rmdir "$JAR_STAGE_DIR"
+trap - EXIT INT TERM
 install -m 0644 -o root -g root "$UNIT_SRC" "$SYSTEMD_UNIT"
 
 refuse_symlink "$ENV_FILE"

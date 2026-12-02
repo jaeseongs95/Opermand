@@ -268,6 +268,7 @@ class PortalReleaseUpdaterTest {
                 .isInstanceOf(AdminApiException.class)
                 .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RESTART_BUSY"));
 
+            byte[] jarBeforeRefusal = Files.readAllBytes(currentJar);
             PortalReleaseUpdater refusedRestart = new PortalReleaseUpdater(
                 refresh -> available("3.3.0", "3.4.0"),
                 reason -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("op-1")),
@@ -281,9 +282,61 @@ class PortalReleaseUpdaterTest {
                 URI.create(base + "/good/")
             );
             assertThat(refusedRestart.triggerUpdate("3.4.0").restartScheduled()).isTrue();
-            assertThatThrownBy(() -> refusedRestart.triggerUpdate("3.4.0"))
+            // Delayed restart refusal automatically rolls back the staged JAR, clears marker, and unlocks further updates
+            assertThat(Files.readAllBytes(currentJar)).isEqualTo(jarBeforeRefusal);
+            assertThat(guard.hasPending()).isFalse();
+            assertThat(refusedRestart.triggerUpdate("3.4.0").restartScheduled()).isTrue();
+
+            // Delayed/unfired task keeps updating=true so concurrent triggerUpdate throws 409 UPDATE_IN_PROGRESS
+            PortalReleaseUpdater inFlightUpdater = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> new RestartOutcome.Accepted(75, reason),
+                new RestartGate(List.of()),
+                guard,
+                SupervisorKind.SYSTEMD,
+                deferredScheduler(),
+                FIXED_CLOCK,
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                currentJar,
+                URI.create(base + "/good/")
+            );
+            assertThat(inFlightUpdater.triggerUpdate("3.4.0").restartScheduled()).isTrue();
+            assertThatThrownBy(() -> inFlightUpdater.triggerUpdate("3.4.0"))
                 .isInstanceOf(AdminApiException.class)
                 .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("UPDATE_IN_PROGRESS"));
+
+            // Scheduler failure rolls back staged JAR, clears marker, and unlocks further updates
+            Path scheduleFailJar = Files.write(jarDir.resolve("opermand-sched-fail.jar"), origBytes);
+            PortalReleaseUpdater schedulerFailUpdater = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> new RestartOutcome.Accepted(75, reason),
+                new RestartGate(List.of()),
+                guard,
+                SupervisorKind.SYSTEMD,
+                failingScheduler(),
+                FIXED_CLOCK,
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                scheduleFailJar,
+                URI.create(base + "/good/")
+            );
+            assertThatThrownBy(() -> schedulerFailUpdater.triggerUpdate("3.4.0"))
+                .isInstanceOf(IllegalStateException.class);
+            assertThat(Files.readAllBytes(scheduleFailJar)).isEqualTo(origBytes);
+            assertThat(guard.hasPending()).isFalse();
+
+            // Backup pruning retains only the 2 newest regular backups and ignores unrelated files
+            Path pruneDir = Files.createDirectories(root.resolve("prune-lib"));
+            Path unrelated = Files.writeString(pruneDir.resolve("opermand.jar"), "keep");
+            Path bakOld1 = Files.writeString(pruneDir.resolve("opermand.jar.bak.100"), "old1");
+            Path bakOld2 = Files.writeString(pruneDir.resolve("opermand.jar.bak.200"), "old2");
+            Path bakNew1 = Files.writeString(pruneDir.resolve("opermand.jar.bak.300"), "new1");
+            Path bakNew2 = Files.writeString(pruneDir.resolve("opermand.jar.bak.400"), "new2");
+            PortalReleaseUpdater.pruneOldBackups(pruneDir, "opermand.jar", 2);
+            assertThat(Files.exists(unrelated)).isTrue();
+            assertThat(Files.exists(bakOld1)).isFalse();
+            assertThat(Files.exists(bakOld2)).isFalse();
+            assertThat(Files.exists(bakNew1)).isTrue();
+            assertThat(Files.exists(bakNew2)).isTrue();
 
             // 16. CodeSource URI parsing, default host allowlist, and production constructor
             String jarUriStr = currentJar.toUri().toString();
@@ -384,16 +437,38 @@ class PortalReleaseUpdaterTest {
     }
 
     private static TaskScheduler immediateScheduler() {
+        return schedulerFor(true, false);
+    }
+
+    private static TaskScheduler deferredScheduler() {
+        return schedulerFor(false, false);
+    }
+
+    private static TaskScheduler failingScheduler() {
+        return schedulerFor(false, true);
+    }
+
+    private static TaskScheduler schedulerFor(boolean runInline, boolean failOnSchedule) {
         return new TaskScheduler() {
             @Override
             public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Trigger trigger) {
-                task.run();
+                if (failOnSchedule) {
+                    throw new IllegalStateException("scheduler unavailable");
+                }
+                if (runInline) {
+                    task.run();
+                }
                 return null;
             }
 
             @Override
             public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
-                task.run();
+                if (failOnSchedule) {
+                    throw new IllegalStateException("scheduler unavailable");
+                }
+                if (runInline) {
+                    task.run();
+                }
                 return null;
             }
 

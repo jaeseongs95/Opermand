@@ -17,6 +17,7 @@ EnvironmentFile=/etc/opermand/opermand.env
 ExecStart=/usr/bin/java --enable-native-access=ALL-UNNAMED -jar /usr/lib/opermand/opermand.jar
 Restart=on-failure
 RestartSec=5
+RestartPreventExitStatus=78
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes

@@ -40,7 +40,11 @@ case "${1:-}" in
                 refuse_symlink /usr/lib/opermand/opermand.jar
                 if [ -f /usr/lib/opermand/opermand.jar ]; then
                     chown -h opermand:opermand /usr/lib/opermand/opermand.jar
-                    chmod 0640 /usr/lib/opermand/opermand.jar
+                    if command -v runuser >/dev/null 2>&1; then
+                        runuser -u opermand -- chmod 0640 /usr/lib/opermand/opermand.jar
+                    else
+                        su -s /bin/sh opermand -c 'chmod 0640 /usr/lib/opermand/opermand.jar'
+                    fi
                 fi
             fi
         fi
