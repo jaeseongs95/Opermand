@@ -20,6 +20,7 @@ import jakarta.servlet.http.HttpSession;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -39,6 +40,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
@@ -77,12 +79,27 @@ public class AdminRequestHelper {
         this.targetSource = Objects.requireNonNull(targetSource, "targetSource");
     }
 
-    /** Extracts the authenticated {@link AdminPrincipal} or throws 401 {@code UNAUTHENTICATED}. */
+    /** Extracts the authenticated {@link AdminPrincipal} (including OIDC {@link OidcUser} owner sessions) or throws 401 {@code UNAUTHENTICATED}. */
     public AdminPrincipal requirePrincipal(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated() || !(authentication.getPrincipal() instanceof AdminPrincipal principal)) {
+        if (authentication == null || !authentication.isAuthenticated()) {
             throw new AdminApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         }
-        return principal;
+        Object raw = authentication.getPrincipal();
+        if (raw instanceof AdminPrincipal principal) {
+            return principal;
+        }
+        if (raw instanceof OidcUser oidcUser && hasOwnerRole(authentication)) {
+            String subject = oidcUser.getSubject();
+            if (subject != null && !subject.isBlank()) {
+                return new AdminPrincipal.OwnerSession(subject.trim());
+            }
+        }
+        throw new AdminApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+    }
+
+    private static boolean hasOwnerRole(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+            .anyMatch(authority -> BearerTokenAuthenticationProvider.ROLE_OWNER.equals(authority.getAuthority()));
     }
 
     /** Returns the canonical {@link OwnerId} for audit/staging attribution. */

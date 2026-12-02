@@ -22,6 +22,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -145,6 +149,55 @@ class AdminRequestHelperTest {
         sessionAdapter.markAuthenticated(session);
         validSessReq.setSession(session);
         assertThat(helper.reverifyPrincipal(validSessReq, sessAuth, "OWNER_REAUTH_REQUIRED")).isInstanceOf(AdminPrincipal.OwnerSession.class);
+
+        // OidcUser with ROLE_OWNER and valid sub resolves to OwnerSession and reverifies active HttpSession
+        OidcIdToken validIdToken = OidcIdToken.withTokenValue("id-token-1")
+            .claim("sub", " oidc-owner-1 ")
+            .issuedAt(NOW)
+            .expiresAt(NOW.plusSeconds(300))
+            .build();
+        OidcUser oidcOwner = new DefaultOidcUser(List.of(new SimpleGrantedAuthority("ROLE_OWNER")), validIdToken, "sub");
+        TestingAuthenticationToken oidcAuth = new TestingAuthenticationToken(oidcOwner, null, List.of(new SimpleGrantedAuthority("ROLE_OWNER")));
+        oidcAuth.setAuthenticated(true);
+        assertThat(helper.requirePrincipal(oidcAuth)).isEqualTo(new AdminPrincipal.OwnerSession("oidc-owner-1"));
+        assertThat(helper.deviceOwnerOrNull(oidcAuth)).isNull();
+        assertThat(helper.ownerIdOf(oidcAuth).value()).isEqualTo("owner");
+        assertThat(helper.reverifyPrincipal(validSessReq, oidcAuth, "OWNER_REAUTH_REQUIRED"))
+            .isEqualTo(new AdminPrincipal.OwnerSession("oidc-owner-1"));
+        assertThatThrownBy(() -> helper.reverifyPrincipal(noSessReq, oidcAuth, "OWNER_REAUTH_REQUIRED"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
+
+        // OidcUser without ROLE_OWNER or with blank sub is rejected with UNAUTHENTICATED
+        TestingAuthenticationToken oidcNoOwnerRole = new TestingAuthenticationToken(oidcOwner, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+        oidcNoOwnerRole.setAuthenticated(true);
+        assertThatThrownBy(() -> helper.requirePrincipal(oidcNoOwnerRole))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("UNAUTHENTICATED");
+
+        OidcIdToken blankSubToken = OidcIdToken.withTokenValue("id-token-2")
+            .claim("sub", "   ")
+            .issuedAt(NOW)
+            .expiresAt(NOW.plusSeconds(300))
+            .build();
+        OidcUser blankSubUser = new DefaultOidcUser(List.of(new SimpleGrantedAuthority("ROLE_OWNER")), blankSubToken, "sub");
+        TestingAuthenticationToken blankSubAuth = new TestingAuthenticationToken(blankSubUser, null, List.of(new SimpleGrantedAuthority("ROLE_OWNER")));
+        blankSubAuth.setAuthenticated(true);
+        assertThatThrownBy(() -> helper.requirePrincipal(blankSubAuth))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("UNAUTHENTICATED");
+
+        OidcIdToken missingSubToken = OidcIdToken.withTokenValue("id-token-3")
+            .claim("iss", "https://idp.example")
+            .issuedAt(NOW)
+            .expiresAt(NOW.plusSeconds(300))
+            .build();
+        OidcUser missingSubUser = new DefaultOidcUser(List.of(new SimpleGrantedAuthority("ROLE_OWNER")), missingSubToken, "iss");
+        TestingAuthenticationToken missingSubAuth = new TestingAuthenticationToken(missingSubUser, null, List.of(new SimpleGrantedAuthority("ROLE_OWNER")));
+        missingSubAuth.setAuthenticated(true);
+        assertThatThrownBy(() -> helper.requirePrincipal(missingSubAuth))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("UNAUTHENTICATED");
     }
 
     @Test
