@@ -241,6 +241,11 @@ class SensitiveTextTest {
             "grep --exclude-dir .git foo app.log",
             "grep - foo app.log",
             "grep --directories skip foo app.log",
+            "grep --directories=skip foo app.log",
+            "grep -A 1 foo app.log",
+            "grep -A1 foo app.log",
+            "grep -efoo app.log",
+            "grep --context=1 foo app.log",
             "grep -- -r app.log",
             "grep -E \"foo*\" /var/log/app.log"
         }) {

@@ -51,6 +51,10 @@ class StartupFailureGuardTest {
         assertThat(guard.hasPending()).isFalse();
         guard.clearPendingOnHealthyStartup(); // idempotent when already absent
 
+        Files.writeString(guard.markerPath(), "corrupt-marker", StandardCharsets.UTF_8);
+        guard.clearPendingOnHealthyStartup();
+        assertThat(guard.hasPending()).isFalse();
+
         // Pending JAR marker prunes older .bak.* files when cleared on healthy startup
         Path jarDir = Files.createDirectories(dir.resolve("lib"));
         Path targetJar = Files.writeString(jarDir.resolve("opermand.jar"), "new-jar", StandardCharsets.UTF_8);

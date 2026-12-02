@@ -445,11 +445,124 @@ class PortalReleaseUpdaterTest {
         );
     }
 
+    @Test
+    @DisplayName("handles CodeSource edge cases, custom download URL rules, malformed checksums, wrong Main-Class, semver ties, I/O errors, and backup tie-breaks")
+    void coversBoundaryValidationChecksumsAndBackupPruning(@TempDir Path root) throws Exception {
+        Path jarDir = Files.createDirectories(root.resolve("lib"));
+        Path dataDir = Files.createDirectories(root.resolve("data"));
+        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar".getBytes(StandardCharsets.UTF_8));
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+
+        // targetJarOverride == null under SYSTEMD hits resolveRunningJarPath() -> TARGET_JAR_NOT_RESOLVED in test classpath
+        PortalReleaseUpdater noOverride = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, null, "http://127.0.0.1:8080/dl/");
+        assertThat(noOverride.capability().supported()).isFalse();
+        assertThat(noOverride.capability().reason()).isEqualTo("TARGET_JAR_NOT_RESOLVED");
+
+        // parseCodeSourceSpec boundary forms (including /! delimiter, non-file scheme, malformed syntax)
+        assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:nested:" + currentJar.toUri().getRawPath() + "/!BOOT-INF"))
+            .isEqualTo(currentJar.toAbsolutePath().normalize());
+        assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:nested:https://github.com/opermand.jar!/BOOT-INF")).isNull();
+        assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:https://github.com/opermand.jar!/BOOT-INF")).isNull();
+        assertThat(PortalReleaseUpdater.parseCodeSourceSpec("://bad uri")).isNull();
+
+        // validateDownloadUri scheme, port, and host mismatches against custom base URI
+        URI customBase = URI.create("http://127.0.0.1:8080/dl/");
+        PortalReleaseUpdater.validateDownloadUri(URI.create("http://127.0.0.1:8080/dl/a"), customBase);
+        assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("https://127.0.0.1:8080/dl/a"), customBase))
+            .isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("http://127.0.0.1:9090/dl/a"), customBase))
+            .isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("http://localhost:8080/dl/a"), customBase))
+            .isInstanceOf(AdminApiException.class);
+
+        // parseExpectedSha256 skips malformed lines and parses binary '*' prefix cleanly
+        String validHex = "0123456789abcdef".repeat(4);
+        String mixedChecksums = "\n# comment\nshort\n"
+            + "g".repeat(64) + "  opermand-server.jar\n"
+            + "a".repeat(64) + "Xopermand-server.jar\n"
+            + "a".repeat(64) + "  \n"
+            + "a".repeat(64) + " *\n"
+            + "a".repeat(64) + " *   \n"
+            + validHex + " *opermand-server.jar\n";
+        assertThat(PortalReleaseUpdater.parseExpectedSha256(mixedChecksums, "opermand-server.jar")).hasSize(32);
+
+        // pruneOldBackups defensive guards and non-numeric suffix tie-breaking
+        PortalReleaseUpdater.pruneOldBackups(null, "opermand.jar", 2);
+        PortalReleaseUpdater.pruneOldBackups(jarDir, " ", 2);
+        PortalReleaseUpdater.pruneOldBackups(jarDir, "opermand.jar", 0);
+        PortalReleaseUpdater.pruneOldBackups(jarDir.resolve("missing"), "opermand.jar", 2);
+        Files.writeString(jarDir.resolve("opermand.jar.bak.abc"), "a");
+        Files.writeString(jarDir.resolve("opermand.jar.bak.def"), "b");
+        Files.writeString(jarDir.resolve("opermand.jar.bak.100"), "1");
+        Files.writeString(jarDir.resolve("opermand.jar.bak.200"), "2");
+        PortalReleaseUpdater.pruneOldBackups(jarDir, "opermand.jar", 2);
+        assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.200"))).isTrue();
+        assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.100"))).isTrue();
+        assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.abc"))).isFalse();
+        assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.def"))).isFalse();
+
+        // Semver equality / null latestVersion / uppercase 'V' tag
+        PortalReleaseUpdater equalVer = updater(refresh -> available("3.4.0", "v3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, "http://127.0.0.1:8080/dl/");
+        assertThatThrownBy(() -> equalVer.triggerUpdate(null)).isInstanceOf(AdminApiException.class)
+            .extracting("code").isEqualTo("NO_UPDATE_AVAILABLE");
+        PortalReleaseUpdater nullVer = updater(refresh -> available("3.4.0", null), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, "http://127.0.0.1:8080/dl/");
+        assertThatThrownBy(() -> nullVer.triggerUpdate(null)).isInstanceOf(AdminApiException.class)
+            .extracting("code").isEqualTo("NO_UPDATE_AVAILABLE");
+
+        // Wrong Main-Class rejected as RELEASE_JAR_INVALID + uppercase V expectedTag
+        byte[] wrongMainJar = buildSyntheticBootJar("com.example.NotJarLauncher", "io.github.jaeseongs95.opermand.server.PortalServerApplication");
+        String wrongMainSha = StreamDigest.sha256().update(wrongMainJar).finishSha256().hex();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/dl/v3.5.0/SHA256SUMS.txt", ex -> respond(ex, 200, (wrongMainSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/dl/v3.5.0/opermand-server.jar", ex -> respond(ex, 200, wrongMainJar));
+        server.start();
+        try {
+            PortalReleaseUpdater badMainUpdater = updater(
+                refresh -> available("3.4.0", "V3.5.0"),
+                List.of(),
+                SupervisorKind.SYSTEMD,
+                guard,
+                currentJar,
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/dl/"
+            );
+            assertThatThrownBy(() -> badMainUpdater.triggerUpdate("V3.5.0"))
+                .isInstanceOf(AdminApiException.class)
+                .extracting("code").isEqualTo("RELEASE_JAR_INVALID");
+        } finally {
+            server.stop(0);
+        }
+
+        // Closed TCP port triggers IOException -> BAD_GATEWAY / RELEASE_DOWNLOAD_FAILED
+        int closedPort;
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
+            closedPort = ss.getLocalPort();
+        }
+        PortalReleaseUpdater ioErrUpdater = updater(
+            refresh -> available("3.4.0", "3.5.0"),
+            List.of(),
+            SupervisorKind.SYSTEMD,
+            guard,
+            currentJar,
+            "http://127.0.0.1:" + closedPort + "/dl/"
+        );
+        assertThatThrownBy(() -> ioErrUpdater.triggerUpdate(null))
+            .isInstanceOf(AdminApiException.class)
+            .satisfies(ex -> {
+                AdminApiException apiEx = (AdminApiException) ex;
+                assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                assertThat(apiEx.code()).isEqualTo("RELEASE_DOWNLOAD_FAILED");
+            });
+    }
+
     private static byte[] buildSyntheticBootJar(String startClass) throws IOException {
+        return buildSyntheticBootJar("org.springframework.boot.loader.launch.JarLauncher", startClass);
+    }
+
+    private static byte[] buildSyntheticBootJar(String mainClass, String startClass) throws IOException {
         Manifest manifest = new Manifest();
         Attributes attrs = manifest.getMainAttributes();
         attrs.put(Attributes.Name.MANIFEST_VERSION, "1.0");
-        attrs.put(Attributes.Name.MAIN_CLASS, "org.springframework.boot.loader.launch.JarLauncher");
+        attrs.put(Attributes.Name.MAIN_CLASS, mainClass);
         attrs.putValue("Start-Class", startClass);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (JarOutputStream jos = new JarOutputStream(out, manifest)) {

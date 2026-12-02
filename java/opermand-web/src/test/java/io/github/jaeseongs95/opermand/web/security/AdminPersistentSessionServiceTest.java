@@ -411,8 +411,21 @@ class AdminPersistentSessionServiceTest {
         activeClock.advance(Duration.ofDays(2));
         assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
         activeClock.advance(Duration.ofDays(-2));
+        MockHttpServletRequest liveSessionReq = reqWithUa(CHROME_WIN);
+        MockHttpSession liveHttpSession = new MockHttpSession();
+        liveHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, issued.familyId());
+        liveSessionReq.setSession(liveHttpSession);
+        assertThat(activeSvc.authenticate(liveSessionReq, new MockHttpServletResponse()))
+            .isInstanceOf(AdminPersistentSessionService.AuthOutcome.Authenticated.class);
+
         activeSvc.revokeFamily(issued.familyId(), null);
         assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
+        MockHttpServletRequest revokedSessionReq = reqWithUa(CHROME_WIN);
+        MockHttpSession revokedHttpSession = new MockHttpSession();
+        revokedHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, issued.familyId());
+        revokedSessionReq.setSession(revokedHttpSession);
+        assertThat(activeSvc.authenticate(revokedSessionReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
     }
 
     private static final class MutableClock extends Clock {
