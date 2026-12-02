@@ -22,7 +22,7 @@ flowchart LR
 - **Out-of-Context File Transfer**: Stage files via direct HTTPS with private UUID references (`files copy`, `files move`, `files stat`, `files remove`) so binary payloads never pass through model context as base64.
 - **Managed OS Desktop Control**: Open scoped desktop leases to observe frames, send keyboard/pointer input, and close sessions on configured Linux X11 or RFB targets.
 - **Administrator Web Portal**: Review pending approvals, manage up to 32 targets and policies, issue/revoke device tokens, inspect execution history, and reconcile interrupted operations.
-- **Java 25 Multi-Module Server**: Built on Java 25 and Spring Boot 4 with SQLite-backed durable state, Flyway-style schema migrations, optional HashiCorp Vault secret resolution, and OIDC or token-based administrator authentication.
+- **Java 25 Multi-Module Server**: Built on Java 25 and Spring Boot 4 with H2-backed durable state, Flyway-style schema migrations, optional HashiCorp Vault secret resolution, and OIDC or token-based administrator authentication.
 
 ## Prerequisites
 - **Server Runtime**: Java 25 (JDK 25 to build from source; JRE 25 or Docker to run).
@@ -110,8 +110,10 @@ Core environment variables supported by Opermand 3.3.0:
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
 | `BRIDGE_MCP_TOKEN` | Yes | — | Primary bearer token for MCP clients (minimum 16 characters; must differ from `BRIDGE_ADMIN_TOKEN`) |
-| `BRIDGE_MCP_AGENT_TOKENS` | No | `""` | Optional scoped per-agent bearer token definitions (`VIEWER`, `OPERATOR`, or `OWNER`) |
-| `BRIDGE_ADMIN_TOKEN` | Token mode | — | Administrator token when `BRIDGE_ADMIN_AUTH_MODE=token` (minimum 16 characters) |
+| `BRIDGE_MCP_AGENT_TOKENS` | No | `""` | Optional comma-separated `agentId=token` entries for per-agent MCP owner isolation (minimum 16 characters per token) |
+| `BRIDGE_ADMIN_TOKEN` | Token mode | — | Administrator token when `BRIDGE_ADMIN_AUTH_MODE=token` (minimum 16 characters; `OWNER` role) |
+| `BRIDGE_OPERATOR_TOKEN` | No | — | Optional scoped `OPERATOR` Admin API token for inspect/approve/deny operations (minimum 16 characters) |
+| `BRIDGE_VIEWER_TOKEN` | No | — | Optional read-only `VIEWER` Admin API token (minimum 16 characters) |
 | `BRIDGE_ADMIN_AUTH_MODE` | No | `token` | Administrator authentication mode (`token` or `oidc`) |
 | `BRIDGE_ADMIN_ORIGIN` | No | `""` | Public `https://` origin of the administrator portal |
 | `BRIDGE_MCP_PORT` | No | `39124` | Local listening port for the MCP endpoint |

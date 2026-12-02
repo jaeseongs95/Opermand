@@ -73,7 +73,14 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 if ! command -v java >/dev/null 2>&1; then
-    echo "Error: Java runtime (JDK 21+ / 25) is required in PATH." >&2
+    echo "Error: Java runtime (JDK 25+) is required in PATH." >&2
+    exit 1
+fi
+
+JAVA_VER_LINE="$(java -version 2>&1 | head -n 1 || true)"
+JAVA_MAJOR="$(printf '%s\n' "$JAVA_VER_LINE" | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p')"
+if [[ -z "$JAVA_MAJOR" || "$JAVA_MAJOR" -lt 25 ]]; then
+    echo "Error: Java 25 or newer is required (found: ${JAVA_VER_LINE:-unknown})." >&2
     exit 1
 fi
 
@@ -93,9 +100,9 @@ if ! getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
         --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
 
-install -d -m 0755 /usr/lib/opermand
+install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" /usr/lib/opermand
 install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$DATA_DIR" "$ENV_DIR"
-install -m 0644 -o root -g root "$JAR_SRC" "$INSTALL_JAR"
+install -m 0640 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$JAR_SRC" "$INSTALL_JAR"
 install -m 0644 -o root -g root "$UNIT_SRC" "$SYSTEMD_UNIT"
 
 if [[ ! -f "$ENV_FILE" ]]; then

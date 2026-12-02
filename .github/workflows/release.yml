@@ -37,12 +37,14 @@ jobs:
           cp java/opermand-client/build/libs/opermand-client.jar dist/
           cp java/opermand-migrate/build/libs/opermand-migrate.jar dist/
           sh packaging/debian/build-deb.sh dist
-          docker run --rm -v "$PWD:/work" -w /work fedora:41 sh -eu -c '
+          docker run --rm -v "$PWD:/work" -w /work fedora:41@sha256:f1a3fab47bcb3c3ddf3135d5ee7ba8b7b25f2e809a47440936212a3a50957f3d sh -eu -c '
             dnf install -y -q rpm-build systemd-rpm-macros >/dev/null
             sh packaging/rpm/build-rpm.sh dist
           '
-          (cd dist && sha256sum opermand-* opermand_*.deb > SHA256SUMS.txt)
+          (cd dist && sha256sum opermand-* opermand_* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+          SUM_COUNT=$(wc -l < dist/SHA256SUMS.txt | tr -d ' ')
+          test "$SUM_COUNT" -ge 5
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

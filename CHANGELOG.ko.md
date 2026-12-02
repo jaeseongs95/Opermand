@@ -14,7 +14,7 @@
 
 ### 보안 강화
 - **SSH 호스트 키 기본 검증 모드 `strict` 전환**: `BRIDGE_HOST_KEY_MODE` 기본값을 `tofu`에서 `strict`로 변경하고 `insecure` 모드를 기동 시 거부하도록 강화했습니다. 사전 등록된 `known_hosts` 또는 명시적 `tofu` 설정이 필요합니다.
-- **에이전트별 MCP 범위 토큰 및 주체 권한 분리**: 기존 `BRIDGE_MCP_TOKEN` 호환성을 유지하면서 `VIEWER`, `OPERATOR`, `OWNER` 역할을 지원하는 `BRIDGE_MCP_AGENT_TOKENS` 구성을 추가하고, 민감한 관리자 작업의 단계적 재인증과 소유 주체 검증을 강화했습니다.
+- **에이전트별 MCP 토큰 및 관리자 역할 토큰 분리**: 기존 `BRIDGE_MCP_TOKEN` 호환성을 유지하면서 에이전트별 식별·격리를 지원하는 `BRIDGE_MCP_AGENT_TOKENS`(`agentId=token`)와 선택적 `BRIDGE_OPERATOR_TOKEN`(`OPERATOR`)·`BRIDGE_VIEWER_TOKEN`(`VIEWER`) 역할 분리 및 민감 관리자 작업의 단계적 재인증을 추가했습니다.
 - **Linux 대상 전송 경로 격리 및 설치 스크립트 강화**: Linux 대상 `allowedRoot` 경로 제한 검증을 추가하고 Windows 패키징 설치·제거 스크립트의 심볼릭 링크·재분석 지점 및 예약 장치명 방어를 강화했습니다.
 
 ### 신규 기능

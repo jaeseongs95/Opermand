@@ -14,7 +14,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Security
 - **Strict SSH Host Key Verification by Default**: Changed the default `BRIDGE_HOST_KEY_MODE` from `tofu` to `strict` and rejected `insecure` mode at startup, requiring explicit `known_hosts` entries or explicit `tofu` selection.
-- **Scoped Per-Agent MCP Tokens & Principal Boundaries**: Added `BRIDGE_MCP_AGENT_TOKENS` supporting distinct `VIEWER`, `OPERATOR`, and `OWNER` roles alongside `BRIDGE_MCP_TOKEN` backwards compatibility, and tightened principal ownership and step-up verification across sensitive administrative actions.
+- **Per-Agent MCP Tokens & Admin Role Token Separation**: Added `BRIDGE_MCP_AGENT_TOKENS` (`agentId=token`) for per-agent MCP attribution/isolation alongside `BRIDGE_MCP_TOKEN` backwards compatibility, plus optional `BRIDGE_OPERATOR_TOKEN` (`OPERATOR`) and `BRIDGE_VIEWER_TOKEN` (`VIEWER`) roles and step-up verification across sensitive administrative actions.
 - **Linux Transfer Path Confinement & Installer Hardening**: Enforced Linux target `allowedRoot` path confinement alongside symlink/reparse-point and reserved device-name guards in packaging installers and uninstallers.
 
 ### Added

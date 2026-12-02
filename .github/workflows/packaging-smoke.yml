@@ -55,7 +55,7 @@ jobs:
             exit 1
           fi
           dpkg-deb --contents "$DEB_FILE"
-          docker run --rm -v "$PWD/build/packages:/pkg:ro" ubuntu:24.04 sh -eu -c '
+          docker run --rm -v "$PWD/build/packages:/pkg:ro" ubuntu:24.04@sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2 sh -eu -c '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends adduser systemd >/dev/null
@@ -92,7 +92,7 @@ jobs:
       - name: Build .rpm and verify install/remove in Fedora container
         run: |
           sh -n packaging/rpm/build-rpm.sh
-          docker run --rm -v "$PWD:/work" -w /work fedora:41 sh -eu -c '
+          docker run --rm -v "$PWD:/work" -w /work fedora:41@sha256:f1a3fab47bcb3c3ddf3135d5ee7ba8b7b25f2e809a47440936212a3a50957f3d sh -eu -c '
             dnf install -y -q rpm-build systemd-rpm-macros shadow-utils >/dev/null
             sh packaging/rpm/build-rpm.sh build/packages
             RPM_FILE=$(ls build/packages/opermand-*.noarch.rpm)
