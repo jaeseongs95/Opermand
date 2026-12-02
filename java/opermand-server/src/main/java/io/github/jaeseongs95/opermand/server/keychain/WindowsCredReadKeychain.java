@@ -9,10 +9,13 @@ import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainCredentialProvider;
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
@@ -77,14 +80,15 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             return null;
         }
         try {
-            SymbolLookup advapi32 = SymbolLookup.libraryLookup("Advapi32", Arena.global());
+            SymbolLookup advapi32 = libraryLookup("Advapi32", Arena.global());
             MemorySegment readAddr = advapi32.find("CredReadW").orElse(null);
             MemorySegment freeAddr = advapi32.find("CredFree").orElse(null);
             if (readAddr == null || freeAddr == null) {
                 return null;
             }
             Linker linker = Linker.nativeLinker();
-            MethodHandle credReadW = linker.downcallHandle(
+            MethodHandle credReadW = downcallHandle(
+                linker,
                 readAddr,
                 FunctionDescriptor.of(
                     ValueLayout.JAVA_INT,
@@ -95,14 +99,47 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
                 ),
                 Linker.Option.captureCallState("GetLastError")
             );
-            MethodHandle credFree = linker.downcallHandle(
+            MethodHandle credFree = downcallHandle(
+                linker,
                 freeAddr,
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)
             );
             return new WindowsCredReadKeychain(credReadW, credFree);
-        } catch (IllegalArgumentException | UnsatisfiedLinkError ignored) {
+        } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    static SymbolLookup libraryLookup(String name, Arena arena) throws Throwable {
+        MethodHandle mh = MethodHandles.lookup().findStatic(
+            SymbolLookup.class,
+            "libraryLookup",
+            MethodType.methodType(SymbolLookup.class, String.class, Arena.class)
+        );
+        return (SymbolLookup) mh.invoke(name, arena);
+    }
+
+    static MethodHandle downcallHandle(
+        Linker linker,
+        MemorySegment symbol,
+        FunctionDescriptor descriptor,
+        Linker.Option... options
+    ) throws Throwable {
+        MethodHandle mh = MethodHandles.lookup().findVirtual(
+            Linker.class,
+            "downcallHandle",
+            MethodType.methodType(MethodHandle.class, MemorySegment.class, FunctionDescriptor.class, Linker.Option[].class)
+        );
+        return (MethodHandle) mh.asFixedArity().invoke(linker, symbol, descriptor, options);
+    }
+
+    static MemorySegment reinterpretSegment(MemorySegment segment, long newSize, Arena arena) throws Throwable {
+        MethodHandle mh = MethodHandles.lookup().findVirtual(
+            MemorySegment.class,
+            "reinterpret",
+            MethodType.methodType(MemorySegment.class, long.class, Arena.class, Consumer.class)
+        );
+        return (MemorySegment) mh.invoke(segment, newSize, arena, null);
     }
 
     @Override
@@ -137,7 +174,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
                 return new KeychainLookupResult.NotFound();
             }
             try {
-                MemorySegment cred = credRawPtr.reinterpret(CREDENTIAL_W_LAYOUT.byteSize(), arena, null);
+                MemorySegment cred = reinterpretSegment(credRawPtr, CREDENTIAL_W_LAYOUT.byteSize(), arena);
                 int blobSize = (int) BLOB_SIZE_HANDLE.get(cred, 0L);
                 if (blobSize <= 0 || blobSize > MAX_CREDENTIAL_BLOB_BYTES) {
                     return new KeychainLookupResult.NotFound();
@@ -146,7 +183,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
                 if (blobPtr.equals(MemorySegment.NULL)) {
                     return new KeychainLookupResult.NotFound();
                 }
-                byte[] bytes = blobPtr.reinterpret(blobSize, arena, null).toArray(ValueLayout.JAVA_BYTE);
+                byte[] bytes = reinterpretSegment(blobPtr, blobSize, arena).toArray(ValueLayout.JAVA_BYTE);
                 try {
                     String decoded = decodeCredentialBlob(bytes);
                     if (decoded.isEmpty()) {

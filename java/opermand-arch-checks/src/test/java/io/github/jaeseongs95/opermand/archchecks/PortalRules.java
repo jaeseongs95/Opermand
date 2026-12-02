@@ -34,7 +34,8 @@ final class PortalRules {
 
     /** Classes that may start an operating system process (e.g. Linux Secret Service CLI outside opermand-ssh). */
     static final Set<String> PROCESS_ALLOWED = Set.of(
-        "io.github.jaeseongs95.opermand.server.keychain.LinuxSecretToolKeychain"
+        "io.github.jaeseongs95.opermand.server.keychain.LinuxSecretToolKeychain",
+        "io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner"
     );
 
     /** Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason. Empty: nothing in the skeleton qualifies yet. */

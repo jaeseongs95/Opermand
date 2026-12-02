@@ -31,10 +31,23 @@ public record AutostartConfig(
         if (!userHomeDir.isAbsolute() || !workingDirectory.isAbsolute()) {
             throw new IllegalArgumentException("userHomeDir and workingDirectory must be absolute");
         }
+        requireNoControlChars(executablePath.toString(), "executablePath");
+        requireNoControlChars(userHomeDir.toString(), "userHomeDir");
+        requireNoControlChars(workingDirectory.toString(), "workingDirectory");
         arguments = List.copyOf(arguments);
         for (String arg : arguments) {
-            if (arg == null || arg.indexOf('\n') >= 0 || arg.indexOf('\r') >= 0 || arg.indexOf('\0') >= 0) {
-                throw new IllegalArgumentException("Autostart arguments must not contain null or line breaks");
+            if (arg == null) {
+                throw new IllegalArgumentException("Autostart arguments must not be null");
+            }
+            requireNoControlChars(arg, "arguments");
+        }
+    }
+
+    private static void requireNoControlChars(String value, String fieldName) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                throw new IllegalArgumentException("Autostart " + fieldName + " must not contain control characters");
             }
         }
     }

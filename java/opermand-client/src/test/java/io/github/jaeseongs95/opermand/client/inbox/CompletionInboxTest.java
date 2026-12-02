@@ -138,4 +138,38 @@ class CompletionInboxTest {
         CompletionInbox waitInbox = new CompletionInbox(tempDir.resolve("empty-wait.jsonl"), new JsonMapper(), Clock.systemUTC());
         assertThat(waitInbox.waitForPending("codex", "s-none", 40L)).isEmpty();
     }
+
+    @Test
+    @DisplayName("Rejects Windows NTFS junctions (reparse points) and restricts non-POSIX ACLs to owner only")
+    void rejectsNtfsJunctionsAndRestrictsAcls(@TempDir Path tempDir) throws Exception {
+        if (!java.nio.file.Files.getFileStore(tempDir).supportsFileAttributeView("acl")
+            || java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            return;
+        }
+        Path realTarget = java.nio.file.Files.createDirectories(tempDir.resolve("real-target"));
+        Path junction = tempDir.resolve("inbox-junction");
+        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realTarget.toString())
+            .redirectErrorStream(true)
+            .start();
+        int code = proc.waitFor();
+        assertThat(code).as("NTFS junction creation with mklink /J must succeed cleanly without EPERM bypass").isZero();
+
+        Path throughJunction = junction.resolve("sub").resolve("inbox.jsonl");
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath(throughJunction))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Symbolic link or reparse point");
+
+        Path aclInboxFile = tempDir.resolve("acl-box").resolve("inbox.jsonl");
+        CompletionInbox aclInbox = new CompletionInbox(aclInboxFile, new JsonMapper(), FIXED_CLOCK);
+        aclInbox.record(new CompletionNotice(
+            "r-acl", "c-acl", "codex", "s-acl", "req-acl", null, null, "COMPLETED", 0, true, "2026-12-02T03:00:00Z", null
+        ));
+        var aclView = java.nio.file.Files.getFileAttributeView(
+            aclInboxFile,
+            java.nio.file.attribute.AclFileAttributeView.class,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS
+        );
+        assertThat(aclView.getAcl()).hasSize(1);
+        assertThat(aclView.getAcl().get(0).principal()).isEqualTo(aclView.getOwner());
+    }
 }

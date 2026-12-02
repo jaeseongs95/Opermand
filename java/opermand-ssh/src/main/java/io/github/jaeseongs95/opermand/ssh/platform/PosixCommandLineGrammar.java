@@ -81,7 +81,12 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> AWK_NAMES = Set.of("awk", "gawk", "mawk", "nawk");
     private static final Set<String> FIND_EXEC_FLAGS = Set.of("-exec", "-execdir", "-ok", "-okdir");
     private static final Set<String> FIND_MUTATING_FLAGS = Set.of("-delete", "-fprint", "-fprint0", "-fprintf", "-fls");
-    private static final Set<String> TAR_UNSAFE_FLAGS = Set.of("--to-command", "--checkpoint-action", "--use-compress-program", "-I", "--rsh-command");
+    private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
+        "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
+        "--new-volume-script", "--info-script", "--files-from",
+        "--extract", "--get", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete",
+        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
+    );
     private static final Set<String> GIT_UNSAFE_FLAGS = Set.of("-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff");
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of("-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config", "-D", "--dump-header", "-c", "--cookie-jar",
@@ -89,7 +94,10 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> WGET_UNSAFE_FLAGS = Set.of("-O", "--output-document", "-P", "--directory-prefix", "--post-data", "--post-file", "--method",
         "-i", "--input-file", "--config");
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "--compress-program");
-    private static final Set<String> RSYNC_UNSAFE_FLAGS = Set.of("-e", "--rsh", "--rsync-path");
+    private static final Set<String> RSYNC_UNSAFE_FLAGS = Set.of(
+        "-e", "--rsh", "--rsync-path", "--remove-source-files", "--delete", "--delete-before", "--delete-during",
+        "--delete-after", "--delete-excluded", "--force", "--inplace", "--append", "--append-verify", "--backup", "-b", "--backup-dir"
+    );
     private static final Set<String> SED_SAFE_LONG_FLAGS = Set.of(
         "--quiet", "--silent", "--regexp-extended", "--posix", "--separate", "--unbuffered", "--null-data", "--zero-terminated", "--debug", "--version", "--help"
     );
@@ -717,7 +725,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 checkUtilityFlags(words, TAR_UNSAFE_FLAGS, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES);
                 if (words.size() > 1 && !words.get(1).text().startsWith("-")) {
                     String cluster = words.get(1).text();
-                    if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A')) {
+                    if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W')) {
                         unsafeEffect = true;
                     }
                 }
@@ -743,7 +751,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return;
             }
             if ("rsync".equals(headText)) {
-                checkUtilityFlags(words, RSYNC_UNSAFE_FLAGS, RSYNC_SAFE_LONG_FLAGS, Set.of());
+                inspectRsyncFlags(words);
             }
         }
 
@@ -860,6 +868,26 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
 
         private void checkUtilityFlags(List<Word> words, Set<String> unsafeFlags, Set<String> safeLongFlags, Set<String> safeLongPrefixes) {
             if (hasAnyFlag(words, unsafeFlags) || hasUnknownLongFlag(words, safeLongFlags, safeLongPrefixes)) {
+                unsafeEffect = true;
+            }
+        }
+
+        private void inspectRsyncFlags(List<Word> words) {
+            checkUtilityFlags(words, RSYNC_UNSAFE_FLAGS, RSYNC_SAFE_LONG_FLAGS, Set.of());
+            boolean explicitReadOnly = false;
+            for (int i = 1; i < words.size(); i++) {
+                String arg = words.get(i).text();
+                if ("--".equals(arg)) {
+                    break;
+                }
+                if ("--dry-run".equals(arg) || "--list-only".equals(arg)
+                    || "--version".equals(arg) || "--help".equals(arg)) {
+                    explicitReadOnly = true;
+                } else if (arg.startsWith("-") && !arg.startsWith("--") && arg.indexOf('n') > 0) {
+                    explicitReadOnly = true;
+                }
+            }
+            if (!explicitReadOnly) {
                 unsafeEffect = true;
             }
         }
