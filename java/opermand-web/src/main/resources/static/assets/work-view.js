@@ -1,4 +1,4 @@
-import { apiRequest } from './api.js';
+import { apiRequest, probeSession } from './api.js';
 import {
   alertBox,
   createEmptyState,
@@ -150,7 +150,11 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
           await load();
         } catch (err) {
           if (!isStale()) {
-            statusSlot.replaceChildren(alertBox('error', err.message));
+            if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              await showStepUpPrompt(op.id, shortId);
+            } else {
+              statusSlot.replaceChildren(alertBox('error', err.message));
+            }
           }
         }
       }));
@@ -163,7 +167,11 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
           await load();
         } catch (err) {
           if (!isStale()) {
-            statusSlot.replaceChildren(alertBox('error', err.message));
+            if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              await showStepUpPrompt(op.id, shortId);
+            } else {
+              statusSlot.replaceChildren(alertBox('error', err.message));
+            }
           }
         }
       }));
@@ -195,6 +203,50 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
       ));
     }
     pendingSlot.replaceChildren(list);
+  }
+
+  async function showStepUpPrompt(opId, shortId) {
+    const session = await probeSession().catch(() => null);
+    if (isStale()) return;
+    if (session?.mode === 'oidc') {
+      statusSlot.replaceChildren(
+        el('div', { className: 'alert error', role: 'alert' },
+          el('p', { textContent: t('stepUpOidcHint') }),
+          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc', textContent: t('stepUpOidcAction') })
+        )
+      );
+      return;
+    }
+    const tokenInput = el('input', {
+      type: 'password',
+      placeholder: t('stepUpTokenPlaceholder'),
+      'aria-label': t('stepUpTokenPlaceholder'),
+    });
+    const verifyBtn = el('button', {
+      type: 'button',
+      className: 'btn small',
+      textContent: t('stepUpVerifyBtn'),
+      onClick: () => void runLocked(verifyBtn, async () => {
+        try {
+          await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
+          await apiRequest(`/api/${opId}/approve`, { method: 'POST' });
+          if (isStale()) return;
+          showToast(t('approveSuccess', { id: shortId }), 'success');
+          statusSlot.replaceChildren(alertBox('success', t('stepUpVerified')));
+          await load();
+        } catch (reauthErr) {
+          if (!isStale()) {
+            statusSlot.replaceChildren(alertBox('error', reauthErr.message));
+          }
+        }
+      }),
+    });
+    statusSlot.replaceChildren(
+      el('div', { className: 'alert error', role: 'alert' },
+        el('p', { textContent: t('stepUpRequiredHint') }),
+        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
+      )
+    );
   }
 
   async function load() {

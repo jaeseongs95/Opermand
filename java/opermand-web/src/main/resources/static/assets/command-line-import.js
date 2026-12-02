@@ -18,6 +18,9 @@ const SUDO_BOOLEAN_FLAGS = new Set(['-n', '--non-interactive', '-H', '-E', '--pr
 const SUDO_ARG_FLAGS = new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-C', '-T', '-R', '-D']);
 const SUDO_TERM_FLAGS = new Set(['-l', '--list', '-v', '--validate', '-V', '--version', '--help']);
 const SHELL_WRAPPERS = new Set(['sh', 'bash', 'dash', 'zsh']);
+const SHELL_SHORT_FLAG = /^[+-][abefhiklmnprstuvxBCEHPT]*(?:c[abefhiklmnprstuvxBCEHPT]*)?$/;
+const SHELL_VAR_AT = /\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/y;
+const FD_REDIRECT_AT = /[0-9]+(?=[<>])/y;
 
 export function commandLineNames(source, nesting = 0) {
   const names = new Set();
@@ -68,7 +71,7 @@ export function commandLineNames(source, nesting = 0) {
         if (flag.dynamic) fail();
         if (flag.text === '--') break;
         if (['--noprofile', '--norc', '--posix', '--restricted'].includes(flag.text)) continue;
-        if (!/^[+-][abefhkmnprtuvxBCEHPTilrs]*c?[abefhkmnprtuvxBCEHPTilrs]*$/.test(flag.text)
+        if (!SHELL_SHORT_FLAG.test(flag.text)
           || (flag.text.startsWith('+') && flag.text.includes('c'))) {
           fail();
         }
@@ -121,7 +124,8 @@ export function commandLineNames(source, nesting = 0) {
           continue;
         }
         if (source[i + 1] === '{' || source[i + 1] === '(') fail();
-        const variable = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/.exec(source.slice(i));
+        SHELL_VAR_AT.lastIndex = i;
+        const variable = SHELL_VAR_AT.exec(source);
         if (!variable) fail();
         text += variable[0];
         i += variable[0].length;
@@ -175,7 +179,8 @@ export function commandLineNames(source, nesting = 0) {
         return;
       }
       if (source[i] === '(') fail();
-      const descriptor = /^[0-9]+(?=[<>])/.exec(source.slice(i));
+      FD_REDIRECT_AT.lastIndex = i;
+      const descriptor = FD_REDIRECT_AT.exec(source);
       if (descriptor) {
         i += descriptor[0].length;
         continue;

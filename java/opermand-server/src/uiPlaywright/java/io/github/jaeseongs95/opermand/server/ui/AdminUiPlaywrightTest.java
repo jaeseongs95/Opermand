@@ -143,9 +143,6 @@ class AdminUiPlaywrightTest {
             TransactionTemplate writeTx = new TransactionTemplate(portal.parent().getBean(PlatformTransactionManager.class));
 
             submitPendingCommand(intake, digester, resolved, "ui-pending-key-0001", "uname -a");
-            for (int i = 1; i <= 26; i++) {
-                seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "ui-unknown-key-" + String.format("%04d", i));
-            }
 
             try (Playwright playwright = Playwright.create();
                  Browser browser = launchChromium(playwright);
@@ -191,10 +188,29 @@ class AdminUiPlaywrightTest {
                 assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
                 assertThat(footerLink.getAttribute("href")).isEqualTo(CUSTOM_SOURCE_URL);
 
-                // S4-UI-01: Navigate to /, sign in with administrator token, inspect pending queue
+                // Sign in cleanly when unknownCount === 0: reconciliation link/banner hidden, /reconciliation restores link cleanly
                 page.navigate(proxy.origin() + "/");
                 page.locator("#login-token-input").fill(ADMIN_TOKEN);
                 page.locator("#token-login-submit").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+                assertThat(page.locator("#sidebar").isVisible()).isTrue();
+                assertThat(page.locator("#nav-reconciliation-link").isVisible()).isFalse();
+                assertThat(page.locator("#reconciliation-banner").isVisible()).isFalse();
+
+                page.navigate(proxy.origin() + "/reconciliation");
+                page.locator("h1", new Page.LocatorOptions().setHasText("Unknown Operations Reconciliation")).waitFor();
+                page.locator("#view-root", new Page.LocatorOptions().setHasText("Unknown operations: 0 / 32")).waitFor();
+                assertThat(page.locator("#nav-reconciliation-link").isVisible()).isTrue();
+                assertThat(page.locator("#nav-reconciliation-link").getAttribute("aria-current")).isEqualTo("page");
+                page.locator("nav a[href='/']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
+                assertThat(page.locator("#nav-reconciliation-link").isVisible()).isFalse();
+
+                // Now seed 26 unknown operations and reload Work view
+                for (int i = 1; i <= 26; i++) {
+                    seedUnknownCommand(intake, journal, claimStore, limits, digester, clock, writeTx, resolved, "ui-unknown-key-" + String.format("%04d", i));
+                }
+                page.reload();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
                 Locator pendingCommand = page.locator("#view-root pre.code-block", new Page.LocatorOptions().setHasText("uname -a"));
                 pendingCommand.waitFor();
@@ -297,9 +313,25 @@ class AdminUiPlaywrightTest {
 
                 page.locator("nav a[href='/servers']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Servers, Command Policy & Capacity")).waitFor();
+                page.locator("#servers-panel-targets .target-chip-grid").waitFor();
                 assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
                 assertThat(page.locator("#servers-panel-targets").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+
+                // Verify keyboard roving tabindex navigation across /servers tabs
+                page.locator("#servers-tab-targets").focus();
+                page.keyboard().press("ArrowRight");
+                assertThat(page.locator("#servers-tab-policy").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#servers-panel-policy").isVisible()).isTrue();
+                page.keyboard().press("End");
+                assertThat(page.locator("#servers-tab-agent-cli").getAttribute("aria-selected")).isEqualTo("true");
+                page.keyboard().press("ArrowRight");
+                assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
+                page.keyboard().press("ArrowLeft");
+                assertThat(page.locator("#servers-tab-agent-cli").getAttribute("aria-selected")).isEqualTo("true");
+                page.keyboard().press("Home");
+                assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.evaluate("document.activeElement?.id")).isEqualTo("servers-tab-targets");
 
                 page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Command Policy")).click();
                 assertThat(page.locator("#servers-tab-policy").getAttribute("aria-selected")).isEqualTo("true");
@@ -441,7 +473,7 @@ class AdminUiPlaywrightTest {
                         Locator footerLink = page.locator("#source-offer-link");
                         assertThat(footerLink.textContent()).isEqualTo("Source code (AGPL-3.0-or-later)");
                         assertThat(footerLink.getAttribute("href")).contains("https://github.com/jaeseongs95/Opermand/tree/");
-                        assertThat(page.locator("#nav-reconciliation-link").isVisible()).isFalse();
+                        assertThat(page.locator("#sidebar").isVisible()).isFalse();
                         assertThat(pageErrors).isEmpty();
                     }
                     try (BrowserContext koContext = browser.newContext(new Browser.NewContextOptions().setIgnoreHTTPSErrors(true).setLocale("ko-KR"));

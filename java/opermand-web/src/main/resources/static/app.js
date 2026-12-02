@@ -359,7 +359,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
 
   switch (pathname) {
     case '/history':
-      await renderHistoryView(viewRoot, { navigate, isStale });
+      await renderHistoryView(viewRoot, { navigate, registerCleanup, isStale });
       break;
     case '/devices':
       await renderDevicesView(viewRoot, { isStale });

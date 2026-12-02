@@ -51,7 +51,7 @@ export function attachImeSafeEnter(inputEl, onEnter) {
   });
 }
 
-export async function runLocked(button, action) {
+export async function runLocked(button, action, { syncDisabled = null } = {}) {
   if (!button || button.disabled) {
     return;
   }
@@ -64,7 +64,11 @@ export async function runLocked(button, action) {
     delete button.dataset.loading;
     button.removeAttribute('aria-busy');
     if (button.isConnected) {
-      button.disabled = false;
+      if (typeof syncDisabled === 'function') {
+        syncDisabled();
+      } else {
+        button.disabled = false;
+      }
     }
   }
 }

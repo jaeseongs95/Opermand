@@ -298,6 +298,7 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
     const closeBtn = el('button', { type: 'button', className: 'btn danger small', textContent: t('desktopCloseBtn') });
     const sendTextBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopSendTextBtn') });
     const authBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopAuthBtn') });
+    const sasBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopSasBtn') });
 
     function syncSessionButtons() {
       const hasSession = Boolean(session);
@@ -307,6 +308,7 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
       closeBtn.disabled = !hasSession || desktopInFlight;
       sendTextBtn.disabled = !hasFrame || desktopInFlight;
       authBtn.disabled = !hasFrame || desktopInFlight;
+      sasBtn.disabled = !hasFrame || desktopInFlight;
       textInput.disabled = !hasFrame;
       authInput.disabled = !hasFrame;
     }
@@ -390,11 +392,11 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
     openBtn.addEventListener('click', () => {
       const chosen = selectableTargets.find(tgt => tgt.id === targetSelect.value);
       if (!chosen?.revision) return;
-      void runLocked(openBtn, () => callDesktop('open', { target: chosen.id, expectedTargetRevision: chosen.revision }));
+      void runLocked(openBtn, () => callDesktop('open', { target: chosen.id, expectedTargetRevision: chosen.revision }), { syncDisabled: syncSessionButtons });
     });
     observeBtn.addEventListener('click', () => {
       if (!session) return;
-      void runLocked(observeBtn, () => callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch }));
+      void runLocked(observeBtn, () => callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch }), { syncDisabled: syncSessionButtons });
     });
     closeBtn.addEventListener('click', () => {
       if (!session) return;
@@ -408,7 +410,7 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
           frameMeta.textContent = t('desktopNoSessionHint');
           syncSessionButtons();
         }
-      });
+      }, { syncDisabled: syncSessionButtons });
     });
 
     async function handleSendText() {
@@ -428,11 +430,16 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
           textInput.value = '';
           await callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch });
         }
-      });
+      }, { syncDisabled: syncSessionButtons });
     }
 
     async function handleAuthenticate() {
       if (!session || !lastFrame) return;
+      const secret = authInput.value;
+      if (!secret) {
+        dStatus.replaceChildren(alertBox('error', t('desktopAuthEmptyError')));
+        return;
+      }
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       await runLocked(authBtn, async () => {
         const ok = await callDesktop('authenticate', {
@@ -442,19 +449,41 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
           geometryRevision: lastFrame.geometryRevision,
           sequence: seq,
           requestKey: `auth-${Date.now()}-${seq}`,
-          action: 'unlock',
+          action: 'credential',
           confirmed: true,
-          value: authInput.value || null,
+          value: secret,
         });
         if (ok) {
           authInput.value = '';
           await callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch });
         }
-      });
+      }, { syncDisabled: syncSessionButtons });
+    }
+
+    async function handleSas() {
+      if (!session || !lastFrame) return;
+      const seq = Number(lastFrame.nextInputSequence ?? 1);
+      await runLocked(sasBtn, async () => {
+        const ok = await callDesktop('authenticate', {
+          sessionId: session.sessionId,
+          epoch: session.epoch,
+          frameId: lastFrame.frameId,
+          geometryRevision: lastFrame.geometryRevision,
+          sequence: seq,
+          requestKey: `sas-${Date.now()}-${seq}`,
+          action: 'sas',
+          confirmed: true,
+          value: null,
+        });
+        if (ok) {
+          await callDesktop('observe', { sessionId: session.sessionId, epoch: session.epoch });
+        }
+      }, { syncDisabled: syncSessionButtons });
     }
 
     sendTextBtn.addEventListener('click', () => void handleSendText());
     authBtn.addEventListener('click', () => void handleAuthenticate());
+    sasBtn.addEventListener('click', () => void handleSas());
     attachImeSafeEnter(textInput, () => void handleSendText());
     attachImeSafeEnter(authInput, () => void handleAuthenticate());
 
@@ -471,7 +500,7 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
       el('p', { className: 'muted small-meta', textContent: t('desktopClickHint') }),
       el('div', { className: 'grid-two' },
         el('div', { className: 'actions inline-controls' }, textInput, sendTextBtn),
-        el('div', { className: 'actions inline-controls' }, authInput, authBtn)
+        el('div', { className: 'actions inline-controls' }, authInput, authBtn, sasBtn)
       )
     );
   }
