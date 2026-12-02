@@ -178,19 +178,23 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             existing.removeAttribute(STEP_UP_CHALLENGE_ATTR);
         }
 
-        Instant authTime = null;
+        Instant claimedAuthTime = null;
+        Instant issuedAt = null;
         String subject = "oidc-owner";
         if (authentication != null && authentication.getPrincipal() instanceof OidcUser oidcUser) {
             if (oidcUser.getSubject() != null && !oidcUser.getSubject().isBlank()) {
                 subject = oidcUser.getSubject().trim();
             }
             if (oidcUser.getIdToken() != null) {
-                authTime = oidcUser.getIdToken().getAuthenticatedAt();
+                claimedAuthTime = oidcUser.getIdToken().getAuthenticatedAt();
+                issuedAt = oidcUser.getIdToken().getIssuedAt();
             }
         }
 
+        Instant now = sessionAdapter.now();
+        Instant proofTime = resolveProofTime(claimedAuthTime, issuedAt);
         if (stepUpChallengeAt != null) {
-            boolean freshProof = authTime != null && !authTime.isBefore(stepUpChallengeAt.minusSeconds(STEP_UP_CLOCK_SKEW_SECONDS));
+            boolean freshProof = proofTime != null && !proofTime.isBefore(stepUpChallengeAt.minusSeconds(STEP_UP_CLOCK_SKEW_SECONDS));
             if (!freshProof) {
                 boolean wasAuthenticated = existing != null && sessionAdapter.isAuthenticatedSession(existing);
                 if (!wasAuthenticated) {
@@ -209,7 +213,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         HttpSession session = request.getSession(true);
         request.changeSessionId();
         preAuthSessionGuard.promoteToAuthenticated(session, prevId);
-        Instant effectiveAuthTime = authTime != null ? authTime : Instant.EPOCH;
+        Instant effectiveAuthTime = clampEffectiveAuthTime(proofTime, now);
         sessionAdapter.markAuthenticated(session, effectiveAuthTime);
         if (persistentSessionService != null) {
             persistentSessionService.issueSession(request, response, subject, AdminAuthMode.OIDC, effectiveAuthTime);
@@ -221,6 +225,22 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
 
         response.setStatus(HttpServletResponse.SC_FOUND);
         response.setHeader(HttpHeaders.LOCATION, "/");
+    }
+
+    /**
+     * Prefers explicit OIDC {@code auth_time}; falls back to ID token {@code iat} only when {@code auth_time} is omitted
+     * (for providers such as Google OIDC that do not emit an {@code auth_time} claim).
+     */
+    static Instant resolveProofTime(Instant claimedAuthTime, Instant issuedAt) {
+        return claimedAuthTime != null ? claimedAuthTime : issuedAt;
+    }
+
+    /** Clamps future ID token timestamps to {@code now} so upstream clock skew cannot extend step-up windows. */
+    static Instant clampEffectiveAuthTime(Instant proofTime, Instant now) {
+        if (proofTime == null) {
+            return Instant.EPOCH;
+        }
+        return proofTime.isAfter(now) ? now : proofTime;
     }
 
     private static void writeStepUpRefusal(HttpServletResponse response) throws IOException {

@@ -8,6 +8,13 @@
 
 ## [미발행]
 
+## [3.4.1] - 2026-12-02
+
+> `v3.4.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.4.1.ko.md](docs/releases/v3.4.1.ko.md)([English](docs/releases/v3.4.1.md))에서 확인할 수 있습니다.
+
+### 수정됨
+- **`auth_time` 미제공 OIDC 공급자의 로그인 및 단계적 재인증(`?stepUp=1`) 수정**: Google OIDC 등 `prompt=login&max_age=0` 요청에서도 ID 토큰에 `auth_time` 클레임을 포함하지 않는 공급자를 위해, `auth_time`이 생략된 경우에만 ID 토큰 `iat`를 인증 시각으로 폴백 사용하고, 명시적 `auth_time`이 존재하는 경우에는 항상 이를 최우선으로 검증하며, 미래 시각 편차는 서버 시각으로 클램프하도록 수정했습니다. 이로써 정상 재인증 시 발생하던 `403 OWNER_REAUTH_REQUIRED` 오류를 해결했습니다.
+
 ## [3.4.0] - 2026-12-02
 
 > `v3.4.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.4.0.ko.md](docs/releases/v3.4.0.ko.md)([English](docs/releases/v3.4.0.md))에서 확인할 수 있습니다.

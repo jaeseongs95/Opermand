@@ -60,8 +60,8 @@ class HookContractTest {
         assertThat(agy.path("PreInvocation").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PreInvocation");
 
-        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("3.4.0");
-        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("3.4.0");
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("3.4.1");
+        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("3.4.1");
     }
 
     private static String readResource(String path) throws IOException {

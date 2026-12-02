@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:3.4.0}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:3.4.1}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -85,6 +85,9 @@ fi
 %config(noreplace) %attr(0600,opermand,opermand) /etc/opermand/opermand.env
 
 %changelog
+* Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.1-1
+- Fall back to ID token iat when OIDC providers omit auth_time (strictly preferring auth_time when present) so Google OIDC logins and ?stepUp=1 re-authentication succeed
+
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.0-1
 - Add rotating opaque-cookie persistent admin sessions, verified one-click self-update, mobile history layout fixes, and client/CLI/command-grammar hardening
 

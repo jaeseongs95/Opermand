@@ -489,7 +489,7 @@ class OidcAdminAuthMethodTest {
     }
 
     @Test
-    @DisplayName("Enforces ?stepUp=1 prompt=login & max_age=0 and fail-closed auth_time verification")
+    @DisplayName("Enforces ?stepUp=1 prompt=login & max_age=0, strict auth_time precedence, and iat fallback when auth_time is omitted")
     void stepUpOidcEnforcesPromptLoginAndFreshAuthTime() throws Exception {
         RSAKey rsaKey = generateRsaKey("test-kid-stepup");
         String jwksJson = new JWKSet(rsaKey.toPublicJWK()).toString();
@@ -497,8 +497,9 @@ class OidcAdminAuthMethodTest {
         AtomicReference<String> subjectHolder = new AtomicReference<>(OWNER_SUB);
         AtomicReference<String> nonceHolder = new AtomicReference<>();
         AtomicReference<Instant> authTimeHolder = new AtomicReference<>(null);
+        AtomicReference<Instant> issuedAtHolder = new AtomicReference<>(null);
 
-        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, authTimeHolder);
+        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, authTimeHolder, issuedAtHolder);
         try {
             String baseUrl = "http://127.0.0.1:" + idpServer.getAddress().getPort();
             issuerHolder.set(baseUrl);
@@ -515,8 +516,9 @@ class OidcAdminAuthMethodTest {
                     .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
                     .build();
 
-                // 1. Normal login without auth_time claim -> stepUpFresh must be FALSE (EPOCH, not now)
+                // 1. Google-style IdP without auth_time claim and fresh iat -> stepUpFresh=true
                 authTimeHolder.set(null);
+                issuedAtHolder.set(Instant.now());
                 StartSession normalStart = startOidcFlow(mvc, nonceHolder, null, null, false);
                 MvcResult normalCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
@@ -529,13 +531,58 @@ class OidcAdminAuthMethodTest {
                 String probe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
-                assertThat(JsonMapper.builder().build().readTree(probe1).path("stepUpFresh").asBoolean()).isFalse();
+                assertThat(JsonMapper.builder().build().readTree(probe1).path("stepUpFresh").asBoolean()).isTrue();
 
-                // 2. Step-up start (?stepUp=1) adds prompt=login & max_age=0; missing/stale auth_time is rejected 403 OWNER_REAUTH_REQUIRED
-                MvcResult stepStart = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                // 2. Google-style ?stepUp=1 (auth_time omitted, fresh iat) succeeds (302 /) and preserves stepUpFresh=true
+                MvcResult googleStepStart = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
                         .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
                         .queryParam("stepUp", "1")
                         .session(authedSession))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                String googleLoc = googleStepStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                assertThat(extractQueryParam(googleLoc, "prompt")).isEqualTo("login");
+                assertThat(extractQueryParam(googleLoc, "max_age")).isEqualTo("0");
+                nonceHolder.set(extractQueryParam(googleLoc, "nonce"));
+                authTimeHolder.set(null);
+                issuedAtHolder.set(Instant.now());
+                MvcResult googleStepCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(authedSession)
+                        .param("code", "c-google-fresh")
+                        .param("state", extractQueryParam(googleLoc, "state")))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                MockHttpSession googleStepSession = (MockHttpSession) googleStepCb.getRequest().getSession(false);
+                String googleProbe = mvc.perform(get("/api/session").servletPath("/api/session").session(googleStepSession))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+                assertThat(JsonMapper.builder().build().readTree(googleProbe).path("stepUpFresh").asBoolean()).isTrue();
+
+                // 3. Google-style IdP with stale iat and omitted auth_time -> ?stepUp=1 rejected 403 OWNER_REAUTH_REQUIRED
+                MvcResult staleIatStart = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .queryParam("stepUp", "1")
+                        .session(googleStepSession))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                String staleIatLoc = staleIatStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                nonceHolder.set(extractQueryParam(staleIatLoc, "nonce"));
+                authTimeHolder.set(null);
+                issuedAtHolder.set(Instant.now().minusSeconds(600));
+                mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(googleStepSession)
+                        .param("code", "c-stale-iat")
+                        .param("state", extractQueryParam(staleIatLoc, "state")))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("OWNER_REAUTH_REQUIRED")));
+
+                // 4. Stale explicit auth_time takes strict precedence over fresh iat -> rejected 403 OWNER_REAUTH_REQUIRED
+                MvcResult stepStart = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .queryParam("stepUp", "1")
+                        .session(googleStepSession))
                     .andExpect(status().isFound())
                     .andReturn();
                 String loc = stepStart.getResponse().getHeader(HttpHeaders.LOCATION);
@@ -543,20 +590,21 @@ class OidcAdminAuthMethodTest {
                 assertThat(extractQueryParam(loc, "max_age")).isEqualTo("0");
                 nonceHolder.set(extractQueryParam(loc, "nonce"));
 
+                issuedAtHolder.set(Instant.now());
                 authTimeHolder.set(Instant.now().minusSeconds(600));
                 mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
-                        .session(authedSession)
+                        .session(googleStepSession)
                         .param("code", "c-stale")
                         .param("state", extractQueryParam(loc, "state")))
                     .andExpect(status().isForbidden())
                     .andExpect(content().string(org.hamcrest.Matchers.containsString("OWNER_REAUTH_REQUIRED")));
 
-                // 3. Step-up start with fresh auth_time succeeds and refreshes stepUpFresh=true
+                // 5. Step-up start with fresh explicit auth_time succeeds and refreshes stepUpFresh=true
                 MvcResult stepStart2 = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
                         .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
                         .queryParam("stepUp", "1")
-                        .session(authedSession))
+                        .session(googleStepSession))
                     .andExpect(status().isFound())
                     .andReturn();
                 String loc2 = stepStart2.getResponse().getHeader(HttpHeaders.LOCATION);
@@ -564,7 +612,7 @@ class OidcAdminAuthMethodTest {
                 authTimeHolder.set(Instant.now());
                 MvcResult freshCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
-                        .session(authedSession)
+                        .session(googleStepSession)
                         .param("code", "c-fresh")
                         .param("state", extractQueryParam(loc2, "state")))
                     .andExpect(status().isFound())
@@ -575,7 +623,7 @@ class OidcAdminAuthMethodTest {
                     .andReturn().getResponse().getContentAsString();
                 assertThat(JsonMapper.builder().build().readTree(probe2).path("stepUpFresh").asBoolean()).isTrue();
 
-                // 4. Stale auth_time on unauthenticated ?stepUp=1 clears pre-auth session & context
+                // 6. Stale auth_time on unauthenticated ?stepUp=1 clears pre-auth session & context
                 StartSession unauthStep = startOidcFlow(mvc, nonceHolder, null, null, true);
                 authTimeHolder.set(Instant.now().minusSeconds(600));
                 mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
@@ -589,6 +637,16 @@ class OidcAdminAuthMethodTest {
         } finally {
             idpServer.stop(0);
         }
+
+        Instant now = Instant.parse("2026-12-02T09:00:00Z");
+        Instant older = now.minusSeconds(120);
+        Instant future = now.plusSeconds(120);
+        assertThat(OidcAdminAuthMethod.resolveProofTime(older, now)).isEqualTo(older);
+        assertThat(OidcAdminAuthMethod.resolveProofTime(null, now)).isEqualTo(now);
+        assertThat(OidcAdminAuthMethod.resolveProofTime(null, null)).isNull();
+        assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(null, now)).isEqualTo(Instant.EPOCH);
+        assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(future, now)).isEqualTo(now);
+        assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(older, now)).isEqualTo(older);
     }
 
     private static RSAKey generateRsaKey(String kid) throws Exception {
@@ -631,6 +689,18 @@ class OidcAdminAuthMethodTest {
         AtomicReference<String> nonceHolder,
         AtomicReference<Instant> authTimeHolder
     ) throws Exception {
+        return startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, authTimeHolder, null);
+    }
+
+    private static HttpServer startStubIdp(
+        String jwksJson,
+        RSAKey rsaKey,
+        AtomicReference<String> issuerHolder,
+        AtomicReference<String> subjectHolder,
+        AtomicReference<String> nonceHolder,
+        AtomicReference<Instant> authTimeHolder,
+        AtomicReference<Instant> issuedAtHolder
+    ) throws Exception {
         HttpServer idpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         idpServer.createContext("/jwks", exchange -> {
             byte[] bytes = jwksJson.getBytes(StandardCharsets.UTF_8);
@@ -642,11 +712,12 @@ class OidcAdminAuthMethodTest {
         idpServer.createContext("/token", exchange -> {
             try {
                 Instant now = Instant.now();
+                Instant iat = issuedAtHolder != null && issuedAtHolder.get() != null ? issuedAtHolder.get() : now;
                 JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                     .issuer(issuerHolder.get())
                     .subject(subjectHolder.get())
                     .audience(CLIENT_ID)
-                    .issueTime(Date.from(now))
+                    .issueTime(Date.from(iat))
                     .expirationTime(Date.from(now.plusSeconds(300)));
                 if (nonceHolder.get() != null) {
                     claims.claim("nonce", nonceHolder.get());
