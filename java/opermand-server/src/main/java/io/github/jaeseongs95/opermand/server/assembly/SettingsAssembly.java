@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -12,6 +13,8 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -384,6 +387,28 @@ public class SettingsAssembly {
         Package pkg = SettingsAssembly.class.getPackage();
         String version = pkg != null ? pkg.getImplementationVersion() : null;
         return SourceOffer.resolve(properties.source().url(), version);
+    }
+
+    /** Ensures target/profile TOML configuration validates cleanly before {@code expandOnStart} applies new DB migrations. */
+    @Bean
+    public static BeanFactoryPostProcessor validateTargetsBeforeDatabaseMigration() {
+        return beanFactory -> {
+            if (!beanFactory.containsBeanDefinition("expandOnStart")
+                || !beanFactory.containsBeanDefinition("targetSource")) {
+                return;
+            }
+            BeanDefinition expandDef = beanFactory.getBeanDefinition("expandOnStart");
+            String[] existing = expandDef.getDependsOn();
+            if (existing == null || existing.length == 0) {
+                expandDef.setDependsOn("targetSource");
+                return;
+            }
+            if (!Arrays.asList(existing).contains("targetSource")) {
+                String[] updated = Arrays.copyOf(existing, existing.length + 1);
+                updated[existing.length] = "targetSource";
+                expandDef.setDependsOn(updated);
+            }
+        };
     }
 
     private static ConnectionProfile requireProfile(ProfileCatalog catalog, ProfileAlias alias, Target target) {

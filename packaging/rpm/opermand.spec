@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:3.4.2}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:3.4.3}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Thu Dec 03 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.3-1
+- Restore backwards compatibility for legacy [defaults] and deprecated profile keys in profiles.toml and validate target/profile configuration before running ExpandOnStart database migrations
+
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.2-1
 - Track EXPIRED persistent session revocation with Flyway V16 migration, strengthen auth step-up and command/path classification guards, aggregate metrics in SQL, bound caches, harden Linux packaging and self-update rollback, and align bilingual docs
 

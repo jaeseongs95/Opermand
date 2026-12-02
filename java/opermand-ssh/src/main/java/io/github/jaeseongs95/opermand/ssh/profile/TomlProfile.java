@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.ssh.profile;
 
 import java.util.Locale;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
@@ -31,7 +33,38 @@ record TomlProfile(
     @Pattern(regexp = "(?s)\\s*\\S.*", message = "trustedHostKey cannot be empty") String trustedHostKey,
     Boolean tty,
     Boolean readOnly,
-    Boolean cert) {
+    Boolean cert,
+    String group,
+    String role,
+    Boolean announceAgent,
+    Long timeout,
+    Long maxChars,
+    Long maxOutputBytes,
+    String approvalPolicy,
+    Long sessionMaxPerConnection,
+    Long sessionIdleTimeoutMs,
+    Long sessionBackgroundMaxMs,
+    Long commandQuotaPerDay,
+    Long transferMaxBytes,
+    Long transferTimeoutMs) {
+
+    boolean hasLegacyKeys() {
+        return Stream.of(
+            group,
+            role,
+            announceAgent,
+            timeout,
+            maxChars,
+            maxOutputBytes,
+            approvalPolicy,
+            sessionMaxPerConnection,
+            sessionIdleTimeoutMs,
+            sessionBackgroundMaxMs,
+            commandQuotaPerDay,
+            transferMaxBytes,
+            transferTimeoutMs
+        ).anyMatch(Objects::nonNull);
+    }
 
     /**
      * The entry of this profile: its name, how to connect, and its active profile options.

@@ -8,6 +8,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.4.3] - 2026-12-03
+
+> Detailed EN/KO release notes for `v3.4.3` are available in [docs/releases/v3.4.3.md](docs/releases/v3.4.3.md) ([한국어](docs/releases/v3.4.3.ko.md)).
+
+### Fixed
+- **Legacy `profiles.toml` Compatibility on Upgrade**: Restored backwards-compatible acceptance (with a deprecation warning log) for existing `[defaults]` and legacy per-profile keys (`group`, `role`, `announceAgent`, `timeout`, `maxChars`, `maxOutputBytes`, `approvalPolicy`, `session*`, `commandQuotaPerDay`, `transfer*`) while keeping strict rejection of unrecognized keys and mismatched scalar types.
+- **Pre-Migration Configuration Validation**: Enforced target and SSH profile validation prior to `ExpandOnStart` database migrations so invalid configurations never advance database schema history or break automatic JAR rollback.
+
 ## [3.4.2] - 2026-12-02
 
 > Detailed EN/KO release notes for `v3.4.2` are available in [docs/releases/v3.4.2.md](docs/releases/v3.4.2.md) ([한국어](docs/releases/v3.4.2.ko.md)).

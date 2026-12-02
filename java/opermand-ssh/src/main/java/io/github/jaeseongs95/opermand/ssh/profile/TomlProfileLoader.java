@@ -13,6 +13,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
@@ -47,6 +49,7 @@ import tools.jackson.dataformat.toml.TomlMapper;
 public final class TomlProfileLoader {
 
     private static final String VALIDATION_HEADER = "Config validation error:";
+    private static final Logger LOG = LoggerFactory.getLogger(TomlProfileLoader.class);
 
     private final Validator validator;
     private final TomlMapper mapper;
@@ -144,6 +147,9 @@ public final class TomlProfileLoader {
     }
 
     private ProfileCatalog normalize(TomlDocument document) {
+        if (document.defaults() != null || document.profiles().stream().anyMatch(TomlProfile::hasLegacyKeys)) {
+            LOG.warn("Loaded deprecated legacy profile/defaults keys from profiles configuration; these keys are ignored in Opermand 3.4+");
+        }
         List<ProfileEntry> entries = new ArrayList<>();
         List<String> issues = new ArrayList<>();
         for (int i = 0; i < document.profiles().size(); i++) {

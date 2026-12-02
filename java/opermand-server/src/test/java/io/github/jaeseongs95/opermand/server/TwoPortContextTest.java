@@ -145,9 +145,59 @@ class TwoPortContextTest {
     @Test
     @DisplayName("resolveVersion falls back to current version when manifest metadata is absent or blank and trims explicit values")
     void resolveVersionHandlesMissingBlankAndExplicitMetadata() {
-        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("3.4.2");
-        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("3.4.2");
-        assertThat(PortalServerApplication.resolveVersion(" 3.4.2 ")).isEqualTo("3.4.2");
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("3.4.3");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("3.4.3");
+        assertThat(PortalServerApplication.resolveVersion(" 3.4.3 ")).isEqualTo("3.4.3");
+    }
+
+    @Test
+    @DisplayName("Validates TOML profile config before running ExpandOnStart DB migrations so failed upgrades never advance DB schema")
+    void validatesProfilesBeforeRunningExpandMigrations(@TempDir Path root) throws Exception {
+        // 1. Unit checks for SettingsAssembly.validateTargetsBeforeDatabaseMigration() across dependsOn combinations
+        var bfpp = io.github.jaeseongs95.opermand.server.assembly.SettingsAssembly.validateTargetsBeforeDatabaseMigration();
+        var emptyFactory = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+        bfpp.postProcessBeanFactory(emptyFactory);
+
+        emptyFactory.registerBeanDefinition("expandOnStart", new org.springframework.beans.factory.support.RootBeanDefinition(Object.class));
+        bfpp.postProcessBeanFactory(emptyFactory);
+        assertThat(emptyFactory.getBeanDefinition("expandOnStart").getDependsOn()).isNull();
+
+        emptyFactory.registerBeanDefinition("targetSource", new org.springframework.beans.factory.support.RootBeanDefinition(Object.class));
+        bfpp.postProcessBeanFactory(emptyFactory);
+        assertThat(emptyFactory.getBeanDefinition("expandOnStart").getDependsOn()).containsExactly("targetSource");
+
+        var existingDepends = new org.springframework.beans.factory.support.RootBeanDefinition(Object.class);
+        existingDepends.setDependsOn("dataSource");
+        emptyFactory.registerBeanDefinition("expandOnStart", existingDepends);
+        bfpp.postProcessBeanFactory(emptyFactory);
+        bfpp.postProcessBeanFactory(emptyFactory);
+        assertThat(emptyFactory.getBeanDefinition("expandOnStart").getDependsOn()).containsExactly("dataSource", "targetSource");
+
+        // 2. End-to-end startup with invalid profiles.toml must fail BEFORE PortalServerApplication touches/creates DB migration history
+        Path dataDir = root.resolve("fresh-data");
+        Path badProfiles = Files.writeString(root.resolve("bad-profiles.toml"), """
+            [[profiles]]
+            name = "broken"
+            host = "stub.internal"
+            user = "ops"
+            nonexistentUnknownKey = true
+            """, StandardCharsets.UTF_8);
+
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("bridge.data.dir", dataDir.toString());
+        props.put("bridge.config.path", badProfiles.toString());
+        props.put("bridge.targets", "stub_ro=broken");
+        props.put("bridge.mcp.port", "0");
+        props.put("bridge.mcp.token", MCP_TOKEN);
+        props.put("bridge.admin.auth.mode", "token");
+        props.put("bridge.admin.token", ADMIN_TOKEN);
+        props.put("bridge.admin.origin", ADMIN_ORIGIN);
+        props.put("bridge.host.key.mode", "tofu");
+
+        PortalServerApplication app = new PortalServerApplication();
+        assertThatThrownBy(() -> app.start(new String[0], props, Map.of("server.port", "0"), Map.of("server.port", "0")))
+            .isInstanceOf(RuntimeException.class);
+        assertThat(Files.exists(dataDir.resolve("portal.mv.db"))).isFalse();
     }
 
     private static Reply get(RestClient client, String path, String authorization) {
