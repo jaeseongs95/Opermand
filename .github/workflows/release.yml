@@ -41,7 +41,7 @@ jobs:
             dnf install -y -q rpm-build systemd-rpm-macros >/dev/null
             sh packaging/rpm/build-rpm.sh dist
           '
-          (cd dist && sha256sum opermand-* > SHA256SUMS.txt)
+          (cd dist && sha256sum opermand-* opermand_*.deb > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -75,11 +75,12 @@ jobs:
       - name: Verify SHA256SUMS and upload to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS.txt)
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" dist/* --clobber
+          if gh release view "$TAG_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/* --clobber --repo "$GH_REPO"
           else
-            gh release create "$TAG_NAME" dist/* --generate-notes
+            gh release create "$TAG_NAME" dist/* --generate-notes --repo "$GH_REPO"
           fi
