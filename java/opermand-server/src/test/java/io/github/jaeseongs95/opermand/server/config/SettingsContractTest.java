@@ -44,7 +44,7 @@ class SettingsContractTest {
 
         List<String> expectedAllowed = new ArrayList<>();
         contract.path("allowedKeys").forEach(n -> expectedAllowed.add(n.asString()));
-        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(36);
+        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(38);
 
         Map<String, String> expectedDefaults = new LinkedHashMap<>();
         contract.path("defaults").properties().forEach(e -> expectedDefaults.put(e.getKey(), e.getValue().asString()));
@@ -68,6 +68,8 @@ class SettingsContractTest {
         env.put("BRIDGE_VIEWER_TOKEN", "viewer-secret-token-012345");
         env.put("BRIDGE_OPERATOR_TOKEN", "operator-secret-token-012345");
         env.put("BRIDGE_STEP_UP_WINDOW_SECONDS", "600");
+        env.put("BRIDGE_ADMIN_SESSION_IDLE_SECONDS", "3600");
+        env.put("BRIDGE_ADMIN_SESSION_MAX_SECONDS", "86400");
         env.put("BRIDGE_ADMIN_ORIGIN", "https://opermand.example");
         env.put("BRIDGE_ADMIN_AUTH_MODE", "oidc");
         env.put("BRIDGE_UI_ENABLED", "true");
@@ -110,6 +112,8 @@ class SettingsContractTest {
         assertThat(props.viewer().token()).isNotNull();
         assertThat(props.operator().token()).isNotNull();
         assertThat(props.step().up().window().seconds()).isEqualTo(600L);
+        assertThat(props.admin().session().idle().seconds()).isEqualTo(3600L);
+        assertThat(props.admin().session().max().seconds()).isEqualTo(86_400L);
         assertThat(props.admin().origin()).isEqualTo("https://opermand.example");
         assertThat(props.admin().auth().mode()).isEqualTo("oidc");
         assertThat(props.ui().enabled()).isTrue();

@@ -488,6 +488,98 @@ class OidcAdminAuthMethodTest {
         }
     }
 
+    @Test
+    @DisplayName("Enforces ?stepUp=1 prompt=login & max_age=0 and fail-closed auth_time verification")
+    void stepUpOidcEnforcesPromptLoginAndFreshAuthTime() throws Exception {
+        RSAKey rsaKey = generateRsaKey("test-kid-stepup");
+        String jwksJson = new JWKSet(rsaKey.toPublicJWK()).toString();
+        AtomicReference<String> issuerHolder = new AtomicReference<>();
+        AtomicReference<String> subjectHolder = new AtomicReference<>(OWNER_SUB);
+        AtomicReference<String> nonceHolder = new AtomicReference<>();
+        AtomicReference<Instant> authTimeHolder = new AtomicReference<>(null);
+
+        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, authTimeHolder);
+        try {
+            String baseUrl = "http://127.0.0.1:" + idpServer.getAddress().getPort();
+            issuerHolder.set(baseUrl);
+            try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+                ctx.setServletContext(new MockServletContext());
+                ctx.addBeanFactoryPostProcessor(bf -> {
+                    bf.registerSingleton("idpBaseUrl", baseUrl);
+                    bf.registerSingleton("recordingStreakLog", new RecordingStreakLog());
+                });
+                ctx.register(OidcIntegrationConfig.class);
+                ctx.refresh();
+
+                MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                    .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                    .build();
+
+                // 1. Normal login without auth_time claim -> stepUpFresh must be FALSE (EPOCH, not now)
+                authTimeHolder.set(null);
+                StartSession normalStart = startOidcFlow(mvc, nonceHolder, null, null, false);
+                MvcResult normalCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(normalStart.session())
+                        .param("code", "c-1")
+                        .param("state", normalStart.state()))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                MockHttpSession authedSession = (MockHttpSession) normalCb.getRequest().getSession(false);
+                String probe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+                assertThat(JsonMapper.builder().build().readTree(probe1).path("stepUpFresh").asBoolean()).isFalse();
+
+                // 2. Step-up start (?stepUp=1) adds prompt=login & max_age=0; missing/stale auth_time is rejected 403 OWNER_REAUTH_REQUIRED
+                MvcResult stepStart = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .queryParam("stepUp", "1")
+                        .session(authedSession))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                String loc = stepStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                assertThat(extractQueryParam(loc, "prompt")).isEqualTo("login");
+                assertThat(extractQueryParam(loc, "max_age")).isEqualTo("0");
+                nonceHolder.set(extractQueryParam(loc, "nonce"));
+
+                authTimeHolder.set(Instant.now().minusSeconds(600));
+                mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(authedSession)
+                        .param("code", "c-stale")
+                        .param("state", extractQueryParam(loc, "state")))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("OWNER_REAUTH_REQUIRED")));
+
+                // 3. Step-up start with fresh auth_time succeeds and refreshes stepUpFresh=true
+                MvcResult stepStart2 = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .queryParam("stepUp", "1")
+                        .session(authedSession))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                String loc2 = stepStart2.getResponse().getHeader(HttpHeaders.LOCATION);
+                nonceHolder.set(extractQueryParam(loc2, "nonce"));
+                authTimeHolder.set(Instant.now());
+                MvcResult freshCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(authedSession)
+                        .param("code", "c-fresh")
+                        .param("state", extractQueryParam(loc2, "state")))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                MockHttpSession freshSession = (MockHttpSession) freshCb.getRequest().getSession(false);
+                String probe2 = mvc.perform(get("/api/session").servletPath("/api/session").session(freshSession))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+                assertThat(JsonMapper.builder().build().readTree(probe2).path("stepUpFresh").asBoolean()).isTrue();
+            }
+        } finally {
+            idpServer.stop(0);
+        }
+    }
+
     private static RSAKey generateRsaKey(String kid) throws Exception {
         KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
         gen.initialize(2048);
@@ -517,6 +609,17 @@ class OidcAdminAuthMethodTest {
         AtomicReference<String> subjectHolder,
         AtomicReference<String> nonceHolder
     ) throws Exception {
+        return startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, null);
+    }
+
+    private static HttpServer startStubIdp(
+        String jwksJson,
+        RSAKey rsaKey,
+        AtomicReference<String> issuerHolder,
+        AtomicReference<String> subjectHolder,
+        AtomicReference<String> nonceHolder,
+        AtomicReference<Instant> authTimeHolder
+    ) throws Exception {
         HttpServer idpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         idpServer.createContext("/jwks", exchange -> {
             byte[] bytes = jwksJson.getBytes(StandardCharsets.UTF_8);
@@ -536,6 +639,9 @@ class OidcAdminAuthMethodTest {
                     .expirationTime(Date.from(now.plusSeconds(300)));
                 if (nonceHolder.get() != null) {
                     claims.claim("nonce", nonceHolder.get());
+                }
+                if (authTimeHolder != null && authTimeHolder.get() != null) {
+                    claims.claim("auth_time", authTimeHolder.get().getEpochSecond());
                 }
                 SignedJWT jwt = new SignedJWT(
                     new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(rsaKey.getKeyID()).type(JOSEObjectType.JWT).build(),
@@ -558,7 +664,7 @@ class OidcAdminAuthMethodTest {
     }
 
     private static StartSession startOidcFlow(MockMvc mvc, AtomicReference<String> nonceHolder) throws Exception {
-        return startOidcFlow(mvc, nonceHolder, null, null);
+        return startOidcFlow(mvc, nonceHolder, null, null, false);
     }
 
     private static StartSession startOidcFlow(
@@ -567,9 +673,23 @@ class OidcAdminAuthMethodTest {
         String remoteAddr,
         String forwardedFor
     ) throws Exception {
-        MvcResult start = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
-                .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
-                .with(withPeer(remoteAddr, forwardedFor)))
+        return startOidcFlow(mvc, nonceHolder, remoteAddr, forwardedFor, false);
+    }
+
+    private static StartSession startOidcFlow(
+        MockMvc mvc,
+        AtomicReference<String> nonceHolder,
+        String remoteAddr,
+        String forwardedFor,
+        boolean stepUp
+    ) throws Exception {
+        var builder = get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+            .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+            .with(withPeer(remoteAddr, forwardedFor));
+        if (stepUp) {
+            builder.queryParam("stepUp", "1");
+        }
+        MvcResult start = mvc.perform(builder)
             .andExpect(status().isFound())
             .andReturn();
         String location = start.getResponse().getHeader(HttpHeaders.LOCATION);

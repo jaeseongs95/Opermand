@@ -74,6 +74,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         "BRIDGE_UI_TOOL_PREFIX",
         "BRIDGE_HOST_KEY_MODE",
         "BRIDGE_STEP_UP_WINDOW_SECONDS",
+        "BRIDGE_ADMIN_SESSION_IDLE_SECONDS",
+        "BRIDGE_ADMIN_SESSION_MAX_SECONDS",
         "BRIDGE_TRANSFER_MAX_BYTES",
         "BRIDGE_TRANSFER_BUDGET_BYTES",
         "BRIDGE_REQUEST_CAPACITY",
@@ -311,6 +313,11 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
                     }
                 }
             }
+            case "BRIDGE_ADMIN_SESSION_IDLE_SECONDS", "BRIDGE_ADMIN_SESSION_MAX_SECONDS" -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, 900L, 2_592_000L);
+                }
+            }
             case "BRIDGE_TRANSFER_MAX_BYTES", "BRIDGE_TRANSFER_BUDGET_BYTES" -> parsePositiveLong(value);
             case "BRIDGE_SOURCE_URL" -> {
                 if (!value.isEmpty() && !value.startsWith("https://")) {
@@ -328,6 +335,27 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         long max = parsePositiveLong(maxRaw);
         long budget = parsePositiveLong(budgetRaw);
         if (max > budget) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        String idleRaw = env.getOrDefault("BRIDGE_ADMIN_SESSION_IDLE_SECONDS", settingsKeys.defaults().get("BRIDGE_ADMIN_SESSION_IDLE_SECONDS"));
+        String sessionMaxRaw = env.getOrDefault("BRIDGE_ADMIN_SESSION_MAX_SECONDS", settingsKeys.defaults().get("BRIDGE_ADMIN_SESSION_MAX_SECONDS"));
+        if (!idleRaw.isEmpty() && !sessionMaxRaw.isEmpty()) {
+            long idleSeconds = parseBoundedLong(idleRaw, 900L, 2_592_000L);
+            long maxSeconds = parseBoundedLong(sessionMaxRaw, 900L, 2_592_000L);
+            if (idleSeconds > maxSeconds) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            }
+        }
+    }
+
+    private static long parseBoundedLong(String raw, long min, long max) {
+        try {
+            long val = Long.parseLong(raw);
+            if (val < min || val > max) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            }
+            return val;
+        } catch (NumberFormatException ex) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
     }

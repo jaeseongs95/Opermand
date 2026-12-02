@@ -4,9 +4,11 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,11 +39,15 @@ public record WebSecuritySettings(
     SecretValue viewerToken,
     SecretValue operatorToken,
     Duration stepUpWindow,
-    Map<String, SecretValue> mcpAgentTokens
+    Map<String, SecretValue> mcpAgentTokens,
+    Duration adminSessionIdleTimeout,
+    Duration adminSessionMaxLifetime
 ) {
 
     public static final int MIN_TOKEN_LENGTH = 16;
     public static final Duration DEFAULT_STEP_UP_WINDOW = Duration.ofMinutes(15);
+    public static final Duration DEFAULT_ADMIN_SESSION_IDLE_TIMEOUT = Duration.ofMinutes(30);
+    public static final Duration DEFAULT_ADMIN_SESSION_MAX_LIFETIME = Duration.ofHours(24);
 
     public WebSecuritySettings(
         AdminAuthMode authMode,
@@ -60,7 +66,8 @@ public record WebSecuritySettings(
         this(
             authMode, mcpToken, adminToken, adminOrigin, oidcIssuer, oidcClientId,
             oidcClientSecret, oidcOwnerSubject, uiTicketKey, bridgeDisplayName, targetDisplayName,
-            multiTarget, false, false, null, null, DEFAULT_STEP_UP_WINDOW, Map.of()
+            multiTarget, false, false, null, null, DEFAULT_STEP_UP_WINDOW, Map.of(),
+            DEFAULT_ADMIN_SESSION_IDLE_TIMEOUT, DEFAULT_ADMIN_SESSION_MAX_LIFETIME
         );
     }
 
@@ -82,7 +89,8 @@ public record WebSecuritySettings(
         this(
             authMode, mcpToken, adminToken, adminOrigin, oidcIssuer, oidcClientId,
             oidcClientSecret, oidcOwnerSubject, uiTicketKey, bridgeDisplayName, targetDisplayName,
-            multiTarget, uiEnabled, false, null, null, DEFAULT_STEP_UP_WINDOW, Map.of()
+            multiTarget, uiEnabled, false, null, null, DEFAULT_STEP_UP_WINDOW, Map.of(),
+            DEFAULT_ADMIN_SESSION_IDLE_TIMEOUT, DEFAULT_ADMIN_SESSION_MAX_LIFETIME
         );
     }
 
@@ -105,7 +113,36 @@ public record WebSecuritySettings(
         this(
             authMode, mcpToken, adminToken, adminOrigin, oidcIssuer, oidcClientId,
             oidcClientSecret, oidcOwnerSubject, uiTicketKey, bridgeDisplayName, targetDisplayName,
-            multiTarget, uiEnabled, trustProxy, null, null, DEFAULT_STEP_UP_WINDOW, Map.of()
+            multiTarget, uiEnabled, trustProxy, null, null, DEFAULT_STEP_UP_WINDOW, Map.of(),
+            DEFAULT_ADMIN_SESSION_IDLE_TIMEOUT, DEFAULT_ADMIN_SESSION_MAX_LIFETIME
+        );
+    }
+
+    public WebSecuritySettings(
+        AdminAuthMode authMode,
+        SecretValue mcpToken,
+        SecretValue adminToken,
+        String adminOrigin,
+        String oidcIssuer,
+        String oidcClientId,
+        SecretValue oidcClientSecret,
+        String oidcOwnerSubject,
+        SecretValue uiTicketKey,
+        String bridgeDisplayName,
+        String targetDisplayName,
+        boolean multiTarget,
+        boolean uiEnabled,
+        boolean trustProxy,
+        SecretValue viewerToken,
+        SecretValue operatorToken,
+        Duration stepUpWindow,
+        Map<String, SecretValue> mcpAgentTokens
+    ) {
+        this(
+            authMode, mcpToken, adminToken, adminOrigin, oidcIssuer, oidcClientId,
+            oidcClientSecret, oidcOwnerSubject, uiTicketKey, bridgeDisplayName, targetDisplayName,
+            multiTarget, uiEnabled, trustProxy, viewerToken, operatorToken, stepUpWindow, mcpAgentTokens,
+            DEFAULT_ADMIN_SESSION_IDLE_TIMEOUT, DEFAULT_ADMIN_SESSION_MAX_LIFETIME
         );
     }
 
@@ -133,6 +170,17 @@ public record WebSecuritySettings(
         oidcOwnerSubject = oidcOwnerSubject == null ? "" : oidcOwnerSubject.trim();
         bridgeDisplayName = bridgeDisplayName == null ? "" : bridgeDisplayName;
         targetDisplayName = targetDisplayName == null ? "" : targetDisplayName;
+        adminSessionIdleTimeout = adminSessionIdleTimeout == null ? DEFAULT_ADMIN_SESSION_IDLE_TIMEOUT : adminSessionIdleTimeout;
+        adminSessionMaxLifetime = adminSessionMaxLifetime == null ? DEFAULT_ADMIN_SESSION_MAX_LIFETIME : adminSessionMaxLifetime;
+        if (adminSessionIdleTimeout.toSeconds() < 60L || adminSessionIdleTimeout.toSeconds() > 2_592_000L) {
+            throw new IllegalArgumentException("adminSessionIdleTimeout must be between 60s and 2592000s");
+        }
+        if (adminSessionMaxLifetime.toSeconds() < 60L || adminSessionMaxLifetime.toSeconds() > 2_592_000L) {
+            throw new IllegalArgumentException("adminSessionMaxLifetime must be between 60s and 2592000s");
+        }
+        if (adminSessionIdleTimeout.compareTo(adminSessionMaxLifetime) > 0) {
+            throw new IllegalArgumentException("adminSessionIdleTimeout must not exceed adminSessionMaxLifetime");
+        }
     }
 
     private static void validateTokenLength(String name, SecretValue token) {
@@ -234,6 +282,35 @@ public record WebSecuritySettings(
     /** Constant-time comparison against {@code BRIDGE_OPERATOR_TOKEN}. */
     public boolean matchesOperatorToken(String presented) {
         return constantTimeEquals(operatorToken, presented);
+    }
+
+    /**
+     * SHA-256 fingerprint of the active admin authentication mode and owner credentials.
+     * Rotating {@code BRIDGE_ADMIN_TOKEN} or switching {@code BRIDGE_OIDC_OWNER_SUBJECT} changes this digest and invalidates existing browser JWTs.
+     */
+    public String ownerConfigFingerprint() {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            md.update((authMode.wire() + "|").getBytes(StandardCharsets.UTF_8));
+            if (authMode == AdminAuthMode.OIDC) {
+                md.update((oidcIssuer + "|" + oidcClientId + "|" + oidcOwnerSubject).getBytes(StandardCharsets.UTF_8));
+            } else if (adminToken != null) {
+                char[] revealed = adminToken.reveal();
+                try {
+                    byte[] bytes = encodeUtf8(revealed);
+                    try {
+                        md.update(bytes);
+                    } finally {
+                        Arrays.fill(bytes, (byte) 0);
+                    }
+                } finally {
+                    Arrays.fill(revealed, '\0');
+                }
+            }
+            return HexFormat.of().formatHex(md.digest());
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private static boolean constantTimeEquals(SecretValue expected, String presented) {

@@ -5,10 +5,12 @@ import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.Arrays;
 
 import jakarta.servlet.http.HttpSessionListener;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
@@ -33,17 +35,28 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.ClientRegistrations;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 
+import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
+import io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore;
 import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
+import io.github.jaeseongs95.opermand.server.lifecycle.PortalReleaseUpdater;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
 import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
 import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
 import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
 import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
@@ -122,12 +135,59 @@ public class AdminWebConfiguration {
             factory.setPort(override != null ? override : properties.admin().port());
             factory.getSettings().getSession().setTimeout(BrowserSessionAdapter.IDLE_TIMEOUT);
             Cookie cookie = factory.getSettings().getSession().getCookie();
-            cookie.setName(BrowserSessionAdapter.COOKIE_NAME);
+            cookie.setName(BrowserSessionAdapter.PREAUTH_COOKIE_NAME);
             cookie.setHttpOnly(true);
             cookie.setSecure(true);
             cookie.setSameSite(Cookie.SameSite.LAX);
             cookie.setPath("/");
         };
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(AdminSessionStore.class)
+    public AdminSessionStore fallbackAdminSessionStore() {
+        return new InMemoryAdminSessionStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(AdminPersistentSessionService.class)
+    public AdminPersistentSessionService adminPersistentSessionService(
+        WebSecuritySettings settings,
+        AdminSessionStore store,
+        Clock clock
+    ) {
+        return new AdminPersistentSessionService(settings, store, clock);
+    }
+
+    @Bean
+    @ConditionalOnBean({
+        StartupFailureGuard.class,
+        RestartRequester.class,
+        RestartGate.class,
+        SystemdEntry.class,
+        TaskScheduler.class
+    })
+    @ConditionalOnMissingBean(ReleaseUpdatePort.class)
+    public ReleaseUpdatePort portalReleaseUpdater(
+        ReleaseCheckPort releaseCheck,
+        RestartRequester restartRequester,
+        RestartGate restartGate,
+        StartupFailureGuard failureGuard,
+        SystemdEntry systemdEntry,
+        Environment environment,
+        TaskScheduler taskScheduler,
+        Clock clock
+    ) {
+        return new PortalReleaseUpdater(
+            releaseCheck,
+            restartRequester,
+            restartGate,
+            failureGuard,
+            systemdEntry,
+            environment,
+            taskScheduler,
+            clock
+        );
     }
 
     @Bean

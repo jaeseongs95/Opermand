@@ -29,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenVerification;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassifier;
@@ -49,6 +50,7 @@ import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
@@ -149,6 +151,9 @@ public class AdminRequestHelper {
                     && valid.id().equals(device.tokenId());
             }
             case AdminPrincipal.OwnerSession ignored -> {
+                if (AdminPersistentSessionService.currentRecord(request).isPresent()) {
+                    yield true;
+                }
                 HttpSession session = request.getSession(false);
                 yield session != null && sessionAdapter.isAuthenticatedSession(session) && !sessionAdapter.isExpired(session);
             }
@@ -169,8 +174,20 @@ public class AdminRequestHelper {
         if (operation == null || authentication == null || !isHighRisk(operation, classifier)) {
             return;
         }
+        requireStepUp(request, authentication);
+    }
+
+    /** Enforces fresh step-up authentication for interactive owner browser sessions (persistent cookie or HttpSession). */
+    public void requireStepUp(HttpServletRequest request, Authentication authentication) {
         AdminPrincipal principal = requirePrincipal(authentication);
         if (principal instanceof AdminPrincipal.OwnerSession) {
+            AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
+            if (family != null) {
+                if (!sessionAdapter.isStepUpFresh(family.authTime(), securitySettings.stepUpWindow())) {
+                    throw new AdminApiException(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+                }
+                return;
+            }
             HttpSession session = request.getSession(false);
             if (!sessionAdapter.isStepUpFresh(session, securitySettings.stepUpWindow())) {
                 throw new AdminApiException(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");

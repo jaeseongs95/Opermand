@@ -10,18 +10,21 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.DefaultSecurityFilterChain;
@@ -29,9 +32,10 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
-import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.servletapi.SecurityContextHolderAwareRequestFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
+
+import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 
 /**
  * Multi-chain Spring Security configuration for the admin child context (stage 4 design A.3, B-2, B-4, B-4a).
@@ -104,12 +108,13 @@ public class AdminSecurityConfiguration {
         AdminRequestPolicy requestPolicy,
         BrowserSessionAdapter sessionAdapter,
         PreAuthSessionGuard preAuthSessionGuard,
-        SecurityRefusal securityRefusal
+        SecurityRefusal securityRefusal,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
     ) throws Exception {
         AdminAuthMethod activeMethod = selectAuthMethod(authMethods, settings.authMode());
+        AdminPersistentSessionService persistentSessionService = persistentSessionServiceProvider.getIfAvailable();
 
-        HttpSessionCsrfTokenRepository csrfRepository = new HttpSessionCsrfTokenRepository();
-        csrfRepository.setHeaderName(CSRF_HEADER_NAME);
+        AdminSessionCsrfTokenRepository csrfRepository = new AdminSessionCsrfTokenRepository();
         CsrfTokenRequestAttributeHandler csrfHandler = new CsrfTokenRequestAttributeHandler();
 
         http
@@ -122,11 +127,17 @@ public class AdminSecurityConfiguration {
             )
             .addFilterBefore(new StandardHeadersFilter(requestPolicy), CsrfFilter.class)
             .addFilterBefore(new BrowserSessionExpiryFilter(sessionAdapter, preAuthSessionGuard, routes, securityRefusal), CsrfFilter.class)
+            .addFilterBefore(new PersistentSessionAuthenticationFilter(persistentSessionService, sessionAdapter, preAuthSessionGuard, routes, securityRefusal), CsrfFilter.class)
             .addFilterBefore(new BrowserOriginFilter(requestPolicy, securityRefusal), CsrfFilter.class)
             .logout(logout -> logout
                 .logoutUrl("/logout")
+                .addLogoutHandler((req, res, auth) -> {
+                    if (persistentSessionService != null) {
+                        persistentSessionService.revokeCurrentSession(req, res);
+                    }
+                })
                 .invalidateHttpSession(true)
-                .deleteCookies(BrowserSessionAdapter.COOKIE_NAME)
+                .deleteCookies(BrowserSessionAdapter.COOKIE_NAME, BrowserSessionAdapter.PREAUTH_COOKIE_NAME)
                 .logoutSuccessHandler((req, res, auth) -> {
                     requestPolicy.applyStandardHeaders(res);
                     res.setStatus(HttpServletResponse.SC_FOUND);
@@ -220,6 +231,78 @@ public class AdminSecurityConfiguration {
         }
     }
 
+    private static final class PersistentSessionAuthenticationFilter extends OncePerRequestFilter {
+        private final AdminPersistentSessionService persistentSessionService;
+        private final BrowserSessionAdapter sessionAdapter;
+        private final PreAuthSessionGuard preAuthSessionGuard;
+        private final AdminRouteMatchers routes;
+        private final SecurityRefusal securityRefusal;
+
+        private PersistentSessionAuthenticationFilter(
+            AdminPersistentSessionService persistentSessionService,
+            BrowserSessionAdapter sessionAdapter,
+            PreAuthSessionGuard preAuthSessionGuard,
+            AdminRouteMatchers routes,
+            SecurityRefusal securityRefusal
+        ) {
+            this.persistentSessionService = persistentSessionService;
+            this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
+            this.preAuthSessionGuard = Objects.requireNonNull(preAuthSessionGuard, "preAuthSessionGuard");
+            this.routes = Objects.requireNonNull(routes, "routes");
+            this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+            if (persistentSessionService == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+            AdminPersistentSessionService.AuthOutcome outcome = persistentSessionService.authenticate(request, response);
+            if (outcome instanceof AdminPersistentSessionService.AuthOutcome.Authenticated authOutcome) {
+                AdminSessionFamily family = authOutcome.family();
+                if (authOutcome.cookieRotated()) {
+                    HttpSession restored = request.getSession(true);
+                    preAuthSessionGuard.promoteToAuthenticated(restored, null);
+                    sessionAdapter.markRestored(restored, family.authTime());
+                    restored.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, family.familyId());
+                }
+                Authentication ownerAuth = UsernamePasswordAuthenticationToken.authenticated(
+                    new AdminPrincipal.OwnerSession(family.principalSubject()),
+                    null,
+                    List.of(new SimpleGrantedAuthority(BearerTokenAuthenticationProvider.ROLE_OWNER))
+                );
+                SecurityContext context = SecurityContextHolder.createEmptyContext();
+                context.setAuthentication(ownerAuth);
+                SecurityContextHolder.setContext(context);
+                try {
+                    filterChain.doFilter(request, response);
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+                return;
+            }
+            if (outcome instanceof AdminPersistentSessionService.AuthOutcome.Invalid
+                || outcome instanceof AdminPersistentSessionService.AuthOutcome.Compromised) {
+                SecurityContextHolder.clearContext();
+                HttpSession existing = request.getSession(false);
+                if (existing != null) {
+                    preAuthSessionGuard.release(existing.getId());
+                    existing.invalidate();
+                }
+                if (!routes.sessionProbe().matches(request)
+                    && !routes.staticResources().matches(request)
+                    && !routes.loginEndpoints().matches(request)
+                    && !routes.downloadCapability().matches(request)) {
+                    securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+                    return;
+                }
+            }
+            filterChain.doFilter(request, response);
+        }
+    }
+
     private static final class BrowserSessionExpiryFilter extends OncePerRequestFilter {
         private final BrowserSessionAdapter sessionAdapter;
         private final PreAuthSessionGuard preAuthSessionGuard;
@@ -246,7 +329,10 @@ public class AdminSecurityConfiguration {
                 preAuthSessionGuard.release(session.getId());
                 session.invalidate();
                 SecurityContextHolder.clearContext();
-                if (!routes.sessionProbe().matches(request) && !routes.staticResources().matches(request) && !routes.loginEndpoints().matches(request)) {
+                if (!AdminPersistentSessionService.hasSessionCookie(request)
+                    && !routes.sessionProbe().matches(request)
+                    && !routes.staticResources().matches(request)
+                    && !routes.loginEndpoints().matches(request)) {
                     securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
                     return;
                 }

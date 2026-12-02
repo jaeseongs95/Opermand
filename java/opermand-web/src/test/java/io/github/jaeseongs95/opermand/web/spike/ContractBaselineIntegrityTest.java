@@ -33,7 +33,7 @@ class ContractBaselineIntegrityTest {
     @DisplayName("every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
     void everyRouteHasACategory() {
         JsonNode routes = read("contract/http/admin-routes.json");
-        assertThat(routes.size()).as("routes: 54 of the first revision, plus the four staged-file routes, the download split and the assets route").isEqualTo(60);
+        assertThat(routes.size()).as("routes: baseline routes plus session policy, revoke, revoke-all, and version update endpoints").isEqualTo(65);
         Set<String> seen = new HashSet<>();
         for (JsonNode route : routes) {
             String key = route.path("method").asString() + " " + route.path("pathPattern").asString();
@@ -56,7 +56,7 @@ class ContractBaselineIntegrityTest {
         JsonNode settings = read("contract/settings/settings-contract.json");
         List<String> allowed = new ArrayList<>();
         settings.path("allowedKeys").forEach(key -> allowed.add(key.asString()));
-        assertThat(allowed).hasSize(36).doesNotHaveDuplicates().contains("BRIDGE_DATA_DIR", "BRIDGE_OIDC_OWNER_SUBJECT", "BRIDGE_OIDC_CLIENT_SECRET", "BRIDGE_SOURCE_URL");
+        assertThat(allowed).hasSize(38).doesNotHaveDuplicates().contains("BRIDGE_DATA_DIR", "BRIDGE_OIDC_OWNER_SUBJECT", "BRIDGE_OIDC_CLIENT_SECRET", "BRIDGE_SOURCE_URL");
         for (String key : allowed) {
             assertThat(key.startsWith(settings.path("keyPrefix").asString())).as(key).isTrue();
         }

@@ -1,7 +1,9 @@
 package io.github.jaeseongs95.opermand.web.security;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
@@ -11,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -22,7 +25,10 @@ import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Component;
@@ -45,6 +51,8 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     public static final String REGISTRATION_ID = "oidc";
     public static final String AUTHORIZATION_START_PATH = "/oauth2/authorization/" + REGISTRATION_ID;
     public static final String CALLBACK_PATH = "/login/oauth2/code/" + REGISTRATION_ID;
+    public static final String STEP_UP_CHALLENGE_ATTR = "opermand.oidc.stepUpChallengeAt";
+    private static final long STEP_UP_CLOCK_SKEW_SECONDS = 5L;
     private static final String THROTTLE_SCOPE = "oidc";
 
     private static final String FORBIDDEN_HTML = """
@@ -71,6 +79,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     private final SecurityRefusal securityRefusal;
     private final ObjectProvider<ClientRegistrationRepository> clientRegistrations;
     private final ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService;
+    private final AdminPersistentSessionService persistentSessionService;
 
     public OidcAdminAuthMethod(
         WebSecuritySettings settings,
@@ -84,6 +93,26 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         ObjectProvider<ClientRegistrationRepository> clientRegistrations,
         ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService
     ) {
+        this(
+            settings, ownerSubjectPolicy, requestPolicy, loginThrottle, refusalRecorder, preAuthSessionGuard,
+            sessionAdapter, securityRefusal, clientRegistrations, customOidcUserService, null
+        );
+    }
+
+    @Autowired
+    public OidcAdminAuthMethod(
+        WebSecuritySettings settings,
+        OwnerSubjectPolicy ownerSubjectPolicy,
+        AdminRequestPolicy requestPolicy,
+        LoginThrottle loginThrottle,
+        LoginRefusalRecorder refusalRecorder,
+        PreAuthSessionGuard preAuthSessionGuard,
+        BrowserSessionAdapter sessionAdapter,
+        SecurityRefusal securityRefusal,
+        ObjectProvider<ClientRegistrationRepository> clientRegistrations,
+        ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
+    ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.ownerSubjectPolicy = Objects.requireNonNull(ownerSubjectPolicy, "ownerSubjectPolicy");
         this.requestPolicy = Objects.requireNonNull(requestPolicy, "requestPolicy");
@@ -94,6 +123,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
         this.clientRegistrations = Objects.requireNonNull(clientRegistrations, "clientRegistrations");
         this.customOidcUserService = Objects.requireNonNull(customOidcUserService, "customOidcUserService");
+        this.persistentSessionService = persistentSessionServiceProvider != null ? persistentSessionServiceProvider.getIfAvailable() : null;
     }
 
     @Override
@@ -107,6 +137,9 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         if (repo == null) {
             throw new IllegalStateException("ClientRegistrationRepository bean is required when BRIDGE_ADMIN_AUTH_MODE=oidc");
         }
+        OAuth2AuthorizationRequestResolver authRequestResolver = new StepUpAuthorizationRequestResolver(
+            new DefaultOAuth2AuthorizationRequestResolver(repo, OAuth2AuthorizationRequestRedirectFilter.DEFAULT_AUTHORIZATION_REQUEST_BASE_URI)
+        );
         OAuth2UserService<OidcUserRequest, OidcUser> delegate = customOidcUserService.getIfAvailable(OidcUserService::new);
         OAuth2UserService<OidcUserRequest, OidcUser> ownerEnforcingUserService = request -> {
             OidcUser loaded = delegate.loadUser(request);
@@ -129,6 +162,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         http.oauth2Login(oauth2 -> oauth2
             .clientRegistrationRepository(repo)
             .loginPage("/login")
+            .authorizationEndpoint(authz -> authz.authorizationRequestResolver(authRequestResolver))
             .userInfoEndpoint(userInfo -> userInfo.oidcUserService(ownerEnforcingUserService))
             .successHandler(this::onOidcSuccess)
             .failureHandler(this::onOidcFailure)
@@ -138,15 +172,48 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     private void onOidcSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication) throws IOException {
         requestPolicy.applyStandardHeaders(response);
         HttpSession existing = request.getSession(false);
+        Instant stepUpChallengeAt = null;
+        if (existing != null && existing.getAttribute(STEP_UP_CHALLENGE_ATTR) instanceof Instant challenge) {
+            stepUpChallengeAt = challenge;
+            existing.removeAttribute(STEP_UP_CHALLENGE_ATTR);
+        }
+
+        Instant authTime = null;
+        String subject = "oidc-owner";
+        if (authentication != null && authentication.getPrincipal() instanceof OidcUser oidcUser) {
+            if (oidcUser.getSubject() != null && !oidcUser.getSubject().isBlank()) {
+                subject = oidcUser.getSubject().trim();
+            }
+            if (oidcUser.getIdToken() != null) {
+                authTime = oidcUser.getIdToken().getAuthenticatedAt();
+            }
+        }
+
+        if (stepUpChallengeAt != null) {
+            boolean freshProof = authTime != null && !authTime.isBefore(stepUpChallengeAt.minusSeconds(STEP_UP_CLOCK_SKEW_SECONDS));
+            if (!freshProof) {
+                boolean wasAuthenticated = existing != null && sessionAdapter.isAuthenticatedSession(existing);
+                if (!wasAuthenticated) {
+                    if (existing != null) {
+                        preAuthSessionGuard.release(existing.getId());
+                        existing.invalidate();
+                    }
+                    SecurityContextHolder.clearContext();
+                }
+                writeStepUpRefusal(response);
+                return;
+            }
+        }
+
         String prevId = existing != null ? existing.getId() : null;
         HttpSession session = request.getSession(true);
         request.changeSessionId();
         preAuthSessionGuard.promoteToAuthenticated(session, prevId);
-        java.time.Instant authTime = null;
-        if (authentication != null && authentication.getPrincipal() instanceof OidcUser oidcUser && oidcUser.getIdToken() != null) {
-            authTime = oidcUser.getIdToken().getAuthenticatedAt();
+        Instant effectiveAuthTime = authTime != null ? authTime : Instant.EPOCH;
+        sessionAdapter.markAuthenticated(session, effectiveAuthTime);
+        if (persistentSessionService != null) {
+            persistentSessionService.issueSession(request, response, subject, AdminAuthMode.OIDC, effectiveAuthTime);
         }
-        sessionAdapter.markAuthenticated(session, authTime);
 
         SourceAddressKey source = SourceAddressKey.fromRequest(request, settings.trustProxy());
         loginThrottle.recordSuccess(source.scoped(THROTTLE_SCOPE));
@@ -154,6 +221,56 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
 
         response.setStatus(HttpServletResponse.SC_FOUND);
         response.setHeader(HttpHeaders.LOCATION, "/");
+    }
+
+    private static void writeStepUpRefusal(HttpServletResponse response) throws IOException {
+        String body = "{\"type\":\"" + URI.create("urn:opermand:error:OWNER_REAUTH_REQUIRED")
+            + "\",\"title\":\"OWNER_REAUTH_REQUIRED\",\"status\":403,\"code\":\"OWNER_REAUTH_REQUIRED\","
+            + "\"retryable\":false,\"executionAttempted\":false}";
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
+    }
+
+    private final class StepUpAuthorizationRequestResolver implements OAuth2AuthorizationRequestResolver {
+        private final DefaultOAuth2AuthorizationRequestResolver delegate;
+
+        private StepUpAuthorizationRequestResolver(DefaultOAuth2AuthorizationRequestResolver delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public OAuth2AuthorizationRequest resolve(HttpServletRequest request) {
+            return applyStepUpParameters(request, delegate.resolve(request));
+        }
+
+        @Override
+        public OAuth2AuthorizationRequest resolve(HttpServletRequest request, String clientRegistrationId) {
+            return applyStepUpParameters(request, delegate.resolve(request, clientRegistrationId));
+        }
+
+        private OAuth2AuthorizationRequest applyStepUpParameters(HttpServletRequest request, OAuth2AuthorizationRequest base) {
+            if (base == null) {
+                return null;
+            }
+            String stepUp = request.getParameter("stepUp");
+            if (!"1".equals(stepUp) && !"true".equalsIgnoreCase(stepUp)) {
+                return base;
+            }
+            HttpSession session = request.getSession(false);
+            if (session != null) {
+                session.setAttribute(STEP_UP_CHALLENGE_ATTR, sessionAdapter.now());
+            }
+            return OAuth2AuthorizationRequest.from(base)
+                .additionalParameters(params -> {
+                    params.put("prompt", "login");
+                    params.put("max_age", "0");
+                })
+                .build();
+        }
     }
 
     private void onOidcFailure(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception) throws IOException {

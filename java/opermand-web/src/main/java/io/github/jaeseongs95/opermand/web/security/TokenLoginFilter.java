@@ -33,6 +33,7 @@ public class TokenLoginFilter extends OncePerRequestFilter {
     private final PreAuthSessionGuard preAuthSessionGuard;
     private final BrowserSessionAdapter sessionAdapter;
     private final SecurityRefusal securityRefusal;
+    private final AdminPersistentSessionService persistentSessionService;
     private final HttpSessionSecurityContextRepository securityContextRepository = new HttpSessionSecurityContextRepository();
 
     public TokenLoginFilter(
@@ -44,6 +45,19 @@ public class TokenLoginFilter extends OncePerRequestFilter {
         BrowserSessionAdapter sessionAdapter,
         SecurityRefusal securityRefusal
     ) {
+        this(settings, requestPolicy, loginThrottle, refusalRecorder, preAuthSessionGuard, sessionAdapter, securityRefusal, null);
+    }
+
+    public TokenLoginFilter(
+        WebSecuritySettings settings,
+        AdminRequestPolicy requestPolicy,
+        LoginThrottle loginThrottle,
+        LoginRefusalRecorder refusalRecorder,
+        PreAuthSessionGuard preAuthSessionGuard,
+        BrowserSessionAdapter sessionAdapter,
+        SecurityRefusal securityRefusal,
+        AdminPersistentSessionService persistentSessionService
+    ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.requestPolicy = Objects.requireNonNull(requestPolicy, "requestPolicy");
         this.loginThrottle = Objects.requireNonNull(loginThrottle, "loginThrottle");
@@ -51,6 +65,7 @@ public class TokenLoginFilter extends OncePerRequestFilter {
         this.preAuthSessionGuard = Objects.requireNonNull(preAuthSessionGuard, "preAuthSessionGuard");
         this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
         this.securityRefusal = Objects.requireNonNull(securityRefusal, "securityRefusal");
+        this.persistentSessionService = persistentSessionService;
     }
 
     @Override
@@ -92,6 +107,9 @@ public class TokenLoginFilter extends OncePerRequestFilter {
             context.setAuthentication(auth);
             SecurityContextHolder.setContext(context);
             securityContextRepository.saveContext(context, request, response);
+            if (persistentSessionService != null) {
+                persistentSessionService.issueSession(request, response, "token-owner", AdminAuthMode.TOKEN, null);
+            }
 
             loginThrottle.recordSuccess(throttleKey);
             refusalRecorder.recordLoginSuccess(source);

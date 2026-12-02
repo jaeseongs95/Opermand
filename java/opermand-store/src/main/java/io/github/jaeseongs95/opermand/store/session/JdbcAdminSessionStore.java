@@ -1,0 +1,347 @@
+package io.github.jaeseongs95.opermand.store.session;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
+import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+
+/**
+ * JDBC implementation of {@link AdminSessionStore} over {@code admin_session_policy}, {@code admin_session_family},
+ * and {@code admin_session_token} (V15) using portable ANSI SQL and {@link UtcTimestamps}.
+ */
+@Repository
+public class JdbcAdminSessionStore implements AdminSessionStore {
+
+    private static final int POLICY_ROW_ID = 1;
+
+    private static final String READ_POLICY_SQL = """
+        SELECT ttl_minutes, updated_by, updated_at
+        FROM admin_session_policy
+        WHERE id = :id
+        """;
+
+    private static final String INSERT_POLICY_SQL = """
+        INSERT INTO admin_session_policy (id, ttl_minutes, updated_by, updated_at)
+        VALUES (:id, :ttlMinutes, :updatedBy, :updatedAt)
+        """;
+
+    private static final String UPDATE_POLICY_SQL = """
+        UPDATE admin_session_policy
+        SET ttl_minutes = :ttlMinutes,
+            updated_by = :updatedBy,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """;
+
+    private static final String INSERT_FAMILY_SQL = """
+        INSERT INTO admin_session_family (
+            family_id, principal_subject, auth_mode, config_fingerprint, csrf_token,
+            client_family, client_hash, created_at, last_seen_at, auth_time,
+            expires_at, revoked_at, revocation_reason
+        ) VALUES (
+            :familyId, :principalSubject, :authMode, :configFingerprint, :csrfToken,
+            :clientFamily, :clientHash, :createdAt, :lastSeenAt, :authTime,
+            :expiresAt, NULL, NULL
+        )
+        """;
+
+    private static final String INSERT_TOKEN_SQL = """
+        INSERT INTO admin_session_token (token_hash, family_id, issued_at, rotated_at)
+        VALUES (:tokenHash, :familyId, :issuedAt, NULL)
+        """;
+
+    private static final String FIND_FAMILY_SQL = """
+        SELECT family_id, principal_subject, auth_mode, config_fingerprint, csrf_token,
+               client_family, client_hash, created_at, last_seen_at, auth_time,
+               expires_at, revoked_at, revocation_reason
+        FROM admin_session_family
+        WHERE family_id = :familyId
+        """;
+
+    private static final String FIND_TOKEN_SQL = """
+        SELECT token_hash, family_id, issued_at, rotated_at
+        FROM admin_session_token
+        WHERE token_hash = :tokenHash
+        """;
+
+    private static final String MARK_ROTATED_SQL = """
+        UPDATE admin_session_token
+        SET rotated_at = :rotatedAt
+        WHERE token_hash = :tokenHash
+          AND rotated_at IS NULL
+        """;
+
+    private static final String TOUCH_FAMILY_SQL = """
+        UPDATE admin_session_family
+        SET last_seen_at = :lastSeenAt
+        WHERE family_id = :familyId
+          AND revoked_at IS NULL
+        """;
+
+    private static final String UPDATE_AUTH_TIME_SQL = """
+        UPDATE admin_session_family
+        SET auth_time = :authTime,
+            last_seen_at = :lastSeenAt
+        WHERE family_id = :familyId
+          AND revoked_at IS NULL
+        """;
+
+    private static final String REVOKE_FAMILY_SQL = """
+        UPDATE admin_session_family
+        SET revoked_at = :revokedAt,
+            revocation_reason = :reason
+        WHERE family_id = :familyId
+          AND revoked_at IS NULL
+        """;
+
+    private static final String REVOKE_ALL_LIVE_SQL = """
+        UPDATE admin_session_family
+        SET revoked_at = :revokedAt,
+            revocation_reason = :reason
+        WHERE revoked_at IS NULL
+          AND expires_at > :revokedAt
+        """;
+
+    private static final String FIND_LIVE_FAMILIES_SQL = """
+        SELECT family_id, principal_subject, auth_mode, config_fingerprint, csrf_token,
+               client_family, client_hash, created_at, last_seen_at, auth_time,
+               expires_at, revoked_at, revocation_reason
+        FROM admin_session_family
+        WHERE revoked_at IS NULL
+          AND expires_at > :now
+        ORDER BY last_seen_at DESC, family_id DESC
+        """;
+
+    private static final String PRUNE_TOKENS_SQL = """
+        DELETE FROM admin_session_token
+        WHERE family_id IN (
+            SELECT family_id FROM admin_session_family
+            WHERE expires_at <= :cutoff
+               OR (revoked_at IS NOT NULL AND revoked_at <= :cutoff)
+        )
+        """;
+
+    private static final String PRUNE_FAMILIES_SQL = """
+        DELETE FROM admin_session_family
+        WHERE expires_at <= :cutoff
+           OR (revoked_at IS NOT NULL AND revoked_at <= :cutoff)
+        """;
+
+    private final JdbcClient jdbc;
+    private final UtcTimestamps timestamps;
+
+    public JdbcAdminSessionStore(JdbcClient jdbc, UtcTimestamps timestamps) {
+        this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
+        this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
+    }
+
+    @Override
+    public Optional<AdminSessionPolicy> readPolicy() {
+        return jdbc.sql(READ_POLICY_SQL)
+            .param("id", POLICY_ROW_ID)
+            .query(this::mapPolicy)
+            .optional();
+    }
+
+    @Override
+    public synchronized AdminSessionPolicy savePolicy(int ttlMinutes, String updatedBy, Instant updatedAt) {
+        AdminSessionPolicy.validateTtlMinutes(ttlMinutes);
+        Objects.requireNonNull(updatedAt, "updatedAt");
+        int updated = jdbc.sql(UPDATE_POLICY_SQL)
+            .param("id", POLICY_ROW_ID)
+            .param("ttlMinutes", ttlMinutes)
+            .param("updatedBy", updatedBy)
+            .param("updatedAt", timestamps.write(updatedAt))
+            .update();
+        if (updated == 0) {
+            try {
+                jdbc.sql(INSERT_POLICY_SQL)
+                    .param("id", POLICY_ROW_ID)
+                    .param("ttlMinutes", ttlMinutes)
+                    .param("updatedBy", updatedBy)
+                    .param("updatedAt", timestamps.write(updatedAt))
+                    .update();
+            } catch (DuplicateKeyException concurrent) {
+                jdbc.sql(UPDATE_POLICY_SQL)
+                    .param("id", POLICY_ROW_ID)
+                    .param("ttlMinutes", ttlMinutes)
+                    .param("updatedBy", updatedBy)
+                    .param("updatedAt", timestamps.write(updatedAt))
+                    .update();
+            }
+        }
+        return readPolicy().orElseThrow(() -> new IllegalStateException("admin_session_policy missing after save"));
+    }
+
+    @Override
+    public void insertFamily(AdminSessionFamily family) {
+        Objects.requireNonNull(family, "family");
+        jdbc.sql(INSERT_FAMILY_SQL)
+            .param("familyId", family.familyId())
+            .param("principalSubject", family.principalSubject())
+            .param("authMode", family.authMode())
+            .param("configFingerprint", family.configFingerprint())
+            .param("csrfToken", family.csrfToken())
+            .param("clientFamily", family.clientFamily())
+            .param("clientHash", family.clientHash())
+            .param("createdAt", timestamps.write(family.createdAt()))
+            .param("lastSeenAt", timestamps.write(family.lastSeenAt()))
+            .param("authTime", timestamps.write(family.authTime()))
+            .param("expiresAt", timestamps.write(family.expiresAt()))
+            .update();
+    }
+
+    @Override
+    public void insertToken(AdminSessionToken token) {
+        Objects.requireNonNull(token, "token");
+        jdbc.sql(INSERT_TOKEN_SQL)
+            .param("tokenHash", token.tokenHash())
+            .param("familyId", token.familyId())
+            .param("issuedAt", timestamps.write(token.issuedAt()))
+            .update();
+    }
+
+    @Override
+    public Optional<AdminSessionFamily> findFamily(String familyId) {
+        if (familyId == null || familyId.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.sql(FIND_FAMILY_SQL)
+            .param("familyId", familyId)
+            .query(this::mapFamily)
+            .optional();
+    }
+
+    @Override
+    public Optional<AdminSessionToken> findToken(String tokenHash) {
+        if (tokenHash == null || tokenHash.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.sql(FIND_TOKEN_SQL)
+            .param("tokenHash", tokenHash)
+            .query(this::mapToken)
+            .optional();
+    }
+
+    @Override
+    public boolean markTokenRotated(String tokenHash, Instant rotatedAt) {
+        Objects.requireNonNull(tokenHash, "tokenHash");
+        Objects.requireNonNull(rotatedAt, "rotatedAt");
+        return jdbc.sql(MARK_ROTATED_SQL)
+            .param("tokenHash", tokenHash)
+            .param("rotatedAt", timestamps.write(rotatedAt))
+            .update() == 1;
+    }
+
+    @Override
+    public void touchFamily(String familyId, Instant lastSeenAt) {
+        Objects.requireNonNull(familyId, "familyId");
+        Objects.requireNonNull(lastSeenAt, "lastSeenAt");
+        jdbc.sql(TOUCH_FAMILY_SQL)
+            .param("familyId", familyId)
+            .param("lastSeenAt", timestamps.write(lastSeenAt))
+            .update();
+    }
+
+    @Override
+    public void updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt) {
+        Objects.requireNonNull(familyId, "familyId");
+        Objects.requireNonNull(authTime, "authTime");
+        Objects.requireNonNull(lastSeenAt, "lastSeenAt");
+        jdbc.sql(UPDATE_AUTH_TIME_SQL)
+            .param("familyId", familyId)
+            .param("authTime", timestamps.write(authTime))
+            .param("lastSeenAt", timestamps.write(lastSeenAt))
+            .update();
+    }
+
+    @Override
+    public boolean revokeFamily(String familyId, Instant revokedAt, String reason) {
+        if (familyId == null || familyId.isBlank()) {
+            return false;
+        }
+        Objects.requireNonNull(revokedAt, "revokedAt");
+        return jdbc.sql(REVOKE_FAMILY_SQL)
+            .param("familyId", familyId)
+            .param("revokedAt", timestamps.write(revokedAt))
+            .param("reason", reason)
+            .update() > 0;
+    }
+
+    @Override
+    public int revokeAllLive(Instant revokedAt, String reason) {
+        Objects.requireNonNull(revokedAt, "revokedAt");
+        return jdbc.sql(REVOKE_ALL_LIVE_SQL)
+            .param("revokedAt", timestamps.write(revokedAt))
+            .param("reason", reason)
+            .update();
+    }
+
+    @Override
+    public List<AdminSessionFamily> findLiveFamilies(Instant now) {
+        Objects.requireNonNull(now, "now");
+        return jdbc.sql(FIND_LIVE_FAMILIES_SQL)
+            .param("now", timestamps.write(now))
+            .query(this::mapFamily)
+            .list();
+    }
+
+    @Override
+    public int pruneExpired(Instant cutoff) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        LocalDateTime cutoffTs = timestamps.write(cutoff);
+        jdbc.sql(PRUNE_TOKENS_SQL).param("cutoff", cutoffTs).update();
+        return jdbc.sql(PRUNE_FAMILIES_SQL).param("cutoff", cutoffTs).update();
+    }
+
+    private AdminSessionFamily mapFamily(ResultSet rs, int rowNum) throws SQLException {
+        LocalDateTime revoked = rs.getObject("revoked_at", LocalDateTime.class);
+        return new AdminSessionFamily(
+            rs.getString("family_id"),
+            rs.getString("principal_subject"),
+            rs.getString("auth_mode"),
+            rs.getString("config_fingerprint"),
+            rs.getString("csrf_token"),
+            rs.getString("client_family"),
+            rs.getString("client_hash"),
+            timestamps.read(rs.getObject("created_at", LocalDateTime.class)),
+            timestamps.read(rs.getObject("last_seen_at", LocalDateTime.class)),
+            timestamps.read(rs.getObject("auth_time", LocalDateTime.class)),
+            timestamps.read(rs.getObject("expires_at", LocalDateTime.class)),
+            revoked != null ? timestamps.read(revoked) : null,
+            rs.getString("revocation_reason")
+        );
+    }
+
+    private AdminSessionToken mapToken(ResultSet rs, int rowNum) throws SQLException {
+        LocalDateTime rotated = rs.getObject("rotated_at", LocalDateTime.class);
+        return new AdminSessionToken(
+            rs.getString("token_hash"),
+            rs.getString("family_id"),
+            timestamps.read(rs.getObject("issued_at", LocalDateTime.class)),
+            rotated != null ? timestamps.read(rotated) : null
+        );
+    }
+
+    private AdminSessionPolicy mapPolicy(ResultSet rs, int rowNum) throws SQLException {
+        LocalDateTime updatedAt = rs.getObject("updated_at", LocalDateTime.class);
+        return new AdminSessionPolicy(
+            rs.getInt("ttl_minutes"),
+            rs.getString("updated_by"),
+            updatedAt != null ? timestamps.read(updatedAt) : Instant.EPOCH
+        );
+    }
+}
