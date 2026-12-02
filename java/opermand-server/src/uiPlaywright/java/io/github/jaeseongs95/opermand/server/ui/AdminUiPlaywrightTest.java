@@ -669,7 +669,7 @@ class AdminUiPlaywrightTest {
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker() {
             return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "3.4.0",
+                "3.4.1",
                 "3.5.0",
                 true,
                 "update_available",
@@ -693,7 +693,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "3.4.0", "3.5.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "3.4.1", "3.5.0", "Update staged cleanly", true);
                 }
             };
         }

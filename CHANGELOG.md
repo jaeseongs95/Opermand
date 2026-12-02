@@ -8,6 +8,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.4.1] - 2026-12-02
+
+> Detailed EN/KO release notes for `v3.4.1` are available in [docs/releases/v3.4.1.md](docs/releases/v3.4.1.md) ([한국어](docs/releases/v3.4.1.ko.md)).
+
+### Fixed
+- **OIDC Login & Step-Up Authentication for Providers Omitting `auth_time`**: Updated OIDC login handling so ID token `iat` is used as a fallback proof timestamp only when `auth_time` is omitted (such as Google OIDC even under `prompt=login&max_age=0`), while strictly preferring explicit `auth_time` whenever present and clamping future clock skew to the server clock. Resolves false `403 OWNER_REAUTH_REQUIRED` errors on interactive `?stepUp=1` re-authentication and initial login step-up freshness.
+
 ## [3.4.0] - 2026-12-02
 
 > Detailed EN/KO release notes for `v3.4.0` are available in [docs/releases/v3.4.0.md](docs/releases/v3.4.0.md) ([한국어](docs/releases/v3.4.0.ko.md)).
