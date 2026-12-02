@@ -1454,4 +1454,56 @@ class DesktopSessionCoordinatorTest {
         DesktopSessionSnapshot sQ = quietCloseCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-quiet-close-00001"));
         assertThat(quietCloseCoord.close(OWNER_1, sQ.sessionId(), sQ.epoch()).teardown().isClean()).isTrue();
     }
+
+    @Test
+    @DisplayName("reapExpiredSessions eagerly reclaims expired and idle desktop sessions without client close()")
+    void reapsExpiredAndIdleSessionsEagerly(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget rfb = resolvedRfbTarget("linux-rfb-reap", 5905, Toggle.ON);
+        RemoteForwarder okForwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 45905;
+            }
+
+            @Override
+            public CleanupState release() {
+                return CleanupState.COMPLETE;
+            }
+        });
+        DesktopRuntimeSettings singleSlotSettings = new DesktopRuntimeSettings(
+            Duration.ofMinutes(2), Duration.ofMinutes(10), Duration.ofSeconds(5),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 1, 1, 4_194_304, true, tmpDir
+        );
+        DesktopSessionCoordinator coord = new DesktopSessionCoordinator(
+            leaseService,
+            id -> new TargetLookup.Found(rfb),
+            okForwarder,
+            (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            singleSlotSettings
+        );
+
+        DesktopSessionSnapshot first = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-1-0000000001"));
+        assertThat(first.state()).isEqualTo("open");
+        assertThatThrownBy(() -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-2-0000000001")))
+            .isInstanceOf(DesktopFailureException.class);
+
+        // Advance past idle TTL (2m) -> eager reap on open() reclaims capacity without close()
+        clock.advance(Duration.ofMinutes(3));
+        DesktopSessionSnapshot second = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-3-0000000001"));
+        assertThat(second.sessionId()).isNotEqualTo(first.sessionId());
+
+        // Advance past full lease TTL (10m) -> explicit reapExpiredSessions returns 1 and closes lease
+        clock.advance(Duration.ofMinutes(11));
+        assertThat(coord.reapExpiredSessions()).isEqualTo(1);
+        DesktopSessionSnapshot third = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-4-0000000001"));
+        assertThat(third.state()).isEqualTo("open");
+    }
 }

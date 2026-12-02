@@ -3,8 +3,9 @@ package io.github.jaeseongs95.opermand.web.security;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Component;
 
@@ -20,10 +21,16 @@ public class LoginThrottle {
     public static final int FAILURE_THRESHOLD = 5;
     public static final Duration INITIAL_BACKOFF = Duration.ofSeconds(15);
     public static final Duration MAX_BACKOFF = Duration.ofMinutes(15);
-    private static final int MAX_TRACKED_SOURCES = 4096;
+    static final int MAX_TRACKED_SOURCES = 4096;
 
     private final Clock clock;
-    private final ConcurrentHashMap<String, Bucket> buckets = new ConcurrentHashMap<>();
+    private final Object bucketsLock = new Object();
+    private final Map<String, Bucket> buckets = new LinkedHashMap<>(256, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Bucket> eldest) {
+            return size() > MAX_TRACKED_SOURCES;
+        }
+    };
 
     public LoginThrottle(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -37,11 +44,11 @@ public class LoginThrottle {
     public long checkRetryAfterSeconds(SourceAddressKey source) {
         Objects.requireNonNull(source, "source");
         Instant now = clock.instant();
-        Bucket bucket = buckets.get(source.value());
-        if (bucket == null) {
-            return 0L;
-        }
-        synchronized (bucket) {
+        synchronized (bucketsLock) {
+            Bucket bucket = buckets.get(source.value());
+            if (bucket == null) {
+                return 0L;
+            }
             if (bucket.blockedUntil != null && now.isBefore(bucket.blockedUntil)) {
                 return Math.max(1L, Duration.between(now, bucket.blockedUntil).toSeconds() + 1L);
             }
@@ -56,9 +63,8 @@ public class LoginThrottle {
     public long recordFailure(SourceAddressKey source) {
         Objects.requireNonNull(source, "source");
         Instant now = clock.instant();
-        evictIfNeeded(now);
-        Bucket bucket = buckets.computeIfAbsent(source.value(), ignored -> new Bucket(now));
-        synchronized (bucket) {
+        synchronized (bucketsLock) {
+            Bucket bucket = buckets.computeIfAbsent(source.value(), ignored -> new Bucket(now));
             if (Duration.between(bucket.lastAttemptAt, now).compareTo(MAX_BACKOFF) >= 0) {
                 bucket.failures = 0;
                 bucket.blockedUntil = null;
@@ -77,7 +83,15 @@ public class LoginThrottle {
     /** Clears throttling state after a successful login from {@code source}. */
     public void recordSuccess(SourceAddressKey source) {
         Objects.requireNonNull(source, "source");
-        buckets.remove(source.value());
+        synchronized (bucketsLock) {
+            buckets.remove(source.value());
+        }
+    }
+
+    int trackedSourceCount() {
+        synchronized (bucketsLock) {
+            return buckets.size();
+        }
     }
 
     private Duration backoffFor(int failures) {
@@ -85,19 +99,6 @@ public class LoginThrottle {
         long seconds = INITIAL_BACKOFF.toSeconds() << exponent;
         long capped = Math.min(MAX_BACKOFF.toSeconds(), seconds);
         return Duration.ofSeconds(capped);
-    }
-
-    private void evictIfNeeded(Instant now) {
-        if (buckets.size() < MAX_TRACKED_SOURCES) {
-            return;
-        }
-        Instant cutoff = now.minus(MAX_BACKOFF);
-        buckets.entrySet().removeIf(entry -> {
-            Bucket bucket = entry.getValue();
-            synchronized (bucket) {
-                return bucket.lastAttemptAt.isBefore(cutoff);
-            }
-        });
     }
 
     private static final class Bucket {

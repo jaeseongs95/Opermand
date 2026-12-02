@@ -8,9 +8,12 @@ import java.nio.channels.SeekableByteChannel;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -92,8 +95,23 @@ public class DirectTransferService {
     private final ObjectProvider<OperationJournal> journalProvider;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
-    private final ConcurrentHashMap<String, ArtifactId> transferByKey = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<ArtifactId, RequestKey> transferKeys = new ConcurrentHashMap<>();
+    static final int MAX_TRACKED_KEYS = 4096;
+
+    private final Object keyCacheLock = new Object();
+    private final Map<ArtifactId, RequestKey> transferKeys = new HashMap<>();
+    private final Map<String, TrackedTransferKey> transferByKey = new LinkedHashMap<>(256, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, TrackedTransferKey> eldest) {
+            if (size() > MAX_TRACKED_KEYS) {
+                transferKeys.remove(eldest.getValue().artifactId());
+                return true;
+            }
+            return false;
+        }
+    };
+
+    private record TrackedTransferKey(ArtifactId artifactId, RequestKey requestKey, Instant expiresAt) {
+    }
 
     @Autowired
     public DirectTransferService(ArtifactRegistry registry, ArtifactPayloadStore payloads, MaintenanceStore maintenance, CurrentTargets targets,
@@ -174,7 +192,7 @@ public class DirectTransferService {
             targets.requireAt(targetId, expectedRevision);
         });
         if (operationKey != null) {
-            ArtifactId knownId = transferByKey.get(operationKey.value());
+            ArtifactId knownId = lookupTrackedArtifact(operationKey.value(), clock.instant());
             if (knownId != null) {
                 ArtifactRecord rec = readTx.execute(status -> registry.find(knownId).orElse(null));
                 if (rec != null) {
@@ -203,12 +221,50 @@ public class DirectTransferService {
         if (reservation instanceof ArtifactReservation.Reserved reserved) {
             ArtifactRecord created = Objects.requireNonNull(readTx.execute(status -> registry.find(reserved.id()).orElseThrow()), "created");
             if (operationKey != null) {
-                transferByKey.putIfAbsent(operationKey.value(), created.id());
-                transferKeys.putIfAbsent(created.id(), operationKey);
+                trackTransferKey(operationKey, created.id(), created.expiresAt(), clock.instant());
             }
             return new DirectBegin.Begun(created);
         }
         return new DirectBegin.Refused(ArtifactRefusal.of(reservation));
+    }
+
+    private ArtifactId lookupTrackedArtifact(String rawKey, Instant now) {
+        synchronized (keyCacheLock) {
+            pruneExpiredKeysLocked(now);
+            TrackedTransferKey tracked = transferByKey.get(rawKey);
+            return tracked != null ? tracked.artifactId() : null;
+        }
+    }
+
+    private void trackTransferKey(RequestKey operationKey, ArtifactId artifactId, Instant expiresAt, Instant now) {
+        synchronized (keyCacheLock) {
+            pruneExpiredKeysLocked(now);
+            transferByKey.putIfAbsent(operationKey.value(), new TrackedTransferKey(artifactId, operationKey, expiresAt));
+            transferKeys.putIfAbsent(artifactId, operationKey);
+        }
+    }
+
+    private RequestKey requestKeyFor(ArtifactId id) {
+        synchronized (keyCacheLock) {
+            return transferKeys.getOrDefault(id, new RequestKey("artifact:" + id.value()));
+        }
+    }
+
+    private void pruneExpiredKeysLocked(Instant now) {
+        Iterator<Map.Entry<String, TrackedTransferKey>> it = transferByKey.entrySet().iterator();
+        while (it.hasNext()) {
+            TrackedTransferKey entry = it.next().getValue();
+            if (entry.expiresAt() != null && !entry.expiresAt().isAfter(now)) {
+                it.remove();
+                transferKeys.remove(entry.artifactId());
+            }
+        }
+    }
+
+    int trackedKeyCount() {
+        synchronized (keyCacheLock) {
+            return transferByKey.size();
+        }
     }
 
     private boolean matchesTransferBegin(ArtifactRecord rec, OwnerId owner, TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath,
@@ -347,7 +403,7 @@ public class DirectTransferService {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
         }
         Digest sealedDigest = ((ContentDigest.Sealed) ready.content()).sha256();
-        RequestKey requestKey = transferKeys.getOrDefault(id, new RequestKey("artifact:" + id.value()));
+        RequestKey requestKey = requestKeyFor(id);
         UploadInput input = new UploadInput(
             id,
             assigned.path(),

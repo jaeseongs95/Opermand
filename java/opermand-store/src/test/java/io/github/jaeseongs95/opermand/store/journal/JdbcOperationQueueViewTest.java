@@ -98,4 +98,27 @@ class JdbcOperationQueueViewTest {
         assertThat(view.inStates(Set.of(OperationState.QUEUED), new TargetFilter.OnlyTarget(new TargetId("beta")), 10).stream().map(Operation::id)).containsExactly(queuedBeta.id());
         assertThat(view.inStates(Set.of(OperationState.QUEUED, OperationState.PENDING), new TargetFilter.AnyTarget(), 2)).hasSize(2);
     }
+
+    @Test
+    @DisplayName("counts and countsForTarget aggregate all rows in SQL without a 500-row limit")
+    void countsForTargetAggregatesBeyondFiveHundredRows() {
+        for (int i = 0; i < 520; i++) {
+            fx.queued(journal, fx.command("bulk-a-" + i, "alpha", "echo " + i, new ConflictKey.None()));
+        }
+        for (int i = 0; i < 15; i++) {
+            fx.pending(journal, fx.command("bulk-b-" + i, "beta", "echo " + i, new ConflictKey.None()));
+        }
+
+        StateCounts all = view.counts();
+        assertThat(all.of(OperationState.QUEUED)).isEqualTo(520);
+        assertThat(all.of(OperationState.PENDING)).isEqualTo(15);
+
+        StateCounts alpha = view.countsForTarget(new TargetId("alpha"));
+        assertThat(alpha.of(OperationState.QUEUED)).isEqualTo(520);
+        assertThat(alpha.of(OperationState.PENDING)).isZero();
+
+        StateCounts beta = view.countsForTarget(new TargetId("beta"));
+        assertThat(beta.of(OperationState.PENDING)).isEqualTo(15);
+        assertThat(beta.of(OperationState.QUEUED)).isZero();
+    }
 }

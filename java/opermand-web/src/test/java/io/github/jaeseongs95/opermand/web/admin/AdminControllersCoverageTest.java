@@ -330,6 +330,17 @@ class AdminControllersCoverageTest {
             }
 
             @Override
+            public StateCounts countsForTarget(TargetId targetId) {
+                Map<OperationState, Integer> map = new EnumMap<>(OperationState.class);
+                for (Operation op : metricsOps) {
+                    if (op.targetId().equals(targetId)) {
+                        map.merge(op.state(), 1, Integer::sum);
+                    }
+                }
+                return new StateCounts(map);
+            }
+
+            @Override
             public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
                 return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
             }
@@ -404,7 +415,14 @@ class AdminControllersCoverageTest {
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String reviewToken = JSON.readTree(reviewResp).path("reviewToken").asString();
 
-        mvc.perform(post("/api/command-policy").contentType(MediaType.APPLICATION_JSON)
+        TestingAuthenticationToken staleOwnerSession = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("stale-owner"), null, "ROLE_OWNER");
+        staleOwnerSession.setAuthenticated(true);
+        mvc.perform(post("/api/command-policy").principal(staleOwnerSession).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"policy\":{\"targets\":[]},\"expectedRevision\":0,\"reviewToken\":\"t\",\"acknowledged\":true}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+
+        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":["
                 + "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"linux\","
                 + "\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,"
@@ -430,7 +448,7 @@ class AdminControllersCoverageTest {
             "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":123,\"acknowledged\":true}",
             "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":\"t\",\"acknowledged\":\"yes\"}"
         )) {
-            mvc.perform(post("/api/command-policy").contentType(MediaType.APPLICATION_JSON).content(badSet))
+            mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).content(badSet))
                 .andExpect(status().isBadRequest());
         }
         for (String badReview : List.of(
@@ -957,6 +975,15 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=0")).andExpect(status().isBadRequest());
 
         // DeviceTokenAdminController
+        TestingAuthenticationToken staleDeviceOwnerSession = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("stale-owner"), null, "ROLE_OWNER");
+        staleDeviceOwnerSession.setAuthenticated(true);
+        mvc.perform(post("/api/devices").principal(staleDeviceOwnerSession).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"laptop\"}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        mvc.perform(post("/api/devices/" + "A".repeat(22) + "/revoke").principal(staleDeviceOwnerSession))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+
         mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":123}"))
             .andExpect(status().isBadRequest());
         mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"   \"}"))
