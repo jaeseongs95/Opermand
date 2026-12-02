@@ -25,7 +25,6 @@ import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,11 +84,8 @@ class ProfileBoundaryTest {
     }
 
     private static ProfileCatalog catalogWith(ProfileAlias alias, ConnectionProfile profile, boolean cert, Setting<String> keychainEntry) {
-        ProfileOptions options = new ProfileOptions(
-            Setting.unset(), "operator", true, cert, keychainEntry,
-            Duration.ofSeconds(30), 32768, 1024 * 1024, ProfileApproval.AUTO,
-            4, Duration.ofMinutes(15), Duration.ofMinutes(30), 0, 64 * 1024 * 1024, Duration.ofMinutes(5));
-        return new ProfileCatalog(TomlDefaults.none().normalized(), List.of(new ProfileEntry(alias, profile, options)));
+        ProfileOptions options = new ProfileOptions(cert, keychainEntry);
+        return new ProfileCatalog(List.of(new ProfileEntry(alias, profile, options)));
     }
 
     @Test

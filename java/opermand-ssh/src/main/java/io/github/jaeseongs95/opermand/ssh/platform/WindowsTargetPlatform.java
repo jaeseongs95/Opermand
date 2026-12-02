@@ -200,7 +200,8 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         AgentCliLayout layout = new AgentCliLayout(intent.provider(), release);
         // The one command: unpack the package where the installer put it, and end with the exit code of tar.exe.
         List<FixedRemoteCommand> commands = new ArrayList<>();
-        commands.add(step(AgentCliStep.UNPACK, "Set-Location -LiteralPath " + profilePath(layout.partialDirectory()) + ";tar.exe -xzf package.tgz;exit $LASTEXITCODE"));
+        String unpackScript = "Set-Location -LiteralPath " + profilePath(layout.partialDirectory()) + ";tar.exe -xzf package.tgz;exit $LASTEXITCODE";
+        commands.add(new FixedRemoteCommand(AgentCliPlan.UNPACK_STEP, wrapper.wrap(unpackScript).commandLine()));
         return new AgentCliPlan(intent.provider(), release, commands);
     }
 
@@ -208,10 +209,6 @@ public final class WindowsTargetPlatform implements TargetPlatform {
     @Override
     public ExecReply execReply() {
         return ExecReply.AWAITED;
-    }
-
-    private FixedRemoteCommand step(AgentCliStep step, String script) {
-        return new FixedRemoteCommand(step.label(), wrapper.wrap(script).commandLine());
     }
 
     /** A path under the profile folder, as a PowerShell expression; the relative part is made of validated release parts and has no character PowerShell reads. */

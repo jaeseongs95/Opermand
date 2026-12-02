@@ -144,12 +144,11 @@ public final class TomlProfileLoader {
     }
 
     private ProfileCatalog normalize(TomlDocument document) {
-        ProfileDefaults defaults = (document.defaults() != null ? document.defaults() : TomlDefaults.none()).normalized();
         List<ProfileEntry> entries = new ArrayList<>();
         List<String> issues = new ArrayList<>();
         for (int i = 0; i < document.profiles().size(); i++) {
             try {
-                entries.add(document.profiles().get(i).entry(defaults));
+                entries.add(document.profiles().get(i).entry());
             } catch (IllegalArgumentException e) {
                 issues.add("  profiles." + i + ": " + e.getMessage());
             }
@@ -158,7 +157,7 @@ public final class TomlProfileLoader {
             throw new ProfileConfigException(ProfileConfigException.Code.INVALID_SCHEMA, VALIDATION_HEADER + "\n" + String.join("\n", issues));
         }
         rejectSharedPrefixes(entries);
-        return new ProfileCatalog(defaults, entries);
+        return new ProfileCatalog(entries);
     }
 
     private void rejectSharedPrefixes(List<ProfileEntry> entries) {

@@ -150,7 +150,7 @@ public final class LinuxTargetPlatform implements TargetPlatform {
         AgentCliLayout layout = new AgentCliLayout(intent.provider(), release);
         // The one command: unpack the package where the installer put it. The directories, the version, the switch and the removals are the installer's SFTP and Java.
         List<FixedRemoteCommand> commands = new ArrayList<>();
-        commands.add(step(AgentCliStep.UNPACK, "cd " + home(layout.partialDirectory()) + " && tar -xzf package.tgz"));
+        commands.add(new FixedRemoteCommand(AgentCliPlan.UNPACK_STEP, "cd " + home(layout.partialDirectory()) + " && tar -xzf package.tgz"));
         return new AgentCliPlan(intent.provider(), release, commands);
     }
 
@@ -163,9 +163,5 @@ public final class LinuxTargetPlatform implements TargetPlatform {
     /** A path under the home directory, in double quotes so that the shell expands only {@code $HOME}; the relative part has no character the shell reads. */
     private static String home(String relative) {
         return "\"$HOME/" + relative + "\"";
-    }
-
-    private static FixedRemoteCommand step(AgentCliStep step, String commandLine) {
-        return new FixedRemoteCommand(step.label(), commandLine);
     }
 }

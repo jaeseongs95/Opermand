@@ -45,10 +45,12 @@ class AgentCliPlansTest {
     @DisplayName("S3-AG-10 the remote commands of a plan are the unpacking of the package and nothing else, on both platforms")
     void onlyTheUnpackIsRemote() {
         for (AgentCliPlan plan : List.of(linuxPlan(AgentCliProviderId.parse("codex")), windowsPlan(AgentCliProviderId.parse("claude")))) {
-            assertThat(plan.commands().stream().map(FixedRemoteCommand::label).toList()).containsExactly("unpack");
-            assertThat(AgentCliStep.values()).containsExactly(AgentCliStep.UNPACK);
-            assertThat(AgentCliStep.UNPACK.in(plan).label()).isEqualTo(AgentCliStep.UNPACK.label());
+            assertThat(plan.commands().stream().map(FixedRemoteCommand::label).toList()).containsExactly(AgentCliPlan.UNPACK_STEP);
+            assertThat(plan.unpackCommand().label()).isEqualTo(AgentCliPlan.UNPACK_STEP);
         }
+        AgentRelease rel = release(AgentCliProviderId.parse("codex"));
+        AgentCliPlan withoutUnpack = new AgentCliPlan(AgentCliProviderId.parse("codex"), rel, List.of(new FixedRemoteCommand("other", "echo hi")));
+        assertThatThrownBy(withoutUnpack::unpackCommand).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -58,7 +60,7 @@ class AgentCliPlansTest {
         AgentCliPlan plan = linux.agentCliPlan(fixtures.intent(release), release);
         String directory = PlatformFixtures.VERSION + "-" + release.releaseDigest().hex().substring(0, 16);
 
-        assertThat(AgentCliStep.UNPACK.in(plan).commandLine())
+        assertThat(plan.unpackCommand().commandLine())
             .isEqualTo("cd \"$HOME/.opermand/agent-cli/codex/versions/" + directory + ".partial\" && tar -xzf package.tgz");
         assertThat(plan.commands()).allSatisfy(command -> assertThat(command.commandLine()).doesNotContain("readlink", "mkdir", "sed ", "grep", "cp ", "rm ", "mv ", "ln ", "npm ",
             "fixture-request-key"));
@@ -70,8 +72,8 @@ class AgentCliPlansTest {
         AgentCliPlan codex = linuxPlan(AgentCliProviderId.parse("codex"));
         AgentCliPlan claude = linuxPlan(AgentCliProviderId.parse("claude"));
 
-        assertThat(AgentCliStep.UNPACK.in(codex).commandLine()).contains("/agent-cli/codex/");
-        assertThat(AgentCliStep.UNPACK.in(claude).commandLine()).contains("/agent-cli/claude/");
+        assertThat(codex.unpackCommand().commandLine()).contains("/agent-cli/codex/");
+        assertThat(claude.unpackCommand().commandLine()).contains("/agent-cli/claude/");
         assertThat(codex.commands()).allSatisfy(command -> assertThat(command.commandLine()).doesNotContain("/package/bin").doesNotContain("--version"));
     }
 
