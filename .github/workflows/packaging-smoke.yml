@@ -45,7 +45,7 @@ jobs:
         run: |
           sh -n packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm packaging/debian/build-deb.sh
           bash -n packaging/linux/install-server.sh
-          DRY_RUN=true bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server-*-exec.jar
+          DRY_RUN=true bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
           sh packaging/debian/build-deb.sh build/packages
           DEB_FILE=$(ls build/packages/opermand_*_all.deb)
           dpkg-deb --info "$DEB_FILE"

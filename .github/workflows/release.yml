@@ -33,7 +33,7 @@ jobs:
       - name: Assemble release bundle and SHA256SUMS
         run: |
           mkdir -p dist
-          cp java/opermand-server/build/libs/opermand-server-*-exec.jar dist/
+          cp java/opermand-server/build/libs/opermand-server.jar dist/opermand-server.jar
           cp java/opermand-client/build/libs/opermand-client.jar dist/
           cp java/opermand-migrate/build/libs/opermand-migrate.jar dist/
           sh packaging/debian/build-deb.sh dist

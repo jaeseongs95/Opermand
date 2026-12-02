@@ -280,11 +280,15 @@ public final class CompletionInbox {
         return FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
     }
 
+    public static Path validateSafePath(String rawPath) {
+        Objects.requireNonNull(rawPath, "rawPath");
+        rejectUncOrMixedPrefix(rawPath);
+        return validateSafePath(Path.of(rawPath));
+    }
+
     public static Path validateSafePath(Path path) {
         String raw = path.toString();
-        if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
-            throw new IllegalArgumentException("UNC or device inbox paths are forbidden: " + raw);
-        }
+        rejectUncOrMixedPrefix(raw);
         for (int i = 0; i < path.getNameCount(); i++) {
             String segment = path.getName(i).toString();
             if ("..".equals(segment) || ".".equals(segment) && raw.contains("..")) {
@@ -297,6 +301,12 @@ public final class CompletionInbox {
         Path normalized = path.toAbsolutePath().normalize();
         validateNoSymlinkChain(normalized);
         return normalized;
+    }
+
+    private static void rejectUncOrMixedPrefix(String raw) {
+        if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
+            throw new IllegalArgumentException("UNC or device inbox paths are forbidden: " + raw);
+        }
     }
 
     private static void validateNoSymlinkChain(Path target) {

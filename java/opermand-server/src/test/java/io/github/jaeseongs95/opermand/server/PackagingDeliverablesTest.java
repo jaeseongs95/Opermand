@@ -199,7 +199,7 @@ class PackagingDeliverablesTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @EnabledOnOs(value = OS.WINDOWS, disabledReason = "Requires Windows PowerShell and NTFS reparse points; verified on Windows CI")
     @DisplayName("Windows service scripts pass PowerShell AST parsing and reject reserved device names, UNC paths, and dangling junctions")
     void windowsScriptsPassAstParseAndRejectUnsafePaths(@TempDir Path tempDir) throws Exception {
         Path repoRoot = findRepoRoot();

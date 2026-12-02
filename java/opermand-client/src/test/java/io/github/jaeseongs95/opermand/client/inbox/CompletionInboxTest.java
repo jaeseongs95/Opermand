@@ -71,15 +71,15 @@ class CompletionInboxTest {
     @Test
     @DisplayName("validateSafePath rejects UNC paths, traversal segments, and reserved Windows device names")
     void validatesPathSafety() {
-        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("\\\\server\\share\\inbox.jsonl")))
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("\\\\server\\share\\inbox.jsonl"))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("a/../b/inbox.jsonl")))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("inbox/CON/state.jsonl")))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("//server/share/inbox.jsonl")))
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("//server/share/inbox.jsonl"))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("\\/server/share/inbox.jsonl")))
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("\\/server/share/inbox.jsonl"))
             .isInstanceOf(IllegalArgumentException.class);
     }
 

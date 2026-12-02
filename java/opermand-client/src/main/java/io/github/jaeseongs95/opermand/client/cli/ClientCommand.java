@@ -330,7 +330,7 @@ public final class ClientCommand {
     private Path resolveInboxPath(String explicitInbox) {
         String candidate = firstNonBlank(explicitInbox, environment.getProperty("OPERMAND_CLIENT_INBOX"));
         if (candidate != null) {
-            return Path.of(candidate);
+            return CompletionInbox.validateSafePath(candidate);
         }
         String localAppData = environment.getProperty("LOCALAPPDATA");
         if (localAppData != null && !localAppData.isBlank()) {
