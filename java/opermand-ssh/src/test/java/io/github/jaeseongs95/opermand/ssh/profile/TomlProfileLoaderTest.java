@@ -197,10 +197,12 @@ class TomlProfileLoaderTest {
     }
 
     @Test
-    @DisplayName("Legacy [defaults] table and removed unused profile keys are rejected strictly as unrecognized keys")
+    @DisplayName("Known legacy [defaults] and deprecated profile keys load for upgrade compatibility while unknown keys fail strictly")
     void anUnknownDefaultsTableOrRemovedProfileKeyIsRefused() throws IOException {
-        assertValidationError("[defaults]\ncommandTimeoutMs = 1000\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n", "defaults");
-        assertValidationError(document(null, "approvalPolicy = \"auto\""), "profiles.0.approvalPolicy");
+        assertThat(load("[defaults]\ncommandTimeoutMs = 1000\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\napprovalPolicy = \"auto\"\n").entries())
+            .hasSize(1);
+        assertValidationError("[defaults]\nunknownOption = 1\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n", "defaults.unknownOption");
+        assertValidationError(document(null, "unknownProfileKey = \"auto\""), "profiles.0.unknownProfileKey");
     }
 
     @Test
@@ -335,5 +337,57 @@ class TomlProfileLoaderTest {
     @DisplayName("PF-11 (2.x와 다름: the vendor schema took any text as a name; the domain type ProfileAlias is the rule, so a name with a blank or a symbol is refused at load, not at the first use): a profile name that is not a valid ProfileAlias is refused with its index")
     void aNameThatIsNotAnAliasIsRefused() throws IOException {
         assertValidationError("[[profiles]]\nname = \"a b\"\nhost = \"h\"\nuser = \"u\"\n", "profiles.0");
+    }
+
+    @Test
+    @DisplayName("Legacy [defaults] and deprecated profile keys (group, role, timeouts, etc.) load cleanly for upgrades while rejecting unknown keys and bad types")
+    void legacyDefaultsAndProfileKeysRemainBackwardsCompatible() throws IOException {
+        String legacyToml = """
+            [defaults]
+            defaultProfile = "prod"
+            sessionMaxPerConnection = 5
+            sessionIdleTimeoutMs = 600000
+            sessionBackgroundMaxMs = 3600000
+            commandTimeoutMs = 60000
+            commandMaxChars = 5000
+            commandMaxOutputBytes = 1048576
+            connectionIdleReapMs = 900000
+            commandQuotaPerDay = 0
+            approvalGrantTtlMs = 0
+            approvalMode = "ask-destructive"
+            transferRoot = "/tmp"
+            transferMaxBytes = 268435456
+            transferTimeoutMs = 300000
+
+            [[profiles]]
+            name = "prod"
+            host = "10.0.0.10"
+            port = 22
+            user = "ubuntu"
+            auth = "key"
+            keyRef = "keys/prod"
+            group = "prod"
+            role = "operator"
+            announceAgent = true
+            timeout = 30000
+            maxChars = 8000
+            maxOutputBytes = 2097152
+            approvalPolicy = "ask-destructive"
+            sessionMaxPerConnection = 4
+            sessionIdleTimeoutMs = 300000
+            sessionBackgroundMaxMs = 1800000
+            commandQuotaPerDay = 100
+            transferMaxBytes = 67108864
+            transferTimeoutMs = 120000
+            """;
+
+        ProfileCatalog catalog = load(legacyToml);
+        assertThat(catalog.entries()).hasSize(1);
+        assertThat(connectionOfFirst(catalog).host()).isEqualTo("10.0.0.10");
+        assertThat(connectionOfFirst(catalog).auth()).isEqualTo(AuthMethod.KEY);
+
+        assertValidationError("[defaults]\nunknownDefault = 1\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n", "defaults.unknownDefault");
+        assertValidationError(document(null, "unknownKey = \"x\""), "profiles.0.unknownKey");
+        assertValidationError(document(null, "timeout = \"30s\""), "profiles.0.timeout");
     }
 }
