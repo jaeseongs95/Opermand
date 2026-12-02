@@ -139,6 +139,7 @@ val excludedFsTags: Set<String> = run {
     if (!supportsAcl && "acl" !in requiredAbilities) tags.add("fs-acl")
     if (!supportsLinks && "links" !in requiredAbilities) tags.add("fs-links")
     if (!supportsAclDeleteBlocked) tags.add("fs-acl-delete-blocked")
+    if (!System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("win")) tags.add("windows-only")
     tags.toSet()
 }
 

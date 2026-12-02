@@ -15,9 +15,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -199,7 +198,7 @@ class PackagingDeliverablesTest {
     }
 
     @Test
-    @EnabledOnOs(value = OS.WINDOWS, disabledReason = "Requires Windows PowerShell and NTFS reparse points; verified on Windows CI")
+    @Tag("windows-only")
     @DisplayName("Windows service scripts pass PowerShell AST parsing and reject reserved device names, UNC paths, and dangling junctions")
     void windowsScriptsPassAstParseAndRejectUnsafePaths(@TempDir Path tempDir) throws Exception {
         Path repoRoot = findRepoRoot();
