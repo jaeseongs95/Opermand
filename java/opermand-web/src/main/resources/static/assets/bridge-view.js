@@ -1,4 +1,4 @@
-import { apiRequest, probeSession } from './api.js';
+import { apiRequest, probeSession, setCsrfToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -11,7 +11,20 @@ import {
 } from './dom.js';
 import { formatDateTime, t } from './i18n.js';
 
-export async function renderBridgeView(root, { registerCleanup, isStale = () => false } = {}) {
+function unsupportedReasonText(reason) {
+  switch (reason) {
+    case 'NO_SUPERVISOR':
+      return t('versionUpdateUnsupportedNoSupervisor');
+    case 'WINDOWS_SERVICE_MANUAL_UPDATE':
+      return t('versionUpdateUnsupportedWindows');
+    case 'TARGET_JAR_NOT_WRITABLE':
+      return t('versionUpdateUnsupportedNotWritable');
+    default:
+      return t('versionUpdateUnsupportedGeneric', { reason: reason || 'UNAVAILABLE' });
+  }
+}
+
+export async function renderBridgeView(root, { registerCleanup, isStale = () => false, session = null } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const versionSlot = el('div', {}, createLoadingState());
   const formSlot = el('div', {}, createLoadingState());
@@ -36,6 +49,46 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
     el('section', { className: 'card' }, formSlot)
   );
 
+  function showStepUpForUpdate(retryFn) {
+    const authMode = session?.mode || 'token';
+    if (authMode === 'oidc') {
+      feedbackSlot.replaceChildren(
+        el('div', { className: 'alert error', role: 'alert' },
+          el('p', { textContent: t('stepUpOidcHint') }),
+          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction') })
+        )
+      );
+      return;
+    }
+    const tokenInput = el('input', {
+      type: 'password',
+      placeholder: t('stepUpTokenPlaceholder'),
+      'aria-label': t('stepUpTokenPlaceholder'),
+    });
+    const verifyBtn = el('button', {
+      type: 'button',
+      className: 'btn small',
+      textContent: t('stepUpVerifyBtn'),
+      onClick: () => void runLocked(verifyBtn, async () => {
+        try {
+          const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
+          if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
+          await retryFn();
+        } catch (reauthErr) {
+          if (!isStale()) {
+            feedbackSlot.replaceChildren(alertBox('error', reauthErr.message));
+          }
+        }
+      }),
+    });
+    feedbackSlot.replaceChildren(
+      el('div', { className: 'alert error', role: 'alert' },
+        el('p', { textContent: t('stepUpRequiredHint') }),
+        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
+      )
+    );
+  }
+
   async function loadVersion(refresh = false) {
     try {
       const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`);
@@ -56,6 +109,78 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
         : v.status === 'unavailable'
           ? el('span', { className: 'pill', textContent: summary })
           : makeStatusPill('completed', summary);
+
+      let updateControls = null;
+      let updateHint = null;
+      if (v.updateAvailable && v.latestVersion) {
+        if (v.selfUpdateSupported) {
+          let confirming = false;
+          const expectedTag = `v${v.latestVersion}`;
+          const cancelBtn = el('button', {
+            type: 'button',
+            className: 'btn secondary small',
+            textContent: t('cancelAction'),
+            hidden: true,
+            onClick: () => {
+              confirming = false;
+              updateBtn.textContent = t('versionUpdateNow');
+              cancelBtn.hidden = true;
+            },
+          });
+          async function performUpdate() {
+            feedbackSlot.replaceChildren(alertBox('info', t('versionUpdating')));
+            try {
+              const res = await apiRequest('/api/version/update', {
+                method: 'POST',
+                body: { acknowledged: true, expectedTag },
+              });
+              if (isStale()) return;
+              if (res?.restartScheduled) {
+                confirming = false;
+                updateBtn.textContent = t('versionUpdateNow');
+                cancelBtn.hidden = true;
+                startReadinessPoll({
+                  initialMessage: t('versionUpdateTriggered', { version: v.latestVersion }),
+                  onlineMessage: t('versionUpdateCompleted', { version: res.toVersion || v.latestVersion }),
+                });
+              } else {
+                feedbackSlot.replaceChildren(alertBox('info', res?.message || t('versionUpdating')));
+              }
+            } catch (err) {
+              if (isStale()) return;
+              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+                showStepUpForUpdate(performUpdate);
+              } else if (err.code === 'RESTART_BUSY') {
+                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateBusy')));
+              } else {
+                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateFailed', { error: err.message })));
+              }
+            }
+          }
+          const updateBtn = el('button', {
+            id: 'bridge-update-btn',
+            type: 'button',
+            className: 'btn small',
+            textContent: t('versionUpdateNow'),
+            onClick: () => {
+              if (!confirming) {
+                confirming = true;
+                updateBtn.textContent = t('versionUpdateConfirm', { version: v.latestVersion });
+                cancelBtn.hidden = false;
+                return;
+              }
+              void runLocked(updateBtn, performUpdate);
+            },
+          });
+          updateControls = [updateBtn, cancelBtn];
+        } else {
+          updateHint = el('p', {
+            className: 'muted small-meta',
+            textContent: unsupportedReasonText(v.selfUpdateReason),
+          });
+        }
+      }
+
       versionSlot.replaceChildren(
         el('div', { className: 'row' },
           el('div', {},
@@ -66,9 +191,11 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
             el('p', {
               className: 'muted small-meta',
               textContent: t('versionCheckedLabel', { time: formatDateTime(v.checkedAt) }),
-            })
+            }),
+            updateHint
           ),
           el('div', { className: 'actions inline-controls' },
+            ...(updateControls ?? []),
             checkBtn,
             v.releaseUrl ? el('a', {
               className: 'link small-link',
@@ -87,11 +214,11 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
     }
   }
 
-  function startReadinessPoll() {
+  function startReadinessPoll({ initialMessage = t('restartPolling'), onlineMessage = t('restartOnline') } = {}) {
     stopPolling();
     let attempts = 0;
     const maxAttempts = 30;
-    const statusMsg = alertBox('info', t('restartPolling'));
+    const statusMsg = alertBox('info', initialMessage);
     feedbackSlot.replaceChildren(statusMsg);
 
     pollTimer = globalThis.setInterval(async () => {
@@ -107,7 +234,7 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
           type: 'button',
           className: 'btn secondary small',
           textContent: t('checkReadinessAgain'),
-          onClick: () => startReadinessPoll(),
+          onClick: () => startReadinessPoll({ initialMessage, onlineMessage }),
         });
         feedbackSlot.replaceChildren(
           alertBox('error', t('restartTimeout')),
@@ -121,9 +248,9 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
         const s = await probeSession();
         if (s && typeof s.authenticated === 'boolean' && !isStale()) {
           stopPolling();
-          feedbackSlot.replaceChildren(alertBox('success', t('restartOnline')));
-          showToast(t('restartOnline'), 'success');
-          await loadEnv();
+          feedbackSlot.replaceChildren(alertBox('success', onlineMessage));
+          showToast(onlineMessage, 'success');
+          await Promise.all([loadVersion(false), loadEnv()]);
         }
       } catch {
         // Still restarting; keep polling cleanly.

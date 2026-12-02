@@ -31,6 +31,7 @@ const logoutBtn = document.getElementById('logout-btn');
 const logoutBtnMobile = document.getElementById('logout-btn-mobile');
 const sourceOfferLink = document.getElementById('source-offer-link');
 const versionBadge = document.getElementById('version-badge');
+const versionUpdateBtn = document.getElementById('version-update-btn');
 const versionRefreshBtn = document.getElementById('version-refresh-btn');
 const versionNotesLink = document.getElementById('version-notes-link');
 const reconciliationBanner = document.getElementById('reconciliation-banner');
@@ -76,6 +77,7 @@ function renderVersionBadge(ver) {
   if (ver.__error) {
     versionBadge.textContent = t('versionUnavailable');
     versionBadge.className = 'pill';
+    if (versionUpdateBtn) versionUpdateBtn.hidden = true;
     return;
   }
   if (ver.updateAvailable && ver.latestVersion) {
@@ -87,6 +89,9 @@ function renderVersionBadge(ver) {
   } else {
     versionBadge.textContent = t('versionUpToDate', { current: ver.currentVersion });
     versionBadge.className = 'pill ok';
+  }
+  if (versionUpdateBtn) {
+    versionUpdateBtn.hidden = !(ver.updateAvailable && ver.selfUpdateSupported);
   }
   if (ver.releaseUrl) {
     versionNotesLink.href = ver.releaseUrl;
@@ -240,6 +245,7 @@ function updateChrome(session) {
   if (!authed) {
     lastReconciliationData = null;
     lastVersionData = null;
+    if (versionUpdateBtn) versionUpdateBtn.hidden = true;
     versionNotesLink.hidden = true;
     reconciliationBanner.hidden = true;
     updatePendingBadge(0);
@@ -372,10 +378,15 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       await renderServersView(viewRoot, { isStale });
       break;
     case '/bridge':
-      await renderBridgeView(viewRoot, { registerCleanup, isStale });
+      await renderBridgeView(viewRoot, { registerCleanup, isStale, session: currentSession });
       break;
     case '/preferences':
-      renderPreferencesView(viewRoot, { onPreferenceChange: () => void renderCurrentRoute({ moveFocus: false }) });
+      await renderPreferencesView(viewRoot, {
+        onPreferenceChange: () => void renderCurrentRoute({ moveFocus: false }),
+        session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
+        isStale,
+      });
       break;
     default:
       await renderWorkView(viewRoot, {
@@ -439,6 +450,10 @@ logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMob
 
 versionRefreshBtn?.addEventListener('click', () => {
   void runLocked(versionRefreshBtn, () => refreshVersion(true));
+});
+
+versionUpdateBtn?.addEventListener('click', () => {
+  navigate('/bridge', { moveFocus: true });
 });
 
 async function bootstrap() {

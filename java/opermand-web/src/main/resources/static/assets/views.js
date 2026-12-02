@@ -1,4 +1,4 @@
-import { apiRequest, submitTokenLogin } from './api.js';
+import { apiRequest, probeSession, setCsrfToken, submitTokenLogin } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -14,6 +14,7 @@ import {
 } from './dom.js';
 import {
   detectBrowserLang,
+  formatDateTime,
   formatOpKind,
   formatOpState,
   formatTime,
@@ -213,7 +214,7 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
         }));
         return;
       }
-      tableSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { 'aria-label': t('issuedDevicesTitle') },
+      tableSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { className: 'responsive-table', 'aria-label': t('issuedDevicesTitle') },
         el('thead', {}, el('tr', {},
           el('th', { scope: 'col', textContent: t('colName') }),
           el('th', { scope: 'col', textContent: t('colId') }),
@@ -244,13 +245,13 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
             }));
           }
           return el('tr', {},
-            el('td', { textContent: dev.name }),
-            el('td', {}, el('code', { textContent: dev.id })),
-            el('td', { textContent: formatTime(dev.createdAt) }),
-            el('td', {}, dev.revokedAt
+            el('td', { 'data-label': t('colName'), textContent: dev.name }),
+            el('td', { 'data-label': t('colId') }, el('code', { textContent: dev.id })),
+            el('td', { 'data-label': t('colCreated'), textContent: formatTime(dev.createdAt) }),
+            el('td', { 'data-label': t('colStatus') }, dev.revokedAt
               ? makeStatusPill('revoked', t('deviceRevokedStatus', { time: formatTime(dev.revokedAt) }))
               : makeStatusPill('active', t('deviceActiveStatus'))),
-            el('td', {}, dev.revokedAt ? el('span', { className: 'muted', textContent: '—' }) : revokeBtn)
+            el('td', { 'data-label': t('colAction'), className: 'cell-action' }, dev.revokedAt ? el('span', { className: 'muted', textContent: '—' }) : revokeBtn)
           );
         }))
       )));
@@ -323,7 +324,7 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
         listSlot.replaceChildren(createEmptyState({ title: t('noPendingReconciliation') }));
         return;
       }
-      listSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { 'aria-label': t('reconciliationTitle') },
+      listSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { className: 'responsive-table', 'aria-label': t('reconciliationTitle') },
         el('thead', {}, el('tr', {},
           el('th', { scope: 'col', textContent: t('colOperationId') }),
           el('th', { scope: 'col', textContent: t('colKind') }),
@@ -355,11 +356,11 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
           btnFailed.addEventListener('click', () => void reconcile(op.id, 'failed', btnFailed));
           btnNever.addEventListener('click', () => void reconcile(op.id, 'never_ran', btnNever));
           return el('tr', {},
-            el('td', {}, el('code', { title: op.id, textContent: op.id })),
-            el('td', { textContent: formatOpKind(op.kind) }),
-            el('td', { textContent: op.target }),
-            el('td', { textContent: formatTime(op.finishedAt) }),
-            el('td', {}, el('div', { className: 'actions inline-controls' }, btnCompleted, btnFailed, btnNever))
+            el('td', { 'data-label': t('colOperationId') }, el('code', { title: op.id, textContent: op.id })),
+            el('td', { 'data-label': t('colKind'), textContent: formatOpKind(op.kind) }),
+            el('td', { 'data-label': t('colTarget'), textContent: op.target }),
+            el('td', { 'data-label': t('colFinished'), textContent: formatTime(op.finishedAt) }),
+            el('td', { 'data-label': t('colActions'), className: 'cell-action cell-action-multi' }, el('div', { className: 'actions inline-controls' }, btnCompleted, btnFailed, btnNever))
           );
         }))
       )));
@@ -381,7 +382,7 @@ export async function renderBridgeView(root, options = {}) {
   return renderBridgeViewModule(root, options);
 }
 
-export function renderPreferencesView(root, { onPreferenceChange }) {
+export async function renderPreferencesView(root, { onPreferenceChange, session = null, onSessionUpdated = null, isStale = () => false } = {}) {
   const activeLang = getLang();
   const pref = getLangPreference();
   const detectedName = detectBrowserLang() === 'ko' ? t('langNameKo', {}, activeLang) : t('langNameEn', {}, activeLang);
@@ -441,19 +442,307 @@ export function renderPreferencesView(root, { onPreferenceChange }) {
     onPreferenceChange?.();
   });
 
-  root.replaceChildren(
-    el('section', { className: 'card' },
-      makePageHeader({ title: t('prefsTitle', {}, activeLang), subtitle: t('prefsSubtitle', {}, activeLang) }),
-      el('div', { className: 'grid-two' },
-        el('div', {},
-          el('label', { className: 'field', for: 'pref-lang' }, t('prefsLangLabel', {}, activeLang), langSelect),
-          langHint
-        ),
-        el('div', {},
-          el('label', { className: 'field', for: 'pref-theme' }, t('prefsThemeLabel', {}, activeLang), themeSelect),
-          el('div', { className: 'pref-theme-options', role: 'group', 'aria-label': t('prefsThemeLabel', {}, activeLang) }, ...themeRadios)
-        )
+  const displayCard = el('section', { className: 'card' },
+    makePageHeader({ title: t('prefsTitle', {}, activeLang), subtitle: t('prefsSubtitle', {}, activeLang) }),
+    el('div', { className: 'grid-two' },
+      el('div', {},
+        el('label', { className: 'field', for: 'pref-lang' }, t('prefsLangLabel', {}, activeLang), langSelect),
+        langHint
+      ),
+      el('div', {},
+        el('label', { className: 'field', for: 'pref-theme' }, t('prefsThemeLabel', {}, activeLang), themeSelect),
+        el('div', { className: 'pref-theme-options', role: 'group', 'aria-label': t('prefsThemeLabel', {}, activeLang) }, ...themeRadios)
       )
     )
+  );
+
+  const sessionBody = el('div', {}, createLoadingState());
+  const sessionFeedback = el('div', { 'aria-live': 'polite' });
+  const sessionCard = el('section', { className: 'card', id: 'session-security-card' },
+    makePageHeader({ title: t('sessionSecurityTitle', {}, activeLang), subtitle: t('sessionSecuritySubtitle', {}, activeLang), headingTag: 'h2' }),
+    sessionFeedback,
+    sessionBody
+  );
+
+  root.replaceChildren(displayCard, sessionCard);
+
+  let currentExpiresAt = session?.effectiveExpiresAt || session?.sessionExpiresAt || null;
+  let activeTtlMinutes = Number(session?.ttlMinutes) || 1440;
+  let activeSessions = [];
+
+  function formatDurationLabel(minutes, lang) {
+    const mins = Math.max(15, Math.round(Number(minutes) || 1440));
+    if (mins % 1440 === 0) {
+      const days = mins / 1440;
+      return lang === 'ko' ? `${days}일` : `${days}d`;
+    }
+    if (mins % 60 === 0) {
+      const hrs = mins / 60;
+      return lang === 'ko' ? `${hrs}시간` : `${hrs}h`;
+    }
+    return lang === 'ko' ? `${mins}분` : `${mins}m`;
+  }
+
+  try {
+    const policy = await apiRequest('/api/session/policy');
+    if (isStale()) return;
+    if (policy) {
+      activeTtlMinutes = Number(policy.ttlMinutes) || activeTtlMinutes;
+      if (policy.effectiveExpiresAt) currentExpiresAt = policy.effectiveExpiresAt;
+      if (policy.csrfToken) setCsrfToken(policy.csrfToken);
+      if (Array.isArray(policy.activeSessions)) activeSessions = policy.activeSessions;
+    }
+  } catch (err) {
+    if (isStale()) return;
+    sessionFeedback.replaceChildren(alertBox('info', t('sessionPolicyUnavailable', {}, activeLang)));
+  }
+
+  const metaExpires = el('p', {
+    className: 'muted small-meta',
+    textContent: t('sessionExpiresAtLabel', { time: formatDateTime(currentExpiresAt, activeLang) }, activeLang),
+  });
+  const metaPolicy = el('p', {
+    className: 'muted small-meta',
+    textContent: t('sessionPolicyActiveLabel', {
+      duration: formatDurationLabel(activeTtlMinutes, activeLang),
+      minutes: activeTtlMinutes,
+    }, activeLang),
+  });
+
+  const ttlInput = el('input', {
+    id: 'pref-session-ttl-min',
+    type: 'number',
+    min: '15',
+    max: '43200',
+    step: '1',
+    value: String(Math.max(15, Math.min(43200, Math.round(activeTtlMinutes)))),
+  });
+
+  function showStepUpForSession(retryFn) {
+    const authMode = session?.mode || 'token';
+    if (authMode === 'oidc') {
+      sessionFeedback.replaceChildren(
+        el('div', { className: 'alert error', role: 'alert' },
+          el('p', { textContent: t('stepUpOidcHint', {}, activeLang) }),
+          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction', {}, activeLang) })
+        )
+      );
+      return;
+    }
+    const tokenInput = el('input', {
+      type: 'password',
+      placeholder: t('stepUpTokenPlaceholder', {}, activeLang),
+      'aria-label': t('stepUpTokenPlaceholder', {}, activeLang),
+    });
+    const verifyBtn = el('button', {
+      type: 'button',
+      className: 'btn small',
+      textContent: t('stepUpVerifyBtn', {}, activeLang),
+      onClick: () => void runLocked(verifyBtn, async () => {
+        try {
+          const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
+          if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
+          await retryFn();
+        } catch (reauthErr) {
+          if (!isStale()) {
+            sessionFeedback.replaceChildren(alertBox('error', reauthErr.message));
+          }
+        }
+      }),
+    });
+    sessionFeedback.replaceChildren(
+      el('div', { className: 'alert error', role: 'alert' },
+        el('p', { textContent: t('stepUpRequiredHint', {}, activeLang) }),
+        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
+      )
+    );
+  }
+
+  const activeSessionsSlot = el('div', { id: 'pref-active-sessions' });
+
+  function renderActiveSessionsTable(list) {
+    const items = Array.isArray(list) ? list : [];
+    const heading = el('h3', { className: 'section-title', textContent: t('sessionActiveTitle', {}, activeLang) });
+    if (items.length === 0) {
+      activeSessionsSlot.replaceChildren(heading, createEmptyState(t('sessionActiveEmpty', {}, activeLang)));
+      return;
+    }
+    const tbody = el('tbody', {}, ...items.map(item => {
+      const revokeRowBtn = el('button', {
+        type: 'button',
+        className: 'btn danger small',
+        textContent: t('sessionRevokeBtn', {}, activeLang),
+        'aria-label': `${t('sessionRevokeBtn', {}, activeLang)} ${item.shortId || ''}`,
+        onClick: () => void runLocked(revokeRowBtn, async () => {
+          try {
+            const res = await apiRequest('/api/session/revoke', {
+              method: 'POST',
+              body: { familyId: item.familyId },
+            });
+            if (isStale()) return;
+            if (res?.revokedCurrent) {
+              globalThis.location.assign('/signed-out');
+              return;
+            }
+            activeSessions = Array.isArray(res?.activeSessions) ? res.activeSessions : [];
+            renderActiveSessionsTable(activeSessions);
+            sessionFeedback.replaceChildren(alertBox('success', t('sessionRevokedMsg', {}, activeLang)));
+            showToast(t('sessionRevokedMsg', {}, activeLang), 'success');
+          } catch (err) {
+            if (!isStale()) {
+              sessionFeedback.replaceChildren(alertBox('error', err.message));
+            }
+          }
+        }),
+      });
+      const clientLabel = el('span', { textContent: item.clientFamily || '-' });
+      const clientCell = item.current
+        ? el('td', { 'data-label': t('sessionColClient', {}, activeLang) },
+            clientLabel, ' ', el('span', { className: 'pill', textContent: t('sessionCurrentBadge', {}, activeLang) }))
+        : el('td', { 'data-label': t('sessionColClient', {}, activeLang) }, clientLabel);
+      return el('tr', {},
+        clientCell,
+        el('td', { 'data-label': t('sessionColMode', {}, activeLang), textContent: item.authMode || '-' }),
+        el('td', { 'data-label': t('sessionColLastSeen', {}, activeLang), textContent: formatDateTime(item.lastSeenAt, activeLang) }),
+        el('td', { 'data-label': t('sessionColExpires', {}, activeLang), textContent: formatDateTime(item.effectiveExpiresAt, activeLang) }),
+        el('td', { 'data-label': t('sessionRevokeBtn', {}, activeLang) }, revokeRowBtn)
+      );
+    }));
+    const table = el('table', { className: 'data-table responsive-table' },
+      el('thead', {},
+        el('tr', {},
+          el('th', { textContent: t('sessionColClient', {}, activeLang) }),
+          el('th', { textContent: t('sessionColMode', {}, activeLang) }),
+          el('th', { textContent: t('sessionColLastSeen', {}, activeLang) }),
+          el('th', { textContent: t('sessionColExpires', {}, activeLang) }),
+          el('th', { textContent: '' })
+        )
+      ),
+      tbody
+    );
+    activeSessionsSlot.replaceChildren(heading, el('div', { className: 'table-wrap' }, table));
+  }
+
+  renderActiveSessionsTable(activeSessions);
+
+  async function savePolicy() {
+    const ttlMinutes = Math.round(Number(ttlInput.value));
+    if (!Number.isFinite(ttlMinutes) || ttlMinutes < 15 || ttlMinutes > 43200) {
+      sessionFeedback.replaceChildren(alertBox('error', t('sessionValidationError', {}, activeLang)));
+      return;
+    }
+    try {
+      const saved = await apiRequest('/api/session/policy', {
+        method: 'POST',
+        body: { ttlMinutes },
+      });
+      if (isStale()) return;
+      if (saved?.csrfToken) setCsrfToken(saved.csrfToken);
+      const savedMinutes = Number(saved?.ttlMinutes) || ttlMinutes;
+      ttlInput.value = String(savedMinutes);
+      if (saved?.effectiveExpiresAt) {
+        metaExpires.textContent = t('sessionExpiresAtLabel', { time: formatDateTime(saved.effectiveExpiresAt, activeLang) }, activeLang);
+      }
+      if (Array.isArray(saved?.activeSessions)) {
+        activeSessions = saved.activeSessions;
+        renderActiveSessionsTable(activeSessions);
+      }
+      const durationText = formatDurationLabel(savedMinutes, activeLang);
+      metaPolicy.textContent = t('sessionPolicyActiveLabel', { duration: durationText, minutes: savedMinutes }, activeLang);
+      const msg = t('sessionSavedMsg', { duration: durationText }, activeLang);
+      sessionFeedback.replaceChildren(alertBox('success', msg));
+      showToast(msg, 'success');
+      const freshSession = await probeSession().catch(() => null);
+      if (freshSession) onSessionUpdated?.(freshSession);
+    } catch (err) {
+      if (isStale()) return;
+      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+        showStepUpForSession(savePolicy);
+      } else {
+        sessionFeedback.replaceChildren(alertBox('error', err.message));
+      }
+    }
+  }
+
+  let revokeConfirming = false;
+  async function executeRevokeAll() {
+    try {
+      const res = await apiRequest('/api/session/revoke-all', { method: 'POST', body: {} });
+      if (isStale()) return;
+      if (res?.signedOut) {
+        showToast(t('sessionRevokeAllSuccess', {}, activeLang), 'success');
+        globalThis.location.assign('/signed-out');
+        return;
+      }
+      revokeConfirming = false;
+      revokeBtn.textContent = t('sessionRevokeAllBtn', {}, activeLang);
+      revokeCancelBtn.hidden = true;
+      sessionFeedback.replaceChildren(alertBox('success', t('sessionRevokeAllSuccess', {}, activeLang)));
+    } catch (err) {
+      if (isStale()) return;
+      sessionFeedback.replaceChildren(alertBox('error', err.message));
+    }
+  }
+
+  const presets = [
+    { key: 'sessionPreset15m', minutes: 15 },
+    { key: 'sessionPreset1h', minutes: 60 },
+    { key: 'sessionPreset8h', minutes: 480 },
+    { key: 'sessionPreset1d', minutes: 1440 },
+    { key: 'sessionPreset7d', minutes: 10080 },
+    { key: 'sessionPreset30d', minutes: 43200 },
+  ].map(p => el('button', {
+    type: 'button',
+    className: 'btn secondary small',
+    textContent: t(p.key, {}, activeLang),
+    onClick: () => {
+      ttlInput.value = String(p.minutes);
+    },
+  }));
+
+  const saveBtn = el('button', {
+    id: 'pref-session-save',
+    type: 'button',
+    className: 'btn',
+    textContent: t('sessionSaveBtn', {}, activeLang),
+    onClick: () => void runLocked(saveBtn, savePolicy),
+  });
+  const revokeCancelBtn = el('button', {
+    type: 'button',
+    className: 'btn secondary small',
+    textContent: t('cancelAction', {}, activeLang),
+    hidden: true,
+    onClick: () => {
+      revokeConfirming = false;
+      revokeBtn.textContent = t('sessionRevokeAllBtn', {}, activeLang);
+      revokeCancelBtn.hidden = true;
+    },
+  });
+  const revokeBtn = el('button', {
+    id: 'pref-session-revoke-all',
+    type: 'button',
+    className: 'btn danger secondary',
+    textContent: t('sessionRevokeAllBtn', {}, activeLang),
+    onClick: () => {
+      if (!revokeConfirming) {
+        revokeConfirming = true;
+        revokeBtn.textContent = t('sessionRevokeAllConfirm', {}, activeLang);
+        revokeCancelBtn.hidden = false;
+        return;
+      }
+      void runLocked(revokeBtn, executeRevokeAll);
+    },
+  });
+
+  sessionBody.replaceChildren(
+    metaExpires,
+    metaPolicy,
+    el('div', { className: 'field' },
+      el('span', { className: 'muted small-meta', textContent: t('sessionPresetsLabel', {}, activeLang) }),
+      el('div', { className: 'actions inline-controls' }, ...presets)
+    ),
+    el('label', { className: 'field', for: 'pref-session-ttl-min' }, t('sessionTtlMinutesLabel', {}, activeLang), ttlInput),
+    el('div', { className: 'actions inline-controls' }, saveBtn, revokeBtn, revokeCancelBtn),
+    activeSessionsSlot
   );
 }

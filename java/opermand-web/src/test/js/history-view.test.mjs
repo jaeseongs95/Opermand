@@ -133,6 +133,8 @@ test('history view renders download link for completed download op and cleans up
 
   assert.ok(typeof cleanupFn === 'function', 'Should register cleanup callback');
   const inspectBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent.includes('Details') || n.textContent.includes('View') || n.textContent.includes('Inspect'));
+  const dataCells = root.queryAll(n => n.tagName === 'TD');
+  assert.ok(dataCells.length > 0 && dataCells.every(td => td.getAttribute('data-label')), 'Every history table cell must declare mobile data-label');
   const tableBtn = root.queryAll(n => n.tagName === 'TR').flatMap(tr => tr.queryAll(n => n.tagName === 'BUTTON')).at(-1);
   assert.ok(tableBtn, 'Expected inspect button in history row');
 

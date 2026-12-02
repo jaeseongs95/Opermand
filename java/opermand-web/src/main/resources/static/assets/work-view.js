@@ -151,7 +151,7 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
         } catch (err) {
           if (!isStale()) {
             if (err.code === 'OWNER_REAUTH_REQUIRED') {
-              await showStepUpPrompt(op.id, shortId);
+              await showStepUpPrompt(op.id, shortId, 'approve');
             } else {
               statusSlot.replaceChildren(alertBox('error', err.message));
             }
@@ -168,7 +168,7 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
         } catch (err) {
           if (!isStale()) {
             if (err.code === 'OWNER_REAUTH_REQUIRED') {
-              await showStepUpPrompt(op.id, shortId);
+              await showStepUpPrompt(op.id, shortId, 'deny');
             } else {
               statusSlot.replaceChildren(alertBox('error', err.message));
             }
@@ -205,14 +205,15 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
     pendingSlot.replaceChildren(list);
   }
 
-  async function showStepUpPrompt(opId, shortId) {
+  async function showStepUpPrompt(opId, shortId, action = 'approve') {
+    const decisionAction = action === 'deny' ? 'deny' : 'approve';
     const session = await probeSession().catch(() => null);
     if (isStale()) return;
     if (session?.mode === 'oidc') {
       statusSlot.replaceChildren(
         el('div', { className: 'alert error', role: 'alert' },
           el('p', { textContent: t('stepUpOidcHint') }),
-          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc', textContent: t('stepUpOidcAction') })
+          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction') })
         )
       );
       return;
@@ -229,9 +230,12 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
       onClick: () => void runLocked(verifyBtn, async () => {
         try {
           await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
-          await apiRequest(`/api/${opId}/approve`, { method: 'POST' });
+          await apiRequest(`/api/${opId}/${decisionAction}`, { method: 'POST' });
           if (isStale()) return;
-          showToast(t('approveSuccess', { id: shortId }), 'success');
+          showToast(
+            t(decisionAction === 'deny' ? 'denySuccess' : 'approveSuccess', { id: shortId }),
+            decisionAction === 'deny' ? 'warn' : 'success'
+          );
           statusSlot.replaceChildren(alertBox('success', t('stepUpVerified')));
           await load();
         } catch (reauthErr) {
