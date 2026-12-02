@@ -79,8 +79,8 @@ class InMemoryAdminSessionStoreTest {
         assertThat(store.findFamily(" ")).isEmpty();
         assertThat(store.findToken(null)).isEmpty();
         assertThat(store.findToken(" ")).isEmpty();
-        assertThat(store.revokeFamily(" ", T0, "LOGOUT")).isFalse();
-        assertThat(store.revokeFamily("missing", T0, "LOGOUT")).isFalse();
+        assertThat(store.revokeFamily(" ", T0, AdminSessionRevocationReason.LOGOUT)).isFalse();
+        assertThat(store.revokeFamily("missing", T0, AdminSessionRevocationReason.LOGOUT)).isFalse();
 
         AdminSessionFamily liveOld = sampleFamily("11111111-1111-1111-1111-111111111111", T0.plusSeconds(10), T0.plus(Duration.ofHours(2)), null);
         AdminSessionFamily liveNew = sampleFamily("22222222-2222-2222-2222-222222222222", T0.plusSeconds(20), T0.plus(Duration.ofHours(2)), null);
@@ -104,8 +104,8 @@ class InMemoryAdminSessionStoreTest {
         List<AdminSessionFamily> live = store.findLiveFamilies(T0.plusSeconds(60));
         assertThat(live).extracting(AdminSessionFamily::familyId).containsExactly(liveOld.familyId(), liveNew.familyId());
 
-        assertThat(store.revokeFamily(liveNew.familyId(), T0.plusSeconds(70), "REVOKED")).isTrue();
-        assertThat(store.revokeFamily(liveNew.familyId(), T0.plusSeconds(71), "REVOKED")).isFalse();
+        assertThat(store.revokeFamily(liveNew.familyId(), T0.plusSeconds(70), AdminSessionRevocationReason.REVOKED)).isTrue();
+        assertThat(store.revokeFamily(liveNew.familyId(), T0.plusSeconds(71), AdminSessionRevocationReason.REVOKED)).isFalse();
         store.touchFamily(liveNew.familyId(), T0.plusSeconds(80));
         store.updateAuthTime(liveNew.familyId(), T0.plusSeconds(80), T0.plusSeconds(80));
         assertThat(store.findFamily(liveNew.familyId())).get().satisfies(f -> assertThat(f.lastSeenAt()).isEqualTo(T0.plusSeconds(20)));
@@ -115,7 +115,7 @@ class InMemoryAdminSessionStoreTest {
         assertThat(pruned).isEqualTo(2);
         assertThat(store.findToken(HEX_B)).isEmpty();
         assertThat(store.findToken(HEX_A)).isPresent();
-        assertThat(store.revokeAllLive(T0.plusSeconds(100), "REVOKED_ALL")).isEqualTo(1);
-        assertThat(store.revokeAllLive(T0.plusSeconds(101), "REVOKED_ALL")).isZero();
+        assertThat(store.revokeAllLive(T0.plusSeconds(100), AdminSessionRevocationReason.REVOKED_ALL)).isEqualTo(1);
+        assertThat(store.revokeAllLive(T0.plusSeconds(101), AdminSessionRevocationReason.REVOKED_ALL)).isZero();
     }
 }

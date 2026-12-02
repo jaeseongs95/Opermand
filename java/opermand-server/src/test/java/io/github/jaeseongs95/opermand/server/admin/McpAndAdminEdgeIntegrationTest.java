@@ -122,12 +122,12 @@ import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 
 /**
- * Comprehensive B8d-1 integration test covering all 9 MCP Apps {@code show-*} / {@code ui-*} tools,
+ * Comprehensive integration test covering all 9 MCP Apps {@code show-*} / {@code ui-*} tools,
  * {@code submit(source|download)}, {@code observe(includeOutput=true)}, {@code artifact-read},
  * {@code desktop-status/observe/input/close}, Admin outputs/source/history/agent-cli/capacity/policy edge cases,
  * {@link DirectTransferService} conflict/replay paths, and {@link OperationViewPresenter} outcome variants.
  */
-class B8dCoverageIntegrationTest {
+class McpAndAdminEdgeIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-cov-token-1234567890";
     private static final String ADMIN_TOKEN = "admin-cov-token-1234567890";

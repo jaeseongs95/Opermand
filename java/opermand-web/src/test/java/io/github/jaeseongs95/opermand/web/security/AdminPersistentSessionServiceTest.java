@@ -20,6 +20,7 @@ import org.springframework.mock.web.MockHttpSession;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore;
 
 class AdminPersistentSessionServiceTest {
@@ -283,6 +284,8 @@ class AdminPersistentSessionServiceTest {
         staleOwnerReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, raw2));
         assertThat(rotatedService.authenticate(staleOwnerReq, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+        assertThat(store.findFamily(fam2.familyId())).get()
+            .satisfies(f -> assertThat(f.revocationReason()).isEqualTo(AdminSessionRevocationReason.CONFIG_CHANGED.wire()));
 
         // revokeCurrentSession across request attr, HttpSession, and cookie fallback
         MockHttpServletResponse login3Res = new MockHttpServletResponse();
@@ -335,8 +338,8 @@ class AdminPersistentSessionServiceTest {
             }
             @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
             @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
-            @Override public boolean revokeFamily(String id, Instant at, String r) { return store.revokeFamily(id, at, r); }
-            @Override public int revokeAllLive(Instant at, String r) { return store.revokeAllLive(at, r); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
         };
@@ -363,8 +366,8 @@ class AdminPersistentSessionServiceTest {
             }
             @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
             @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
-            @Override public boolean revokeFamily(String id, Instant at, String r) { return store.revokeFamily(id, at, r); }
-            @Override public int revokeAllLive(Instant at, String r) { return store.revokeAllLive(at, r); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
         };
@@ -397,6 +400,57 @@ class AdminPersistentSessionServiceTest {
         assertThat(adapter.expiresAt(unauth)).isNull();
         assertThat(adapter.isStepUpFresh((Instant) null, Duration.ofMinutes(5))).isFalse();
         assertThat(adapter.isStepUpFresh(clock.instant(), Duration.ZERO)).isTrue();
+
+        // isFamilyStillActive boundary checks: null, live active, expired, and revoked families
+        MutableClock activeClock = new MutableClock(T0);
+        InMemoryAdminSessionStore activeStore = new InMemoryAdminSessionStore();
+        AdminPersistentSessionService activeSvc = new AdminPersistentSessionService(settings(), activeStore, activeClock);
+        assertThat(activeSvc.isFamilyStillActive(null)).isFalse();
+        AdminSessionFamily issued = activeSvc.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, T0);
+        assertThat(activeSvc.isFamilyStillActive(issued)).isTrue();
+        activeClock.advance(Duration.ofDays(2));
+        assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
+        activeClock.advance(Duration.ofDays(-2));
+        MockHttpServletRequest liveSessionReq = reqWithUa(CHROME_WIN);
+        MockHttpSession liveHttpSession = new MockHttpSession();
+        liveHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, issued.familyId());
+        liveSessionReq.setSession(liveHttpSession);
+        assertThat(activeSvc.authenticate(liveSessionReq, new MockHttpServletResponse()))
+            .isInstanceOf(AdminPersistentSessionService.AuthOutcome.Authenticated.class);
+
+        activeSvc.revokeFamily(issued.familyId(), null);
+        assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
+        MockHttpServletRequest revokedSessionReq = reqWithUa(CHROME_WIN);
+        MockHttpSession revokedHttpSession = new MockHttpSession();
+        revokedHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, issued.familyId());
+        revokedSessionReq.setSession(revokedHttpSession);
+        assertThat(activeSvc.authenticate(revokedSessionReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+
+        // isFamilyStillActive rejects unstored family and authMode mismatch
+        AdminSessionFamily unstored = new AdminSessionFamily(
+            "missing-family", issued.principalSubject(), issued.authMode(), issued.configFingerprint(),
+            issued.csrfToken(), issued.clientFamily(), issued.clientHash(),
+            issued.createdAt(), issued.lastSeenAt(), issued.authTime(), issued.expiresAt(), null, null
+        );
+        assertThat(activeSvc.isFamilyStillActive(unstored)).isFalse();
+
+        AdminSessionFamily modeMismatch = new AdminSessionFamily(
+            "mode-mismatch-fam", issued.principalSubject(), "oidc", issued.configFingerprint(),
+            issued.csrfToken(), issued.clientFamily(), issued.clientHash(),
+            issued.createdAt(), issued.lastSeenAt(), issued.authTime(), issued.expiresAt(), null, null
+        );
+        activeStore.insertFamily(modeMismatch);
+        assertThat(activeSvc.isFamilyStillActive(modeMismatch)).isFalse();
+
+        // revokeCurrentSession via HttpSession FAMILY_ID_ATTR fallback when REQ_ATTR_SESSION is absent
+        AdminSessionFamily httpRevoked = activeSvc.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, T0);
+        MockHttpServletRequest httpRevokeReq = reqWithUa(CHROME_WIN);
+        MockHttpSession httpRevokeSess = new MockHttpSession();
+        httpRevokeSess.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, httpRevoked.familyId());
+        httpRevokeReq.setSession(httpRevokeSess);
+        activeSvc.revokeCurrentSession(httpRevokeReq, new MockHttpServletResponse());
+        assertThat(activeSvc.isFamilyStillActive(httpRevoked)).isFalse();
     }
 
     private static final class MutableClock extends Clock {

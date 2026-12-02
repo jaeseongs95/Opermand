@@ -143,7 +143,27 @@ class OptionalAdminControllersTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.revision").value("rev-1"));
 
+        TestingAuthenticationToken ownerToken = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
+        ownerToken.setAuthenticated(true);
+        TestingAuthenticationToken staleOwnerSession = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-stale"), null, "ROLE_OWNER");
+        staleOwnerSession.setAuthenticated(true);
+
         mvc.perform(post("/api/environment")
+                .principal(staleOwnerSession)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"values\":{}}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+
+        mvc.perform(post("/api/environment/restart")
+                .principal(staleOwnerSession)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"values\":{}}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+
+        mvc.perform(post("/api/environment")
+                .principal(ownerToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"values\":{}}"))
             .andExpect(status().isOk())
@@ -151,6 +171,7 @@ class OptionalAdminControllersTest {
             .andExpect(jsonPath("$.restartRequested").value(false));
 
         mvc.perform(post("/api/environment/restart")
+                .principal(ownerToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"values\":{}}"))
             .andExpect(status().isOk())

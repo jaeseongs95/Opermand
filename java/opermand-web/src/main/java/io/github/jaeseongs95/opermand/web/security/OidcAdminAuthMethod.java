@@ -192,7 +192,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         }
 
         Instant now = sessionAdapter.now();
-        Instant proofTime = resolveProofTime(claimedAuthTime, issuedAt);
+        Instant proofTime = resolveProofTime(claimedAuthTime, issuedAt, stepUpChallengeAt != null);
         if (stepUpChallengeAt != null) {
             boolean freshProof = proofTime != null && !proofTime.isBefore(stepUpChallengeAt.minusSeconds(STEP_UP_CLOCK_SKEW_SECONDS));
             if (!freshProof) {
@@ -228,11 +228,15 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     }
 
     /**
-     * Prefers explicit OIDC {@code auth_time}; falls back to ID token {@code iat} only when {@code auth_time} is omitted
-     * (for providers such as Google OIDC that do not emit an {@code auth_time} claim).
+     * Prefers explicit OIDC {@code auth_time}; falls back to ID token {@code iat} only during a server-bound step-up
+     * challenge ({@code stepUp=true}, for providers that omit {@code auth_time} even on fresh re-authentication).
+     * Plain login callbacks without {@code auth_time} must not treat {@code iat} as step-up proof.
      */
-    static Instant resolveProofTime(Instant claimedAuthTime, Instant issuedAt) {
-        return claimedAuthTime != null ? claimedAuthTime : issuedAt;
+    static Instant resolveProofTime(Instant claimedAuthTime, Instant issuedAt, boolean serverBoundStepUpChallenge) {
+        if (claimedAuthTime != null) {
+            return claimedAuthTime;
+        }
+        return serverBoundStepUpChallenge ? issuedAt : null;
     }
 
     /** Clamps future ID token timestamps to {@code now} so upstream clock skew cannot extend step-up windows. */

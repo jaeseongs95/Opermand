@@ -91,17 +91,17 @@ agni *xf_agni_new(xfContext *xfc)
                           .map_key = mapping,
                           .geometry = geometry,
                           .pointer_supported = pointer_cap};
-    return agni_new(xfc->ags_fd, &ops, digest);
+    return agni_new(xfc->opermand_fd, &ops, digest);
 }
 int xf_agni_option(int *argc, char **argv)
 {
     int fd = 0;
     for (int i = 1; i < *argc; i++)
-        if (strncmp(argv[i], "/ags-input-fd:", 14) == 0)
+        if (strncmp(argv[i], "/opermand-input-fd:", 19) == 0)
         {
             if (fd)
                 return -1;
-            const char *p = argv[i] + 14;
+            const char *p = argv[i] + 19;
             if (!*p)
                 return -1;
             for (const char *k = p; *k; k++)
@@ -131,7 +131,7 @@ int xf_agni_option(int *argc, char **argv)
 }
 void xf_agni_capabilities(void)
 {
-    puts("{\"protocol\":\"ags-native-input/"
+    puts("{\"protocol\":\"opermand-native-input/"
          "1\",\"upstreamCommit\":\"bf217a504e54cc719880c228e82353382cd7d4fa\",\"patchDigest\":"
          "\"" AGNI_PATCH_HEX "\"}");
 }

@@ -9,10 +9,12 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
@@ -42,12 +44,20 @@ public class JdbcOperationQueueView implements OperationQueueView {
     private final OperationFenceRowRepository fences;
     private final OperationStorage storage;
     private final Digester digester;
+    private final JdbcClient jdbc;
 
-    public JdbcOperationQueueView(OperationRowRepository operations, OperationFenceRowRepository fences, OperationStorage storage, Digester digester) {
-        this.operations = operations;
-        this.fences = fences;
-        this.storage = storage;
-        this.digester = digester;
+    public JdbcOperationQueueView(
+        OperationRowRepository operations,
+        OperationFenceRowRepository fences,
+        OperationStorage storage,
+        Digester digester,
+        JdbcClient jdbc
+    ) {
+        this.operations = Objects.requireNonNull(operations, "operations");
+        this.fences = Objects.requireNonNull(fences, "fences");
+        this.storage = Objects.requireNonNull(storage, "storage");
+        this.digester = Objects.requireNonNull(digester, "digester");
+        this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
     }
 
     @Override
@@ -81,13 +91,30 @@ public class JdbcOperationQueueView implements OperationQueueView {
 
     @Override
     public StateCounts counts() {
-        Map<OperationState, Integer> counts = new EnumMap<>(OperationState.class);
-        for (OperationState state : OperationState.values()) {
-            long count = operations.countByState(state);
-            if (count > 0) {
-                counts.put(state, (int) count);
-            }
+        return aggregateStateCounts(null);
+    }
+
+    @Override
+    public StateCounts countsForTarget(TargetId targetId) {
+        return aggregateStateCounts(targetId);
+    }
+
+    private StateCounts aggregateStateCounts(TargetId targetId) {
+        String sql = targetId == null
+            ? "SELECT state, COUNT(*) AS cnt FROM operation GROUP BY state"
+            : "SELECT state, COUNT(*) AS cnt FROM operation WHERE target_id = :targetId GROUP BY state";
+        var spec = jdbc.sql(sql);
+        if (targetId != null) {
+            spec = spec.param("targetId", targetId.value());
         }
+        Map<OperationState, Integer> counts = new EnumMap<>(OperationState.class);
+        spec.query(rs -> {
+            OperationState state = OperationState.valueOf(rs.getString("state"));
+            long count = rs.getLong("cnt");
+            if (count > 0) {
+                counts.put(state, Math.toIntExact(count));
+            }
+        });
         return new StateCounts(counts);
     }
 

@@ -16,10 +16,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The smallest test that reads the files of the 3.0 contract baseline ({@code contract/**}), migration notes F.3 (review N21). It pins the facts that
- * the units U3 to U9 build on, so that a later edit of the baseline that breaks one of them fails here and not in a unit that was written against the old value. It
- * does not replace the tests of the units: {@code AdminRoutesContractTest} (U6) compares the routes the server really registers, {@code McpToolListContractTest}
- * (U5) compares the tools the server really lists, {@code SettingsContractTest} (U2) compares the keys the product really reads. When one of them exists it takes
+ * The smallest test that reads the files of the 3.0 contract baseline ({@code contract/**}). It pins the facts that
+ * the web and MCP adapters build on, so that a later edit of the baseline that breaks one of them fails here. It
+ * does not replace the adapter contract tests: {@code AdminRoutesContractTest} compares the routes the server really registers,
+ * {@code McpToolListContractTest} compares the tools the server really lists, and {@code SettingsContractTest} compares the keys
+ * the product really reads. When a dedicated contract test exists it takes
  * over the matching case below and the case is deleted in the same change.
  */
 class ContractBaselineIntegrityTest {

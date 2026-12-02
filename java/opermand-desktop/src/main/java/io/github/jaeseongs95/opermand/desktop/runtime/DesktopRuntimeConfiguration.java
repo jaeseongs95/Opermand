@@ -5,6 +5,7 @@ import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
@@ -120,5 +121,24 @@ public class DesktopRuntimeConfiguration {
         JsonMapper jsonMapper
     ) {
         return new DesktopAdminHandler(coordinator, classifier, jsonMapper);
+    }
+
+    @Bean
+    public DesktopSessionReaper desktopSessionReaper(DesktopSessionCoordinator coordinator) {
+        return new DesktopSessionReaper(coordinator);
+    }
+
+    /** Periodic background reaper reclaiming expired or idle desktop sessions without waiting for client calls. */
+    public static final class DesktopSessionReaper {
+        private final DesktopSessionCoordinator coordinator;
+
+        DesktopSessionReaper(DesktopSessionCoordinator coordinator) {
+            this.coordinator = coordinator;
+        }
+
+        @Scheduled(initialDelay = 30_000L, fixedDelay = 30_000L)
+        public void reapExpiredSessions() {
+            coordinator.reapExpiredSessions();
+        }
     }
 }

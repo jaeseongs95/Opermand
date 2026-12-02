@@ -741,10 +741,10 @@
  
  int main(int argc, char* argv[])
  {
-+	if ((argc == 2) && (strcmp(argv[1], "/ags-input-capabilities") == 0))
++	if ((argc == 2) && (strcmp(argv[1], "/opermand-input-capabilities") == 0))
 +	{ xf_agni_capabilities(); return 0; }
-+	const int ags_fd = xf_agni_option(&argc, argv);
-+	if (ags_fd < 0) return 1;
++	const int opermand_fd = xf_agni_option(&argc, argv);
++	if (opermand_fd < 0) return 1;
  	int rc = 1;
  	int status = 0;
  	HANDLE thread = nullptr;
@@ -752,7 +752,7 @@
  
  	settings = context->settings;
  	xfc = (xfContext*)context;
-+	xfc->ags_fd = ags_fd;
++	xfc->opermand_fd = opermand_fd;
  
  	status = freerdp_client_settings_parse_command_line(context->settings, argc, argv, FALSE);
  	if (status)
@@ -760,7 +760,7 @@
  		goto out;
  	}
  
-+	if (ags_fd)
++	if (opermand_fd)
 +    {
 +        /* A single private input source; reject parallel injection/replay modes. */
 +        if (freerdp_settings_get_string(settings, FreeRDP_KeyboardPipeName) ||
@@ -867,17 +867,17 @@
 +                          .map_key = mapping,
 +                          .geometry = geometry,
 +                          .pointer_supported = pointer_cap};
-+    return agni_new(xfc->ags_fd, &ops, digest);
++    return agni_new(xfc->opermand_fd, &ops, digest);
 +}
 +int xf_agni_option(int *argc, char **argv)
 +{
 +    int fd = 0;
 +    for (int i = 1; i < *argc; i++)
-+        if (strncmp(argv[i], "/ags-input-fd:", 14) == 0)
++        if (strncmp(argv[i], "/opermand-input-fd:", 19) == 0)
 +        {
 +            if (fd)
 +                return -1;
-+            const char *p = argv[i] + 14;
++            const char *p = argv[i] + 19;
 +            if (!*p)
 +                return -1;
 +            for (const char *k = p; *k; k++)
@@ -907,7 +907,7 @@
 +}
 +void xf_agni_capabilities(void)
 +{
-+    puts("{\"protocol\":\"ags-native-input/"
++    puts("{\"protocol\":\"opermand-native-input/"
 +         "1\",\"upstreamCommit\":\"bf217a504e54cc719880c228e82353382cd7d4fa\",\"patchDigest\":"
 +         "\"" AGNI_PATCH_HEX "\"}");
 +}
@@ -938,8 +938,8 @@
  	DWORD exit_code = 0;
  	DWORD waitStatus = 0;
  	HANDLE inputEvent = nullptr;
-+	HANDLE ags_event = nullptr;
-+	agni* ags = nullptr;
++	HANDLE opermand_event = nullptr;
++	agni* opermand_input = nullptr;
  
  	freerdp* instance = (freerdp*)param;
  	WINPR_ASSERT(instance);
@@ -947,12 +947,12 @@
  	}
  
  	inputEvent = xfc->x11event;
-+    if (xfc->ags_fd)
++    if (xfc->opermand_fd)
 +    {
-+        ags = xf_agni_new(xfc);
-+        if (!ags) { exit_code = XF_EXIT_UNKNOWN; goto disconnect; }
-+        ags_event = CreateFileDescriptorEvent(nullptr, FALSE, FALSE, xfc->ags_fd, WINPR_FD_READ);
-+        if (!ags_event) { exit_code = XF_EXIT_UNKNOWN; goto disconnect; }
++        opermand_input = xf_agni_new(xfc);
++        if (!opermand_input) { exit_code = XF_EXIT_UNKNOWN; goto disconnect; }
++        opermand_event = CreateFileDescriptorEvent(nullptr, FALSE, FALSE, xfc->opermand_fd, WINPR_FD_READ);
++        if (!opermand_event) { exit_code = XF_EXIT_UNKNOWN; goto disconnect; }
 +    }
  
  	while (!freerdp_shall_disconnect_context(instance->context))
@@ -960,7 +960,7 @@
  		HANDLE handles[MAXIMUM_WAIT_OBJECTS] = WINPR_C_ARRAY_INIT;
  		DWORD nCount = 0;
  		handles[nCount++] = inputEvent;
-+		if (ags_event) handles[nCount++] = ags_event;
++		if (opermand_event) handles[nCount++] = opermand_event;
  
  		/*
  		 * win8 and server 2k12 seem to have some timing issue/race condition
@@ -968,7 +968,7 @@
  		 * sending the sync event twice fixed this problem
  		 */
 -		if (freerdp_focus_required(instance))
-+		if (!ags && freerdp_focus_required(instance))
++		if (!opermand_input && freerdp_focus_required(instance))
  		{
  			xf_keyboard_focus_in(xfc);
  			xf_keyboard_focus_in(xfc);
@@ -977,7 +977,7 @@
  			xf_floatbar_hide_and_show(xfc->window->floatbar);
  
 -		waitStatus = WaitForMultipleObjects(nCount, handles, FALSE, INFINITE);
-+		waitStatus = WaitForMultipleObjects(nCount, handles, FALSE, ags ? 10 : INFINITE);
++		waitStatus = WaitForMultipleObjects(nCount, handles, FALSE, opermand_input ? 10 : INFINITE);
  
  		if (waitStatus == WAIT_FAILED)
  			break;
@@ -985,7 +985,7 @@
  		{
  			if (!freerdp_check_event_handles(context))
  			{
-+				if (ags) break; /* Never replay credentials or input on reconnect. */
++				if (opermand_input) break; /* Never replay credentials or input on reconnect. */
  				const BOOL reconnected = client_auto_reconnect_ex(instance, handle_window_events);
  				xf_reconnect_close(xfc);
  				if (reconnected)
@@ -993,7 +993,7 @@
  
  		if (!handle_window_events(instance))
  			break;
-+		if (ags && !agni_pump(ags)) break;
++		if (opermand_input && !agni_pump(opermand_input)) break;
  	}
  
  	if (!exit_code)
@@ -1002,8 +1002,8 @@
  
  disconnect:
 -
-+	if (ags_event) CloseHandle(ags_event);
-+	if (ags) agni_free(ags);
++	if (opermand_event) CloseHandle(opermand_event);
++	if (opermand_input) agni_free(opermand_input);
  	freerdp_disconnect(instance);
  end:
  	ExitThread(exit_code);
@@ -1013,7 +1013,7 @@
  
  	xfContext* xfc = (xfContext*)instance->context;
  	WINPR_ASSERT(xfc);
-+	if (xfc->ags_fd)
++	if (xfc->opermand_fd)
 +    {
 +        /* Rendering/MappingNotify remain live; managed input has exactly one source. */
 +        switch (event->type)
@@ -1041,7 +1041,7 @@
  
  static BOOL xf_sync_kbd_state(xfContext* xfc)
  {
-+	if (xfc->ags_fd) return TRUE;
++	if (xfc->opermand_fd) return TRUE;
  	const UINT32 syncFlags = xf_keyboard_get_toggle_keys_state(xfc);
  
  	WINPR_ASSERT(xfc);
@@ -1049,7 +1049,7 @@
  
  void xf_keyboard_release_all_keypress(xfContext* xfc)
  {
-+	if (xfc->ags_fd) return;
++	if (xfc->opermand_fd) return;
  	WINPR_ASSERT(xfc);
  
  	release_keys(xfc, FALSE);
@@ -1057,7 +1057,7 @@
  
  void xf_keyboard_focus_in(xfContext* xfc)
  {
-+	if (xfc->ags_fd) return;
++	if (xfc->opermand_fd) return;
  	UINT32 state = 0;
  	Window w = None;
  	int d = 0;
@@ -1079,7 +1079,7 @@
  struct xf_context
  {
  	rdpClientContext common;
-+	int ags_fd; /* Private inherited native-input fd; zero means stock. */
++	int opermand_fd; /* Private inherited native-input fd; zero means stock. */
  
  	GC gc;
  	int xfds;

@@ -22,7 +22,6 @@ import tools.jackson.databind.JsonNode;
 import io.github.jaeseongs95.opermand.app.capacity.CapacityService;
 import io.github.jaeseongs95.opermand.app.capacity.CapacityState;
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
-import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
 import io.github.jaeseongs95.opermand.app.lifecycle.MaintenanceService;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyService;
 import io.github.jaeseongs95.opermand.app.policy.PolicyReview;
@@ -39,7 +38,6 @@ import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
-import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
@@ -199,7 +197,8 @@ public class AdminSystemController {
     }
 
     @PostMapping("/api/command-policy")
-    public PolicySnapshotResponse setCommandPolicy(HttpServletRequest request) {
+    public PolicySnapshotResponse setCommandPolicy(HttpServletRequest request, Authentication authentication) {
+        helper.requireStepUp(request, authentication);
         JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
         helper.requireExactOrAllowedKeys(
             body,
@@ -268,34 +267,10 @@ public class AdminSystemController {
     public AutomationMetricsResponse automationMetrics(HttpServletRequest request) {
         helper.validateAllowedSingleParams(request, Set.of("target"), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         String rawTarget = request.getParameter("target");
-        if (rawTarget != null && !rawTarget.isEmpty()) {
-            TargetId targetId = helper.requireRegisteredTargetId(rawTarget);
-            List<Operation> targetOps = queueView.inStates(java.util.EnumSet.allOf(OperationState.class), new TargetFilter.OnlyTarget(targetId), 500);
-            int pending = 0;
-            int queued = 0;
-            int running = 0;
-            int completed = 0;
-            int failed = 0;
-            int denied = 0;
-            int unknown = 0;
-            for (Operation op : targetOps) {
-                switch (op.state()) {
-                    case PENDING -> pending++;
-                    case QUEUED -> queued++;
-                    case STARTING, RUNNING, TERMINATING -> running++;
-                    case COMPLETED -> completed++;
-                    case FAILED -> failed++;
-                    case DENIED -> denied++;
-                    case UNKNOWN -> unknown++;
-                    default -> {
-                    }
-                }
-            }
-            return new AutomationMetricsResponse(targetId.value(), pending, queued, running, completed, failed, denied, unknown);
-        }
-        StateCounts counts = queueView.counts();
+        TargetId targetId = (rawTarget != null && !rawTarget.isEmpty()) ? helper.requireRegisteredTargetId(rawTarget) : null;
+        StateCounts counts = targetId != null ? queueView.countsForTarget(targetId) : queueView.counts();
         return new AutomationMetricsResponse(
-            null,
+            targetId != null ? targetId.value() : null,
             counts.of(OperationState.PENDING),
             counts.of(OperationState.QUEUED),
             counts.active(),

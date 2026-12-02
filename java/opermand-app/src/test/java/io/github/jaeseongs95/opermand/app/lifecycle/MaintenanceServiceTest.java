@@ -97,6 +97,8 @@ class MaintenanceServiceTest {
     void exercisesFullMaintenanceLifecycleAndRefusals() {
         MemoryMaintenanceStore store = new MemoryMaintenanceStore();
         StubQueueView queue = new StubQueueView();
+        assertThat(queue.countsForTarget(new io.github.jaeseongs95.opermand.domain.id.TargetId("default")))
+            .isEqualTo(queue.counts());
         MaintenanceService service = new MaintenanceService(store, queue, CLOCK);
 
         assertThat(service.capabilities().ownership()).isEqualTo(MaintenanceService.OWNERSHIP);

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -32,6 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
+import io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.device.DeviceToken;
@@ -61,6 +63,7 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
@@ -174,6 +177,44 @@ class AdminRequestHelperTest {
         assertThatThrownBy(() -> helper.requirePrincipal(oidcNoOwnerRole))
             .isInstanceOf(AdminApiException.class)
             .extracting(e -> ((AdminApiException) e).code()).isEqualTo("UNAUTHENTICATED");
+
+        // Persistent session family revocation is checked live against AdminPersistentSessionService during reverifyPrincipal
+        InMemoryAdminSessionStore persistentStore = new InMemoryAdminSessionStore();
+        WebSecuritySettings persistentSettings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test", "", "", null, "", null, "", "", false
+        );
+        AdminPersistentSessionService persistentService = new AdminPersistentSessionService(persistentSettings, persistentStore, clock);
+        AdminRequestHelper helperWithPersistent = new AdminRequestHelper(
+            mapper,
+            deviceService,
+            sessionAdapter,
+            persistentSettings,
+            () -> List.of(),
+            id -> new TargetLookup.NotRegistered(id),
+            persistentService
+        );
+        MockHttpServletRequest persistentReq = new MockHttpServletRequest("POST", "/login/token");
+        var issuedFamily = persistentService.issueSession(persistentReq, new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, NOW);
+        persistentReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, issuedFamily);
+        assertThat(helperWithPersistent.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
+            .isInstanceOf(AdminPrincipal.OwnerSession.class);
+
+        persistentService.revokeFamily(issuedFamily.familyId(), null);
+        assertThatThrownBy(() -> helperWithPersistent.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
+
+        AdminRequestHelper helperNullProvider = new AdminRequestHelper(
+            mapper,
+            deviceService,
+            sessionAdapter,
+            persistentSettings,
+            () -> List.of(),
+            id -> new TargetLookup.NotRegistered(id),
+            (org.springframework.beans.factory.ObjectProvider<AdminPersistentSessionService>) null
+        );
+        assertThat(helperNullProvider.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
+            .isInstanceOf(AdminPrincipal.OwnerSession.class);
 
         OidcIdToken blankSubToken = OidcIdToken.withTokenValue("id-token-2")
             .claim("sub", "   ")

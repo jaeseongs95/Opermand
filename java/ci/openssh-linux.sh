@@ -3,7 +3,7 @@
 #
 # Why this is a shell script and not Java: creating an operating system account, writing a sudoers rule and starting an sshd are operating system administration.
 # The JDK has no API for any of them, and the product has no business doing them, so the job that prepares the test environment does it (the same category as the
-# install scripts that register an OS service; see docs/external-programs.en.md). The tests that talk to the server are Java (JUnit, Apache MINA SSHD client).
+# install scripts that register an OS service; see docs/external-programs.md). The tests that talk to the server are Java (JUnit, Apache MINA SSHD client).
 #
 # What it does, as the runner user with sudo:
 #   1. a throw-away account (portalci + 6 hex digits) whose password is locked, so only the key can log in;

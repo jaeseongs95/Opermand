@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
@@ -106,7 +107,7 @@ public class AdminPersistentSessionService {
 
         // Defense against session fixation: revoke any stale persistent cookie attached to the login request.
         if (extractCookie(request) instanceof CookieExtraction.Present stale) {
-            revokeByRawToken(stale.value(), "LOGOUT");
+            revokeByRawToken(stale.value(), AdminSessionRevocationReason.LOGOUT);
         }
 
         Instant now = truncatedNow();
@@ -191,7 +192,7 @@ public class AdminPersistentSessionService {
             return AuthOutcome.INVALID;
         }
         if (!constantTimeHexEquals(family.clientHash(), presentedClientHash)) {
-            revokeCompromisedFamily(family, "CLIENT_MISMATCH", now);
+            revokeCompromisedFamily(family, AdminSessionRevocationReason.CLIENT_MISMATCH, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
         }
@@ -202,7 +203,7 @@ public class AdminPersistentSessionService {
                 attachRequestAttributes(request, touched);
                 return new AuthOutcome.Authenticated(touched, false);
             }
-            revokeCompromisedFamily(family, "REUSE_DETECTED", now);
+            revokeCompromisedFamily(family, AdminSessionRevocationReason.REUSE_DETECTED, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
         }
@@ -215,7 +216,7 @@ public class AdminPersistentSessionService {
                 attachRequestAttributes(request, touched);
                 return new AuthOutcome.Authenticated(touched, false);
             }
-            revokeCompromisedFamily(family, "REUSE_DETECTED", now);
+            revokeCompromisedFamily(family, AdminSessionRevocationReason.REUSE_DETECTED, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
         }
@@ -246,7 +247,7 @@ public class AdminPersistentSessionService {
             return AuthOutcome.INVALID;
         }
         if (!constantTimeHexEquals(family.clientHash(), presentedClientHash)) {
-            revokeCompromisedFamily(family, "CLIENT_MISMATCH", now);
+            revokeCompromisedFamily(family, AdminSessionRevocationReason.CLIENT_MISMATCH, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
         }
@@ -263,33 +264,47 @@ public class AdminPersistentSessionService {
         return family;
     }
 
+    /** Re-queries the backing store to ensure an already-authenticated session family has not been revoked or expired mid-request. */
+    public boolean isFamilyStillActive(AdminSessionFamily session) {
+        if (session == null) {
+            return false;
+        }
+        AdminSessionFamily live = store.findFamily(session.familyId()).orElse(null);
+        return live != null && isFamilyEligible(live, currentPolicy(), truncatedNow());
+    }
+
     private boolean checkEligibleOrRevoke(AdminSessionFamily family, AdminSessionPolicy policy, Instant now) {
         if (family == null || family.isRevoked()) {
             return false;
         }
-        if (isFamilyEligible(family, policy, now)) {
-            return true;
+        if (hasConfigOrModeMismatch(family)) {
+            store.revokeFamily(family.familyId(), now, AdminSessionRevocationReason.CONFIG_CHANGED);
+            return false;
         }
-        store.revokeFamily(family.familyId(), now, "EXPIRED");
-        return false;
+        if (!now.isBefore(family.effectiveExpiresAt(policy.ttlMinutes()))) {
+            store.revokeFamily(family.familyId(), now, AdminSessionRevocationReason.EXPIRED);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean hasConfigOrModeMismatch(AdminSessionFamily family) {
+        return !constantTimeHexEquals(family.configFingerprint(), settings.ownerConfigFingerprint())
+            || !settings.authMode().wire().equals(family.authMode());
     }
 
     private boolean isFamilyEligible(AdminSessionFamily family, AdminSessionPolicy policy, Instant now) {
-        if (family.isRevoked()) {
-            return false;
-        }
-        if (!constantTimeHexEquals(family.configFingerprint(), settings.ownerConfigFingerprint())
-            || !settings.authMode().wire().equals(family.authMode())) {
+        if (family.isRevoked() || hasConfigOrModeMismatch(family)) {
             return false;
         }
         Instant effectiveExp = family.effectiveExpiresAt(policy.ttlMinutes());
         return now.isBefore(effectiveExp);
     }
 
-    private void revokeCompromisedFamily(AdminSessionFamily family, String reason, Instant now) {
+    private void revokeCompromisedFamily(AdminSessionFamily family, AdminSessionRevocationReason reason, Instant now) {
         boolean newlyRevoked = store.revokeFamily(family.familyId(), now, reason);
         if (newlyRevoked) {
-            LOG.warn("Revoked compromised admin session family {} reason={}", family.shortId(), reason);
+            LOG.warn("Revoked compromised admin session family {} reason={}", family.shortId(), reason.wire());
         }
     }
 
@@ -300,14 +315,14 @@ public class AdminPersistentSessionService {
         Instant now = truncatedNow();
         AdminSessionFamily attr = currentRecord(request).orElse(null);
         if (attr != null) {
-            store.revokeFamily(attr.familyId(), now, "LOGOUT");
+            store.revokeFamily(attr.familyId(), now, AdminSessionRevocationReason.LOGOUT);
         } else {
             HttpSession session = request.getSession(false);
             Object rawFamId = session != null ? session.getAttribute(FAMILY_ID_ATTR) : null;
             if (rawFamId instanceof String famId && !famId.isBlank()) {
-                store.revokeFamily(famId, now, "LOGOUT");
+                store.revokeFamily(famId, now, AdminSessionRevocationReason.LOGOUT);
             } else if (extractCookie(request) instanceof CookieExtraction.Present present) {
-                revokeByRawToken(present.value(), "LOGOUT");
+                revokeByRawToken(present.value(), AdminSessionRevocationReason.LOGOUT);
             }
         }
         clearSessionCookie(response);
@@ -319,7 +334,7 @@ public class AdminPersistentSessionService {
             return false;
         }
         Instant now = truncatedNow();
-        boolean revoked = store.revokeFamily(familyId.trim(), now, "REVOKED");
+        boolean revoked = store.revokeFamily(familyId.trim(), now, AdminSessionRevocationReason.REVOKED);
         if (revoked) {
             String shortId = familyId.trim().length() >= 8 ? familyId.trim().substring(0, 8) : familyId.trim();
             LOG.info("Revoked admin session family {} by={}", shortId, actor);
@@ -332,7 +347,7 @@ public class AdminPersistentSessionService {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(response, "response");
         Instant now = truncatedNow();
-        int count = store.revokeAllLive(now, "REVOKED_ALL");
+        int count = store.revokeAllLive(now, AdminSessionRevocationReason.REVOKED_ALL);
         HttpSession session = request.getSession(false);
         if (session != null) {
             session.invalidate();
@@ -422,7 +437,7 @@ public class AdminPersistentSessionService {
         return request != null && extractCookie(request) instanceof CookieExtraction.Present;
     }
 
-    private void revokeByRawToken(String rawToken, String reason) {
+    private void revokeByRawToken(String rawToken, AdminSessionRevocationReason reason) {
         if (rawToken == null || !OPAQUE_TOKEN_SHAPE.matcher(rawToken).matches()) {
             return;
         }

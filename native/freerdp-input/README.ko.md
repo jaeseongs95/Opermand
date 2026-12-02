@@ -1,6 +1,6 @@
 # FreeRDP 전용 입력 경계
 
-FreeRDP 3.32.1 upstream `bf217a504e54cc719880c228e82353382cd7d4fa`의 X11 client만 패치한다. 공개 FreeRDP/WinPR ABI와 RDP wire 형식은 바꾸지 않는다. 기존 X11 모드는 유지하고 `/ags-input-fd:<n>` 모드에서만 X11 키·포인터·focus 동기화를 차단한다. 렌더링과 MappingNotify는 유지한다. clipboard와 자동 재접속은 꺼진다.
+FreeRDP 3.32.1 upstream `bf217a504e54cc719880c228e82353382cd7d4fa`의 X11 client만 패치한다. 공개 FreeRDP/WinPR ABI와 RDP wire 형식은 바꾸지 않는다. 기존 X11 모드는 유지하고 `/opermand-input-fd:<n>` 모드에서만 X11 키·포인터·focus 동기화를 차단한다. 렌더링과 MappingNotify는 유지한다. clipboard와 자동 재접속은 꺼진다.
 
 `agni.c`는 같은 RDP mainloop에서만 호출한다. 별도 입력 스레드나 로컬 listener를 만들지 않는다. 상속 AF_UNIX SOCK_STREAM fd를 nonblocking/CLOEXEC로 바꾸고, payload를 완전히 검증한 뒤 최대 32 native calls씩 처리한다. frame/ACK deadline은 5초, 한 배치 dispatch deadline은 10초다. mainloop는 managed mode에서 최대 10ms마다 제어 채널을 진행한다. EOF/취소 때 미전송 입력을 버리고 자신이 누른 key/button만 best effort release한다. 세션 로그오프는 하지 않는다.
 
@@ -36,15 +36,15 @@ CLOSE body는 byte01(release-owned-and-detach)이며 성공 flags=6이다. RELEA
 로컬 제품 시험·로컬 Docker는 실행하지 않는다. TEST Ubuntu24.04 x86_64의 고유 source/output 디렉터리만 bind한다. 다음 명령은 TEST에서 실행한다.
 
 ```sh
-docker build -t ags-freerdp-input-build -f native/freerdp-input/Dockerfile .
+docker build -t opermand-freerdp-input-build -f native/freerdp-input/Dockerfile .
 docker run --rm --cpus=1 --memory=2g --pids-limit=512 \
   --mount type=bind,src="$PWD",dst=/repo,readonly \
   --mount type=bind,src="$OUT",dst=/work \
-  ags-freerdp-input-build --output /work/result
+  opermand-freerdp-input-build --output /work/result
 ```
 
 실행 전체에 외부 timeout을 둔다. compiler/deps 설치는 컨테이너 안에만 한다. 스크립트는 SHA가 고정된 공개 archive를 받고 deterministic source patch를 만든다. patch SHA는 별도 generated header로 넣어 자기 hash 순환을 피한다. upstream/license/patch/build 명령·옵션·CMake cache는 bundle `source/`에 보존한다. apt package 버전 목록과 compiler 출력·이미지 digest는 실행 영수증에도 보존해야 한다. base image와 upstream은 고정되지만 apt repository는 시점 의존이므로 별도 snapshot 없이 bit-for-bit 빌드를 보장하지 않는다.
 
-bundle `runtime/`에는 `bin/xfreerdp3`, private `lib/` 세 library family, `manifest.json`이 있다. SONAME 링크는 같은 이름의 일반 파일 내용복사로 평탄화하며 symlink를 포함하지 않는다. manifest format은 `portal.freerdp-native.v1`, 각 일반 파일은 path/size/sha256/숫자 mode를 갖는다. `$ORIGIN` RUNPATH와 ldd를 검사한다. X11/OpenSSL/ICU/glibc 등 호스트 library ABI는 실제 배치 호스트에서도 별도로 검사한다. `/ags-input-capabilities`는 DISPLAY·인증 없이 protocol/upstreamCommit/patchDigest를 출력한다.
+bundle `runtime/`에는 `bin/xfreerdp3`, private `lib/` 세 library family, `manifest.json`이 있다. SONAME 링크는 같은 이름의 일반 파일 내용복사로 평탄화하며 symlink를 포함하지 않는다. manifest format은 `portal.freerdp-native.v1`, 각 일반 파일은 path/size/sha256/숫자 mode를 갖는다. `$ORIGIN` RUNPATH와 ldd를 검사한다. X11/OpenSSL/ICU/glibc 등 호스트 library ABI는 실제 배치 호스트에서도 별도로 검사한다. `/opermand-input-capabilities`는 DISPLAY·인증 없이 protocol/upstreamCommit/patchDigest를 출력한다.
 
 빌드 성공·protocol PASS는 실제 Windows 소비 검증을 대체하지 않는다. root 통합에서 긴 혼합 문자열 GUI 저장 SHA, Win+R·Ctrl+S·Alt+F4·pointer 순서, 자기 PID/fd 정리를 검증해야 한다. 이 파일은 설치·전역 바이너리 교체를 수행하지 않는다.

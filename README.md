@@ -75,7 +75,7 @@ curl -fsS http://127.0.0.1:39124/health
 Expected response:
 
 ```json
-{"status":"ok"}
+{"status":"UP"}
 ```
 
 Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protected HTTPS in production), refresh the tool list, and execute a command:
@@ -149,11 +149,11 @@ Core environment variables supported by Opermand 3.4.1:
 | [v3.0.1 Release Notes](docs/releases/v3.0.1.md) | 3.0.1 Admin UI localization and ergonomics fixes ([한국어](docs/releases/v3.0.1.ko.md)) |
 | [v3.0.0 Release Notes](docs/releases/v3.0.0.md) | Detailed 3.0.0 highlights and 2.x upgrade guide ([한국어](docs/releases/v3.0.0.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
-| [Architecture](docs/architecture.en.md) | System components and trust boundaries ([한국어](docs/architecture.ko.md)) |
-| [Administrator Sign-In](docs/admin-login.en.md) | Token and OIDC browser authentication ([한국어](docs/admin-login.ko.md)) |
-| [MCP Tool Contract (Korean)](docs/mcp-tools.ko.md) | Public tool schemas, operation states, and error codes |
-| [Targets & Windows Guide (Korean)](docs/multi-targets.ko.md) | Multi-target profiles and [Windows OpenSSH setup](docs/windows-targets.ko.md) |
-| [Desktops & Secrets (Korean)](docs/desktop.ko.md) | Managed GUI setup and [secret references](docs/secret-management.ko.md) |
+| [Architecture](docs/architecture.md) | System components and trust boundaries ([한국어](docs/architecture.ko.md)) |
+| [Administrator Sign-In](docs/admin-login.md) | Token and OIDC browser authentication ([한국어](docs/admin-login.ko.md)) |
+| [MCP Tool Contract](docs/mcp-tools.md) | Public tool schemas, operation states, and error codes ([한국어](docs/mcp-tools.ko.md)) |
+| [Targets & Windows Guide](docs/multi-targets.md) | Multi-target profiles and [Windows OpenSSH setup](docs/windows-targets.md) ([한국어](docs/multi-targets.ko.md)) |
+| [Desktops & Secrets](docs/desktop.md) | Managed GUI setup and [secret references](docs/secret-management.md) ([한국어](docs/desktop.ko.md)) |
 | [GitHub Releases](https://github.com/jaeseongs95/Opermand/releases) | Published release archives and checksums |
 
 ## Development

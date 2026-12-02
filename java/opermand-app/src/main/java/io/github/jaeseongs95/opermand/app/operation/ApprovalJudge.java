@@ -143,7 +143,8 @@ public class ApprovalJudge {
         return switch (target.target().os()) {
             case LINUX -> target.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root
                 && !root.value().basename().isEmpty();
-            case WINDOWS -> target.target().windows().workdir() instanceof Setting.Given<WindowsDirectory>;
+            case WINDOWS -> target.target().windows().workdir() instanceof Setting.Given<WindowsDirectory> workdir
+                && !workdir.value().isDriveRoot();
         };
     }
 

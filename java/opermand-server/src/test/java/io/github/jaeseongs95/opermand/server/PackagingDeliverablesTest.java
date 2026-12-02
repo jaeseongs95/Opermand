@@ -82,6 +82,8 @@ class PackagingDeliverablesTest {
         assertThat(unit).contains("PrivateTmp=yes");
         assertThat(unit).contains("ProtectSystem=strict");
         assertThat(unit).contains("ReadWritePaths=/var/lib/opermand /usr/lib/opermand");
+        assertThat(unit).contains("Restart=on-failure");
+        assertThat(unit).contains("RestartPreventExitStatus=78");
         assertThat(unit).contains("UMask=0077");
     }
 
@@ -104,7 +106,9 @@ class PackagingDeliverablesTest {
         assertThat(postinst).contains("[ -L \"$1\" ]");
         assertThat(postinst).contains("install -d -m 0700 -o opermand -g opermand /var/lib/opermand");
         assertThat(postinst).contains("install -d -m 0750 -o root -g opermand /etc/opermand");
-        assertThat(postinst).contains("chown -h opermand:opermand /usr/lib/opermand");
+        assertThat(postinst).contains("chown -h opermand:opermand /usr/lib/opermand/opermand.jar");
+        assertThat(postinst).contains("runuser -u opermand -- chmod 0640 /usr/lib/opermand/opermand.jar");
+        assertThat(postinst).doesNotContain("\n                    chmod 0640 /usr/lib/opermand/opermand.jar");
         assertThat(postinst).doesNotContain("chown -R");
         assertThat(postinst).contains("chown -h root:root /etc/opermand/opermand.env");
         assertThat(postinst).contains("chmod 0600 /etc/opermand/opermand.env");
@@ -133,7 +137,9 @@ class PackagingDeliverablesTest {
         assertThat(buildDeb).contains("opermand-server.jar");
         assertThat(buildDeb).contains("opermand-server-*-exec.jar");
         assertThat(buildDeb).contains("0755");
-        assertThat(buildDeb).contains("0644");
+        assertThat(buildDeb).contains("0640");
+        assertThat(buildDeb).contains("install -m 0640 \"$BUILT_JAR\" \"$STAGE_DIR/usr/lib/opermand/opermand.jar\"");
+        assertThat(buildDeb).doesNotContain("install -m 0644 \"$BUILT_JAR\"");
     }
 
     @Test
@@ -210,6 +216,8 @@ class PackagingDeliverablesTest {
         assertThat(installSh).contains("[[ -L \"$1\" ]]");
         assertThat(installSh).contains("install -d -m 0750 -o root -g \"$SERVICE_GROUP\" \"$ENV_DIR\"");
         assertThat(installSh).contains("chown -h root:root \"$ENV_FILE\"");
+        assertThat(installSh).contains("JAR_STAGE_DIR=$(mktemp -d /usr/lib/.opermand-stage.XXXXXX)");
+        assertThat(installSh).contains("mv -f \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
         assertThat(installSh).doesNotContain("chown -R");
         assertThat(installSh).contains("SHA256_EXPECTED");
         assertThat(installSh).contains("JAVA_MAJOR");

@@ -1,6 +1,6 @@
 # 구조와 호환성
 
-[English](architecture.en.md) · [README](../README.ko.md)
+[English](architecture.md) · [README](../README.ko.md)
 
 이 문서는 2.0.0 후보 소스의 책임 경계와 공개 계약을 설명한다. 구현된 계약, 실제 시험 결과, 실제 클라이언트·운영 배포의 확인 범위는 구분한다. 기능이 존재한다는 사실만으로 릴리스 또는 배포 검증이 끝났다고 판단하지 않는다.
 

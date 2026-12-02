@@ -256,6 +256,7 @@ public final class DesktopSessionCoordinator {
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
+        reapExpiredSessions();
 
         ResolvedTarget resolved = requireTargetAt(targetId, expectedRevision);
         Target target = resolved.target();
@@ -671,7 +672,37 @@ public final class DesktopSessionCoordinator {
         }
     }
 
+    /**
+     * Reaps expired and idle-timed-out desktop sessions, releasing capacity and closing leases outside {@code admissionLock}
+     * to maintain the global {@code session.ioLock -> admissionLock} lock order.
+     */
+    public int reapExpiredSessions() {
+        Instant now = clock.instant();
+        List<LiveSession> candidates = new ArrayList<>();
+        for (LiveSession session : sessions.values()) {
+            if (!session.expiresAt.isAfter(now) || !session.idleExpiresAt.isAfter(now)) {
+                candidates.add(session);
+            }
+        }
+        int reaped = 0;
+        for (LiveSession session : candidates) {
+            if (!sessions.remove(session.sessionId, session)) {
+                continue;
+            }
+            synchronized (admissionLock) {
+                activeResources.remove(session.resourceKey, session.sessionId);
+            }
+            synchronized (session.ioLock) {
+                disposeLocked(session, false);
+            }
+            closePersistentLeaseQuietly(session.sessionId, session.epoch);
+            reaped++;
+        }
+        return reaped;
+    }
+
     private void reserveLiveSlot(LiveSession fresh) {
+        reapExpiredSessions();
         synchronized (admissionLock) {
             if (shuttingDown) {
                 throw new DesktopFailureException(

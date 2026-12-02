@@ -182,6 +182,14 @@ class ConfiguredFilePathPolicyTest {
         assertThat(slashPolicy.decide(slashRootTarget.id(), new PosixRemotePath("/etc/hosts")))
             .isEqualTo(new PathPolicyDecision.NotApplicable());
 
+        Target winDriveRootTarget = new Target(new TargetId("win-drive-root"), new TargetDisplayName("Win Drive Root"), new ProfileAlias("ro"), new ProfileAlias("rw"),
+            new ProfileAlias("r1"), Toggle.ON, TargetOs.WINDOWS, new WindowsRuntime(Setting.given(new WindowsDirectory("C:\\")), Setting.unset()),
+            new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop());
+        ResolvedTarget winDriveRootResolved = ResolvedTarget.of(winDriveRootTarget, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
+        ConfiguredFilePathPolicy winDriveRootPolicy = new ConfiguredFilePathPolicy(new ResolvedTargets(List.of(winDriveRootResolved))::lookup, emptyPolicies);
+        assertThat(winDriveRootPolicy.decide(winDriveRootTarget.id(), new WindowsRemotePath("C:\\Windows\\System32\\drivers\\etc\\hosts")))
+            .isEqualTo(new PathPolicyDecision.Unconfirmed());
+
         PosixRemotePath root = new PosixRemotePath("/srv/app");
         assertThat(new PosixRemotePath("/srv/app/data.txt").isWithin(root)).isTrue();
         assertThat(new PosixRemotePath("/srv/app2/data.txt").isWithin(root)).isFalse();

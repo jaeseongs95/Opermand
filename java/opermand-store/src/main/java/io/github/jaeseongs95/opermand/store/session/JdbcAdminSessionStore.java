@@ -14,6 +14,7 @@ import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
@@ -269,24 +270,26 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     }
 
     @Override
-    public boolean revokeFamily(String familyId, Instant revokedAt, String reason) {
+    public boolean revokeFamily(String familyId, Instant revokedAt, AdminSessionRevocationReason reason) {
         if (familyId == null || familyId.isBlank()) {
             return false;
         }
         Objects.requireNonNull(revokedAt, "revokedAt");
+        Objects.requireNonNull(reason, "reason");
         return jdbc.sql(REVOKE_FAMILY_SQL)
             .param("familyId", familyId)
             .param("revokedAt", timestamps.write(revokedAt))
-            .param("reason", reason)
+            .param("reason", reason.wire())
             .update() > 0;
     }
 
     @Override
-    public int revokeAllLive(Instant revokedAt, String reason) {
+    public int revokeAllLive(Instant revokedAt, AdminSessionRevocationReason reason) {
         Objects.requireNonNull(revokedAt, "revokedAt");
+        Objects.requireNonNull(reason, "reason");
         return jdbc.sql(REVOKE_ALL_LIVE_SQL)
             .param("revokedAt", timestamps.write(revokedAt))
-            .param("reason", reason)
+            .param("reason", reason.wire())
             .update();
     }
 

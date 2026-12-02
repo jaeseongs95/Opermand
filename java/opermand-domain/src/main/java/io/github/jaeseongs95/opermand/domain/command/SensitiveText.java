@@ -32,16 +32,9 @@ public record SensitiveText(String value) {
 
     private static final String TOKEN_DELIMITERS = ";&|()<>,`";
     private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
-    private static final List<String> SYSTEM_SENSITIVE_PATHS = List.of(
-        "/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d/root",
-        "/proc/self/environ", "/proc/1/environ", "/proc/self/cmdline", "/proc/1/cmdline");
-    private static final List<String> SSH_SENSITIVE_FILES = List.of("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys");
-    private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of("shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d");
+    private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
+        "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env");
     private static final List<String> PROC_TOP_LEVEL_SENSITIVE = List.of("kcore", "keys", "key-users", "kallsyms");
-    private static final List<String> PROC_PROCESS_SENSITIVE = List.of(
-        "environ", "cmdline", "root", "cwd", "fd", "fdinfo", "mem", "maps", "map_files", "exe", "auxv"
-    );
-    private static final Set<String> PROC_PROCESS_SENSITIVE_SET = Set.copyOf(PROC_PROCESS_SENSITIVE);
     private static final Set<String> SENSITIVE_EXACT_NAMES = Set.of(
         ".netrc", ".npmrc", ".pypirc", ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys");
 
@@ -235,8 +228,12 @@ public record SensitiveText(String value) {
         if (segments.contains("..")) {
             return true;
         }
+        // Fail closed on glob metacharacters in path-like or dotfile tokens so wildcard paths cannot evade static path checks.
+        if (hasGlobWildcard(lower) && (absolute || lower.indexOf('/') >= 0 || lower.startsWith("~") || lower.startsWith("."))) {
+            return true;
+        }
         String base = segments.get(segments.size() - 1);
-        return isSensitiveSystemPath(lower, segments, absolute)
+        return isSensitiveSystemPath(segments)
             || isSensitiveDirectoryPath(segments)
             || isSensitiveFileName(base);
     }
@@ -255,7 +252,7 @@ public record SensitiveText(String value) {
         return segments;
     }
 
-    private static boolean isSensitiveSystemPath(String lower, List<String> segments, boolean absolute) {
+    private static boolean isSensitiveSystemPath(List<String> segments) {
         if (segments.size() < 2) {
             return false;
         }
@@ -264,45 +261,29 @@ public record SensitiveText(String value) {
         if ("etc".equals(first) && ETC_SENSITIVE_ENTRIES.contains(second)) {
             return true;
         }
-        if ("proc".equals(first) && isSensitiveProcPath(segments)) {
-            return true;
-        }
-        String globCandidate = absolute ? lower : "/" + lower;
-        return hasGlobWildcard(lower) && !isOnlyWildcardSegments(segments) && matchesAnyGlob(globCandidate, SYSTEM_SENSITIVE_PATHS);
+        return "proc".equals(first) && isSensitiveProcPath(segments);
     }
 
     private static boolean isSensitiveProcPath(List<String> segments) {
-        if (segments.size() < 2) {
-            return false;
-        }
         String second = segments.get(1);
-        if (matchesSensitiveEntry(second, PROC_TOP_LEVEL_SENSITIVE)) {
+        if (PROC_TOP_LEVEL_SENSITIVE.contains(second)) {
             return true;
         }
         if (segments.size() >= 3) {
-            String third = segments.get(2);
-            if (isSensitiveProcEntry(third)) {
-                return true;
-            }
-            if ("task".equals(third) && segments.size() >= 5 && isSensitiveProcEntry(segments.get(4))) {
-                return true;
-            }
+            return "self".equals(second)
+                || "thread-self".equals(second)
+                || isAllAsciiDigits(second);
         }
         return false;
     }
 
-    private static boolean isSensitiveProcEntry(String entry) {
-        return PROC_PROCESS_SENSITIVE_SET.contains(entry)
-            || (hasGlobWildcard(entry) && matchesAnyGlob(entry, PROC_PROCESS_SENSITIVE));
-    }
-
-    private static boolean matchesSensitiveEntry(String candidate, List<String> targets) {
-        return targets.contains(candidate) || (hasGlobWildcard(candidate) && matchesAnyGlob(candidate, targets));
-    }
-
-    private static boolean isOnlyWildcardSegments(List<String> segments) {
-        for (String segment : segments) {
-            if (!"*".equals(segment) && !"?".equals(segment)) {
+    private static boolean isAllAsciiDigits(String text) {
+        if (text.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < '0' || c > '9') {
                 return false;
             }
         }
@@ -324,11 +305,10 @@ public record SensitiveText(String value) {
 
     private static boolean isSensitiveChildOfDirectory(String dir, String child) {
         return switch (dir) {
-            case ".ssh" -> child.startsWith("id_") || "authorized_keys".equals(child) || "authorized_keys2".equals(child)
-                || (hasGlobWildcard(child) && matchesAnyGlob(child, SSH_SENSITIVE_FILES));
-            case ".aws" -> "credentials".equals(child) || (hasGlobWildcard(child) && globMatches(child, "credentials"));
-            case ".docker" -> "config.json".equals(child) || (hasGlobWildcard(child) && globMatches(child, "config.json"));
-            case ".kube" -> "config".equals(child) || (hasGlobWildcard(child) && globMatches(child, "config"));
+            case ".ssh" -> child.startsWith("id_") || "authorized_keys".equals(child) || "authorized_keys2".equals(child);
+            case ".aws" -> "credentials".equals(child);
+            case ".docker" -> "config.json".equals(child);
+            case ".kube" -> "config".equals(child);
             default -> false;
         };
     }
@@ -343,112 +323,14 @@ public record SensitiveText(String value) {
         if (!hasGlobWildcard(base)) {
             return false;
         }
-        if (base.contains(".env") || base.contains(".pem") || base.contains(".key") || base.contains("shadow")) {
-            return true;
-        }
-        return base.startsWith(".") && !".*".equals(base) && globMatches(base, ".env");
+        return base.contains(".env")
+            || base.contains(".pem")
+            || base.contains(".key")
+            || base.contains("shadow")
+            || base.startsWith(".");
     }
 
     private static boolean hasGlobWildcard(String text) {
         return text.indexOf('*') >= 0 || text.indexOf('?') >= 0 || text.indexOf('[') >= 0;
-    }
-
-    private static boolean matchesAnyGlob(String pattern, List<String> candidates) {
-        for (String candidate : candidates) {
-            if (globMatches(pattern, candidate)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Linear-time iterative glob matcher supporting {@code *}, {@code ?}, and {@code [...]} bracket expressions with no regex backtracking. */
-    private static boolean globMatches(String pattern, String target) {
-        int pLen = pattern.length();
-        int tLen = target.length();
-        int p = 0;
-        int t = 0;
-        int starIdx = -1;
-        int matchIdx = 0;
-        while (t < tLen) {
-            if (p < pLen && pattern.charAt(p) == '*') {
-                p = skipStars(pattern, p);
-                starIdx = p - 1;
-                matchIdx = t;
-                continue;
-            }
-            int nextP = p < pLen ? matchAtom(pattern, p, target.charAt(t)) : -1;
-            if (nextP > p) {
-                p = nextP;
-                t++;
-                continue;
-            }
-            if (starIdx < 0) {
-                return false;
-            }
-            matchIdx++;
-            t = matchIdx;
-            p = starIdx + 1;
-        }
-        return skipStars(pattern, p) == pLen;
-    }
-
-    private static int skipStars(String pattern, int index) {
-        int p = index;
-        while (p < pattern.length() && pattern.charAt(p) == '*') {
-            p++;
-        }
-        return p;
-    }
-
-    /** Matches one non-{@code *} glob atom at {@code p} against {@code c}, returning the index after the atom or {@code -1} on mismatch. */
-    private static int matchAtom(String pattern, int p, char c) {
-        char pc = pattern.charAt(p);
-        if (pc == '?') {
-            return c == '/' ? -1 : p + 1;
-        }
-        if (pc == '[') {
-            return matchBracket(pattern, p, c);
-        }
-        return pc == c ? p + 1 : -1;
-    }
-
-    private static int matchBracket(String pattern, int start, char c) {
-        if (c == '/') {
-            return -1;
-        }
-        int i = start + 1;
-        boolean negate = isBracketNegation(pattern, i);
-        if (negate) {
-            i++;
-        }
-        boolean matched = false;
-        int first = i;
-        while (i < pattern.length()) {
-            char ch = pattern.charAt(i);
-            if (ch == ']' && i > first) {
-                return matched != negate ? i + 1 : -1;
-            }
-            if (isBracketRange(pattern, i)) {
-                matched |= c >= ch && c <= pattern.charAt(i + 2);
-                i += 3;
-            } else {
-                matched |= c == ch;
-                i++;
-            }
-        }
-        return c == '[' ? start + 1 : -1;
-    }
-
-    private static boolean isBracketNegation(String pattern, int index) {
-        if (index >= pattern.length()) {
-            return false;
-        }
-        char ch = pattern.charAt(index);
-        return ch == '!' || ch == '^';
-    }
-
-    private static boolean isBracketRange(String pattern, int i) {
-        return i + 2 < pattern.length() && pattern.charAt(i + 1) == '-' && pattern.charAt(i + 2) != ']';
     }
 }

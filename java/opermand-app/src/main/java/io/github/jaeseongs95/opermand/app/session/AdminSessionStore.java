@@ -28,9 +28,9 @@ public interface AdminSessionStore {
 
     void updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt);
 
-    boolean revokeFamily(String familyId, Instant revokedAt, String reason);
+    boolean revokeFamily(String familyId, Instant revokedAt, AdminSessionRevocationReason reason);
 
-    int revokeAllLive(Instant revokedAt, String reason);
+    int revokeAllLive(Instant revokedAt, AdminSessionRevocationReason reason);
 
     List<AdminSessionFamily> findLiveFamilies(Instant now);
 

@@ -19,7 +19,7 @@ import org.springframework.mock.web.MockHttpSession;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 /**
- *, B-2b: deterministic unit tests on injected {@link Clock} for
+ * Deterministic unit tests on injected {@link Clock} for
  * {@link LoginThrottle}, {@link PreAuthSessionGuard}, {@link BrowserSessionAdapter}, {@link OwnerSubjectPolicy},
  * {@link SourceAddressKey}, and {@link UiTicketSigner}.
  */
@@ -52,6 +52,13 @@ class SecurityUnitsTest {
 
         throttle.recordSuccess(src);
         assertThat(throttle.checkRetryAfterSeconds(src)).isZero();
+
+        for (int i = 0; i < 10_000; i++) {
+            int thirdOctet = (i / 250) & 0xFF;
+            int fourthOctet = (i % 250) + 1;
+            throttle.recordFailure(SourceAddressKey.fromRemoteAddr("198.51." + thirdOctet + "." + fourthOctet));
+        }
+        assertThat(throttle.trackedSourceCount()).isLessThanOrEqualTo(LoginThrottle.MAX_TRACKED_SOURCES);
     }
 
     @Test

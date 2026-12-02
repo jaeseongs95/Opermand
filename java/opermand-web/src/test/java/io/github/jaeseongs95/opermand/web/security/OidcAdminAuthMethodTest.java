@@ -516,7 +516,7 @@ class OidcAdminAuthMethodTest {
                     .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
                     .build();
 
-                // 1. Google-style IdP without auth_time claim and fresh iat -> stepUpFresh=true
+                // 1. Plain login without auth_time claim (even with fresh iat) -> stepUpFresh=false (iat only proves step-up on server-bound ?stepUp=1)
                 authTimeHolder.set(null);
                 issuedAtHolder.set(Instant.now());
                 StartSession normalStart = startOidcFlow(mvc, nonceHolder, null, null, false);
@@ -531,7 +531,7 @@ class OidcAdminAuthMethodTest {
                 String probe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
-                assertThat(JsonMapper.builder().build().readTree(probe1).path("stepUpFresh").asBoolean()).isTrue();
+                assertThat(JsonMapper.builder().build().readTree(probe1).path("stepUpFresh").asBoolean()).isFalse();
 
                 // 2. Google-style ?stepUp=1 (auth_time omitted, fresh iat) succeeds (302 /) and preserves stepUpFresh=true
                 MvcResult googleStepStart = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
@@ -641,9 +641,11 @@ class OidcAdminAuthMethodTest {
         Instant now = Instant.parse("2026-12-02T09:00:00Z");
         Instant older = now.minusSeconds(120);
         Instant future = now.plusSeconds(120);
-        assertThat(OidcAdminAuthMethod.resolveProofTime(older, now)).isEqualTo(older);
-        assertThat(OidcAdminAuthMethod.resolveProofTime(null, now)).isEqualTo(now);
-        assertThat(OidcAdminAuthMethod.resolveProofTime(null, null)).isNull();
+        assertThat(OidcAdminAuthMethod.resolveProofTime(older, now, false)).isEqualTo(older);
+        assertThat(OidcAdminAuthMethod.resolveProofTime(older, now, true)).isEqualTo(older);
+        assertThat(OidcAdminAuthMethod.resolveProofTime(null, now, false)).isNull();
+        assertThat(OidcAdminAuthMethod.resolveProofTime(null, now, true)).isEqualTo(now);
+        assertThat(OidcAdminAuthMethod.resolveProofTime(null, null, true)).isNull();
         assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(null, now)).isEqualTo(Instant.EPOCH);
         assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(future, now)).isEqualTo(now);
         assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(older, now)).isEqualTo(older);

@@ -4,7 +4,7 @@ rem. Modelled on the 2.x test/windows-ssh-ci.ps1.
 rem
 rem Why this is a cmd script and not Java: creating a local Windows account, installing the OpenSSH Server feature and running sshd as SYSTEM (a scheduled task) are
 rem operating system administration. The JDK has no API for any of them, and the product has no business doing them, so the job that prepares the test environment does
-rem it (the same category as the install scripts that register an OS service; see docs/external-programs.en.md). The few PowerShell calls below are single lines
+rem it (the same category as the install scripts that register an OS service; see docs/external-programs.md). The few PowerShell calls below are single lines
 rem because Windows offers account, feature and task management only through PowerShell cmdlets. The tests that talk to the server are Java (JUnit, Apache MINA SSHD).
 rem
 rem What it does, as the runner administrator:

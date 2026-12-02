@@ -59,6 +59,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort {
     private static final int MAX_CHECKSUMS_BYTES = 64 * 1024;
     private static final long MAX_JAR_BYTES = 256L * 1024L * 1024L;
     private static final long RESTART_DELAY_MILLIS = 300L;
+    private static final int MAX_RETAINED_BACKUPS = 2;
     private static final Set<String> PINNED_RELEASE_HOSTS = Set.of(
         "github.com",
         "objects.githubusercontent.com",
@@ -201,6 +202,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort {
 
             Path backupJar = jarDir.resolve(targetJar.getFileName().toString() + ".bak." + clock.instant().getEpochSecond());
             Files.copy(targetJar, backupJar, StandardCopyOption.REPLACE_EXISTING);
+            pruneOldBackups(jarDir, targetJar.getFileName().toString(), MAX_RETAINED_BACKUPS);
             failureGuard.writePending(targetJar, backupJar);
             try {
                 atomicReplace(tempJar, targetJar);
@@ -213,12 +215,28 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort {
                 throw moveEx;
             }
             LOG.info("Verified & staged release v{} at {}; scheduling supervised restart", latestVer, targetJar);
-            taskScheduler.schedule(() -> {
-                RestartOutcome outcome = restartRequester.requestRestart(RestartReason.RELEASE_UPGRADE);
-                if (outcome instanceof RestartOutcome.Refused refused) {
-                    LOG.error("Scheduled release upgrade restart refused ({}): blockers={}", refused.reason(), refused.activeBlockers());
-                }
-            }, clock.instant().plusMillis(RESTART_DELAY_MILLIS));
+            try {
+                taskScheduler.schedule(() -> {
+                    boolean restartAccepted = false;
+                    try {
+                        RestartOutcome outcome = restartRequester.requestRestart(RestartReason.RELEASE_UPGRADE);
+                        if (outcome instanceof RestartOutcome.Refused refused) {
+                            LOG.error("Scheduled release upgrade restart refused ({}): blockers={}", refused.reason(), refused.activeBlockers());
+                        } else {
+                            restartAccepted = true;
+                        }
+                    } catch (RuntimeException ex) {
+                        LOG.error("Scheduled release upgrade restart threw exception: {}", ex.getMessage());
+                    } finally {
+                        if (!restartAccepted) {
+                            rollbackFailedUpdate(targetJar, backupJar);
+                        }
+                    }
+                }, clock.instant().plusMillis(RESTART_DELAY_MILLIS));
+            } catch (RuntimeException scheduleEx) {
+                rollbackFailedUpdate(targetJar, backupJar);
+                throw scheduleEx;
+            }
             restartScheduled = true;
             return new SelfUpdateResult(
                 "RESTARTING",
@@ -512,6 +530,69 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort {
             throw ex;
         } catch (IOException ex) {
             throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_JAR_INVALID");
+        }
+    }
+
+    private void rollbackFailedUpdate(Path targetJar, Path backupJar) {
+        try {
+            if (!Files.isSymbolicLink(targetJar)
+                && !Files.isSymbolicLink(backupJar)
+                && Files.isRegularFile(backupJar, LinkOption.NOFOLLOW_LINKS)) {
+                atomicReplace(backupJar, targetJar);
+                LOG.warn("Rolled back failed self-update from '{}' to '{}'", backupJar, targetJar);
+            }
+        } catch (IOException rollbackEx) {
+            LOG.error("Failed to restore backup JAR '{}' to '{}': {}", backupJar, targetJar, rollbackEx.getMessage());
+        } finally {
+            failureGuard.clearPendingOnHealthyStartup();
+            updating.set(false);
+        }
+    }
+
+    static void pruneOldBackups(Path jarDir, String jarFileName, int maxKeep) {
+        if (jarDir == null || jarFileName == null || jarFileName.isBlank() || maxKeep < 1
+            || Files.isSymbolicLink(jarDir) || !Files.isDirectory(jarDir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        String prefix = jarFileName + ".bak.";
+        List<Path> backups = new java.util.ArrayList<>();
+        try (var entries = Files.list(jarDir)) {
+            entries.forEach(entry -> {
+                String name = entry.getFileName().toString();
+                if (name.startsWith(prefix)
+                    && !Files.isSymbolicLink(entry)
+                    && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    backups.add(entry);
+                }
+            });
+        } catch (IOException ex) {
+            LOG.warn("Could not list JAR backups in '{}': {}", jarDir, ex.getMessage());
+            return;
+        }
+        backups.sort((left, right) -> {
+            long leftEpoch = parseBackupEpoch(left.getFileName().toString(), prefix);
+            long rightEpoch = parseBackupEpoch(right.getFileName().toString(), prefix);
+            int cmp = Long.compare(rightEpoch, leftEpoch);
+            if (cmp != 0) {
+                return cmp;
+            }
+            return right.getFileName().toString().compareTo(left.getFileName().toString());
+        });
+        for (int i = maxKeep; i < backups.size(); i++) {
+            try {
+                Files.deleteIfExists(backups.get(i));
+            } catch (IOException ex) {
+                LOG.warn("Could not prune stale JAR backup '{}': {}", backups.get(i), ex.getMessage());
+            }
+        }
+    }
+
+    private static long parseBackupEpoch(String fileName, String prefix) {
+        String suffix = fileName.substring(prefix.length());
+        try {
+            return Long.parseLong(suffix);
+        } catch (NumberFormatException ex) {
+            return Long.MIN_VALUE;
         }
     }
 

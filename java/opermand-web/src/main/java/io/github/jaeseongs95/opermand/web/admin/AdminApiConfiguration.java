@@ -10,8 +10,7 @@ import org.springframework.context.annotation.Import;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /**
- * Registers all U6 Admin HTTP API controllers, helper beans, and default extension fallbacks inside the admin child context
- *.
+ * Registers all Admin HTTP API controllers, helper beans, and default extension fallbacks inside the admin child context.
  */
 @Configuration(proxyBeanMethods = false)
 @Import({
@@ -35,7 +34,7 @@ public class AdminApiConfiguration {
 
     public static final String CURRENT_VERSION = "3.4.1";
 
-    /** Baseline unavailable fallback for {@code GET /api/version} until U9 registers a live release checker. */
+    /** Baseline unavailable fallback for {@code GET /api/version} until a live release checker bean is registered. */
     @Bean
     @ConditionalOnMissingBean(ReleaseCheckPort.class)
     public ReleaseCheckPort defaultReleaseCheckPort(Clock clock) {

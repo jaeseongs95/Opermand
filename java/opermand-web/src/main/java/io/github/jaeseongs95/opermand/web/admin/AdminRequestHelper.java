@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -74,6 +76,7 @@ public class AdminRequestHelper {
     private final WebSecuritySettings securitySettings;
     private final ConfiguredTargets configuredTargets;
     private final TargetSource targetSource;
+    private final AdminPersistentSessionService persistentSessionService;
 
     public AdminRequestHelper(
         JsonMapper jsonMapper,
@@ -83,12 +86,46 @@ public class AdminRequestHelper {
         ConfiguredTargets configuredTargets,
         TargetSource targetSource
     ) {
+        this(jsonMapper, deviceTokens, sessionAdapter, securitySettings, configuredTargets, targetSource, (AdminPersistentSessionService) null);
+    }
+
+    @Autowired
+    public AdminRequestHelper(
+        JsonMapper jsonMapper,
+        DeviceTokenService deviceTokens,
+        BrowserSessionAdapter sessionAdapter,
+        WebSecuritySettings securitySettings,
+        ConfiguredTargets configuredTargets,
+        TargetSource targetSource,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
+    ) {
+        this(
+            jsonMapper,
+            deviceTokens,
+            sessionAdapter,
+            securitySettings,
+            configuredTargets,
+            targetSource,
+            persistentSessionServiceProvider != null ? persistentSessionServiceProvider.getIfAvailable() : null
+        );
+    }
+
+    public AdminRequestHelper(
+        JsonMapper jsonMapper,
+        DeviceTokenService deviceTokens,
+        BrowserSessionAdapter sessionAdapter,
+        WebSecuritySettings securitySettings,
+        ConfiguredTargets configuredTargets,
+        TargetSource targetSource,
+        AdminPersistentSessionService persistentSessionService
+    ) {
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.deviceTokens = Objects.requireNonNull(deviceTokens, "deviceTokens");
         this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
         this.securitySettings = Objects.requireNonNull(securitySettings, "securitySettings");
         this.configuredTargets = Objects.requireNonNull(configuredTargets, "configuredTargets");
         this.targetSource = Objects.requireNonNull(targetSource, "targetSource");
+        this.persistentSessionService = persistentSessionService;
     }
 
     /** Extracts the authenticated {@link AdminPrincipal} (including OIDC {@link OidcUser} owner sessions) or throws 401 {@code UNAUTHENTICATED}. */
@@ -151,8 +188,9 @@ public class AdminRequestHelper {
                     && valid.id().equals(device.tokenId());
             }
             case AdminPrincipal.OwnerSession ignored -> {
-                if (AdminPersistentSessionService.currentRecord(request).isPresent()) {
-                    yield true;
+                AdminSessionFamily rec = AdminPersistentSessionService.currentRecord(request).orElse(null);
+                if (rec != null) {
+                    yield persistentSessionService == null || persistentSessionService.isFamilyStillActive(rec);
                 }
                 HttpSession session = request.getSession(false);
                 yield session != null && sessionAdapter.isAuthenticatedSession(session) && !sessionAdapter.isExpired(session);

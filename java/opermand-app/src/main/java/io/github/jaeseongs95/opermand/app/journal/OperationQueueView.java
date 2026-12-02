@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
@@ -24,6 +25,11 @@ public interface OperationQueueView {
     SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int queuedLimit);
 
     StateCounts counts();
+
+    /** Counts operations per state filtered by a single registered target. */
+    default StateCounts countsForTarget(TargetId targetId) {
+        return counts();
+    }
 
     /** Operations in the given states, oldest first, at most {@code limit}. */
     List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit);

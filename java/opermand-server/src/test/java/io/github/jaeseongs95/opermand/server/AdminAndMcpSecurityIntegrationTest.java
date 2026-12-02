@@ -248,7 +248,7 @@ class AdminAndMcpSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName(", B-8a: OIDC mode pins redirect_uri to BRIDGE_ADMIN_ORIGIN regardless of Host/X-Forwarded-Host and returns 503 LOGIN_BUSY at pre-auth ceiling")
+    @DisplayName("OIDC mode pins redirect_uri to BRIDGE_ADMIN_ORIGIN regardless of Host/X-Forwarded-Host and returns 503 LOGIN_BUSY at pre-auth ceiling")
     void enforcesOidcRedirectUriPinningAndPreAuthCeiling(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-oidc");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
@@ -330,6 +330,28 @@ class AdminAndMcpSecurityIntegrationTest {
             assertThat(adminThrottled.status()).isEqualTo(429);
             assertThat(adminThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
             assertThat(MAPPER.readTree(adminThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
+
+            // POST /login/token?token=<valid> with query string must be rejected (prevents URL/referer/log secret leakage) and throttles on repeated attempts
+            for (int i = 1; i <= 4; i++) {
+                Reply queryStringToken = postFormForwarded(
+                    adminHttp,
+                    "/login/token?token=" + ADMIN_TOKEN,
+                    ADMIN_ORIGIN,
+                    "198.51.100.200",
+                    "token=" + ADMIN_TOKEN
+                );
+                assertThat(queryStringToken.status()).isEqualTo(401);
+                assertThat(MAPPER.readTree(queryStringToken.body()).get("code").asString()).isEqualTo("UNAUTHENTICATED");
+            }
+            Reply queryStringThrottled = postFormForwarded(
+                adminHttp,
+                "/login/token?token=" + ADMIN_TOKEN,
+                ADMIN_ORIGIN,
+                "198.51.100.200",
+                "token=" + ADMIN_TOKEN
+            );
+            assertThat(queryStringThrottled.status()).isEqualTo(429);
+            assertThat(MAPPER.readTree(queryStringThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
 
             // MCP Bearer brute force from attacker IP -> 429 on 5th failure
             String initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";

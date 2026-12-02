@@ -59,7 +59,7 @@ for script in postinst prerm postrm; do
     install -m 0755 "$SCRIPT_DIR/$script" "$STAGE_DIR/DEBIAN/$script"
 done
 
-install -m 0644 "$BUILT_JAR" "$STAGE_DIR/usr/lib/opermand/opermand.jar"
+install -m 0640 "$BUILT_JAR" "$STAGE_DIR/usr/lib/opermand/opermand.jar"
 install -m 0644 "$SCRIPT_DIR/opermand.service" "$STAGE_DIR/lib/systemd/system/opermand.service"
 
 find "$STAGE_DIR/usr" "$STAGE_DIR/lib" -type d -exec chmod 0755 {} +

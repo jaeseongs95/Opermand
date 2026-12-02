@@ -132,6 +132,19 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> WGET_SAFE_LONG_FLAGS = Set.of("--spider", "--server-response", "--quiet", "--verbose", "--timeout", "--tries", "--version", "--help");
     private static final Set<String> WGET_SAFE_LONG_VALUE_PREFIXES = Set.of("--timeout=", "--tries=");
     private static final Set<String> RSYNC_SAFE_LONG_FLAGS = Set.of("--dry-run", "--list-only", "--verbose", "--stats", "--human-readable", "--version", "--help");
+    private static final Set<Character> RSYNC_PURE_BOOLEAN_SHORT_FLAGS = Set.of(
+        'a', 'c', 'd', 'g', 'h', 'i', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'x', 'y', 'z',
+        'A', 'C', 'D', 'E', 'H', 'I', 'J', 'K', 'L', 'N', 'O', 'P', 'R', 'S', 'U', 'W', 'X',
+        '0', '4', '6', '8'
+    );
+    private static final Set<Character> RSYNC_VALUE_SHORT_FLAGS = Set.of('e', 'f', 'T', 'B', 'M', '@');
+    private static final Set<String> RSYNC_VALUE_LONG_FLAGS = Set.of(
+        "--filter", "--temp-dir", "--rsh", "--rsync-path", "--exclude", "--include",
+        "--files-from", "--exclude-from", "--include-from", "--compare-dest", "--copy-dest", "--link-dest",
+        "--backup-dir", "--suffix", "--log-file", "--out-format", "--bwlimit", "--block-size",
+        "--max-size", "--min-size", "--chmod", "--chown", "--usermap", "--groupmap", "--iconv",
+        "--address", "--port", "--sockopts", "--password-file", "--config", "--remote-option"
+    );
     /** The text of a program name that is written literally (the 2.x character class; the policy name adds its own 80-character limit). */
     private static final Pattern PROGRAM_NAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.+-]*");
     private static final Pattern ENV_ASSIGNMENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*=.*");
@@ -875,21 +888,51 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         private void inspectRsyncFlags(List<Word> words) {
             checkUtilityFlags(words, RSYNC_UNSAFE_FLAGS, RSYNC_SAFE_LONG_FLAGS, Set.of());
             boolean explicitReadOnly = false;
+            boolean skipNextAsValue = false;
             for (int i = 1; i < words.size(); i++) {
                 String arg = words.get(i).text();
+                if (skipNextAsValue) {
+                    skipNextAsValue = false;
+                    continue;
+                }
                 if ("--".equals(arg)) {
                     break;
                 }
                 if ("--dry-run".equals(arg) || "--list-only".equals(arg)
                     || "--version".equals(arg) || "--help".equals(arg)) {
                     explicitReadOnly = true;
-                } else if (arg.startsWith("-") && !arg.startsWith("--") && arg.indexOf('n') > 0) {
-                    explicitReadOnly = true;
+                } else if (RSYNC_VALUE_LONG_FLAGS.contains(arg)) {
+                    skipNextAsValue = true;
+                } else if (arg.startsWith("-") && !arg.startsWith("--") && arg.length() > 1) {
+                    RsyncShortInspection shortFlag = inspectRsyncShortBundle(arg);
+                    if (shortFlag == RsyncShortInspection.CONTAINS_DRY_RUN) {
+                        explicitReadOnly = true;
+                    } else if (shortFlag == RsyncShortInspection.NEEDS_NEXT_VALUE) {
+                        skipNextAsValue = true;
+                    }
                 }
             }
             if (!explicitReadOnly) {
                 unsafeEffect = true;
             }
+        }
+
+        private enum RsyncShortInspection { CONTAINS_DRY_RUN, NEEDS_NEXT_VALUE, OTHER }
+
+        private static RsyncShortInspection inspectRsyncShortBundle(String arg) {
+            boolean sawDryRun = false;
+            for (int k = 1; k < arg.length(); k++) {
+                char flag = arg.charAt(k);
+                if (!RSYNC_PURE_BOOLEAN_SHORT_FLAGS.contains(flag)) {
+                    return RSYNC_VALUE_SHORT_FLAGS.contains(flag) && k == arg.length() - 1
+                        ? RsyncShortInspection.NEEDS_NEXT_VALUE
+                        : RsyncShortInspection.OTHER;
+                }
+                if (flag == 'n') {
+                    sawDryRun = true;
+                }
+            }
+            return sawDryRun ? RsyncShortInspection.CONTAINS_DRY_RUN : RsyncShortInspection.OTHER;
         }
 
         /**
