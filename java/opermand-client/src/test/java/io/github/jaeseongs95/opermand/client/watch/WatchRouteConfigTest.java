@@ -655,7 +655,11 @@ class WatchRouteConfigTest {
             new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
             new PrintStream(tokErr, true, StandardCharsets.UTF_8),
             InputStream.nullInputStream()
-        ).run(new String[] {"--token-file", linkTok.toString(), "doctor"})).isEqualTo(1);
+        ).run(new String[] {
+            "--inbox", tempDir.resolve("inbox.jsonl").toString(),
+            "--token-file", linkTok.toString(),
+            "doctor"
+        })).isEqualTo(1);
         assertThat(tokErr.toString(StandardCharsets.UTF_8)).contains("Symbolic link");
 
         // Watch config referencing a symlink tokenFile must be rejected on load
