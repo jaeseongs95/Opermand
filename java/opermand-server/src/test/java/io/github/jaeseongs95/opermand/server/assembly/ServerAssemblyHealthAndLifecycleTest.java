@@ -156,7 +156,6 @@ class ServerAssemblyHealthAndLifecycleTest {
         ctx.refresh();
         assembly.shutdownHandler(
             ctx,
-            new org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler(),
             java.time.Clock.systemUTC(),
             new MockEnvironment()
         ).shutdown(75);
