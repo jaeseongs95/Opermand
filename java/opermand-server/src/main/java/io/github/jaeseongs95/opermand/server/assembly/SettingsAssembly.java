@@ -15,7 +15,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
-import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -26,7 +25,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
-import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -77,6 +75,7 @@ import io.github.jaeseongs95.opermand.server.config.SecretValueConverter;
 import io.github.jaeseongs95.opermand.server.config.StorageLocationValidator;
 import io.github.jaeseongs95.opermand.server.keychain.KeychainConfiguration;
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.JvmShutdownHandler;
 import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartBlocker;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
@@ -380,23 +379,11 @@ public class SettingsAssembly {
     @ConditionalOnMissingBean
     public ShutdownHandler shutdownHandler(
         ConfigurableApplicationContext context,
-        TaskScheduler taskScheduler,
         Clock clock,
         Environment environment
     ) {
         boolean exitJvmOnShutdown = Boolean.parseBoolean(environment.getProperty("opermand.lifecycle.exit-jvm-on-shutdown", "false"));
-        return exitStatus -> {
-            if (!exitJvmOnShutdown) {
-                int code = SpringApplication.exit(context, () -> exitStatus);
-                LOG.info("Application context closed with exit code {}", code);
-                return;
-            }
-            taskScheduler.schedule(() -> {
-                int code = SpringApplication.exit(context, () -> exitStatus);
-                LOG.info("Application context closed; terminating JVM with exit code {}", code);
-                System.exit(code);
-            }, clock.instant().plusMillis(250L));
-        };
+        return new JvmShutdownHandler(context, clock, exitJvmOnShutdown);
     }
 
     @Bean

@@ -8,6 +8,13 @@
 
 ## [미발행]
 
+## [4.0.1] - 2026-12-03
+
+> `v4.0.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.0.1.ko.md](docs/releases/v4.0.1.ko.md)([English](docs/releases/v4.0.1.md))에서 확인할 수 있습니다.
+
+### 버그 수정
+- **감독 재시작 비-데몬 종료 처리**: 자가 업데이트·환경설정 재시작 시 컨텍스트 정리와 `System.exit`를 독립된 멱등 비-데몬 스레드(`JvmShutdownHandler`)에서 실행해 웹·DB 스레드 종료로 JVM 종료 코드가 `75` 대신 `0`으로 떨어지지 않도록 수정했습니다.
+
 ## [4.0.0] - 2026-12-03
 
 > `v4.0.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.0.0.ko.md](docs/releases/v4.0.0.ko.md)([English](docs/releases/v4.0.0.md))에서 확인할 수 있습니다.

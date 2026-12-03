@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.0.0}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.0.1}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Thu Dec 03 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.0.1-1
+- Run supervised JVM exit on an independent non-daemon shutdown thread so restarts reliably return exit status 75 to systemd
+
 * Thu Dec 03 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.0.0-1
 - Add DB-backed dynamic target server management with live hot-reload, encrypted write-only UI credentials, SSH connection testing, and remove Agent CLI routes, operation kinds, UI tab, and table (V17/V18)
 

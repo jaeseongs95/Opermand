@@ -8,6 +8,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-03
+
+> Detailed EN/KO release notes for `v4.0.1` are available in [docs/releases/v4.0.1.md](docs/releases/v4.0.1.md) ([한국어](docs/releases/v4.0.1.ko.md)).
+
+### Fixed
+- **Supervised Restart Non-Daemon Shutdown**: Executed supervised context teardown and `System.exit` on a dedicated idempotent non-daemon thread (`JvmShutdownHandler`) so closing web and database threads never drops the JVM exit code from `75` to `0` during self-updates or environment restarts.
+
 ## [4.0.0] - 2026-12-03
 
 > Detailed EN/KO release notes for `v4.0.0` are available in [docs/releases/v4.0.0.md](docs/releases/v4.0.0.md) ([한국어](docs/releases/v4.0.0.ko.md)).
