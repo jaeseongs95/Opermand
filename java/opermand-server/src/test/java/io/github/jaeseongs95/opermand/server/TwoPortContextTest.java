@@ -145,9 +145,9 @@ class TwoPortContextTest {
     @Test
     @DisplayName("resolveVersion falls back to current version when manifest metadata is absent or blank and trims explicit values")
     void resolveVersionHandlesMissingBlankAndExplicitMetadata() {
-        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.0.1");
-        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.0.1");
-        assertThat(PortalServerApplication.resolveVersion(" 4.0.1 ")).isEqualTo("4.0.1");
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.1.0");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.1.0");
+        assertThat(PortalServerApplication.resolveVersion(" 4.1.0 ")).isEqualTo("4.1.0");
     }
 
     @Test

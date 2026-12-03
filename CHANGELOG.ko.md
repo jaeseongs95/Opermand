@@ -8,6 +8,17 @@
 
 ## [미발행]
 
+## [4.1.0] - 2026-12-03
+
+> `v4.1.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.1.0.ko.md](docs/releases/v4.1.0.ko.md)([English](docs/releases/v4.1.0.md))에서 확인할 수 있습니다.
+
+### 신규 기능
+- **관리형 런타임 환경설정 오버라이드**: `/etc/opermand/opermand.env`의 `root` 전용 권한을 유지한 채 `<BRIDGE_DATA_DIR>/opermand-overrides.env` 기반으로 `/api/environment*` 편집기를 기본 활성화하고(`RuntimeEnvOverrideLoader` · `EnvironmentEditorCondition`), 편집 가능 키만 엄격히 필터링해 로드·실효 값 표시·백업·롤백·재시작을 통합했습니다.
+- **`/bridge` 필(pill) 탭 환경설정 UI/UX 개편**: 5개 카테고리 필 탭, 키보드 로빙 `tabindex`, 전체 탭 통합 검색, `<select>` 컨트롤, 기본값 안내, 시간/바이트 실시간 환산 미리보기, 탭별 변경 배지, 하단 고정 저장·재시작 바, 인라인 Step-Up 프롬프트를 추가했습니다.
+
+### 변경사항
+- **`/servers` 전역 동시성·용량 읽기 전용화**: `/servers` → 동시성·용량 탭의 전역 값을 읽기 전용 요약 카드(`/bridge` 이동 링크 포함)로 전환해 전역 설정 중복 편집을 제거하고 대상별 재정의에 집중하도록 정리했습니다.
+
 ## [4.0.1] - 2026-12-03
 
 > `v4.0.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.0.1.ko.md](docs/releases/v4.0.1.ko.md)([English](docs/releases/v4.0.1.md))에서 확인할 수 있습니다.

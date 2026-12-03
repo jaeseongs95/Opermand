@@ -8,6 +8,17 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-03
+
+> Detailed EN/KO release notes for `v4.1.0` are available in [docs/releases/v4.1.0.md](docs/releases/v4.1.0.md) ([한국어](docs/releases/v4.1.0.ko.md)).
+
+### Added
+- **Managed Runtime Environment Overrides**: Automatically enabled `/api/environment*` via owner-only `<BRIDGE_DATA_DIR>/opermand-overrides.env` (`RuntimeEnvOverrideLoader` + `EnvironmentEditorCondition`) with strict editable-key filtering, effective runtime value reflection, and full backup/rollback/restart integration while keeping `/etc/opermand/opermand.env` root-only.
+- **Redesigned `/bridge` Pill-Tabbed Settings UI**: Grouped editable and read-only keys into 5 keyboard-accessible pill tabs with cross-tab search, `<select>` controls, default placeholders, live seconds/bytes unit previews, per-tab dirty badges, sticky save/restart bar, and inline step-up prompts.
+
+### Changed
+- **Read-Only Global Capacity in `/servers`**: Displayed global queue capacity and max concurrency as read-only summary tiles linking to `/bridge`, keeping `/servers` focused on per-target overrides.
+
 ## [4.0.1] - 2026-12-03
 
 > Detailed EN/KO release notes for `v4.0.1` are available in [docs/releases/v4.0.1.md](docs/releases/v4.0.1.md) ([한국어](docs/releases/v4.0.1.ko.md)).
