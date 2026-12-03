@@ -489,6 +489,85 @@ class AdminPersistentSessionServiceTest {
         httpRevokeReq.setSession(httpRevokeSess);
         activeSvc.revokeCurrentSession(httpRevokeReq, new MockHttpServletResponse());
         assertThat(activeSvc.isFamilyStillActive(httpRevoked)).isFalse();
+
+        // Concurrent touchFamily failure (e.g. family revoked/expired mid-request) across rotation, grace, CAS-loss grace, and active HttpSession
+        MutableClock touchClock = new MutableClock(T0);
+        InMemoryAdminSessionStore underlyingStore = new InMemoryAdminSessionStore();
+        java.util.concurrent.atomic.AtomicBoolean failTouch = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicBoolean simulateCasGrace = new java.util.concurrent.atomic.AtomicBoolean(false);
+        io.github.jaeseongs95.opermand.app.session.AdminSessionStore racingTouchStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return underlyingStore.readPolicy(); }
+            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return underlyingStore.savePolicy(m, b, t); }
+            @Override public void insertFamily(AdminSessionFamily f) { underlyingStore.insertFamily(f); }
+            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { underlyingStore.insertToken(t); }
+            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return underlyingStore.findFamily(id); }
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return underlyingStore.findToken(h); }
+            @Override public boolean markTokenRotated(String h, Instant at) {
+                if (simulateCasGrace.get()) {
+                    underlyingStore.markTokenRotated(h, at.minusSeconds(1));
+                    return false;
+                }
+                return underlyingStore.markTokenRotated(h, at);
+            }
+            @Override public boolean touchFamily(String id, Instant at) {
+                return !failTouch.get() && underlyingStore.touchFamily(id, at);
+            }
+            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return underlyingStore.updateAuthTime(id, a, l); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return underlyingStore.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return underlyingStore.revokeAllLive(at, r); }
+            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return underlyingStore.findLiveFamilies(now); }
+            @Override public int pruneExpired(Instant cutoff) { return underlyingStore.pruneExpired(cutoff); }
+        };
+        AdminPersistentSessionService racingSvc = new AdminPersistentSessionService(baseSettings, racingTouchStore, touchClock);
+
+        // (a) Won CAS then touchFamily fails -> INVALID + clear cookie
+        MockHttpServletResponse resA = new MockHttpServletResponse();
+        racingSvc.issueSession(reqWithUa(CHROME_WIN), resA, "token-owner", AdminAuthMode.TOKEN, touchClock.instant());
+        String tokA = extractCookieValue(resA);
+        failTouch.set(true);
+        MockHttpServletRequest reqA = reqWithUa(CHROME_WIN);
+        reqA.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, tokA));
+        MockHttpServletResponse outResA = new MockHttpServletResponse();
+        assertThat(racingSvc.authenticate(reqA, outResA)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+        assertThat(outResA.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+
+        // (b) Within grace + stale lastSeenAt + touchFamily fails -> INVALID + clear cookie
+        failTouch.set(false);
+        MockHttpServletResponse resB = new MockHttpServletResponse();
+        racingSvc.issueSession(reqWithUa(CHROME_WIN), resB, "token-owner", AdminAuthMode.TOKEN, touchClock.instant());
+        String tokB = extractCookieValue(resB);
+        touchClock.advance(Duration.ofSeconds(120));
+        // Rotate tokB cleanly at t=120s? Wait - we need tokB already rotated 1s ago while family.lastSeenAt is >=60s old
+        MockHttpServletRequest reqB1 = reqWithUa(CHROME_WIN);
+        reqB1.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, tokB));
+        simulateCasGrace.set(true);
+        failTouch.set(true);
+        MockHttpServletResponse outResB = new MockHttpServletResponse();
+        assertThat(racingSvc.authenticate(reqB1, outResB)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+        assertThat(outResB.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+
+        // (c) Direct rotatedAt != null grace path + stale lastSeenAt + touchFamily fails (using second replay against tokB now marked rotated)
+        simulateCasGrace.set(false);
+        MockHttpServletRequest reqB2 = reqWithUa(CHROME_WIN);
+        reqB2.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, tokB));
+        MockHttpServletResponse outResB2 = new MockHttpServletResponse();
+        assertThat(racingSvc.authenticate(reqB2, outResB2)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+        assertThat(outResB2.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+
+        // (d) Active HttpSession + stale lastSeenAt + touchFamily fails -> INVALID + clear cookie
+        failTouch.set(false);
+        MockHttpServletResponse resD = new MockHttpServletResponse();
+        MockHttpSession httpD = new MockHttpSession();
+        MockHttpServletRequest loginD = reqWithUa(CHROME_WIN);
+        loginD.setSession(httpD);
+        racingSvc.issueSession(loginD, resD, "token-owner", AdminAuthMode.TOKEN, touchClock.instant());
+        touchClock.advance(Duration.ofSeconds(120));
+        failTouch.set(true);
+        MockHttpServletRequest reqD = reqWithUa(CHROME_WIN);
+        reqD.setSession(httpD);
+        MockHttpServletResponse outResD = new MockHttpServletResponse();
+        assertThat(racingSvc.authenticate(reqD, outResD)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+        assertThat(outResD.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
     }
 
     private static final class MutableClock extends Clock {

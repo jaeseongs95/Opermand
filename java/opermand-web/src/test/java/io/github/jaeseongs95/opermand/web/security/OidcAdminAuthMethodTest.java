@@ -623,7 +623,7 @@ class OidcAdminAuthMethodTest {
                     .andReturn().getResponse().getContentAsString();
                 assertThat(JsonMapper.builder().build().readTree(probe2).path("stepUpFresh").asBoolean()).isTrue();
 
-                // 6. Abandoned ?stepUp=1 followed by plain /oauth2/authorization/oidc clears STEP_UP_CHALLENGE_ATTR and denies iat fallback
+                // 6. Abandoned ?stepUp=true followed by plain /oauth2/authorization/oidc clears STEP_UP_CHALLENGE_ATTR and denies iat fallback
                 authTimeHolder.set(null);
                 issuedAtHolder.set(Instant.now());
                 StartSession s6Start = startOidcFlow(mvc, nonceHolder, null, null, false);
@@ -638,7 +638,7 @@ class OidcAdminAuthMethodTest {
 
                 MvcResult abandonedStepUp = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
                         .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
-                        .queryParam("stepUp", "1")
+                        .queryParam("stepUp", "true")
                         .session(s6Session))
                     .andExpect(status().isFound())
                     .andReturn();

@@ -273,6 +273,8 @@ class SensitiveTextTest {
         }
         assertThat(new SensitiveText("grep '[a-z]' app.log").isSensitive()).isFalse();
         assertThat(new SensitiveText("grep \"[*]\" app.log").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat \"\\*unclosed").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat \"unclosed").isSensitive()).isFalse();
 
         for (String recursiveDiffOrGrep : new String[] {
             "diff -ruN /dev/null ~",
