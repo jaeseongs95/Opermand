@@ -154,6 +154,8 @@ Core environment variables supported by Opermand 4.2.0:
 | [v3.0.1 Release Notes](docs/releases/v3.0.1.md) | 3.0.1 Admin UI localization and ergonomics fixes ([한국어](docs/releases/v3.0.1.ko.md)) |
 | [v3.0.0 Release Notes](docs/releases/v3.0.0.md) | Detailed 3.0.0 highlights and 2.x upgrade guide ([한국어](docs/releases/v3.0.0.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
+| [Contributing Policy](CONTRIBUTING.md) | Sole-copyright contribution policy and maintainer verification commands ([한국어](CONTRIBUTING.ko.md)) |
+| [Client Installation](docs/client-install.md) | PC client setup, multi-origin `completion-watch.json`, and 3-host completion hooks ([한국어](docs/client-install.ko.md)) |
 | [Architecture](docs/architecture.md) | System components and trust boundaries ([한국어](docs/architecture.ko.md)) |
 | [Administrator Sign-In](docs/admin-login.md) | Token and OIDC browser authentication ([한국어](docs/admin-login.ko.md)) |
 | [MCP Tool Contract](docs/mcp-tools.md) | Public tool schemas, operation states, and error codes ([한국어](docs/mcp-tools.ko.md)) |
@@ -178,5 +180,7 @@ cd java
 ## License
 
 Opermand (version 3.0.0 and later) is licensed under the [GNU Affero General Public License, version 3 or (at your option) any later version](LICENSE) (`AGPL-3.0-or-later`), subject to the Section 7 additional terms and Section 13 Corresponding Source offer notice in [ADDITIONAL-TERMS.en.md](ADDITIONAL-TERMS.en.md) ([한국어](ADDITIONAL-TERMS.ko.md)).
+
+A separate commercial license is available from the copyright holder (`Jaeseong Song`). To preserve sole copyright ownership for dual licensing, this repository does not accept external pull requests or code contributions; see [CONTRIBUTING.md](CONTRIBUTING.md) ([한국어](CONTRIBUTING.ko.md)).
 
 Releases up to and including `2.4.2` were published under the MIT License; MIT terms continue to apply only to copies of those previously published releases. Files carrying their own notices (`native/freerdp-input/` and `java/gradle/wrapper/`, `Apache-2.0`) retain their respective licenses.

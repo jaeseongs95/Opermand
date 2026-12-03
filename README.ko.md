@@ -154,6 +154,8 @@ Opermand 4.2.0이 지원하는 핵심 환경변수입니다:
 | [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md) | 3.0.1 관리자 UI 다국어화 및 사용성 개선 ([English](docs/releases/v3.0.1.md)) |
 | [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md) | 3.0.0 주요 변경 사항 및 2.x 업그레이드 안내 ([English](docs/releases/v3.0.0.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
+| [기여 정책](CONTRIBUTING.ko.md) | 단독 저작권 기반 기여 정책 및 유지관리자 검증 명령 ([English](CONTRIBUTING.md)) |
+| [클라이언트 설치](docs/client-install.ko.md) | PC 클라이언트 설치, 다중 오리진 `completion-watch.json` 및 3개 호스트 완료 훅 ([English](docs/client-install.md)) |
 | [아키텍처](docs/architecture.ko.md) | 시스템 구성요소와 신뢰 경계 ([English](docs/architecture.md)) |
 | [관리자 로그인 안내](docs/admin-login.ko.md) | 토큰 및 OIDC 브라우저 인증 안내 ([English](docs/admin-login.md)) |
 | [MCP 도구 계약](docs/mcp-tools.ko.md) | 공개 도구 스키마, 작업 상태, 오류 코드 ([English](docs/mcp-tools.md)) |
@@ -178,5 +180,7 @@ cd java
 ## 라이선스
 
 Opermand(3.0.0 이상)는 [GNU Affero General Public License 3판 또는 (선택에 따라) 그 이후 판](LICENSE)(`AGPL-3.0-or-later`)으로 배포하며, 제7조 추가 조항과 제13조 대응 소스 제공 고지는 [ADDITIONAL-TERMS.ko.md](ADDITIONAL-TERMS.ko.md)([English](ADDITIONAL-TERMS.en.md))에 따릅니다.
+
+저작권자(`Jaeseong Song`)로부터 별도의 상용 라이선스를 취득할 수 있습니다. 듀얼 라이선스를 위한 단독 저작권 유지를 위해 이 저장소는 외부 pull request와 코드 기여를 받지 않으며, 자세한 정책은 [CONTRIBUTING.ko.md](CONTRIBUTING.ko.md)([English](CONTRIBUTING.md))를 참고하세요.
 
 `2.4.2` 이하 릴리즈는 MIT 라이선스로 공개되었으며, MIT 조건은 이미 공개된 해당 릴리즈 사본에만 계속 적용됩니다. 자체 라이선스 고지가 포함된 파일(`native/freerdp-input/`, `java/gradle/wrapper/`, `Apache-2.0`)은 각 라이선스를 유지합니다.
