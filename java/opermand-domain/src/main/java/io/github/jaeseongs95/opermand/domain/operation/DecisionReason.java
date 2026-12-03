@@ -17,16 +17,14 @@ public enum DecisionReason {
     /** A download the rule allows to run without the owner. */
     AUTOMATIC_DOWNLOAD,
     /** No rule of the owner covers the request: the owner decides. */
-    NO_MATCHING_RULE,
-    /** An agent CLI operation is never judged by a rule: the owner starts it (decision Q10). */
-    AGENT_CLI_REVIEW;
+    NO_MATCHING_RULE;
 
     /** True for the reasons under which the server starts an operation by itself. */
     public boolean isAutomatic() {
         return switch (this) {
             case COMMAND_SET, TEST_SERVER_BYPASS, READ_ONLY, AUTOMATIC_UPLOAD, AUTOMATIC_DOWNLOAD -> true;
             case POLICY_DENIED, SOURCE_EXECUTION_NOT_ENABLED, SOURCE_PRIVILEGE_POLICY_REVIEW, SOURCE_COMMAND_POLICY_REVIEW, SUDO_NOT_ENABLED,
-                NO_MATCHING_RULE, AGENT_CLI_REVIEW -> false;
+                NO_MATCHING_RULE -> false;
         };
     }
 

@@ -4,5 +4,6 @@ package io.github.jaeseongs95.opermand.app.audit;
 public enum AuditSubjectKind {
     OPERATION,
     DEVICE,
+    TARGET,
     NONE
 }

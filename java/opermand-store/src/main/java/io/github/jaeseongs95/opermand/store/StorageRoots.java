@@ -24,6 +24,11 @@ public record StorageRoots(Path artifacts, Path outputs, Path attachments, Path 
         this(artifacts, outputs, deriveFolder(artifacts, "attachments"), deriveFolder(artifacts, "keyring"));
     }
 
+    /** Folder holding encrypted write-only SSH secrets entered for dynamically managed target profiles. */
+    public Path targetSecrets() {
+        return deriveFolder(artifacts, "target-secrets");
+    }
+
     private static Path deriveFolder(Path artifacts, String name) {
         Objects.requireNonNull(artifacts, "artifacts");
         Path fileName = artifacts.getFileName();

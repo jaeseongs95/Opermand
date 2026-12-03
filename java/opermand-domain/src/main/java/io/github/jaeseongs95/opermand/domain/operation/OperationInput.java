@@ -6,7 +6,7 @@ import io.github.jaeseongs95.opermand.domain.id.CanonicalForm;
  * What an operation is asked to do, one variant per {@link OperationKind}. The input is part of the operation's contract: it never changes after the operation is
  * accepted, and a second request with the same key and a different input is a conflict, not the same operation (2.x operation-store.mjs:153-155, 170-174).
  */
-public sealed interface OperationInput permits CommandInput, SourceInput, UploadInput, DownloadInput, AgentCliInput {
+public sealed interface OperationInput permits CommandInput, SourceInput, UploadInput, DownloadInput {
 
     /** The kind of operation this input belongs to. */
     OperationKind kind();

@@ -20,7 +20,6 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.CancellationRequest;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
@@ -80,13 +79,7 @@ class OperationMapper {
             case CancellationRequest.NotRequested notRequested -> null;
             case CancellationRequest.RequestedAt requested -> requested.instant();
         };
-        String inputDigest = switch (s.input()) {
-            case AgentCliInput cli -> cli.intentDigest().hex();
-            case CommandInput command -> null;
-            case SourceInput source -> null;
-            case UploadInput upload -> null;
-            case DownloadInput download -> null;
-        };
+        String inputDigest = null;
         return switch (s.settlement()) {
             case Settlement.Unsettled unsettled -> new OperationRow(s.id().value(), s.requestKey().value(), s.owner().value(), s.targetId().value(), s.targetRevision().hex(),
                 s.kind(), s.state(), s.version(), s.approvalMode(), s.profile().value(), inputDigest, s.contractDigest().hex(), conflictKey, readySequence, s.createdAt(),
@@ -260,10 +253,6 @@ class OperationMapper {
     OperationInput downloadInput(OperationDownloadRow row, String callerContext, String displayContext) {
         return new DownloadInput(RemotePath.parse(row.remotePath()), row.elevation(), fileBinding(row.fileTargetId(), row.fileTargetRevision()),
             new Utf8Text(callerContext), new Utf8Text(displayContext));
-    }
-
-    OperationInput agentCliInput(OperationRow row) {
-        return new AgentCliInput(new Digest(Objects.requireNonNull(row.inputDigest(), "inputDigest of an agent CLI operation")));
     }
 
     DecisionRecord decision(OperationDecisionRow row) {

@@ -21,7 +21,7 @@ flowchart LR
 - **Audited Command Execution**: Submit multiline Linux shell commands, Windows PowerShell commands, and explicit Python scripts with persistent operation IDs (`targets`, `submit`, `observe`), deterministic command policy rules, and configurable per-target queues and concurrency limits.
 - **Out-of-Context File Transfer**: Stage files via direct HTTPS with private UUID references (`files copy`, `files move`, `files stat`, `files remove`) so binary payloads never pass through model context as base64.
 - **Managed OS Desktop Control**: Open scoped desktop leases to observe frames, send keyboard/pointer input, and close sessions on configured Linux X11 or RFB targets.
-- **Administrator Web Portal**: Review pending approvals, manage up to 32 targets and policies, issue/revoke device tokens, inspect execution history, and reconcile interrupted operations.
+- **Administrator Web Portal**: Attach, edit, toggle, test connectivity, and detach SSH targets dynamically without restarting, review pending approvals, manage command policies and capacity overrides, issue/revoke device tokens, inspect execution history, and reconcile interrupted operations.
 - **Java 25 Multi-Module Server**: Built on Java 25 and Spring Boot 4 with H2-backed durable state, built-in expand/contract schema migrations, optional HashiCorp Vault secret resolution, and OIDC or token-based administrator authentication.
 
 ## Prerequisites
@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.5.0 .
+docker build -f docker/Dockerfile.java -t opermand:4.0.0 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.5.0
+  opermand:4.0.0
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 3.5.0:
+Core environment variables supported by Opermand 4.0.0:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -126,7 +126,7 @@ Core environment variables supported by Opermand 3.5.0:
 | `BRIDGE_VAULT_URL` | No | `""` | Optional `https://` HashiCorp Vault endpoint for secret references (`BRIDGE_VAULT_MOUNT`, default `secret`) |
 | `BRIDGE_SOURCE_URL` | No | `""` | Optional `https://` Corresponding Source URL shown in the Admin UI footer and MCP instructions |
 
-> **Upgrading from 2.x or earlier 3.x**: Opermand `3.5.0` adds a dedicated `/sessions` admin session management console, persistent rotating administrator browser sessions (`15m–30d` policy, default `1d`), one-click release self-update with automatic rollback and full pre-migration config validation, built-in schema `V16` session expiration tracking, and stricter `strict` host key (`BRIDGE_HOST_KEY_MODE=strict`), client CLI, desktop step-up, and command/sync inspection defaults. See [v3.5.0 Release Notes](docs/releases/v3.5.0.md), [v3.4.3 Release Notes](docs/releases/v3.4.3.md), [v3.4.2 Release Notes](docs/releases/v3.4.2.md), [v3.4.1 Release Notes](docs/releases/v3.4.1.md), [v3.4.0 Release Notes](docs/releases/v3.4.0.md), [v3.3.0 Release Notes](docs/releases/v3.3.0.md), [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
+> **Upgrading from 2.x or 3.x**: Opermand `4.0.0` removes the legacy Agent CLI endpoints (`/api/agent-cli*`), `AGENT_CLI_*` operation kinds, Admin Console tab, and `agent_cli_request` table (`V17` migration), and introduces DB-backed dynamic SSH target server management (`V18`) with live hot-reload, hybrid credentials plus AES-256-GCM write-only vault storage, and live SSH connection testing from `/servers`. See [v4.0.0 Release Notes](docs/releases/v4.0.0.md), [v3.5.0 Release Notes](docs/releases/v3.5.0.md), [v3.4.3 Release Notes](docs/releases/v3.4.3.md), [v3.4.2 Release Notes](docs/releases/v3.4.2.md), [v3.4.1 Release Notes](docs/releases/v3.4.1.md), [v3.4.0 Release Notes](docs/releases/v3.4.0.md), [v3.3.0 Release Notes](docs/releases/v3.3.0.md), [v3.2.2 Release Notes](docs/releases/v3.2.2.md), [v3.2.1 Release Notes](docs/releases/v3.2.1.md), [v3.2.0 Release Notes](docs/releases/v3.2.0.md), [v3.1.0 Release Notes](docs/releases/v3.1.0.md), [v3.0.1 Release Notes](docs/releases/v3.0.1.md), [v3.0.0 Release Notes](docs/releases/v3.0.0.md), and [CHANGELOG.md](CHANGELOG.md) before upgrading.
 
 ## Security Model
 - **Strict Separation of Boundaries**: MCP authentication, administrator authentication (`token` or `oidc`), target SSH account permissions, and optional remote desktop credentials are enforced independently.
@@ -139,7 +139,8 @@ Core environment variables supported by Opermand 3.5.0:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v3.5.0 Release Notes](docs/releases/v3.5.0.md) | Latest 3.5.0 dedicated `/sessions` console, session/step-up/command hardening, and concurrency fixes ([한국어](docs/releases/v3.5.0.ko.md)) |
+| [v4.0.0 Release Notes](docs/releases/v4.0.0.md) | Latest 4.0.0 dynamic target server management (`V18`), encrypted write-only vault, and Agent CLI removal (`V17`) ([한국어](docs/releases/v4.0.0.ko.md)) |
+| [v3.5.0 Release Notes](docs/releases/v3.5.0.md) | 3.5.0 dedicated `/sessions` console, session/step-up/command hardening, and concurrency fixes ([한국어](docs/releases/v3.5.0.ko.md)) |
 | [v3.4.3 Release Notes](docs/releases/v3.4.3.md) | 3.4.3 legacy `profiles.toml` upgrade compatibility & pre-migration validation hotfix ([한국어](docs/releases/v3.4.3.ko.md)) |
 | [v3.4.2 Release Notes](docs/releases/v3.4.2.md) | 3.4.2 session, auth, command, SQL/LRU, installer hardening, and bilingual docs parity ([한국어](docs/releases/v3.4.2.ko.md)) |
 | [v3.4.1 Release Notes](docs/releases/v3.4.1.md) | 3.4.1 OIDC `iat` fallback fix for providers omitting `auth_time` ([한국어](docs/releases/v3.4.1.ko.md)) |

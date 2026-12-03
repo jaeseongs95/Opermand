@@ -143,7 +143,6 @@ public class HttpStatusTable {
             case PARENT_NOT_FOUND, FILE_NOT_FOUND -> HttpStatus.NOT_FOUND;
             case DESTINATION_EXISTS, FILE_CHANGED, PATH_POLICY_UNSUPPORTED -> HttpStatus.CONFLICT;
             case STAGING_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
-            case INSTALL_FAILED -> HttpStatus.INTERNAL_SERVER_ERROR;
         };
     }
 

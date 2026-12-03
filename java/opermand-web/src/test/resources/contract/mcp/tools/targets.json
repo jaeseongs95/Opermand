@@ -83,13 +83,12 @@
                 "capabilities": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["commandShell", "fileTransfer", "elevatedFileTransfer", "pythonSource", "agentCli", "commandNameApproval", "desktop"],
+                  "required": ["commandShell", "fileTransfer", "elevatedFileTransfer", "pythonSource", "commandNameApproval", "desktop"],
                   "properties": {
                     "commandShell": { "enum": ["posix", "windows-powershell-5.1"] },
                     "fileTransfer": { "type": "boolean" },
                     "elevatedFileTransfer": { "type": "boolean" },
                     "pythonSource": { "type": "boolean" },
-                    "agentCli": { "type": "boolean" },
                     "commandNameApproval": { "type": "boolean" },
                     "desktop": { "type": "boolean" }
                   }

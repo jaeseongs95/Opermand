@@ -4,12 +4,13 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
 
 /**
  * The subject an {@link AuditEvent} belongs to (stage 4 design B-12). Each {@link AuditAction} declares which {@link AuditSubjectKind} it requires and
  * {@link AuditEvent}'s constructor enforces that they match.
  */
-public sealed interface AuditSubject permits AuditSubject.OperationSubject, AuditSubject.DeviceSubject, AuditSubject.NoSubject {
+public sealed interface AuditSubject permits AuditSubject.OperationSubject, AuditSubject.DeviceSubject, AuditSubject.TargetSubject, AuditSubject.NoSubject {
 
     /** The kind of this subject. */
     AuditSubjectKind kind();
@@ -58,7 +59,25 @@ public sealed interface AuditSubject permits AuditSubject.OperationSubject, Audi
         }
     }
 
-    /** An audit event with no operation or device subject (for example {@code files stat}). */
+    /** An audit event about a managed target server. */
+    record TargetSubject(TargetId targetId) implements AuditSubject {
+
+        public TargetSubject {
+            Objects.requireNonNull(targetId, "targetId");
+        }
+
+        @Override
+        public AuditSubjectKind kind() {
+            return AuditSubjectKind.TARGET;
+        }
+
+        @Override
+        public String subjectId() {
+            return targetId.value();
+        }
+    }
+
+    /** An audit event with no operation, device, or target subject (for example {@code files stat}). */
     record NoSubject() implements AuditSubject {
 
         @Override

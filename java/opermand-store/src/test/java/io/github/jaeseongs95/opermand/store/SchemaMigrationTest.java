@@ -22,13 +22,14 @@ import io.github.jaeseongs95.opermand.store.migration.Migrations;
 @StoreTest
 class SchemaMigrationTest {
 
-    /** The 36 tables after V1..V15 (V11 operation_reconciliation, V12 desktop_lease, V13 staged_remove, V14 operation_execution_timeline, V15 admin_session_policy / admin_session_family / admin_session_token). */
+    /** The 38 tables after V1..V18 (V17 drops agent_cli_request; V18 adds managed_target_state/managed_profile/managed_target). */
     static final Set<String> TABLES = Set.of("operation", "operation_event", "attachment", "operation_command", "operation_source", "operation_upload", "operation_download",
         "operation_decision", "operation_result", "operation_reconciliation", "operation_execution_timeline", "operation_slot", "operation_fence",
         "artifact", "artifact_chunk", "staged_action", "staged_remove", "command_output", "command_output_format", "command_output_page", "command_policy", "command_policy_rule",
-        "command_policy_name", "agent_cli_request", "maintenance_reservation", "runtime_capacity",
+        "command_policy_name", "maintenance_reservation", "runtime_capacity",
         "runtime_capacity_target", "storage_budget", "audit_record", "audit_refusal_streak", "device_token", "device_token_revocation", "desktop_lease",
-        "admin_session_policy", "admin_session_family", "admin_session_token");
+        "admin_session_policy", "admin_session_family", "admin_session_token",
+        "managed_target_state", "managed_profile", "managed_target");
 
     private final JdbcTemplate jdbc;
     private final DataSource dataSource;
@@ -39,26 +40,27 @@ class SchemaMigrationTest {
     }
 
     @Test
-    @DisplayName("S2-DB-01: the migration of an empty database creates exactly the 36 tables")
+    @DisplayName("S2-DB-01: the migration of an empty database creates the 38 tables")
     void createsTheThirtyThreeTables() {
         List<String> names = jdbc.queryForList(
             "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = CURRENT_SCHEMA AND TABLE_TYPE = 'BASE TABLE'", String.class);
         Set<String> product = new TreeSet<>(names);
 
-        assertThat(TABLES).hasSize(36);
+        assertThat(TABLES).hasSize(38);
         assertThat(product).isEqualTo(new TreeSet<>(TABLES));
     }
 
     @Test
-    @DisplayName("S2-DB-01 / B-2: the applied scripts are V1 to V16, each once as attempt 1, and a second migration runs nothing")
+    @DisplayName("S2-DB-01 / B-2: the applied scripts are V1 to V18, each once as attempt 1, and a second migration runs nothing")
     void aSecondRunChangesNothing() {
         List<String> applied = jdbc.query("SELECT version, attempt, outcome FROM portal_meta.expand_history ORDER BY version, attempt",
             (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
         assertThat(applied).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED", "7/1/SUCCEEDED", "8/1/SUCCEEDED",
-            "9/1/SUCCEEDED", "10/1/SUCCEEDED", "11/1/SUCCEEDED", "12/1/SUCCEEDED", "13/1/SUCCEEDED", "14/1/SUCCEEDED", "15/1/SUCCEEDED", "16/1/SUCCEEDED");
+            "9/1/SUCCEEDED", "10/1/SUCCEEDED", "11/1/SUCCEEDED", "12/1/SUCCEEDED", "13/1/SUCCEEDED", "14/1/SUCCEEDED", "15/1/SUCCEEDED", "16/1/SUCCEEDED", "17/1/SUCCEEDED",
+            "18/1/SUCCEEDED");
 
         assertThat(new Migrations(Clock.systemUTC(), dataSource).expand()).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(16L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(18L);
     }
 
     @Test

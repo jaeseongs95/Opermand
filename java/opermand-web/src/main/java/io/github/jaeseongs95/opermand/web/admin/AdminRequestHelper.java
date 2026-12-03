@@ -39,7 +39,6 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
@@ -236,7 +235,6 @@ public class AdminRequestHelper {
     private static boolean isHighRisk(Operation operation, CommandClassifier classifier) {
         return switch (operation.input()) {
             case SourceInput ignored -> true;
-            case AgentCliInput ignored -> true;
             case UploadInput upload -> upload.overwrite() == OverwriteMode.REPLACE || upload.elevation() == Elevation.SUDO;
             case DownloadInput download -> download.elevation() == Elevation.SUDO;
             case CommandInput command -> {

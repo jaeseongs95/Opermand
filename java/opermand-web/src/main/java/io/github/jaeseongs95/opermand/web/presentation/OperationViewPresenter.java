@@ -234,7 +234,6 @@ public class OperationViewPresenter {
             caps.fileTransfer(),
             caps.elevatedFileTransfer(),
             caps.pythonSource(),
-            caps.agentCli(),
             caps.commandNameApproval(),
             desktopBackend != null && !(target.desktop() instanceof DesktopSettings.NoDesktop)
         );
@@ -366,37 +365,6 @@ public class OperationViewPresenter {
         };
         String fileName = op.input() instanceof UploadInput up ? up.fileName().value() : null;
         AdminOperationView.ReconciliationView reconciliation = op.reconciledAs().map(this::presentReconciliationView).orElse(null);
-        if (op.kind() == OperationKind.AGENT_CLI) {
-            return new AdminOperationView(
-                op.id().value(),
-                op.requestKey().value(),
-                op.kind().wire(),
-                op.state().wire(),
-                op.targetId().value(),
-                op.targetRevision().hex(),
-                null,
-                op.createdAt().toEpochMilli(),
-                op.expiry() instanceof Deadline.At at ? at.instant().toEpochMilli() : null,
-                op.settlement() instanceof Settlement.Settled s ? s.finishedAt().toEpochMilli() : null,
-                computeFailed(op),
-                op.audit() == AuditState.FAILED,
-                computeFailureCode(op),
-                op.settlement() instanceof Settlement.Settled s ? toRemoteOutcome(s.certainty()).wire() : null,
-                null,
-                computeDiagnostic(op),
-                null,
-                computeExecution(op),
-                null,
-                null,
-                null,
-                null,
-                waitTimedOut,
-                null,
-                null,
-                null,
-                reconciliation
-            );
-        }
         OperationData data = presentOperation(op, waitTimedOut, outputPage);
         return new AdminOperationView(
             data.id(),
@@ -725,7 +693,6 @@ public class OperationViewPresenter {
             case SOURCE -> OperationKindWire.SOURCE;
             case UPLOAD -> OperationKindWire.UPLOAD;
             case DOWNLOAD -> OperationKindWire.DOWNLOAD;
-            case AGENT_CLI -> OperationKindWire.COMMAND;
         };
     }
 

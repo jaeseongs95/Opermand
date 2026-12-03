@@ -39,7 +39,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
@@ -232,7 +231,7 @@ class JdbcOperationJournalTest {
     }
 
     @Test
-    @DisplayName("S2-ST-05: every kind of input is stored and read back as the same value (source, upload with and without binding, download, agent CLI)")
+    @DisplayName("S2-ST-05: every kind of input is stored and read back as the same value (source, upload with and without binding, download)")
     void everyInputKindRoundTrips() {
         Digest hex = new Digest("1".repeat(64));
         List<OperationInput> inputs = List.of(
@@ -241,8 +240,7 @@ class JdbcOperationJournalTest {
                 new FileBinding.Bound(new FileTargetBinding(new TargetId("alpha"), TargetRevision.of("0".repeat(64)))), UploadProtocol.MCP_JSON_V1),
             new UploadInput(new ArtifactId("3".repeat(48)), RemotePath.parse("C:\\data\\a.txt"), new FileName("a.txt"), 0, hex, OverwriteMode.REPLACE, Elevation.NONE,
                 new FileBinding.Unbound(), UploadProtocol.UNSPECIFIED),
-            new DownloadInput(RemotePath.parse("/var/log/x"), Elevation.SUDO, new FileBinding.Unbound(), new Utf8Text("c"), new Utf8Text("d")),
-            new AgentCliInput(hex));
+            new DownloadInput(RemotePath.parse("/var/log/x"), Elevation.SUDO, new FileBinding.Unbound(), new Utf8Text("c"), new Utf8Text("d")));
         int number = 0;
         for (OperationInput input : inputs) {
             NewOperation spec = NewOperation.of(digester, fx.requestKey("kind" + number++), new OwnerId("owner"), new TargetId("alpha"), TargetRevision.of(JournalFixture.REVISION),

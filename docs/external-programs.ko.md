@@ -24,7 +24,7 @@
 
 포털이 이 프로그램을 실행하는 것이 아니다. SSH 채널로 대상에 보내면 대상이 실행한다. 대상에는 JVM이 없으며, 승인된 명령을 대상에서 실행하는 것이 제품의 기능이다. 포털 호스트의 Java 클래스는 문장을 만들어 보낼 수 있을 뿐이다. 그래서 이 절의 프로그램은 어느 것도 Java로 대체할 수 없고, 포털 호스트에서 시작하지도 않는다.
 
-이 절의 명령은 사용자가 제출한 명령과 원문을 제외하면 모두 고정 문장이다. 고정 명령에 넣는 값은 검증을 마친 값(고정 목록에서 고른 SFTP 서버 프로그램의 경로, 에이전트 CLI 릴리스의 구성 요소, 숨은 링크 검사에서는 스크립트가 해독만 하고 실행하지 않는 base64 데이터인 전송 경로)뿐이며, 각 값은 대상 셸에 맞게 적는다. 고정 명령에는 호출자의 자유 문장이 들어가지 않는다.
+이 절의 명령은 사용자가 제출한 명령과 원문을 제외하면 모두 고정 문장이다. 고정 명령에 넣는 값은 검증을 마친 값(고정 목록에서 고른 SFTP 서버 프로그램의 경로, 숨은 링크 검사에서는 스크립트가 해독만 하고 실행하지 않는 base64 데이터인 전송 경로)뿐이며, 각 값은 대상 셸에 맞게 적는다. 고정 명령에는 호출자의 자유 문장이 들어가지 않는다.
 
 ### 승인된 요청의 실행
 
@@ -45,17 +45,6 @@ POSIX 대상에서 상승한 파일 작업은 SFTP로 한다. 외부 프로그�
 | `sudo -n <sftp-server>` | 비밀번호를 묻지 않고 SFTP 서버 프로그램을 상승한 권한으로 띄운다. 들어가는 값은 고정 목록의 경로뿐이다. | 권한 상승은 대상이 계정에 권한을 주는 수단이다. 대상의 운영체제가 수행하고, 포털 호스트는 요청할 수 있을 뿐이다. |
 | `sudo -n true` | 상승 계획의 점검이다. 계정이 비밀번호 없이 `sudo -n`을 쓸 수 있으면 0으로 끝난다(`sftp.ElevationProbe`, `platform.LinuxTargetPlatform`). | 위와 같다. |
 
-### 에이전트 CLI 설치기의 고정 명령
-
-설치기는 패키지를 Java로 검증하고(소유자가 승인한 릴리스에 대한 SHA-512) SFTP로 올린다. 그 밖의 일은 모두 SFTP와 Java가 한다. 디렉터리 만들기, 현재 릴리스 읽기, 패키지의 `package/package.json`에서 버전 읽기(Jackson), `current` 전환, 정리이다. 전환은 심볼릭 링크 `current.next`를 만들어 `posix-rename@openssh.com`으로 `current`를 교체한다. 서버가 이를 광고하지 않으면 옛 링크를 지운 뒤 새 링크의 이름을 바꾼다. 심볼릭 링크를 거절하는 서버(Win32-OpenSSH)는 같은 값을 포인터 파일 `current.txt`에 두고 같은 방식으로 교체한다(`cli.CurrentLink`, `cli.AgentCliInstaller`). 명령은 하나만 남는다. 로그인 계정의 홈 디렉터리 아래에서 패키지를 푸는 것이다(`platform.AgentCliStep.UNPACK`, `LinuxTargetPlatform.agentCliPlan`과 `WindowsTargetPlatform.agentCliPlan`이 만든다). 설치된 것은 실행하지 않는다.
-
-| 명령 | 어디서 실행하고 무엇에 쓰는가 | 왜 Java로 대체하기 어려운가 |
-| --- | --- | --- |
-| `tar`(`cd <partial 디렉터리> && tar -xzf package.tgz`) | POSIX 대상. 검증한 패키지를 푼다. | 대상이 압축 전체를 한 번에 풀고 파일의 모드를 보존한다. Java가 하면 파일 수천 개를 SFTP로 하나씩 올려야 한다. |
-| `tar.exe`(인코딩한 `powershell.exe` 명령 안에서 `Set-Location ...;tar.exe -xzf package.tgz;exit $LASTEXITCODE`) | Windows 대상(Windows 10 버전 1803 이후, 대상 자체의 프로그램). 검증한 패키지를 푼다. | 위와 같다. 대상의 기본 셸이 `cmd.exe`이므로 위의 PowerShell 래퍼를 거친다. |
-
-Windows 대상에서는 서버가 권한 없이 심볼릭 링크를 만들지 않으므로 `current` 전환에 포인터 파일 `current.txt`를 쓴다. 설치기는 설치 완료를 보고하기 전에 `current`를 다시 읽어 확인한다. 실제 Windows 서버에서는 아직 확인하지 않았다(시험 S3-RW). 릴리스 카탈로그 어댑터가 구현되기 전(4단계)에는 조립이 「받을 패키지가 없다」고 답하며, 이때 설치는 대상에 아무것도 보내지 않는다.
-
 고정 명령은 코드(`LinuxTargetPlatform`, `WindowsTargetPlatform`, `SudoSftpChannels`, `ElevationProbe`)에, 고정 문장은 `src/main/resources/ssh/remote/`의 리소스에 둔다. 모델이나 대상에 보내는 문장은 고정이며, 사용자가 제출하고 소유자가 승인한 명령과 원문을 제외하면 사용자 입력으로 만들지 않는다.
 
 ## 설치·빌드·지속적 통합
@@ -70,5 +59,5 @@ Windows 대상에서는 서버가 권한 없이 심볼릭 링크를 만들지 �
 ## 확인하는 방법
 
 - ArchUnit 규칙 A-PROCESS는 `ProcessBuilder`와 `Runtime.exec`를 허용 목록의 클래스로만 제한하고, 규칙 A-NO-LOCAL-PROCESS는 `portal-ssh`가 그 목록에 오르지 못하게 한다.
-- 시험 S3-AG-10(`AgentCliPlansTest`)은 각 플랫폼의 에이전트 CLI 계획의 원격 명령을 고정한다. 패키지 풀기 하나뿐이고, 검증한 릴리스 구성 요소로만 만들며, 설치된 프로그램을 실행하는 단계가 없다. 시험 S3-TP-04(`RemoteScriptsTest`)는 `src/main/resources/ssh/remote/`의 고정 문장의 SHA-256을 고정한다.
+- 시험 S3-TP-04(`RemoteScriptsTest`)는 `src/main/resources/ssh/remote/`의 고정 문장의 SHA-256을 고정한다.
 - 프로그램을 시작하는 코드를 더하는 변경에서는 같은 변경으로 이 문서에 그 프로그램과 Java로 대체하기 어려운 이유를 더한다.

@@ -107,41 +107,6 @@
     "responseShape": "200 releaseChecker.check({refresh}) or, without a checker, {currentVersion, latestVersion:null, updateAvailable:false, status:'unavailable', releaseUrl:'https://github.com/jaeseongs95/Opermand/releases', publishedAt:null, checkedAt}; non-GET => 405 {error:'Method not allowed'}"
   },
   {
-    "port": "admin", "method": "GET", "pathPattern": "^/api/agent-cli$", "source": "src/adapters/http/protocol.mjs:176",
-    "auth": "admin-api, GET in the allow-list (admin-policy.mjs:34). Registered only when the agentCli service exists.",
-    "auth30": "owner",
-    "requestShape": "none",
-    "responseShape": "200 agentCli.get() (fields: 미확인)"
-  },
-  {
-    "port": "admin", "method": "GET", "pathPattern": "^/api/agent-cli/history$", "source": "src/adapters/http/protocol.mjs:177-183",
-    "auth": "admin-api, GET in the allow-list; if an Origin header is present it must equal adminOrigin (admin-policy.mjs:32,34).",
-    "auth30": "owner",
-    "requestShape": "query exactly targetId, provider, or targetId, provider, before, beforeId; each exactly once; before matches ^[1-9][0-9]{0,15}$ (converted to Number); otherwise thrown => generic 409",
-    "responseShape": "200 agentCli.history(fields) (fields: 미확인)"
-  },
-  {
-    "port": "admin", "method": "GET", "pathPattern": "^/api/agent-cli/lookup$", "source": "src/adapters/http/protocol.mjs:184-189",
-    "auth": "admin-api, GET in the allow-list (admin-policy.mjs:34).",
-    "auth30": "owner",
-    "requestShape": "query exactly key, targetId, provider; each exactly once",
-    "responseShape": "200 agentCli.lookup(fields); when value.found === true: {...value, job: presentJob(value.job)}; otherwise value as is"
-  },
-  {
-    "port": "admin", "method": "GET", "pathPattern": "^/api/agent-cli/requests/([a-f0-9]{48})$", "source": "src/adapters/http/protocol.mjs:190-191",
-    "auth": "admin-api, GET in the allow-list (admin-policy.mjs:34).",
-    "auth30": "owner",
-    "requestShape": "none",
-    "responseShape": "200 {...agentCli.request(id), job: presentJob(value.job)}"
-  },
-  {
-    "port": "admin", "method": "POST", "pathPattern": "^/api/agent-cli/(preview|submit|start|reconcile|login-status)$", "source": "src/adapters/http/protocol.mjs:192-200",
-    "auth": "admin-api; POST + Origin == adminOrigin (admin-policy.mjs:33-35). Registered only when the agentCli service exists.",
-    "auth30": "owner",
-    "requestShape": "Content-Type exactly application/json else 415 {error:'JSON required'}; body at most 8192 bytes else 413 {error:'CLI request too large'}; invalid JSON/UTF-8 => 400 {error:'Invalid JSON'}; body fields: 미확인 (src/application/agent-cli.mjs)",
-    "responseShape": "200 agentCli[<action>](body); for submit and start the result is wrapped with presentJob(); non-POST => 405 {error:'Method not allowed'}"
-  },
-  {
     "port": "admin", "method": "GET", "pathPattern": "^/api/automation-metrics$", "source": "src/adapters/http/protocol.mjs:201",
     "auth": "admin-api, GET in the allow-list (admin-policy.mjs:34). Registered only when automationMetrics exists.",
     "auth30": "owner",
@@ -456,6 +421,41 @@
     "auth30": "owner",
     "requestShape": "application/json {acknowledged:true, expectedTag?}",
     "responseShape": "200 {status, fromVersion, toVersion, message, restartScheduled}"
+  },
+  {
+    "port": "admin", "method": "GET", "pathPattern": "^/api/targets/manage$", "source": "3.0 only: ",
+    "auth": "authenticated owner",
+    "auth30": "owner",
+    "requestShape": "no query string",
+    "responseShape": "200 {version, updatedAt, targets, profiles}"
+  },
+  {
+    "port": "admin", "method": "POST", "pathPattern": "^/api/targets/manage$", "source": "3.0 only: ",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up",
+    "auth30": "owner",
+    "requestShape": "application/json attach command (no query string, <= 65536 bytes)",
+    "responseShape": "201 {version, target}"
+  },
+  {
+    "port": "admin", "method": "PUT", "pathPattern": "^/api/targets/manage/([a-z][a-z0-9_-]{0,31})$", "source": "3.0 only: ",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up",
+    "auth30": "owner",
+    "requestShape": "application/json update command (no query string, <= 65536 bytes)",
+    "responseShape": "200 {version, target}"
+  },
+  {
+    "port": "admin", "method": "DELETE", "pathPattern": "^/api/targets/manage/([a-z][a-z0-9_-]{0,31})$", "source": "3.0 only: ",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up",
+    "auth30": "owner",
+    "requestShape": "query expectedVersion=<long>",
+    "responseShape": "200 {version, id}"
+  },
+  {
+    "port": "admin", "method": "POST", "pathPattern": "^/api/targets/manage/([a-z][a-z0-9_-]{0,31})/test$", "source": "3.0 only: ",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up",
+    "auth30": "owner",
+    "requestShape": "no query string",
+    "responseShape": "200 {id, reachable, statusCode, summary, latencyMs}"
   },
   {
     "port": "admin", "method": "*", "pathPattern": "(any other admin path)", "source": "src/adapters/http/protocol.mjs:289,304-306",

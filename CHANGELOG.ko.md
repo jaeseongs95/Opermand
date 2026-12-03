@@ -8,6 +8,19 @@
 
 ## [미발행]
 
+## [4.0.0] - 2026-12-03
+
+> `v4.0.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.0.0.ko.md](docs/releases/v4.0.0.ko.md)([English](docs/releases/v4.0.0.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **Write-Only 암호화 대상 자격증명 보관소 및 단계적 재인증**: UI에서 입력한 SSH 개인키·비밀번호·패스프레이즈를 `<dataDir>/target-secrets/`에 AES-256-GCM으로 암호화 저장(DB 칼럼·API 응답 비노출)하고, 모든 `/api/targets/manage/**` 변경·SSH 연결 테스트에 `OWNER` + 단계적 재인증을 강제하며 자기 참조 및 순환 점프 호스트 체인을 차단했습니다.
+
+### 신규 기능
+- **동적 대상 서버 관리 및 실시간 Hot-Reload**: `V18__managed_targets.sql` DB 영속화, 재시작 없는 `LiveTargetRegistry` 원자적 교체, 하이브리드 자격증명 해석(`CompositeSshCredentialSource`), SSH 핸드셰이크 연결 테스트(`MinaSshConnectionTester`), 대상 세션 풀 즉시 제거 및 `/servers` 관리 UI를 추가했습니다.
+
+### 제거됨
+- **에이전트 CLI 기능 (호환성 변경)**: `/api/agent-cli*` 엔드포인트, `AGENT_CLI_*` 작업 유형, 관리자 콘솔 에이전트 CLI 탭 및 `agent_cli_request` 테이블(`V17__remove_agent_cli.sql`)을 제거했습니다.
+
 ## [3.5.0] - 2026-12-03
 
 > `v3.5.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v3.5.0.ko.md](docs/releases/v3.5.0.ko.md)([English](docs/releases/v3.5.0.md))에서 확인할 수 있습니다.

@@ -24,7 +24,7 @@ Only the classes named above may start an operating system process: ArchUnit rul
 
 The portal does not run these programs. It sends them to the target through an SSH channel, and the target runs them. The target has no JVM, and executing the approved command on the target is the function of the product: a Java class on the portal host can only build and send the text. For this reason none of the programs in this section can be replaced by Java, and none of them is started on the portal host.
 
-Every command in this section other than the command and the source that the user submitted is fixed text. The only values that are put into a fixed command are validated ones (the path of an SFTP server program, taken from a fixed list, the parts of an agent CLI release, or, for the check for hidden links, the transfer path as base64 data that the script decodes and never runs), written for the shell of the target. A fixed command never contains free text of a caller.
+Every command in this section other than the command and the source that the user submitted is fixed text. The only values that are put into a fixed command are validated ones (the path of an SFTP server program, taken from a fixed list, or, for the check for hidden links, the transfer path as base64 data that the script decodes and never runs), written for the shell of the target. A fixed command never contains free text of a caller.
 
 ### Execution of approved requests
 
@@ -45,17 +45,6 @@ Elevated file work on a POSIX target is SFTP. The one external program is `sudo 
 | `sudo -n <sftp-server>` | Starts the SFTP server program with elevated rights, without asking for a password. The only value in it is a path from the fixed list. | Elevation is the means by which the target gives rights to an account. The operating system of the target performs it, and the portal host can only ask for it. |
 | `sudo -n true` | The probe of the elevation plan: it ends with 0 when `sudo -n` works for the account without a password (`sftp.ElevationProbe`, `platform.LinuxTargetPlatform`). | The same reason. |
 
-### Fixed command of the agent CLI installer
-
-The installer checks the package in Java (SHA-512, against the release that the owner approved) and uploads it over SFTP. Everything else it does is SFTP and Java: the directories, reading the current release, reading the version from `package/package.json` in the package (Jackson), the switch of `current`, and the removals. The switch makes a symbolic link `current.next` and replaces `current` with `posix-rename@openssh.com`; when the server does not offer it, the old link is removed and the new one is renamed in; a server that refuses symbolic links (Win32-OpenSSH) keeps the same value in a pointer file `current.txt`, which is replaced the same way (`cli.CurrentLink`, `cli.AgentCliInstaller`). One command remains, the unpacking of the package under the home directory of the login account (`platform.AgentCliStep.UNPACK`, made by `LinuxTargetPlatform.agentCliPlan` and `WindowsTargetPlatform.agentCliPlan`). Nothing that was installed is run.
-
-| Command | Where it runs and use | Why Java cannot replace it |
-| --- | --- | --- |
-| `tar` (`cd <partial directory> && tar -xzf package.tgz`) | A POSIX target. Unpacks the verified package. | The target unpacks the whole archive at once and keeps the modes of the files; Java would have to put thousands of files one by one over SFTP. |
-| `tar.exe` (in a `powershell.exe` encoded command: `Set-Location ...;tar.exe -xzf package.tgz;exit $LASTEXITCODE`) | A Windows target (Windows 10 version 1803 and later; the program of the target itself). Unpacks the verified package. | The same reason. The default shell of the target is `cmd.exe`, so the command goes through the PowerShell wrapper above. |
-
-On a Windows target the switch of `current` uses the pointer file `current.txt`, because the server does not make symbolic links without a privilege. The installer reads `current` back before it reports the installation as done. This has not been checked against a real Windows server yet (test S3-RW). While the release catalog adapter is not implemented (stage 4), the assembly answers that no package is available, and an installation sends nothing to the target.
-
 The fixed commands are kept in the code (`LinuxTargetPlatform`, `WindowsTargetPlatform`, `SudoSftpChannels`, `ElevationProbe`) and the fixed sentences as resources under `src/main/resources/ssh/remote/`. Text that is sent to a model or a target is fixed and never built from user input, except the command and the source that the user submitted and the owner approved.
 
 ## Installation, build and continuous integration
@@ -70,5 +59,5 @@ The fixed commands are kept in the code (`LinuxTargetPlatform`, `WindowsTargetPl
 ## Where this is checked
 
 - ArchUnit rule A-PROCESS limits `ProcessBuilder` and `Runtime.exec` to the classes on the allow list; rule A-NO-LOCAL-PROCESS keeps `portal-ssh` off that list for good.
-- Test S3-AG-10 (`AgentCliPlansTest`) fixes the remote commands of the agent CLI plan of each platform: the unpacking of the package and nothing else, made of validated release parts only, and no step runs an installed program. Test S3-TP-04 (`RemoteScriptsTest`) fixes the SHA-256 of the fixed sentences under `src/main/resources/ssh/remote/`.
+- Test S3-TP-04 (`RemoteScriptsTest`) fixes the SHA-256 of the fixed sentences under `src/main/resources/ssh/remote/`.
 - A program is added to this document in the same change that adds the code that starts it, together with the reason why Java cannot replace it.

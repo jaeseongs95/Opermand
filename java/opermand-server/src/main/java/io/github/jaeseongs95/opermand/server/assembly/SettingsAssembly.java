@@ -3,12 +3,12 @@ package io.github.jaeseongs95.opermand.server.assembly;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,9 +28,9 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
-import org.springframework.web.client.RestClient;
+import org.springframework.transaction.PlatformTransactionManager;
 
-import io.github.jaeseongs95.opermand.app.agentcli.AgentReleaseCatalog;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
@@ -38,8 +38,23 @@ import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
 import io.github.jaeseongs95.opermand.app.policy.ConfiguredFilePathPolicy;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
 import io.github.jaeseongs95.opermand.app.remote.FilePathPolicy;
+import io.github.jaeseongs95.opermand.app.remote.ProfileMetadataSource;
+import io.github.jaeseongs95.opermand.app.remote.ProfileSource;
+import io.github.jaeseongs95.opermand.app.remote.SessionPoolControl;
+import io.github.jaeseongs95.opermand.app.remote.SshConnectionTester;
+import io.github.jaeseongs95.opermand.app.remote.SshCredentialSource;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.target.ActiveTargetWorkCheck;
+import io.github.jaeseongs95.opermand.app.target.CompositeSshCredentialSource;
+import io.github.jaeseongs95.opermand.app.target.LiveTargetRegistry;
+import io.github.jaeseongs95.opermand.app.target.ManagedProfileRecord;
+import io.github.jaeseongs95.opermand.app.target.ManagedTargetRecord;
+import io.github.jaeseongs95.opermand.app.target.ManagedTargetSnapshot;
+import io.github.jaeseongs95.opermand.app.target.ManagedTargetStore;
+import io.github.jaeseongs95.opermand.app.target.TargetManagementService;
+import io.github.jaeseongs95.opermand.app.target.TargetOrigin;
+import io.github.jaeseongs95.opermand.app.target.TargetSecretStore;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
@@ -79,7 +94,6 @@ import io.github.jaeseongs95.opermand.ssh.profile.TomlProfileLoader;
 import io.github.jaeseongs95.opermand.ssh.session.SessionReapSettings;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
-import io.github.jaeseongs95.opermand.web.release.NpmRegistryCatalog;
 import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
@@ -197,32 +211,87 @@ public class SettingsAssembly {
     }
 
     @Bean
-    public ConfiguredTargets configuredTargets(BridgeProperties properties) {
-        List<Target> configured = properties.targets().targets();
-        return () -> configured;
+    public ManagedTargetSnapshot bootstrapManagedSnapshot(BridgeProperties properties, ProfileCatalog catalog, Clock clock) {
+        Instant now = clock.instant();
+        Map<ProfileAlias, ManagedProfileRecord> profilesByAlias = new LinkedHashMap<>();
+        for (ProfileEntry entry : catalog.entries()) {
+            profilesByAlias.putIfAbsent(
+                entry.alias(),
+                new ManagedProfileRecord(
+                    entry.alias(),
+                    null,
+                    TargetOrigin.BOOTSTRAP,
+                    entry.connection(),
+                    entry.options().cert(),
+                    entry.options().keychainEntry(),
+                    null,
+                    null,
+                    null,
+                    now
+                )
+            );
+        }
+        List<ManagedTargetRecord> targets = new ArrayList<>();
+        for (Target target : properties.targets().targets()) {
+            targets.add(new ManagedTargetRecord(target, TargetOrigin.BOOTSTRAP, now));
+        }
+        return new ManagedTargetSnapshot(1L, now, List.copyOf(profilesByAlias.values()), targets);
+    }
+
+    /**
+     * Live hot-reloadable registry backing {@link TargetSource}, {@link ConfiguredTargets}, {@code ProfileSource},
+     * and {@link ProfileMetadataSource}. Keeps bean name {@code "targetSource"} so {@code expandOnStart} validates
+     * bootstrap targets before running DB migrations.
+     */
+    @Bean(name = "targetSource")
+    public LiveTargetRegistry targetSource(ManagedTargetSnapshot bootstrapManagedSnapshot, Digester digester) {
+        return new LiveTargetRegistry(bootstrapManagedSnapshot, digester);
     }
 
     @Bean
-    public TargetSource targetSource(BridgeProperties properties, ProfileCatalog catalog, Digester digester) {
-        List<Target> configured = properties.targets().targets();
-        if (configured.isEmpty()) {
-            return new ResolvedTargets(List.of())::lookup;
-        }
-        List<ResolvedTarget> resolved = new ArrayList<>(configured.size());
-        for (Target target : configured) {
-            ConnectionProfile reader = requireProfile(catalog, target.readProfile(), target);
-            ConnectionProfile writer = requireProfile(catalog, target.writeProfile(), target);
-            List<ConnectionProfile> jumps = resolveJumpChain(catalog, writer);
-            resolved.add(ResolvedTarget.of(target, reader, writer, jumps, digester));
-        }
-        ResolvedTargets targets = new ResolvedTargets(resolved);
-        return targets::lookup;
+    @Primary
+    public ProfileSource liveProfileSource(LiveTargetRegistry targetSource) {
+        return targetSource::lookup;
     }
 
     @Bean
-    @ConditionalOnMissingBean
-    public AgentReleaseCatalog agentReleaseCatalog() {
-        return new NpmRegistryCatalog(RestClient.builder());
+    @Primary
+    public SshCredentialSource compositeSshCredentialSource(
+        LiveTargetRegistry targetSource,
+        io.github.jaeseongs95.opermand.ssh.profile.EnvironmentCredentialSource environmentCredentialSource,
+        ObjectProvider<TargetSecretStore> targetSecretStore
+    ) {
+        return new CompositeSshCredentialSource(targetSource, environmentCredentialSource, targetSecretStore.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(io.github.jaeseongs95.opermand.app.target.TargetManagementPort.class)
+    public TargetManagementService targetManagementService(
+        LiveTargetRegistry targetSource,
+        ManagedTargetStore managedTargetStore,
+        ObjectProvider<TargetSecretStore> targetSecretStore,
+        ActiveTargetWorkCheck activeTargetWorkCheck,
+        SessionPoolControl sessionPoolControl,
+        SshConnectionTester sshConnectionTester,
+        AuditLog auditLog,
+        PlatformTransactionManager transactionManager,
+        Digester digester,
+        Clock clock,
+        ManagedTargetSnapshot bootstrapManagedSnapshot
+    ) {
+        return new TargetManagementService(
+            targetSource,
+            managedTargetStore,
+            targetSecretStore.getIfAvailable(),
+            activeTargetWorkCheck,
+            sessionPoolControl,
+            sshConnectionTester,
+            auditLog,
+            transactionManager,
+            digester,
+            clock,
+            bootstrapManagedSnapshot
+        );
     }
 
     @Bean
@@ -422,29 +491,5 @@ public class SettingsAssembly {
             }
             expandDef.setDependsOn(dependsOn.toArray(String[]::new));
         };
-    }
-
-    private static ConnectionProfile requireProfile(ProfileCatalog catalog, ProfileAlias alias, Target target) {
-        return catalog.find(alias)
-            .map(ProfileEntry::connection)
-            .orElseThrow(() -> new IllegalStateException("Target '" + target.id().value() + "' references unknown SSH profile '" + alias.value() + "'"));
-    }
-
-    private static List<ConnectionProfile> resolveJumpChain(ProfileCatalog catalog, ConnectionProfile leaf) {
-        List<ConnectionProfile> jumps = new ArrayList<>();
-        Set<ProfileAlias> visited = new HashSet<>();
-        Setting<ProfileAlias> next = leaf.via();
-        while (next instanceof Setting.Given<ProfileAlias> given) {
-            ProfileAlias alias = given.value();
-            if (!visited.add(alias)) {
-                throw new IllegalStateException("Cyclic SSH jump chain detected at profile '" + alias.value() + "'");
-            }
-            ConnectionProfile jump = catalog.find(alias)
-                .map(ProfileEntry::connection)
-                .orElseThrow(() -> new IllegalStateException("Unknown jump SSH profile '" + alias.value() + "'"));
-            jumps.add(jump);
-            next = jump.via();
-        }
-        return List.copyOf(jumps);
     }
 }

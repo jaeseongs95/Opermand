@@ -69,22 +69,22 @@ class ExpandOnStartTest {
     }
 
     @Test
-    @DisplayName("every start applies the expand scripts of the jar (16 the first time, 0 on a start after that), over the one data source, and never makes a contract history")
+    @DisplayName("every start applies the expand scripts of the jar (17 the first time, 0 on a start after that), over the one data source, and never makes a contract history")
     void everyStartAppliesExpand() {
         String url = freshUrl();
 
         runnerOn(url).run(first -> {
             assertThat(first).hasNotFailed();
-            assertThat(first.getBean(ExpandOnStart.class).applied()).isEqualTo(16);
+            assertThat(first.getBean(ExpandOnStart.class).applied()).isEqualTo(18);
             JdbcTemplate jdbc = new JdbcTemplate(first.getBean(DataSource.class));
-            assertThat(history(jdbc, Phase.EXPAND)).hasSize(16);
+            assertThat(history(jdbc, Phase.EXPAND)).hasSize(18);
             assertThat(tableExists(jdbc, Migrations.SCHEMA, "contract_history")).as("a start never applies contract").isFalse();
         });
 
         runnerOn(url).run(second -> {
             assertThat(second).hasNotFailed();
             assertThat(second.getBean(ExpandOnStart.class).applied()).isZero();
-            assertThat(history(new JdbcTemplate(second.getBean(DataSource.class)), Phase.EXPAND)).as("no row was added").hasSize(16);
+            assertThat(history(new JdbcTemplate(second.getBean(DataSource.class)), Phase.EXPAND)).as("no row was added").hasSize(18);
         });
     }
 

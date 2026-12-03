@@ -21,7 +21,7 @@ flowchart LR
 - **승인 기반 명령 실행**: 영속 작업 ID(`targets`, `submit`, `observe`), 결정론적 명령 정책 규칙, 대상별 대기열 및 동시 실행 제한을 바탕으로 Linux 셸 명령, Windows PowerShell 명령, 명시적 Python 스크립트를 안전하게 실행합니다.
 - **모델 문맥 외 직접 파일 전송**: 비공개 UUID 임시 저장소를 통한 직접 HTTPS 전송(`files copy`, `files move`, `files stat`, `files remove`)으로 바이너리 파일 바이트를 모델 문맥에 base64로 넣지 않고 배치합니다.
 - **관리형 OS 데스크톱 제어**: 구성된 Linux X11 또는 RFB 대상에서 데스크톱 lease를 열고 화면 프레임을 관측하며 키보드·포인터 입력을 전달하고 세션을 종료합니다.
-- **관리자 웹 포털**: 승인 대기 요청 검토, 최대 32개 대상 및 정책 관리, 장치 토큰 발급·폐기, 실행 이력 조회, 중단 작업 정합성 복구(reconciliation)를 제공합니다.
+- **관리자 웹 포털**: 서비스 재시작 없이 SSH 대상 서버 동적 추가·편집·활성/비활성 전환·연결 테스트·제거, 승인 대기 요청 검토, 명령 정책 및 동시성·용량 관리, 장치 토큰 발급·폐기, 실행 이력 조회, 중단 작업 정합성 복구(reconciliation)를 제공합니다.
 - **Java 25 멀티모듈 서버**: Java 25와 Spring Boot 4 기반으로 H2 영속 저장소, 스키마 마이그레이션, 선택적 HashiCorp Vault 비밀 참조, OIDC 또는 토큰 기반 관리자 인증을 통합 제공합니다.
 
 ## 사전 요구사항
@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:3.5.0 .
+docker build -f docker/Dockerfile.java -t opermand:4.0.0 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:3.5.0
+  opermand:4.0.0
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,7 +105,7 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 3.5.0이 지원하는 핵심 환경변수입니다:
+Opermand 4.0.0이 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
@@ -126,7 +126,7 @@ Opermand 3.5.0이 지원하는 핵심 환경변수입니다:
 | `BRIDGE_VAULT_URL` | 아니오 | `""` | 비밀 참조용 `https://` HashiCorp Vault 주소(`BRIDGE_VAULT_MOUNT` 기본값 `secret`) |
 | `BRIDGE_SOURCE_URL` | 아니오 | `""` | 관리자 UI 푸터와 MCP 안내에 표시할 대응 소스 `https://` URL |
 
-> **2.x 또는 이전 3.x에서 업그레이드 시**: Opermand `3.5.0`은 전용 `/sessions` 관리자 세션 관리 콘솔, 회전 불투명 쿠키 기반 영구 관리자 세션(`15분–30일` 정책, 기본 `1일`)과 내장 스키마 `V16` 만료 사유 추적, DB 마이그레이션 전 설정 선검증 확장 및 자동 롤백 자가 업데이트, 기본 `strict` SSH 호스트 키(`BRIDGE_HOST_KEY_MODE=strict`), 강화된 클라이언트 CLI·데스크톱 재인증·명령/동기화 검사 정책을 적용합니다. 업그레이드 전 [v3.5.0 릴리즈 노트](docs/releases/v3.5.0.ko.md), [v3.4.3 릴리즈 노트](docs/releases/v3.4.3.ko.md), [v3.4.2 릴리즈 노트](docs/releases/v3.4.2.ko.md), [v3.4.1 릴리즈 노트](docs/releases/v3.4.1.ko.md), [v3.4.0 릴리즈 노트](docs/releases/v3.4.0.ko.md), [v3.3.0 릴리즈 노트](docs/releases/v3.3.0.ko.md), [v3.2.2 릴리즈 노트](docs/releases/v3.2.2.ko.md), [v3.2.1 릴리즈 노트](docs/releases/v3.2.1.ko.md), [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md), [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md), [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md), [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md), [CHANGELOG.ko.md](CHANGELOG.ko.md)를 확인하세요.
+> **2.x 또는 3.x에서 업그레이드 시**: Opermand `4.0.0`은 기존 에이전트 CLI 엔드포인트(`/api/agent-cli*`), `AGENT_CLI_*` 작업 유형, 관리자 콘솔 탭 및 `agent_cli_request` 테이블(`V17` 마이그레이션)을 제거하고, 내장 스키마 `V18` 기반 동적 SSH 대상 서버 관리·실시간 Hot-Reload·하이브리드 자격증명(AES-256-GCM Write-Only 보관소 포함)·`/servers` SSH 연결 테스트 기능을 제공합니다. 업그레이드 전 [v4.0.0 릴리즈 노트](docs/releases/v4.0.0.ko.md), [v3.5.0 릴리즈 노트](docs/releases/v3.5.0.ko.md), [v3.4.3 릴리즈 노트](docs/releases/v3.4.3.ko.md), [v3.4.2 릴리즈 노트](docs/releases/v3.4.2.ko.md), [v3.4.1 릴리즈 노트](docs/releases/v3.4.1.ko.md), [v3.4.0 릴리즈 노트](docs/releases/v3.4.0.ko.md), [v3.3.0 릴리즈 노트](docs/releases/v3.3.0.ko.md), [v3.2.2 릴리즈 노트](docs/releases/v3.2.2.ko.md), [v3.2.1 릴리즈 노트](docs/releases/v3.2.1.ko.md), [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md), [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md), [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md), [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md), [CHANGELOG.ko.md](CHANGELOG.ko.md)를 확인하세요.
 
 ## 보안 모델
 - **엄격한 인증 경계 분리**: MCP 연결 인증, 관리자 인증(`token` 또는 `oidc`), 대상 SSH 계정의 실제 OS 권한, 선택형 원격 데스크톱 자격증명을 독립된 경계로 강제합니다.
@@ -139,7 +139,8 @@ Opermand 3.5.0이 지원하는 핵심 환경변수입니다:
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v3.5.0 릴리즈 노트](docs/releases/v3.5.0.ko.md) | 최신 3.5.0 전용 `/sessions` 콘솔, 세션·재인증·명령 검사 강화 및 동시성 수정 ([English](docs/releases/v3.5.0.md)) |
+| [v4.0.0 릴리즈 노트](docs/releases/v4.0.0.ko.md) | 최신 4.0.0 동적 대상 서버 관리(`V18`), Write-Only 암호화 보관소 및 에이전트 CLI 제거(`V17`) ([English](docs/releases/v4.0.0.md)) |
+| [v3.5.0 릴리즈 노트](docs/releases/v3.5.0.ko.md) | 3.5.0 전용 `/sessions` 콘솔, 세션·재인증·명령 검사 강화 및 동시성 수정 ([English](docs/releases/v3.5.0.md)) |
 | [v3.4.3 릴리즈 노트](docs/releases/v3.4.3.ko.md) | 3.4.3 레거시 `profiles.toml` 호환성 및 마이그레이션 전 설정 선검증 핫픽스 ([English](docs/releases/v3.4.3.md)) |
 | [v3.4.2 릴리즈 노트](docs/releases/v3.4.2.ko.md) | 3.4.2 세션·인증·명령·SQL/LRU·설치 스크립트 보안 강화 및 영·한 문서 동등성 ([English](docs/releases/v3.4.2.md)) |
 | [v3.4.1 릴리즈 노트](docs/releases/v3.4.1.ko.md) | 3.4.1 `auth_time` 미제공 OIDC 공급자용 ID 토큰 `iat` 폴백 수정 ([English](docs/releases/v3.4.1.md)) |

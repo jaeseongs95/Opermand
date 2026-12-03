@@ -512,7 +512,7 @@ class AdminRequestHelperTest {
         helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, null, classifier);
         helper.requireStepUpIfHighRisk(staleReq, null, riskyOp, classifier);
 
-        // SourceInput, AgentCliInput, UploadInput (REPLACE/SUDO), and DownloadInput (SUDO) all require step-up;
+        // SourceInput, UploadInput (REPLACE/SUDO), and DownloadInput (SUDO) all require step-up;
         // safe UploadInput (FAIL_IF_EXISTS + NONE) and DownloadInput (NONE) do not.
         var sampleDigest = digester.digestUtf8("intent");
         var sourceOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
@@ -534,17 +534,6 @@ class AdminRequestHelperTest {
                 new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
             ),
             new io.github.jaeseongs95.opermand.domain.id.OperationId("c".repeat(48)), NOW, admission
-        );
-        var cliOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
-            io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
-                digester, new io.github.jaeseongs95.opermand.domain.id.RequestKey("rk-cli-op-000001"),
-                new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"),
-                t.id(), resolved.revision(), t.writeProfile(),
-                new io.github.jaeseongs95.opermand.domain.operation.AgentCliInput(sampleDigest),
-                new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None(),
-                new io.github.jaeseongs95.opermand.domain.operation.Deadline.None()
-            ),
-            new io.github.jaeseongs95.opermand.domain.id.OperationId("d".repeat(48)), NOW, admission
         );
         var uploadSafeOp = io.github.jaeseongs95.opermand.domain.operation.Operation.admit(
             io.github.jaeseongs95.opermand.domain.operation.NewOperation.of(
@@ -605,7 +594,7 @@ class AdminRequestHelperTest {
         );
 
         helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, uploadSafeOp, classifier);
-        for (var highOp : List.of(sourceOp, cliOp, uploadReplaceOp, downloadSudoOp)) {
+        for (var highOp : List.of(sourceOp, uploadReplaceOp, downloadSudoOp)) {
             assertThatThrownBy(() -> helper.requireStepUpIfHighRisk(staleReq, ownerSessionAuth, highOp, classifier))
                 .isInstanceOf(AdminApiException.class)
                 .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");

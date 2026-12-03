@@ -38,9 +38,7 @@ class OperationInputTest {
         OperationInput upload = new UploadInput(new ArtifactId("b".repeat(48)), new PosixRemotePath("/tmp/a"), new FileName("a"), 10, digest, OverwriteMode.REPLACE, Elevation.NONE,
             new FileBinding.Unbound(), UploadProtocol.MCP_JSON_V1);
         OperationInput download = new DownloadInput(new WindowsRemotePath("C:\\a.txt"), Elevation.SUDO, FileBinding.of("alpha", REVISION.hex()), new Utf8Text(""), new Utf8Text(""));
-        OperationInput agentCli = new AgentCliInput(digest);
-        Map<OperationKind, OperationInput> byKind = Map.of(OperationKind.COMMAND, command, OperationKind.SOURCE, source, OperationKind.UPLOAD, upload, OperationKind.DOWNLOAD, download,
-            OperationKind.AGENT_CLI, agentCli);
+        Map<OperationKind, OperationInput> byKind = Map.of(OperationKind.COMMAND, command, OperationKind.SOURCE, source, OperationKind.UPLOAD, upload, OperationKind.DOWNLOAD, download);
         for (Map.Entry<OperationKind, OperationInput> entry : byKind.entrySet()) {
             assertThat(entry.getValue().kind()).isEqualTo(entry.getKey());
         }
@@ -84,12 +82,12 @@ class OperationInputTest {
     @Test
     @DisplayName("S2-CO-04 TC-D0122-01 the wire values of the kind, approval mode, decision kind, 12 rule-based decision reasons, and review reason are lowercase names")
     void wireValues() throws Exception {
-        assertThat(Arrays.stream(OperationKind.values()).map(OperationKind::wire)).containsExactly("command", "source", "upload", "download", "agent_cli");
+        assertThat(Arrays.stream(OperationKind.values()).map(OperationKind::wire)).containsExactly("command", "source", "upload", "download");
         assertThat(Arrays.stream(ApprovalMode.values()).map(ApprovalMode::wire)).containsExactly("owner", "automatic", "not_decided");
         assertThat(Arrays.stream(DecisionKind.values()).map(DecisionKind::wire)).containsExactly("execute", "review", "deny");
         assertThat(Arrays.stream(DecisionReason.values()).map(DecisionReason::wire)).containsExactly("policy_denied", "test_server_bypass", "source_execution_not_enabled",
             "source_privilege_policy_review", "source_command_policy_review", "sudo_not_enabled", "command_set", "read_only", "automatic_upload", "automatic_download",
-            "no_matching_rule", "agent_cli_review");
+            "no_matching_rule");
         assertThat(Arrays.stream(ReviewReason.values()).map(ReviewReason::wire)).containsExactly("none");
         JsonMapper mapper = new JsonMapper();
         assertThat(mapper.writeValueAsString(OperationKind.DOWNLOAD)).isEqualTo("\"download\"");

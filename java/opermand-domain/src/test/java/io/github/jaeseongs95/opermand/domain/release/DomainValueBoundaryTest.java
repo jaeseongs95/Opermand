@@ -3,8 +3,6 @@ package io.github.jaeseongs95.opermand.domain.release;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliProviderId;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.contract.FrameData;
 import io.github.jaeseongs95.opermand.domain.contract.OutputReference;
 import io.github.jaeseongs95.opermand.domain.contract.OutputReferenceStateWire;
@@ -145,8 +143,6 @@ class DomainValueBoundaryTest {
             .isEqualTo(DispatchReason.UNKNOWN);
         assertThat(DispatchStage.FILE_GUARD.reasonFor(ArtifactErrorCode.ARTIFACT_NOT_FOUND))
             .isEqualTo(DispatchReason.AUTHORITY);
-        assertThat(DispatchStage.CLI_GUARD.reasonFor(ArtifactErrorCode.ARTIFACT_NOT_FOUND))
-            .isEqualTo(DispatchReason.INVALID_INPUT);
         assertThat(DispatchStage.FILE_GUARD.reasonFor(RequestErrorCode.INVALID_OPERATION_INPUT))
             .isEqualTo(DispatchReason.INVALID_INPUT);
         assertThat(DispatchStage.COMMAND_GUARD.reasonFor(RequestErrorCode.INVALID_OPERATION_INPUT))
@@ -171,8 +167,8 @@ class DomainValueBoundaryTest {
     }
 
     @Test
-    @DisplayName("ConnectionProfile, AgentRelease, Operation restore, Admission, SchedulingView, and contract records enforce invariants")
-    void connectionProfileAgentReleaseAndOperationBoundaries() {
+    @DisplayName("ConnectionProfile, Operation restore, Admission, SchedulingView, and contract records enforce invariants")
+    void connectionProfileAndOperationBoundaries() {
         Setting<String> unsetStr = Setting.unset();
         Setting<ProfileAlias> unsetAlias = Setting.unset();
         ConnectionProfile base = new ConnectionProfile("host.example", 22, "ops", unsetStr, unsetAlias, AuthMethod.KEY,
@@ -202,26 +198,6 @@ class DomainValueBoundaryTest {
         assertThat(base.sharesConnectionWith(new ConnectionProfile("host.example", 22, "ops", unsetStr, Setting.given(new ProfileAlias("jump")), AuthMethod.KEY, unsetStr, unsetStr, AccessMode.READ_WRITE, io.github.jaeseongs95.opermand.domain.target.TtyMode.NO_TTY))).isFalse();
         assertThat(base.sharesConnectionWith(new ConnectionProfile("host.example", 22, "ops", unsetStr, unsetAlias, AuthMethod.PASSWORD, unsetStr, unsetStr, AccessMode.READ_WRITE, io.github.jaeseongs95.opermand.domain.target.TtyMode.NO_TTY))).isFalse();
         assertThat(base.sharesConnectionWith(new ConnectionProfile("host.example", 22, "ops", unsetStr, unsetAlias, AuthMethod.KEY, Setting.given("k1"), unsetStr, AccessMode.READ_WRITE, io.github.jaeseongs95.opermand.domain.target.TtyMode.NO_TTY))).isFalse();
-
-        // AgentRelease constructor boundaries
-        AgentCliProviderId codex = AgentCliProviderId.parse("codex");
-        Digest digest = new Digest("a".repeat(64));
-        String okUrl = "https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz";
-        String okIntegrity = "sha512-" + "A".repeat(32);
-        assertThatThrownBy(() -> new AgentRelease(codex, "bad pkg", "1.0.0", okUrl, okIntegrity, digest))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AgentRelease(codex, "bad..pkg", "1.0.0", okUrl, okIntegrity, digest))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AgentRelease(codex, "pkg", "1.0", okUrl, okIntegrity, digest))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AgentRelease(codex, "pkg", "1.0.0", "https://user@registry.npmjs.org/a.tgz", okIntegrity, digest))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AgentRelease(codex, "pkg", "1.0.0", "https://registry.npmjs.org:8443/a.tgz", okIntegrity, digest))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AgentRelease(codex, "pkg", "1.0.0", "https://registry.npmjs.org", okIntegrity, digest))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AgentRelease(codex, "pkg", "1.0.0", "https://registry.npmjs.org/a/../b.tgz", okIntegrity, digest))
-            .isInstanceOf(IllegalArgumentException.class);
 
         // Operation.restore invariants, Admission invariants, small value types
         Instant now = Instant.parse("2026-01-01T00:00:00Z");

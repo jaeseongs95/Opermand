@@ -124,7 +124,7 @@ import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProv
 /**
  * Comprehensive integration test covering all 9 MCP Apps {@code show-*} / {@code ui-*} tools,
  * {@code submit(source|download)}, {@code observe(includeOutput=true)}, {@code artifact-read},
- * {@code desktop-status/observe/input/close}, Admin outputs/source/history/agent-cli/capacity/policy edge cases,
+ * {@code desktop-status/observe/input/close}, Admin outputs/source/history/capacity/policy edge cases,
  * {@link DirectTransferService} conflict/replay paths, and {@link OperationViewPresenter} outcome variants.
  */
 class McpAndAdminEdgeIntegrationTest {
@@ -385,7 +385,7 @@ class McpAndAdminEdgeIntegrationTest {
             )).path("ok").asBoolean()).isFalse();
             assertThat(mcpCall(mcpHttp, mcpSessionId, "desktop-close", Map.of("sessionId", sessId, "epoch", epoch)).path("ok").asBoolean()).isTrue();
 
-            // ---- 7. Admin edge routes: requests, metrics, history filters, agent-cli, capacity overrides, policy refusals ----
+            // ---- 7. Admin edge routes: requests, metrics, history filters, removed agent-cli routes, capacity overrides, policy refusals ----
             assertThat(adminGet(adminHttp, "/api/requests?target=default", ownerAuth).status()).isEqualTo(200);
             assertThat(adminGet(adminHttp, "/api/automation-metrics?target=default", ownerAuth).status()).isEqualTo(200);
             assertThat(adminGet(adminHttp, "/api/history?from=0&to=9999999999999&target=default&q=hello", ownerAuth).status()).isEqualTo(200);
@@ -393,13 +393,8 @@ class McpAndAdminEdgeIntegrationTest {
             assertThat(adminGet(adminHttp, "/api/history?cursor=bad", ownerAuth).status()).isEqualTo(400);
             assertThat(adminGet(adminHttp, "/api/history?state=nonexistent", ownerAuth).status()).isEqualTo(400);
 
-            assertThat(adminGet(adminHttp, "/api/agent-cli/history?targetId=default&provider=codex", ownerAuth).status()).isEqualTo(200);
-            assertThat(adminGet(adminHttp, "/api/agent-cli/history?targetId=default", ownerAuth).status()).isEqualTo(400);
-            assertThat(adminGet(adminHttp, "/api/agent-cli/lookup?key=missing-cli-key-0001&targetId=default&provider=codex", ownerAuth).status()).isEqualTo(200);
-            assertThat(adminGet(adminHttp, "/api/agent-cli/lookup?key=missing", ownerAuth).status()).isEqualTo(400);
-            assertThat(adminGet(adminHttp, "/api/agent-cli/requests/" + "e".repeat(48), ownerAuth).status()).isEqualTo(404);
-            assertThat(adminPost(adminHttp, "/api/agent-cli/preview", ownerAuth, "{\"targetId\":\"default\",\"provider\":\"codex\"}").status()).isEqualTo(409);
-            assertThat(adminPost(adminHttp, "/api/agent-cli/preview", ownerAuth, "{}").status()).isEqualTo(400);
+            assertThat(adminGet(adminHttp, "/api/agent-cli", ownerAuth).status()).isEqualTo(404);
+            assertThat(adminPost(adminHttp, "/api/agent-cli/preview", ownerAuth, "{\"targetId\":\"default\"}").status()).isEqualTo(404);
 
             Reply capGet = adminGet(adminHttp, "/api/capacity", ownerAuth);
             long capVer = JSON.readTree(capGet.body()).get("version").asLong();

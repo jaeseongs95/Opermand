@@ -1,6 +1,7 @@
 import { apiRequest } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
+import { renderManagedTargetsPanel } from './targets-manage.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -8,11 +9,10 @@ import {
   createLoadingState,
   el,
   makePageHeader,
-  makeStatusPill,
   runLocked,
   showToast,
 } from './dom.js';
-import { formatDateTime, formatOpState, t } from './i18n.js';
+import { formatOpState, t } from './i18n.js';
 
 function hasImportDraft() {
   try {
@@ -22,7 +22,7 @@ function hasImportDraft() {
   }
 }
 
-export async function renderServersView(root, { isStale = () => false } = {}) {
+export async function renderServersView(root, { isStale = () => false, session = null } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const targetsSlot = el('div', {}, createLoadingState());
 
@@ -56,19 +56,11 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
     'aria-labelledby': 'servers-tab-desktop',
   }, createLoadingState());
 
-  const agentCliCard = el('section', {
-    className: 'card',
-    role: 'tabpanel',
-    id: 'servers-panel-agent-cli',
-    'aria-labelledby': 'servers-tab-agent-cli',
-  }, createLoadingState());
-
   const tabSpecs = [
     { key: 'targets', label: t('sectionTargets'), panel: targetsCard },
     { key: 'policy', label: t('sectionPolicy'), panel: policyCard },
     { key: 'capacity', label: t('sectionCapacity'), panel: capacityCard },
     { key: 'desktop', label: t('sectionDesktop'), panel: desktopCard },
-    { key: 'agent-cli', label: t('sectionAgentCli'), panel: agentCliCard },
   ];
 
   let activeTab = hasImportDraft() ? 'policy' : 'targets';
@@ -130,14 +122,12 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
     targetsCard,
     policyCard,
     capacityCard,
-    desktopCard,
-    agentCliCard
+    desktopCard
   );
 
-  function renderTargetsInventory(targets) {
+  function buildReadOnlyTargetsView(targets) {
     if (!targets.length) {
-      targetsSlot.replaceChildren(createEmptyState({ title: t('noneText') }));
-      return;
+      return createEmptyState({ title: t('noneText') });
     }
     const cards = el('div', { className: 'target-chip-grid' });
     for (const tgt of targets) {
@@ -157,7 +147,7 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
         caps ? el('small', { className: 'muted', textContent: caps }) : null
       ));
     }
-    targetsSlot.replaceChildren(
+    return el('div', {},
       el('p', { className: 'muted small-meta', textContent: t('registeredTargets', { count: targets.length }) }),
       cards
     );
@@ -505,175 +495,57 @@ export async function renderServersView(root, { isStale = () => false } = {}) {
     );
   }
 
-  async function renderAgentCliPanel() {
-    try {
-      const overview = await apiRequest('/api/agent-cli');
-      if (isStale()) return;
-      const providers = overview?.providers ?? [];
-      const eligibleTargets = overview?.targets ?? [];
-      const cStatus = el('div', { 'aria-live': 'polite' });
-      const resultSlot = el('div');
+  async function refreshSiblingPanels() {
+    const [targetsRes, capRes, policyRes] = await Promise.allSettled([
+      apiRequest('/api/targets'),
+      apiRequest('/api/capacity'),
+      apiRequest('/api/command-policy'),
+    ]);
+    if (isStale()) return;
 
-      const targetSelect = el('select', { 'aria-label': t('colTarget') },
-        ...eligibleTargets.map(id => el('option', { value: id, textContent: id }))
+    const targets = targetsRes.status === 'fulfilled' ? (targetsRes.value?.targets ?? []) : [];
+
+    if (capRes.status === 'fulfilled') {
+      renderCapacityPanel(capRes.value, targets);
+    } else {
+      capacityCard.replaceChildren(
+        el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
+        alertBox('error', capRes.reason?.message || 'Failed to load capacity')
       );
-      const providerSelect = el('select', { 'aria-label': t('agentCliProviderLabel') },
-        ...providers.map(p => el('option', { value: p.id, textContent: `${p.id} (${p.command})` }))
-      );
-      const lookupInput = el('input', {
-        type: 'text',
-        placeholder: t('agentCliLookupKeyLabel'),
-        'aria-label': t('agentCliLookupLabel'),
-      });
-
-      const historyBtn = el('button', {
-        type: 'button',
-        className: 'btn secondary small',
-        textContent: t('agentCliLoadHistoryBtn'),
-        onClick: () => void runLocked(historyBtn, async () => {
-          cStatus.replaceChildren();
-          if (!targetSelect.value || !providerSelect.value) {
-            cStatus.replaceChildren(alertBox('info', t('agentCliNoHistory')));
-            return;
-          }
-          try {
-            const page = await apiRequest(
-              `/api/agent-cli/history?targetId=${encodeURIComponent(targetSelect.value)}&provider=${encodeURIComponent(providerSelect.value)}`
-            );
-            if (isStale()) return;
-            const entries = page?.entries ?? [];
-            if (!entries.length) {
-              resultSlot.replaceChildren(createEmptyState({ title: t('agentCliNoHistory') }));
-              return;
-            }
-            resultSlot.replaceChildren(el('div', { className: 'table-wrap' }, el('table', { 'aria-label': t('agentCliTitle') },
-              el('thead', {}, el('tr', {},
-                el('th', { scope: 'col', textContent: t('colId') }),
-                el('th', { scope: 'col', textContent: t('agentCliProviderLabel') }),
-                el('th', { scope: 'col', textContent: t('colState') }),
-                el('th', { scope: 'col', textContent: t('colCreated') })
-              )),
-              el('tbody', {}, ...entries.map(item => {
-                const state = item.job?.state || item.install.remoteState || '';
-                return el('tr', {},
-                  el('td', {}, el('code', { title: item.install.operationId, textContent: item.install.operationId.slice(0, 12) + '...' })),
-                  el('td', { textContent: `${item.install.provider} ${item.install.version || ''}`.trim() }),
-                  el('td', {}, makeStatusPill(state, formatOpState(state) || state)),
-                  el('td', { textContent: formatDateTime(item.job?.createdAt) })
-                );
-              }))
-            )));
-          } catch (err) {
-            if (!isStale()) {
-              cStatus.replaceChildren(alertBox('error', err.message));
-            }
-          }
-        }),
-      });
-
-      const lookupBtn = el('button', {
-        type: 'button',
-        className: 'btn secondary small',
-        textContent: t('agentCliLookupBtn'),
-      });
-
-      async function runLookup() {
-        cStatus.replaceChildren();
-        const key = lookupInput.value.trim();
-        if (!key) {
-          cStatus.replaceChildren(alertBox('error', t('agentCliEmptyInput')));
-          lookupInput.focus();
-          return;
-        }
-        if (!targetSelect.value || !providerSelect.value) {
-          return;
-        }
-        await runLocked(lookupBtn, async () => {
-          try {
-            const res = await apiRequest(
-              `/api/agent-cli/lookup?key=${encodeURIComponent(key)}&targetId=${encodeURIComponent(targetSelect.value)}&provider=${encodeURIComponent(providerSelect.value)}`
-            );
-            if (isStale()) return;
-            if (!res.found) {
-              resultSlot.replaceChildren(createEmptyState({ title: t('agentCliLookupNotFound') }));
-              return;
-            }
-            resultSlot.replaceChildren(el('pre', { className: 'code-block', textContent: JSON.stringify(res, null, 2) }));
-          } catch (err) {
-            if (!isStale()) {
-              cStatus.replaceChildren(alertBox('error', err.message));
-            }
-          }
-        });
-      }
-
-      lookupBtn.addEventListener('click', () => void runLookup());
-      attachImeSafeEnter(lookupInput, () => void runLookup());
-
-      agentCliCard.replaceChildren(
-        el('div', { className: 'section-header' }, el('h2', { textContent: t('agentCliTitle') })),
-        cStatus,
-        el('p', { className: 'muted small-meta', textContent: t('agentCliProvidersLabel', { providers: providers.map(p => p.id).join(', ') || t('noneText') }) }),
-        el('div', { className: 'grid-two' },
-          el('label', { className: 'field' }, t('colTarget'), targetSelect),
-          el('label', { className: 'field' }, t('agentCliProviderLabel'), providerSelect)
-        ),
-        el('div', { className: 'actions' }, historyBtn),
-        el('div', { className: 'actions inline-controls' }, lookupInput, lookupBtn),
-        resultSlot
-      );
-    } catch (err) {
-      if (isStale()) return;
-      if (err.status === 404) {
-        agentCliCard.replaceChildren(
-          el('div', { className: 'section-header' }, el('h2', { textContent: t('agentCliTitle') })),
-          alertBox('info', t('agentCliUnavailable'))
-        );
-      } else {
-        agentCliCard.replaceChildren(
-          el('div', { className: 'section-header' }, el('h2', { textContent: t('agentCliTitle') })),
-          alertBox('error', err.message)
-        );
-      }
     }
+
+    if (policyRes.status === 'fulfilled') {
+      policyCard.replaceChildren(
+        el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
+        el('div')
+      );
+      renderCommandPolicyPanel(policyCard.lastElementChild, { targets, policySnapshot: policyRes.value });
+    } else {
+      policyCard.replaceChildren(
+        el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
+        alertBox('error', policyRes.reason?.message || 'Failed to load command policy')
+      );
+    }
+
+    renderDesktopPanel(targets);
+    return { targetsRes, targets };
   }
 
-  const [targetsRes, capRes, policyRes] = await Promise.allSettled([
-    apiRequest('/api/targets'),
-    apiRequest('/api/capacity'),
-    apiRequest('/api/command-policy'),
+  const [{ targetsRes, targets }] = await Promise.all([
+    refreshSiblingPanels(),
   ]);
   if (isStale()) return;
 
-  const targets = targetsRes.status === 'fulfilled' ? (targetsRes.value?.targets ?? []) : [];
-  if (targetsRes.status === 'fulfilled') {
-    renderTargetsInventory(targets);
-  } else {
-    targetsSlot.replaceChildren(alertBox('error', targetsRes.reason?.message || 'Failed to load targets'));
-  }
-
-  if (capRes.status === 'fulfilled') {
-    renderCapacityPanel(capRes.value, targets);
-  } else {
-    capacityCard.replaceChildren(
-      el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
-      alertBox('error', capRes.reason?.message || 'Failed to load capacity')
-    );
-  }
-
-  if (policyRes.status === 'fulfilled') {
-    policyCard.replaceChildren(
-      el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
-      el('div')
-    );
-    renderCommandPolicyPanel(policyCard.lastElementChild, { targets, policySnapshot: policyRes.value });
-  } else {
-    policyCard.replaceChildren(
-      el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
-      alertBox('error', policyRes.reason?.message || 'Failed to load command policy')
-    );
-  }
-
-  renderDesktopPanel(targets);
-  await renderAgentCliPanel();
+  await renderManagedTargetsPanel(targetsSlot, {
+    isStale,
+    session,
+    onTargetsChanged: async () => {
+      await refreshSiblingPanels();
+    },
+    loadFallbackTargets: () => (
+      targetsRes.status === 'fulfilled'
+        ? buildReadOnlyTargetsView(targets)
+        : alertBox('error', targetsRes.reason?.message || 'Failed to load targets')
+    ),
+  });
 }

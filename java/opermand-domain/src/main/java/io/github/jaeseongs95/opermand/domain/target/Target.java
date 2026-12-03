@@ -84,7 +84,7 @@ public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias re
     /** What the target supports: the shell by operating system, and source requests on a Windows target only when a Python is configured. */
     public TargetCapabilities capabilities() {
         boolean onWindows = os == TargetOs.WINDOWS;
-        return new TargetCapabilities(onWindows ? CommandShell.WINDOWS_POWERSHELL_5_1 : CommandShell.POSIX, true, true, !onWindows || windows.python().isGiven(), true, true);
+        return new TargetCapabilities(onWindows ? CommandShell.WINDOWS_POWERSHELL_5_1 : CommandShell.POSIX, true, true, !onWindows || windows.python().isGiven(), true);
     }
 
     /**

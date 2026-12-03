@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.server.usecase;
 import java.util.List;
 import java.util.Objects;
 
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
@@ -16,8 +15,6 @@ import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
 import io.github.jaeseongs95.opermand.app.remote.UnsupportedReason;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassifier;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineAnalysis;
@@ -139,11 +136,6 @@ final class TestPlatform implements TargetPlatform {
         return os == TargetOs.WINDOWS
             ? new ElevationPlan.WindowsAdministratorCheck(new FixedRemoteCommand("windows-admin-probe", WINDOWS_ADMIN_PROBE))
             : new ElevationPlan.NotSupported();
-    }
-
-    @Override
-    public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
-        throw new IllegalStateException("The use cases of this slice install no agent CLI");
     }
 
     @Override

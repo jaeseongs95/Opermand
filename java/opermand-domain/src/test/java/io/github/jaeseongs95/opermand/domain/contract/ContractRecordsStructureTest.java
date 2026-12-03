@@ -56,7 +56,7 @@ class ContractRecordsStructureTest {
         assertToolConforms("targets", fullTargets(), true);
 
         TargetsData minimal = new TargetsData(List.of(new TargetData(TARGET, "Linux one", false, false, null, TargetOs.WINDOWS,
-            new TargetCapabilitiesData(CommandShell.WINDOWS_POWERSHELL_5_1, false, false, false, false, false, false), null, null)), null,
+            new TargetCapabilitiesData(CommandShell.WINDOWS_POWERSHELL_5_1, false, false, false, false, false), null, null)), null,
             new LimitsData(1L, 2L, 3L, 4L, 5L, 6L), ApprovalData.of("https://portal.example.test/"));
         assertToolConforms("targets", minimal, false);
         JsonNode target = wire(minimal).path("targets").get(0);
@@ -407,7 +407,7 @@ class ContractRecordsStructureTest {
         GuiDescriptor gui = new GuiDescriptor(true, GuiBackendWire.RDP, GuiLifecycleWire.MANAGED, GuiStatusWire.CONFIGURED, "ready",
             List.of(GuiActionWire.OBSERVE, GuiActionWire.POINTER, GuiActionWire.KEY, GuiActionWire.TEXT), false);
         TargetData linux = new TargetData(TARGET, "Linux one", true, true, DIGEST, TargetOs.LINUX,
-            new TargetCapabilitiesData(CommandShell.POSIX, true, true, true, true, true, true), gui,
+            new TargetCapabilitiesData(CommandShell.POSIX, true, true, true, true, true), gui,
             FilePolicyData.of(false, false, FileAccessModeWire.CONFIGURED_ROOT, "/srv/app", NOW));
         return new TargetsData(List.of(linux), TARGET, new LimitsData(32_768L, 16_384L, 67_108_864L, 262_144L, 16_384L, 60_000L),
             ApprovalData.of("https://portal.example.test/"));

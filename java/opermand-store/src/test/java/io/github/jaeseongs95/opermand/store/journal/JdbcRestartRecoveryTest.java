@@ -19,7 +19,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
-import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OutcomeCertainty;
 import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
@@ -220,37 +219,5 @@ class JdbcRestartRecoveryTest {
 
         assertThat(recovery.recoverAfterRestart(RESTART.plusSeconds(60))).as("the second recovery finds nothing in flight").isEmpty();
         assertThat(storedRows()).as("and writes no row").usingRecursiveComparison().isEqualTo(afterFirst);
-    }
-
-    /**
-     * (the normalisation half) in 3.0: the 2.x agent CLI journal had its own state normalisation; here an agent CLI installation is an operation of the one
-     * journal ({@code AGENT_CLI}, decision D-11), so the one recovery closes it. 2.x turned both {@code pending} and {@code running} into {@code unknown}; in 3.0
-     * what waits for the owner expires (T21, nothing was sent) and only what ran is unknown. The remote status and the key conflict halves are in
-     * {@code JdbcAgentCliRequestStoreTest}.
-     */
-    @Test
-    @DisplayName("an agent CLI operation is recovered with the others: the one that waits for the owner expires, the one that ran becomes unknown, its kind and intent are kept, a second recovery changes nothing")
-    void anAgentCliOperationIsRecoveredLikeAnyOther() {
-        Operation waiting = fx.pending(journal, fx.agentCli("cli-pending", "alpha", new ConflictKey.None()));
-        Operation queued = fx.queued(journal, fx.agentCli("cli-running", "beta", new ConflictKey.Of("cli-running")));
-        ClaimResult claimed = claims.claim(queued.id(), queued.version(), ConcurrencyLimits.defaults().withGlobalConcurrency(new Capacity(10)), JournalFixture.NOW.plusSeconds(5));
-        Operation started = ((ClaimResult.Claimed) claimed).operation();
-        Operation running = journal.save(started.markRunning(JournalFixture.NOW.plusSeconds(6)), started.version());
-
-        List<Operation> changed = recovery.recoverAfterRestart(RESTART);
-
-        assertThat(changed.stream().map(Operation::id)).containsExactlyInAnyOrder(waiting.id(), running.id());
-        assertThat(journal.find(waiting.id()).orElseThrow().state()).isEqualTo(OperationState.EXPIRED);
-        Operation recovered = journal.find(running.id()).orElseThrow();
-        assertThat(recovered.state()).isEqualTo(OperationState.UNKNOWN);
-        assertThat(recovered.recovery()).isEqualTo(RecoveryReason.BRIDGE_RESTART);
-        for (Operation operation : List.of(journal.find(waiting.id()).orElseThrow(), recovered)) {
-            assertThat(operation.kind()).isEqualTo(OperationKind.AGENT_CLI);
-            assertThat(operation.input()).isEqualTo(waiting.input());
-        }
-        Map<String, List<Map<String, Object>>> afterFirst = storedRows();
-
-        assertThat(recovery.recoverAfterRestart(RESTART.plusSeconds(60))).isEmpty();
-        assertThat(storedRows()).usingRecursiveComparison().isEqualTo(afterFirst);
     }
 }

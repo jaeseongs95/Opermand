@@ -8,6 +8,19 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-03
+
+> Detailed EN/KO release notes for `v4.0.0` are available in [docs/releases/v4.0.0.md](docs/releases/v4.0.0.md) ([한국어](docs/releases/v4.0.0.ko.md)).
+
+### Security
+- **Write-Only Encrypted Target Credential Vault & Step-Up Controls**: Stored UI-entered SSH private keys, passwords, and passphrases in AES-256-GCM encrypted files under `<dataDir>/target-secrets/` (never in DB columns or API payloads), enforced `OWNER` + Step-Up verification on all `/api/targets/manage/**` mutations and SSH probes, and rejected self-referential or cyclic jump chains.
+
+### Added
+- **Dynamic Target Server Management & Live Hot-Reload**: Added DB persistence (`V18__managed_targets.sql`), atomic `LiveTargetRegistry` hot-reload without restart, hybrid credential resolution (`CompositeSshCredentialSource`), SSH connectivity probing (`MinaSshConnectionTester`), targeted session pool eviction, and full CRUD/test/detach UI in `/servers`.
+
+### Removed
+- **Agent CLI Subsystem (Breaking)**: Removed Agent CLI endpoints (`/api/agent-cli*`), `AGENT_CLI_*` operation kinds, the Admin Console Agent CLI tab, and the `agent_cli_request` table via built-in migration `V17__remove_agent_cli.sql`.
+
 ## [3.5.0] - 2026-12-03
 
 > Detailed EN/KO release notes for `v3.5.0` are available in [docs/releases/v3.5.0.md](docs/releases/v3.5.0.md) ([한국어](docs/releases/v3.5.0.ko.md)).

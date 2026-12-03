@@ -98,7 +98,6 @@ import io.github.jaeseongs95.opermand.app.output.RetainedBytes;
 import io.github.jaeseongs95.opermand.app.output.StreamFrame;
 import io.github.jaeseongs95.opermand.app.output.StreamInfo;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
@@ -115,8 +114,6 @@ import io.github.jaeseongs95.opermand.app.storage.PayloadWrite;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.approval.MaintenanceState;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
@@ -513,16 +510,11 @@ class UiToolDefinitionsTest {
         assertUiRefused(f.uiSpecs, "show-approval", Map.of("id", ""), "INVALID_OPERATION_INPUT");
         assertUiRefused(f.uiSpecs, "show-approval", Map.of("id", 12345), "INVALID_OPERATION_INPUT");
 
-        // SourceInput and AgentCliInput presentation via show-approval
+        // SourceInput presentation via show-approval
         Operation sourceOp = f.seedSourceCommand(UI_OWNER, "ui-source-op-0000001");
         CallToolResult showSource = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", sourceOp.id().value()));
         assertThat(showSource.isError()).isFalse();
         assertThat(textJson(showSource).path("kind").asString()).isEqualTo("command");
-
-        Operation agentCliOp = f.seedAgentCliOp(UI_OWNER, "ui-agent-cli-0000001");
-        CallToolResult showAgentCli = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", agentCliOp.id().value()));
-        assertThat(showAgentCli.isError()).isFalse();
-        assertThat(textJson(showAgentCli).path("command").asString()).isEmpty();
 
         // ui-download-link with bad ticket & ui-read-command-output with bad ticket, json format, missing output, and Byte/Short optional ints
         Operation dl = f.seedCompletedDownload(UI_OWNER, "ui-dl-edge-000000001", "bytes".getBytes(StandardCharsets.UTF_8));
@@ -844,31 +836,6 @@ class UiToolDefinitionsTest {
             return settled;
         }
 
-        Operation seedAgentCliOp(OwnerId owner, String key) {
-            OperationId id = new OperationId(String.format("%048x", opSeq.incrementAndGet()));
-            Digest sha = DIGESTER.digestUtf8("agent-cli");
-            Operation op = Operation.restore(new io.github.jaeseongs95.opermand.domain.operation.OperationSnapshot(
-                id, new RequestKey(key), owner, TARGET_ID, resolvedTarget.revision(),
-                OperationKind.AGENT_CLI, new io.github.jaeseongs95.opermand.domain.operation.AgentCliInput(sha), sha,
-                NOW, new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW,
-                io.github.jaeseongs95.opermand.domain.operation.ApprovalMode.OWNER,
-                new io.github.jaeseongs95.opermand.domain.operation.DecisionRecord.NoDecision(),
-                new io.github.jaeseongs95.opermand.domain.operation.Settlement.Settled(
-                    new io.github.jaeseongs95.opermand.domain.operation.RecordedResult.NoResult(),
-                    io.github.jaeseongs95.opermand.domain.operation.OutcomeCertainty.EXITED,
-                    io.github.jaeseongs95.opermand.domain.operation.Reconciliation.NOT_REQUIRED,
-                    NOW
-                ),
-                io.github.jaeseongs95.opermand.domain.operation.RecoveryReason.NONE,
-                new io.github.jaeseongs95.opermand.domain.operation.CancellationRequest.NotRequested(),
-                resolvedTarget.target().writeProfile(),
-                io.github.jaeseongs95.opermand.domain.operation.AuditState.NONE,
-                null
-            ));
-            journal.put(op);
-            return op;
-        }
-
         SeededOutput seedCompletedCommandWithOutput(OwnerId owner, String key, String text) {
             OperationId id = new OperationId(String.format("%048x", opSeq.incrementAndGet()));
             NewOperation spec = NewOperation.of(
@@ -1036,11 +1003,6 @@ class UiToolDefinitionsTest {
 
             @Override
             public ElevationPlan elevationPlan() {
-                throw new IllegalStateException("unused");
-            }
-
-            @Override
-            public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
                 throw new IllegalStateException("unused");
             }
 

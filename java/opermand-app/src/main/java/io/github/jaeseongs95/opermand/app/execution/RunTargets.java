@@ -12,7 +12,7 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 
 /**
- * The target of an operation that is about to run, as it is configured now. The runners of the file and agent CLI kinds hand it to their use case together with the
+ * The target of an operation that is about to run, as it is configured now. The runners of the file kinds hand it to their use case together with the
  * revision the operation was approved for; the use case and the adapter's guard compare the two before anything is sent. A target that is gone or switched off is a
  * refusal before dispatch ({@code TARGET_CHANGED} at the target guard), not an unknown result.
  */

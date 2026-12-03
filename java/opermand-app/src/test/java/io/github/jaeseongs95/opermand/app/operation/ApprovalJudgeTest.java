@@ -12,7 +12,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
@@ -22,8 +21,6 @@ import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineAnalysis;
@@ -56,7 +53,6 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.Admission;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
@@ -256,15 +252,6 @@ class ApprovalJudgeTest {
     }
 
     @Test
-    @DisplayName("an agent CLI operation is always the owner's, whatever the rule says, even the test server switch")
-    void anAgentCliOperationIsAlwaysReviewed() {
-        rule(true, true, true, true, List.of("touch"), List.of());
-        Admission admission = judge.judge(spec(WRITE, new AgentCliInput(new Digest("e".repeat(64)))), target);
-        assertThat(admission).isInstanceOf(Admission.Review.class);
-        assertThat(reasonOf(admission)).isEqualTo(DecisionReason.AGENT_CLI_REVIEW);
-    }
-
-    @Test
     @DisplayName("the decision keeps the target rule's own ruleRevision, or 0 when no rule applies")
     void theDecisionKeepsThePolicyRevision() {
         assertThat(judge.judge(command(WRITE, "touch x"), target).decision().policyRevision()).isZero();
@@ -449,11 +436,6 @@ class ApprovalJudgeTest {
 
         @Override
         public ElevationPlan elevationPlan() {
-            throw new IllegalStateException("not used by the judge");
-        }
-
-        @Override
-        public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
             throw new IllegalStateException("not used by the judge");
         }
 

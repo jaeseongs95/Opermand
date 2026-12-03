@@ -11,7 +11,6 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
@@ -19,8 +18,6 @@ import io.github.jaeseongs95.opermand.app.remote.PermissionSupport;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
 import io.github.jaeseongs95.opermand.domain.command.TargetRule;
@@ -85,11 +82,6 @@ class TargetPlatformRegistryTest {
 
         @Override
         public ElevationPlan elevationPlan() {
-            throw new IllegalStateException("not used by the registry");
-        }
-
-        @Override
-        public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
             throw new IllegalStateException("not used by the registry");
         }
 

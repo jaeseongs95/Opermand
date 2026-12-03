@@ -1512,3 +1512,59 @@ tbody tr:hover {
     scroll-behavior: auto !important;
   }
 }
+
+.target-manage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.target-manage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.target-manage-form {
+  margin: 12px 0 18px;
+  background: var(--surface-2);
+}
+
+.target-mode-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.secret-control {
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.advanced-box {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.advanced-box > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.target-detach-confirm {
+  margin-top: 4px;
+}
+
+.target-test-slot .alert {
+  margin: 4px 0 0;
+}
