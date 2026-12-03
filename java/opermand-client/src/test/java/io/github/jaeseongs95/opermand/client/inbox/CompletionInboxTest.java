@@ -172,4 +172,22 @@ class CompletionInboxTest {
         assertThat(aclView.getAcl()).hasSize(1);
         assertThat(aclView.getAcl().get(0).principal()).isEqualTo(aclView.getOwner());
     }
+
+    @Test
+    @DisplayName("Concurrent record calls preserve every notice without lost updates")
+    void concurrentRecordPreservesAllNotices(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("concurrent.jsonl");
+        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+        int count = 12;
+        List<CompletableFuture<Void>> tasks = new java.util.ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            int idx = i;
+            tasks.add(CompletableFuture.runAsync(() -> inbox.record(new CompletionNotice(
+                "r-" + idx, "c-" + idx, "claude-code", "s-conc", "req-" + idx, "k-" + idx, "default",
+                "COMPLETED", 0, true, "2026-12-02T03:00:00Z", null
+            ))));
+        }
+        CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).get(10, TimeUnit.SECONDS);
+        assertThat(inbox.listPending("claude-code", "s-conc")).hasSize(count);
+    }
 }

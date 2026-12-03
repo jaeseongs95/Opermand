@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.client.inbox;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -69,19 +71,22 @@ public final class CompletionInbox {
     public void record(CompletionNotice notice) {
         Objects.requireNonNull(notice, "notice");
         ensureParentDirectory();
-        List<CompletionNotice> entries = new ArrayList<>(readAll());
-        boolean updated = false;
-        for (int i = 0; i < entries.size(); i++) {
-            if (entries.get(i).receipt().equals(notice.receipt())) {
-                entries.set(i, notice);
-                updated = true;
-                break;
+        withInboxLock(() -> {
+            List<CompletionNotice> entries = new ArrayList<>(readAll());
+            boolean updated = false;
+            for (int i = 0; i < entries.size(); i++) {
+                if (entries.get(i).receipt().equals(notice.receipt())) {
+                    entries.set(i, notice);
+                    updated = true;
+                    break;
+                }
             }
-        }
-        if (!updated) {
-            entries.add(notice);
-        }
-        writeAll(entries);
+            if (!updated) {
+                entries.add(notice);
+            }
+            writeAll(entries);
+            return null;
+        });
     }
 
     public List<CompletionNotice> listPending(String host, String sessionId) {
@@ -106,28 +111,50 @@ public final class CompletionInbox {
             || receipt == null || receipt.isBlank() || claim == null || claim.isBlank()) {
             throw new IllegalArgumentException("host, sessionId, receipt, and claim are required for ack");
         }
-        List<CompletionNotice> entries = new ArrayList<>(readAll());
-        String now = Instant.now(clock).toString();
-        for (int i = 0; i < entries.size(); i++) {
-            CompletionNotice current = entries.get(i);
-            if (!current.receipt().equals(receipt)) {
-                continue;
+        ensureParentDirectory();
+        return withInboxLock(() -> {
+            List<CompletionNotice> entries = new ArrayList<>(readAll());
+            String now = Instant.now(clock).toString();
+            for (int i = 0; i < entries.size(); i++) {
+                CompletionNotice current = entries.get(i);
+                if (!current.receipt().equals(receipt)) {
+                    continue;
+                }
+                if (!current.host().equals(host) || !current.sessionId().equals(sessionId)) {
+                    throw new IllegalArgumentException("ACK rejected: host or session does not match receipt " + receipt);
+                }
+                if (!current.claim().equals(claim)) {
+                    throw new IllegalArgumentException("ACK rejected: stale or mismatched claim for receipt " + receipt);
+                }
+                if (!current.isPending()) {
+                    return current;
+                }
+                CompletionNotice acknowledged = current.acknowledge(now);
+                entries.set(i, acknowledged);
+                writeAll(entries);
+                return acknowledged;
             }
-            if (!current.host().equals(host) || !current.sessionId().equals(sessionId)) {
-                throw new IllegalArgumentException("ACK rejected: host or session does not match receipt " + receipt);
+            throw new IllegalArgumentException("Receipt not found in inbox: " + receipt);
+        });
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<Path, Object> JVM_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private <T> T withInboxLock(java.util.function.Supplier<T> action) {
+        Path lockFile = validateSafePath(inboxFile.resolveSibling(inboxFile.getFileName().toString() + ".lock"));
+        Object jvmLock = JVM_LOCKS.computeIfAbsent(lockFile, ignored -> new Object());
+        synchronized (jvmLock) {
+            try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock lock = channel.lock()) {
+                if (!lock.isValid()) {
+                    throw new IOException("Acquired invalid file lock for " + lockFile);
+                }
+                applyOwnerFilePermissions(lockFile);
+                return action.get();
+            } catch (IOException ex) {
+                throw new UncheckedIOException("Failed locking completion inbox: " + lockFile, ex);
             }
-            if (!current.claim().equals(claim)) {
-                throw new IllegalArgumentException("ACK rejected: stale or mismatched claim for receipt " + receipt);
-            }
-            if (!current.isPending()) {
-                return current;
-            }
-            CompletionNotice acknowledged = current.acknowledge(now);
-            entries.set(i, acknowledged);
-            writeAll(entries);
-            return acknowledged;
         }
-        throw new IllegalArgumentException("Receipt not found in inbox: " + receipt);
     }
 
     public List<CompletionNotice> waitForPending(String host, String sessionId, long timeoutMs) {

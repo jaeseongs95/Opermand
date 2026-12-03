@@ -1,12 +1,12 @@
 {
   "name": "submit",
-  "description": "Submit command, Python source, or download with a stable operationKey and exact target revision. Preserve command/source bytes. Command takes command (put sudo inside command for elevation; elevate is for source and download only). Source requires source and cwd (optional argv, elevate); download requires remotePath (optional elevate). Context grants no permission. Returned id means accepted, not completed. Recover uncertainty with observe on the same id/key; never replay with a new key.",
+  "description": "Submit command, Python source, or download with a stable operationKey and exact expectedTargetRevision from targets. Preserve command/source bytes. Command takes command (put sudo inside command for elevation; elevate is for source and download only). Source requires source and cwd (optional argv, elevate); download requires remotePath (optional elevate; once completed, read bytes with artifact-read using the same operation id). Context grants no permission. Returned id means accepted, not completed. Recover uncertainty with observe on the same id/key; never replay with a new key.",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "kind": { "enum": ["command", "source", "download"], "type": "string" },
-      "operationKey": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "operationKey": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}$" },
       "target": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
       "expectedTargetRevision": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
       "command": { "type": "string", "minLength": 1, "maxLength": 32768 },
@@ -18,7 +18,7 @@
       "context": { "type": "string", "maxLength": 8192 },
       "displayContext": { "type": "string", "maxLength": 8192 }
     },
-    "required": ["kind", "operationKey"],
+    "required": ["kind", "operationKey", "expectedTargetRevision"],
     "additionalProperties": false
   },
   "portalRules": {
@@ -43,7 +43,7 @@
       "identifier": { "type": "string", "pattern": "^[a-f0-9]{48}$" },
       "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
       "target": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
-      "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}$" },
       "nint": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
       "errorData": {
         "type": "object",

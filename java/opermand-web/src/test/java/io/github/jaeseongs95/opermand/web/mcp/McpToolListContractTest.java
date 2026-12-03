@@ -96,8 +96,18 @@ class McpToolListContractTest {
         assertThat(desktopOpenInput.path("properties").has("requestKey")).isFalse();
         JsonNode submitBaseline = read("contract/mcp/tools/submit.json");
         assertThat(submitBaseline.path("description").asString()).contains("sudo inside command");
+        assertThat(submitBaseline.path("inputSchema").path("required").toString())
+            .isEqualTo("[\"kind\",\"operationKey\",\"expectedTargetRevision\"]");
         assertThat(submitBaseline.path("inputSchema").path("properties").path("elevate").path("description").asString())
             .contains("kind=source or kind=download");
+        assertThat(filesInput.path("properties").path("overwrite").path("default").asBoolean()).isTrue();
+        assertThat(filesInput.path("properties").path("elevate").path("default").asBoolean()).isFalse();
+
+        for (String name : ALL_TOOLS) {
+            String raw = read("contract/mcp/tools/" + name + ".json").toString();
+            assertThat(raw).as("%s must not reference legacy portal-files CLI", name).doesNotContain("portal-files");
+            assertThat(raw).as("%s must use standard $ anchor instead of lookahead", name).doesNotContain("(?![\\\\s\\\\S])");
+        }
     }
 
     private JsonNode read(String resource) {

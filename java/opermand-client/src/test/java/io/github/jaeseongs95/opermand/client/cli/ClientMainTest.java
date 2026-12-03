@@ -355,6 +355,145 @@ class ClientMainTest {
             "watch", "req-none", "--host", "codex", "--session", "s1").exitCode).isZero();
     }
 
+    @Test
+    @DisplayName("Server watch mode long-polls until terminal, records notice with summary, and PostToolUse auto-spawns deduplicated watcher without leaking tokens")
+    void serverWatchAndPostToolUseAutoSpawn(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("server-watch.jsonl");
+        Path fakeJar = tempDir.resolve("opermand-client.jar");
+        Files.writeString(fakeJar, "jar-placeholder", StandardCharsets.UTF_8);
+        String opId = "b".repeat(48);
+        String opKey = "auto-watch-key-0001";
+
+        StandardEnvironment env = testEnv(Map.of(
+            "BRIDGE_ORIGIN", "https://approve.example.test",
+            "BRIDGE_DEVICE_TOKEN", "secret-device-token-never-in-argv",
+            "OPERMAND_CLIENT_JAR", fakeJar.toString()
+        ));
+
+        // 1. Server watch mode transitions pending -> failed (exitCode=2) and records into inbox
+        java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
+        io.github.jaeseongs95.opermand.client.watch.OperationObserver observer =
+            new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                @Override
+                public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
+                    assertThat(auth).isEqualTo("Bearer secret-device-token-never-in-argv");
+                    if (polls.getAndIncrement() == 0) {
+                        return new ObservedOperation(opId, opKey, "prod", "pending", null, null, null, true);
+                    }
+                    return new ObservedOperation(opId, opKey, "prod", "failed", true, "NON_ZERO_EXIT", 2, false);
+                }
+
+                @Override
+                public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
+                    return observeById(origin, auth, opId, waitMs);
+                }
+            };
+
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        ClientCommand watchCmd = new ClientCommand(
+            env,
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(),
+            new StubTransport(),
+            observer,
+            new Sha256Digester(),
+            new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+            ms -> {}
+        );
+        int watchExit = watchCmd.run(new String[] {
+            "--inbox", inboxFile.toString(),
+            "watch", opId, "--host", "claude-code", "--session", "cc-live", "--poll-wait-ms", "5000"
+        });
+        assertThat(watchExit).isZero();
+        String watchOut = outBuf.toString(StandardCharsets.UTF_8);
+        assertThat(watchOut).contains("\"mode\":\"server\"", "\"reachedTerminal\":true", "\"outcome\":\"FAILED\"", "\"exitCode\":2");
+        assertThat(watchOut).contains("Call observe(id=" + opId + ", includeOutput=true)");
+        assertThat(watchOut).doesNotContain("secret-device-token-never-in-argv");
+
+        // Claude --wait hook immediately wakes with exit code 2
+        InvocationResult wake = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(), "--host", "claude-code", "--session", "cc-live", "--wait", "--wait-timeout-ms", "100"
+        );
+        assertThat(wake.exitCode).isEqualTo(2);
+        assertThat(wake.err).contains("\"outcome\":\"FAILED\"", "\"summary\":");
+
+        // 2. PostToolUse hook auto-spawns detached watcher for pending submit response (and Antigravity call_mcp_tool)
+        java.util.List<java.util.List<String>> spawnedCommands = new java.util.ArrayList<>();
+        long currentPid = ProcessHandle.current().pid();
+        io.github.jaeseongs95.opermand.client.autostart.CommandRunner recordingRunner =
+            new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+                @Override
+                public CommandResult run(java.util.List<String> command) {
+                    return new CommandResult(0, "", "");
+                }
+
+                @Override
+                public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
+                    spawnedCommands.add(command);
+                    return currentPid;
+                }
+            };
+
+        String submitHookStdin = """
+            {
+              "session_id": "agy-1",
+              "hook_event_name": "PostToolUse",
+              "tool_name": "call_mcp_tool",
+              "tool_input": {"ServerName": "prod_server_mcp", "ToolName": "ssh-approval-bridge_submit"},
+              "tool_response": {
+                "content": [
+                  {"type": "text", "text": "{\\"contractVersion\\":\\"3.0\\",\\"ok\\":true,\\"data\\":{\\"id\\":\\"%s\\",\\"operationKey\\":\\"%s\\",\\"targetId\\":\\"default\\",\\"state\\":\\"pending\\"},\\"error\\":null}"}
+                ]
+              }
+            }
+            """.formatted(opId, opKey);
+
+        InvocationResult post1 = invokeWithRunner(env,
+            new ByteArrayInputStream(submitHookStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity"
+        );
+        assertThat(post1.exitCode).isZero();
+        assertThat(spawnedCommands).hasSize(1);
+        assertThat(spawnedCommands.get(0)).contains("watch", opId, "--host", "antigravity", "--session", "agy-1", "--origin", "https://approve.example.test");
+        assertThat(String.join(" ", spawnedCommands.get(0))).doesNotContain("secret-device-token-never-in-argv", "--token");
+
+        // Second PostToolUse for same pending op does NOT spawn duplicate watcher because PID is alive
+        InvocationResult post2 = invokeWithRunner(env,
+            new ByteArrayInputStream(submitHookStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity"
+        );
+        assertThat(post2.exitCode).isZero();
+        assertThat(spawnedCommands).hasSize(1);
+
+        // Terminal operation response does NOT spawn watcher
+        String terminalHookStdin = """
+            {
+              "session_id": "agy-2",
+              "hook_event_name": "PostToolUse",
+              "tool_name": "mcp__ssh-approval-bridge__observe",
+              "tool_response": {
+                "structuredContent": {"ok": true, "data": {"id": "%s", "state": "completed"}}
+              }
+            }
+            """.formatted("c".repeat(48));
+        InvocationResult postTerminal = invokeWithRunner(env,
+            new ByteArrayInputStream(terminalHookStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "codex"
+        );
+        assertThat(postTerminal.exitCode).isZero();
+        assertThat(spawnedCommands).hasSize(1);
+    }
+
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);

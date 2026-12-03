@@ -18,15 +18,15 @@ enum WireFormat {
     DIGEST("^[a-f0-9]{64}$"),
     /** A target id ({@code target}). */
     TARGET("^[a-z][a-z0-9_-]{0,31}$"),
-    /** An operation key ({@code key}); the end assertion also rejects a final CR or LF. */
-    KEY("^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])"),
+    /** An operation key ({@code key}). */
+    KEY("^[A-Za-z0-9_.:-]{16,128}$"),
     /** A version 4 UUID of a staged file ({@code uuid}). */
-    UUID("^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?![\\s\\S])"),
+    UUID("^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"),
     /** A desktop session id: the baseline's {@code sessionId} (a UUID of version 1 to 8, or the nil and max UUIDs). */
     SESSION_ID("^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
         + "|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"),
     /** The reference of a desktop session inside the readiness object ({@code sessionRef}). */
-    SESSION_REF("^[A-Za-z0-9_.:-]{1,256}(?![\\s\\S])"),
+    SESSION_REF("^[A-Za-z0-9_.:-]{1,256}$"),
     /** The name of the signal that ended a process ({@code execution.signal}). */
     SIGNAL("^[A-Z0-9_-]{1,32}$");
 

@@ -1,6 +1,6 @@
 {
   "name": "artifact-chunk",
-  "description": "Append 1..262144 authorized bytes as canonical base64 to a transfer id; sequence starts at 0. Identical acknowledged chunks are idempotent while writable. On uncertainty read artifact-status for that id. Avoid model transcription of large PC files; use portal-files upload.",
+  "description": "Append 1..262144 authorized bytes as canonical base64 to a transfer id; sequence starts at 0. Identical acknowledged chunks are idempotent while writable. On uncertainty read artifact-status for that id. Avoid model transcription of large PC files; use opermand-client upload.",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

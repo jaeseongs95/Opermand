@@ -1,0 +1,313 @@
+package io.github.jaeseongs95.opermand.client.watch;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
+import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
+
+class OperationWatcherTest {
+
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final String OP_ID = "a".repeat(48);
+    private static final String OP_KEY = "op-watch-test-0001";
+
+    @Test
+    @DisplayName("HttpOperationObserver parses Contract 3.0 observeById and observeByKey responses and classifies HTTP errors")
+    void httpObserverParsesResponsesAndErrors() throws Exception {
+        AtomicReference<String> lastPath = new AtomicReference<>();
+        AtomicReference<String> lastAuth = new AtomicReference<>();
+        AtomicInteger responseStatus = new AtomicInteger(200);
+        AtomicReference<String> responseBody = new AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/", exchange -> {
+            lastPath.set(exchange.getRequestURI().toString());
+            lastAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] bytes = responseBody.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(responseStatus.get(), bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+            HttpOperationObserver observer = new HttpOperationObserver(
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
+                JSON
+            );
+
+            responseStatus.set(200);
+            responseBody.set("""
+                {"contractVersion":"3.0","ok":true,"data":{"id":"%s","operationKey":"%s","targetId":"default","state":"completed","failed":false,"failureCode":null,"execution":{"exitCode":0},"waitTimedOut":false},"error":null}
+                """.formatted(OP_ID, OP_KEY));
+            OperationObserver.ObservedOperation byId = observer.observeById(origin, "Bearer dev-token", OP_ID, 25_000L);
+            assertThat(lastPath.get()).isEqualTo("/api/" + OP_ID + "?observe=1&waitMs=25000");
+            assertThat(lastAuth.get()).isEqualTo("Bearer dev-token");
+            assertThat(byId.state()).isEqualTo("completed");
+            assertThat(byId.exitCode()).isZero();
+            assertThat(byId.targetId()).isEqualTo("default");
+
+            responseBody.set("""
+                {"contractVersion":"3.0","ok":true,"data":{"id":"%s","operationKey":"%s","targetId":"prod","state":"failed","failed":true,"failureCode":"NON_ZERO_EXIT","execution":{"exitCode":17},"waitTimedOut":false},"error":null}
+                """.formatted(OP_ID, OP_KEY));
+            OperationObserver.ObservedOperation byKey = observer.observeByKey(origin, "Bearer dev-token", OP_KEY, 90_000L);
+            assertThat(lastPath.get()).isEqualTo("/api/operations/by-key?operationKey=" + OP_KEY + "&waitMs=60000");
+            assertThat(byKey.state()).isEqualTo("failed");
+            assertThat(byKey.exitCode()).isEqualTo(17);
+            assertThat(byKey.failureCode()).isEqualTo("NON_ZERO_EXIT");
+
+            // 401 -> non-retryable
+            responseStatus.set(401);
+            responseBody.set("{\"error\":\"UNAUTHENTICATED\"}");
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer bad", OP_ID, 0L))
+                .isInstanceOf(OperationObserver.OperationObserveException.class)
+                .satisfies(ex -> {
+                    var obsEx = (OperationObserver.OperationObserveException) ex;
+                    assertThat(obsEx.statusCode()).isEqualTo(401);
+                    assertThat(obsEx.errorCode()).isEqualTo("UNAUTHENTICATED");
+                    assertThat(obsEx.retryable()).isFalse();
+                });
+
+            // 503 -> retryable
+            responseStatus.set(503);
+            responseBody.set("{\"code\":\"SERVICE_UNAVAILABLE\"}");
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer dev", OP_ID, 0L))
+                .isInstanceOf(OperationObserver.OperationObserveException.class)
+                .satisfies(ex -> {
+                    var obsEx = (OperationObserver.OperationObserveException) ex;
+                    assertThat(obsEx.statusCode()).isEqualTo(503);
+                    assertThat(obsEx.retryable()).isTrue();
+                });
+
+            // ok:false envelope -> propagates error code and retryable
+            responseStatus.set(200);
+            responseBody.set("{\"contractVersion\":\"3.0\",\"ok\":false,\"data\":null,\"error\":{\"code\":\"OPERATION_NOT_FOUND\",\"retryable\":false,\"executionAttempted\":false}}");
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer dev", OP_ID, 0L))
+                .isInstanceOf(OperationObserver.OperationObserveException.class)
+                .satisfies(ex -> {
+                    var obsEx = (OperationObserver.OperationObserveException) ex;
+                    assertThat(obsEx.errorCode()).isEqualTo("OPERATION_NOT_FOUND");
+                    assertThat(obsEx.retryable()).isFalse();
+                });
+
+            // Invalid response body
+            responseStatus.set(200);
+            responseBody.set("not-json");
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer dev", OP_ID, 0L))
+                .isInstanceOf(OperationObserver.OperationObserveException.class)
+                .satisfies(ex -> assertThat(((OperationObserver.OperationObserveException) ex).retryable()).isTrue());
+
+            // Missing id/state
+            responseBody.set("{\"contractVersion\":\"3.0\",\"ok\":true,\"data\":{},\"error\":null}");
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer dev", OP_ID, 0L))
+                .isInstanceOf(OperationObserver.OperationObserveException.class)
+                .satisfies(ex -> assertThat(((OperationObserver.OperationObserveException) ex).errorCode()).isEqualTo("INVALID_RESPONSE"));
+
+            // Validation errors: non-loopback http, bad id, bad key
+            assertThatThrownBy(() -> observer.observeById(URI.create("http://remote.example.test"), "Bearer t", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> observer.observeById(URI.create("ftp://127.0.0.1"), "Bearer t", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer t", "short-id", 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> observer.observeByKey(origin, "Bearer t", "bad", 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("OperationWatcher polls pending -> running -> completed, retries transient errors with backoff, and records CompletionNotice")
+    void watcherTracksLifecycleAndRetries(@TempDir Path tempDir) {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
+        List<Long> sleeps = new ArrayList<>();
+        Deque<Object> script = new ArrayDeque<>();
+        script.add(new OperationObserver.ObservedOperation(OP_ID, OP_KEY, "default", "pending", null, null, null, true));
+        script.add(new OperationObserver.OperationObserveException(503, "HTTP_503", true, "temporary"));
+        script.add(new OperationObserver.ObservedOperation(OP_ID, OP_KEY, "default", "running", null, null, null, false));
+        script.add(new OperationObserver.ObservedOperation(OP_ID, OP_KEY, "default", "completed", false, null, 0, false));
+
+        OperationObserver stub = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
+                Object next = script.removeFirst();
+                if (next instanceof RuntimeException re) {
+                    throw re;
+                }
+                return (ObservedOperation) next;
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
+                return observeById(origin, auth, OP_ID, waitMs);
+            }
+        };
+
+        CompletionInbox inbox = new CompletionInbox(tempDir.resolve("inbox.jsonl"), JSON, clock);
+        OperationWatcher watcher = new OperationWatcher(stub, clock, ms -> {
+            sleeps.add(ms);
+            clock.advanceMillis(ms);
+        });
+
+        OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
+            new OperationWatcher.WatchRequest(
+                URI.create("https://approve.example.test"),
+                "Bearer tok",
+                "claude-code",
+                "sess-1",
+                OP_ID,
+                OP_KEY,
+                "default",
+                "rcpt-1",
+                "claim-1",
+                25_000L,
+                60_000L
+            ),
+            inbox
+        );
+
+        assertThat(outcome.reachedTerminal()).isTrue();
+        assertThat(outcome.stopReason()).isEqualTo("TERMINAL");
+        assertThat(outcome.notice()).isNotNull();
+        assertThat(outcome.notice().outcome()).isEqualTo("COMPLETED");
+        assertThat(outcome.notice().exitCode()).isZero();
+        assertThat(sleeps).containsExactly(250L, 1_000L, 250L);
+
+        List<CompletionNotice> pending = inbox.listPending("claude-code", "sess-1");
+        assertThat(pending).hasSize(1);
+        assertThat(pending.get(0).receipt()).isEqualTo("rcpt-1");
+        assertThat(pending.get(0).outcome()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("OperationWatcher records failed/denied operations, stops on permanent errors, and stops cleanly on timeout")
+    void watcherHandlesFailurePermanentErrorAndTimeout(@TempDir Path tempDir) {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
+        CompletionInbox inbox = new CompletionInbox(tempDir.resolve("inbox.jsonl"), JSON, clock);
+
+        // 1. Denied operation -> records DENIED with exitCode -1
+        OperationObserver deniedObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
+                return new ObservedOperation(OP_ID, OP_KEY, "prod", "denied", true, "OWNER_DENIED", null, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
+                return observeById(origin, auth, OP_ID, waitMs);
+            }
+        };
+        OperationWatcher.WatchOutcome denied = new OperationWatcher(deniedObserver, clock, clock::advanceMillis)
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(
+                    URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-deny",
+                    null, OP_KEY, null, null, null, 0L, 5_000L
+                ),
+                inbox
+            );
+        assertThat(denied.reachedTerminal()).isTrue();
+        assertThat(denied.notice().outcome()).isEqualTo("DENIED");
+        assertThat(denied.notice().exitCode()).isEqualTo(-1);
+
+        // 2. Permanent 401 -> stops immediately without recording
+        OperationObserver unauthObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
+                throw new OperationObserveException(401, "UNAUTHENTICATED", false, "bad token");
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
+                throw new OperationObserveException(401, "UNAUTHENTICATED", false, "bad token");
+            }
+        };
+        OperationWatcher.WatchOutcome unauth = new OperationWatcher(unauthObserver, clock, clock::advanceMillis)
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(
+                    URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-unauth",
+                    OP_ID, null, null, null, null, 5_000L, 10_000L
+                ),
+                inbox
+            );
+        assertThat(unauth.reachedTerminal()).isFalse();
+        assertThat(unauth.stopReason()).isEqualTo("UNAUTHENTICATED");
+        assertThat(inbox.listPending("codex", "s-unauth")).isEmpty();
+
+        // 3. Timeout while still pending -> returns TIMEOUT cleanly
+        OperationObserver alwaysPending = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
+                clock.advanceMillis(300L);
+                return new ObservedOperation(OP_ID, OP_KEY, "default", "pending", null, null, null, true);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
+                return observeById(origin, auth, OP_ID, waitMs);
+            }
+        };
+        OperationWatcher.WatchOutcome timedOut = new OperationWatcher(alwaysPending, clock, clock::advanceMillis)
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(
+                    URI.create("https://approve.example.test"), "Bearer tok", "antigravity", "s-timeout",
+                    OP_ID, null, null, null, null, 200L, 500L
+                ),
+                inbox
+            );
+        assertThat(timedOut.reachedTerminal()).isFalse();
+        assertThat(timedOut.stopReason()).isEqualTo("TIMEOUT");
+        assertThat(timedOut.lastState()).isEqualTo("pending");
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant current;
+
+        MutableClock(Instant initial) {
+            this.current = initial;
+        }
+
+        void advanceMillis(long millis) {
+            current = current.plusMillis(millis);
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current;
+        }
+    }
+}

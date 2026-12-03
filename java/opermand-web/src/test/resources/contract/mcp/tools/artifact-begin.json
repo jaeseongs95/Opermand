@@ -1,11 +1,11 @@
 {
   "name": "artifact-begin",
-  "description": "Reserve a byte upload bound to operationKey, target revision, destination, size and SHA-256. Use when authorized bytes are already available. For PC files, run packaged portal-files upload --file PATH outside the model and use its UUID with files. This tool cannot read PC paths and starts no SSH work; retain the transfer id.",
+  "description": "Reserve a byte upload bound to operationKey, target revision, destination, size and SHA-256. Use when authorized bytes are already available. For PC files, run packaged opermand-client upload --file PATH --operation-key KEY outside the model and use its UUID with files. This tool cannot read PC paths and starts no SSH work; retain the transfer id.",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
-      "operationKey": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "operationKey": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}$" },
       "target": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
       "expectedTargetRevision": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
       "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },

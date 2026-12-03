@@ -1,6 +1,6 @@
 {
   "name": "show-file-transfer",
-  "description": "Show an owner file picker/download card for target and remotePath. Without card rendering, use packaged portal-files for PC bytes. This tool cannot read PC paths.",
+  "description": "Show an owner file picker/download card for target and remotePath. Without card rendering, use packaged opermand-client for PC bytes. This tool cannot read PC paths.",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
