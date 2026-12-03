@@ -8,7 +8,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import tools.jackson.core.JacksonException;
@@ -28,10 +30,20 @@ public final class HttpOperationObserver implements OperationObserver {
 
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
+    private final Function<URI, Map<String, String>> extraHeadersProvider;
 
     public HttpOperationObserver(HttpClient httpClient, JsonMapper jsonMapper) {
+        this(httpClient, jsonMapper, origin -> Map.of());
+    }
+
+    public HttpOperationObserver(
+        HttpClient httpClient,
+        JsonMapper jsonMapper,
+        Function<URI, Map<String, String>> extraHeadersProvider
+    ) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.extraHeadersProvider = Objects.requireNonNull(extraHeadersProvider, "extraHeadersProvider");
     }
 
     @Override
@@ -43,7 +55,7 @@ public final class HttpOperationObserver implements OperationObserver {
         }
         long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
         URI uri = resolveEndpoint(adminOrigin, "/api/" + requestId + "?observe=1&waitMs=" + clampedWait);
-        return executeObserve(uri, authorizationHeader, clampedWait);
+        return executeObserve(adminOrigin, uri, authorizationHeader, clampedWait);
     }
 
     @Override
@@ -56,27 +68,19 @@ public final class HttpOperationObserver implements OperationObserver {
         long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
         String encodedKey = URLEncoder.encode(operationKey, StandardCharsets.UTF_8);
         URI uri = resolveEndpoint(adminOrigin, "/api/operations/by-key?operationKey=" + encodedKey + "&waitMs=" + clampedWait);
-        return executeObserve(uri, authorizationHeader, clampedWait);
+        return executeObserve(adminOrigin, uri, authorizationHeader, clampedWait);
     }
 
-    private ObservedOperation executeObserve(URI uri, String authorizationHeader, long waitMs) {
-        HttpRequest request = HttpRequest.newBuilder(uri)
-            .header("Authorization", authorizationHeader)
-            .header("Accept", "application/json")
-            .timeout(Duration.ofMillis(waitMs + REQUEST_TIMEOUT_BUFFER_MS))
-            .GET()
-            .build();
-        HttpResponse<String> response;
-        try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (IOException ex) {
-            throw new OperationObserveException(0, "NETWORK_ERROR", true, "Observe HTTP request failed: " + ex.getMessage(), ex);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new OperationObserveException(0, "INTERRUPTED", false, "Observe HTTP request interrupted", ex);
+    private ObservedOperation executeObserve(URI adminOrigin, URI uri, String authorizationHeader, long waitMs) {
+        HttpResponse<String> response = sendObserveRequest(adminOrigin, uri, authorizationHeader, waitMs);
+        int status = response.statusCode();
+        if (status == 302 && extraHeadersProvider instanceof CloudflareAccessHeaderProvider cfProvider
+            && cfProvider.isConfigured()) {
+            cfProvider.invalidate(adminOrigin);
+            response = sendObserveRequest(adminOrigin, uri, authorizationHeader, waitMs);
+            status = response.statusCode();
         }
 
-        int status = response.statusCode();
         JsonNode root = tryParseJson(response.body());
         if (status < 200 || status >= 300) {
             String errorCode = extractErrorCode(root, status);
@@ -87,10 +91,11 @@ public final class HttpOperationObserver implements OperationObserver {
         if (root == null || !root.isObject()) {
             throw new OperationObserveException(status, "INVALID_RESPONSE", true, "Invalid JSON response from observe endpoint");
         }
-        if (root.has("ok") && !root.path("ok").booleanValue()) {
+        if (root.has("ok") && root.path("ok").isBoolean() && !root.path("ok").booleanValue()) {
             JsonNode errNode = root.path("error");
             String code = textOrNull(errNode, "code");
-            boolean retryable = errNode.path("retryable").booleanValue();
+            boolean retryable = errNode.has("retryable") && errNode.path("retryable").isBoolean()
+                && errNode.path("retryable").booleanValue();
             throw new OperationObserveException(status, code == null ? "REQUEST_REFUSED" : code, retryable,
                 "Observe request refused: " + (code == null ? "REQUEST_REFUSED" : code));
         }
@@ -107,8 +112,30 @@ public final class HttpOperationObserver implements OperationObserver {
         Boolean failed = data.has("failed") && data.path("failed").isBoolean() ? data.path("failed").booleanValue() : null;
         String failureCode = textOrNull(data, "failureCode");
         Integer exitCode = extractExitCode(data);
-        boolean waitTimedOut = data.path("waitTimedOut").booleanValue();
+        boolean waitTimedOut = data.has("waitTimedOut") && data.path("waitTimedOut").isBoolean()
+            && data.path("waitTimedOut").booleanValue();
         return new ObservedOperation(id, operationKey, targetId, state, failed, failureCode, exitCode, waitTimedOut);
+    }
+
+    private HttpResponse<String> sendObserveRequest(URI adminOrigin, URI uri, String authorizationHeader, long waitMs) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+            .header("Authorization", authorizationHeader)
+            .header("Accept", "application/json")
+            .timeout(Duration.ofMillis(waitMs + REQUEST_TIMEOUT_BUFFER_MS));
+        Map<String, String> extraHeaders = extraHeadersProvider.apply(adminOrigin);
+        if (extraHeaders != null) {
+            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+                builder.header(entry.getKey(), entry.getValue());
+            }
+        }
+        try {
+            return httpClient.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (IOException ex) {
+            throw new OperationObserveException(0, "NETWORK_ERROR", true, "Observe HTTP request failed: " + ex.getMessage(), ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new OperationObserveException(0, "INTERRUPTED", false, "Observe HTTP request interrupted", ex);
+        }
     }
 
     private JsonNode tryParseJson(String body) {

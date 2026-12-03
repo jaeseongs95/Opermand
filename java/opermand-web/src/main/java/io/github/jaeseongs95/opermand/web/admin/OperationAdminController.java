@@ -128,7 +128,7 @@ public class OperationAdminController {
         long waitMs = helper.parseWaitMs(request.getParameter("waitMs"), OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
         Operation found = journal.findByRequestKey(new RequestKey(key))
             .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-        requireDeviceOwnership(found, authentication);
+        requireDeviceObservable(found, authentication);
         return observeAndReverify(found.id(), waitMs, request, authentication);
     }
 
@@ -144,9 +144,7 @@ public class OperationAdminController {
         if (deviceOwner != null) {
             Operation found = journal.find(opId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-            if (!deviceOwner.equals(found.owner())) {
-                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
-            }
+            requireDeviceObservable(found, authentication);
         }
         return observeAndReverify(opId, waitMs, request, authentication);
     }
@@ -214,6 +212,23 @@ public class OperationAdminController {
         if (deviceOwner != null && !deviceOwner.equals(operation.owner())) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
         }
+    }
+
+    /**
+     * Metadata-only completion observation ({@code observe=1}, {@code /api/operations/by-key}) permits an active
+     * owner-issued device token to watch its own operations as well as owner/MCP-submitted operations by 192-bit ID
+     * or exact {@code operationKey}, while keeping other devices' operations strictly isolated.
+     */
+    private void requireDeviceObservable(Operation operation, Authentication authentication) {
+        OwnerId deviceOwner = helper.deviceOwnerOrNull(authentication);
+        if (deviceOwner == null || deviceOwner.equals(operation.owner())) {
+            return;
+        }
+        String opOwner = operation.owner().value();
+        if ("owner".equals(opOwner) || opOwner.startsWith("mcp:")) {
+            return;
+        }
+        throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
     }
 
     private Envelope<OperationData> observeAndReverify(OperationId id, long waitMs, HttpServletRequest request, Authentication authentication) {

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,20 +30,37 @@ public final class WatchRouteConfig {
     private static final Pattern SAFE_ENV_NAME = Pattern.compile("^[A-Z][A-Z0-9_]{1,63}$");
 
     private final List<Route> routes;
+    private final String defaultCloudflared;
 
     public WatchRouteConfig(List<Route> routes) {
+        this(routes, null);
+    }
+
+    public WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
         this.routes = List.copyOf(Objects.requireNonNull(routes, "routes"));
+        this.defaultCloudflared = defaultCloudflared;
     }
 
     public List<Route> routes() {
         return routes;
     }
 
+    public String defaultCloudflared() {
+        return defaultCloudflared;
+    }
+
+    public static boolean isSafeEnvName(String name) {
+        return name != null && SAFE_ENV_NAME.matcher(name.trim()).matches();
+    }
+
     public static WatchRouteConfig load(Path configPath, JsonMapper jsonMapper) {
         Objects.requireNonNull(configPath, "configPath");
         Objects.requireNonNull(jsonMapper, "jsonMapper");
         Path safe = CompletionInbox.validateSafePath(configPath);
-        if (!Files.isRegularFile(safe)) {
+        if (Files.isSymbolicLink(safe)) {
+            throw new IllegalArgumentException("Watch config must not be a symbolic link: " + safe);
+        }
+        if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Watch config file not found: " + safe);
         }
         try {
@@ -55,6 +73,10 @@ public final class WatchRouteConfig {
             if (root == null || !root.isObject() || !root.path("routes").isArray()) {
                 throw new IllegalArgumentException("Watch config must be a JSON object with a 'routes' array");
             }
+            String topCloudflared = textOrNull(root, "cloudflared");
+            if (topCloudflared != null) {
+                CompletionInbox.validateSafePath(topCloudflared);
+            }
             List<Route> parsed = new ArrayList<>();
             int idx = 0;
             for (JsonNode item : root.path("routes")) {
@@ -62,7 +84,8 @@ public final class WatchRouteConfig {
                 if (!item.isObject()) {
                     throw new IllegalArgumentException("Watch route #" + idx + " must be a JSON object");
                 }
-                if (item.has("token") || item.has("bearerToken") || item.has("secret")) {
+                if (item.has("token") || item.has("bearerToken") || item.has("secret")
+                    || item.has("accessToken") || item.has("cfAccessClientSecret")) {
                     throw new IllegalArgumentException("Watch config must not store literal tokens; use tokenFile or tokenEnv");
                 }
                 String origin = textOrNull(item, "origin");
@@ -81,11 +104,15 @@ public final class WatchRouteConfig {
                 if (tokenEnv != null && !SAFE_ENV_NAME.matcher(tokenEnv).matches()) {
                     throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "': " + tokenEnv);
                 }
+                String routeCloudflared = textOrNull(item, "cloudflared");
+                if (routeCloudflared != null) {
+                    CompletionInbox.validateSafePath(routeCloudflared);
+                }
                 List<String> servers = readStringList(item.path("servers"));
                 List<String> tools = readStringList(item.path("tools"));
-                parsed.add(new Route(name, origin, tokenFile, tokenEnv, servers, tools));
+                parsed.add(new Route(name, origin, tokenFile, tokenEnv, routeCloudflared != null ? routeCloudflared : topCloudflared, servers, tools));
             }
-            return new WatchRouteConfig(parsed);
+            return new WatchRouteConfig(parsed, topCloudflared);
         } catch (JacksonException ex) {
             throw new IllegalArgumentException("Invalid JSON in watch config " + safe + ": " + ex.getMessage(), ex);
         } catch (IOException ex) {
@@ -173,6 +200,7 @@ public final class WatchRouteConfig {
         String origin,
         String tokenFile,
         String tokenEnv,
+        String cloudflared,
         List<String> servers,
         List<String> tools
     ) {
