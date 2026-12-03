@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -31,10 +32,20 @@ public final class HttpUploadTransport implements UploadTransport {
 
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
+    private final Function<URI, Map<String, String>> extraHeadersProvider;
 
     public HttpUploadTransport(HttpClient httpClient, JsonMapper jsonMapper) {
+        this(httpClient, jsonMapper, origin -> Map.of());
+    }
+
+    public HttpUploadTransport(
+        HttpClient httpClient,
+        JsonMapper jsonMapper,
+        Function<URI, Map<String, String>> extraHeadersProvider
+    ) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.extraHeadersProvider = Objects.requireNonNull(extraHeadersProvider, "extraHeadersProvider");
     }
 
     @Override
@@ -51,7 +62,7 @@ public final class HttpUploadTransport implements UploadTransport {
         bodyMap.put("size", size);
         bodyMap.put("sha256", sha256.hex());
 
-        JsonNode json = sendJson("POST", resolveEndpoint(adminOrigin, "/api/artifacts"), authorizationHeader, serialize(bodyMap));
+        JsonNode json = sendJson(adminOrigin, "POST", resolveEndpoint(adminOrigin, "/api/artifacts"), authorizationHeader, serialize(bodyMap));
         return ArtifactUuid.parse(requireString(json, "uuid"));
     }
 
@@ -64,12 +75,12 @@ public final class HttpUploadTransport implements UploadTransport {
         Objects.requireNonNull(chunkSha256, "chunkSha256");
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text() + "/chunks/" + sequence);
-        HttpRequest request = HttpRequest.newBuilder(uri)
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
             .header("Authorization", authorizationHeader)
             .header("Content-Type", "application/octet-stream")
-            .header(HEADER_CHUNK_SHA256, chunkSha256.hex())
-            .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
-            .build();
+            .header(HEADER_CHUNK_SHA256, chunkSha256.hex());
+        applyExtraHeaders(builder, adminOrigin);
+        HttpRequest request = builder.PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
         JsonNode json = executeAndParse(request);
         ArtifactUuid responseUuid = ArtifactUuid.parse(requireString(json, "uuid"));
         int sequenceAck = requireInt(json, "sequence");
@@ -84,7 +95,7 @@ public final class HttpUploadTransport implements UploadTransport {
         Objects.requireNonNull(uuid, "uuid");
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text() + "/complete");
-        JsonNode json = sendJson("POST", uri, authorizationHeader, "{}");
+        JsonNode json = sendJson(adminOrigin, "POST", uri, authorizationHeader, "{}");
         return ArtifactUuid.parse(requireString(json, "uuid"));
     }
 
@@ -95,10 +106,10 @@ public final class HttpUploadTransport implements UploadTransport {
         Objects.requireNonNull(uuid, "uuid");
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text());
-        HttpRequest request = HttpRequest.newBuilder(uri)
-            .header("Authorization", authorizationHeader)
-            .GET()
-            .build();
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+            .header("Authorization", authorizationHeader);
+        applyExtraHeaders(builder, adminOrigin);
+        HttpRequest request = builder.GET().build();
         JsonNode json = executeAndParse(request);
         ArtifactUuid responseUuid = ArtifactUuid.parse(requireString(json, "uuid"));
         String state = requireString(json, "state");
@@ -108,13 +119,22 @@ public final class HttpUploadTransport implements UploadTransport {
         return new StagedStatus(responseUuid, state, declaredBytes, receivedBytes, sha256);
     }
 
-    private JsonNode sendJson(String method, URI uri, String authorizationHeader, String body) {
-        HttpRequest request = HttpRequest.newBuilder(uri)
+    private JsonNode sendJson(URI adminOrigin, String method, URI uri, String authorizationHeader, String body) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
             .header("Authorization", authorizationHeader)
-            .header("Content-Type", "application/json")
-            .method(method, HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-            .build();
+            .header("Content-Type", "application/json");
+        applyExtraHeaders(builder, adminOrigin);
+        HttpRequest request = builder.method(method, HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
         return executeAndParse(request);
+    }
+
+    private void applyExtraHeaders(HttpRequest.Builder builder, URI adminOrigin) {
+        Map<String, String> extraHeaders = extraHeadersProvider.apply(adminOrigin);
+        if (extraHeaders != null) {
+            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+                builder.header(entry.getKey(), entry.getValue());
+            }
+        }
     }
 
     private JsonNode executeAndParse(HttpRequest request) {

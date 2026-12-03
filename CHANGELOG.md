@@ -8,6 +8,21 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.2.1] - 2026-12-03
+
+> Detailed EN/KO release notes for `v4.2.1` are available in [docs/releases/v4.2.1.md](docs/releases/v4.2.1.md) ([한국어](docs/releases/v4.2.1.ko.md)).
+
+### Security
+- **Per-Route Credential Isolation & Path Safety**: Prevented routes with explicit `tokenFile`/`tokenEnv` from falling back to global tokens across origins, validated `--token-env` names, rejected literal secret keys in watch configuration, and blocked symbolic links for watch configs, token files, and `cloudflared` binaries.
+- **Scoped Device Observation Boundary**: Allowed active `/devices`-issued device tokens to observe metadata-only completion endpoints (`GET /api/{id}?observe=1`, `GET /api/operations/by-key`) for owner/MCP operations while keeping raw command views (`GET /api/{id}` without `observe=1`) and cross-device operations strictly denied.
+
+### Added
+- **Multi-Origin `completion-watch.json` Routing & Cloudflare Access Support (`opermand-client`)**: Added `--watch-config` / `OPERMAND_WATCH_CONFIG`, `--route`, `--token-env`, custom MCP alias matching, and optional `--cloudflared` / `OPERMAND_CLOUDFLARED` / `CF_ACCESS_CLIENT_ID`+`CF_ACCESS_CLIENT_SECRET` Access header attachment (with automatic HTTP 302 refresh) across completion watching and staged uploads.
+- **Commercial Licensing & Contribution Policy**: Added `CONTRIBUTING.md`/`CONTRIBUTING.ko.md` (no external PRs / sole copyright) and commercial licensing notices in `ADDITIONAL-TERMS` and `README`.
+
+### Fixed
+- **Observer Response Parsing & Hook Resilience**: Guarded missing optional boolean fields (`waitTimedOut`, `retryable`) in `HttpOperationObserver` and degraded gracefully when `completion-watch.json` is invalid during `PostToolUse` hooks.
+
 ## [4.2.0] - 2026-12-03
 
 > Detailed EN/KO release notes for `v4.2.0` are available in [docs/releases/v4.2.0.md](docs/releases/v4.2.0.md) ([한국어](docs/releases/v4.2.0.ko.md)).

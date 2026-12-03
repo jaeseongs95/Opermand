@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -37,9 +38,11 @@ import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.upload.ClientUploadService;
 import io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport;
 import io.github.jaeseongs95.opermand.client.upload.UploadTransport;
+import io.github.jaeseongs95.opermand.client.watch.CloudflareAccessHeaderProvider;
 import io.github.jaeseongs95.opermand.client.watch.HttpOperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationWatcher;
+import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
@@ -62,7 +65,11 @@ public final class ClientCommand {
         "--wait-timeout-ms",
         "--poll-wait-ms",
         "--origin",
+        "--watch-config",
+        "--route",
+        "--cloudflared",
         "--token-file",
+        "--token-env",
         "--file",
         "--operation-key",
         "--uuid",
@@ -90,6 +97,8 @@ public final class ClientCommand {
     private final InputStream in;
     private final UploadTransport uploadTransport;
     private final OperationObserver operationObserver;
+    private final boolean customUploadTransport;
+    private final boolean customOperationObserver;
     private final Digester digester;
     private final CommandRunner commandRunner;
     private final OperationWatcher.Sleeper watcherSleeper;
@@ -105,6 +114,8 @@ public final class ClientCommand {
         this.in = Objects.requireNonNull(in, "in");
         this.uploadTransport = new HttpUploadTransport(httpClient, jsonMapper);
         this.operationObserver = new HttpOperationObserver(httpClient, jsonMapper);
+        this.customUploadTransport = false;
+        this.customOperationObserver = false;
         this.digester = new Sha256Digester();
         this.commandRunner = new ProcessCommandRunner();
         this.watcherSleeper = Thread::sleep;
@@ -170,6 +181,8 @@ public final class ClientCommand {
         this.in = Objects.requireNonNull(in, "in");
         this.uploadTransport = Objects.requireNonNull(uploadTransport, "uploadTransport");
         this.operationObserver = Objects.requireNonNull(operationObserver, "operationObserver");
+        this.customUploadTransport = true;
+        this.customOperationObserver = true;
         this.digester = Objects.requireNonNull(digester, "digester");
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
         this.watcherSleeper = Objects.requireNonNull(watcherSleeper, "watcherSleeper");
@@ -216,15 +229,18 @@ public final class ClientCommand {
         HookContext context = readHookContext();
         String sessionId = firstNonBlank(parsed.sessionId, context.sessionId);
         String event = firstNonBlank(parsed.event, context.event);
+        WatchRouteConfig routeConfig = "PostToolUse".equals(event) ? loadOptionalWatchConfigSafely(parsed) : null;
+        boolean matchedOpermandTool = isOpermandToolName(context.toolName, context.mcpServerName, context.mcpToolName)
+            || (routeConfig != null && routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).isPresent());
         if ("claude-code".equals(host) && "PostToolUse".equals(event)
-            && context.toolName != null && !isOpermandToolName(context.toolName, context.mcpServerName)) {
+            && context.toolName != null && !matchedOpermandTool) {
             return 0;
         }
 
         CompletionInbox inbox = openInbox(parsed.inbox);
         if ("PostToolUse".equals(event) && context.pendingOperation != null
-            && (context.toolName == null || isOpermandToolName(context.toolName, context.mcpServerName))) {
-            maybeSpawnBackgroundWatcher(parsed, host, sessionId, inbox, context.pendingOperation);
+            && (context.toolName == null || matchedOpermandTool)) {
+            maybeSpawnBackgroundWatcher(parsed, host, sessionId, inbox, context, routeConfig);
         }
 
         List<CompletionNotice> pending;
@@ -264,25 +280,23 @@ public final class ClientCommand {
         String host,
         String sessionId,
         CompletionInbox inbox,
-        PendingOperation op
+        HookContext context,
+        WatchRouteConfig preloadedRouteConfig
     ) {
         if (sessionId == null || sessionId.isBlank()) {
             return;
         }
-        String rawOrigin = firstNonBlank(parsed.origin, environment.getProperty("BRIDGE_ORIGIN"));
-        if (rawOrigin == null) {
-            return;
-        }
-        String token = resolveOptionalToken(parsed);
-        if (token == null || token.isBlank()) {
-            return;
-        }
-        Path jarPath = resolveClientJarPath();
-        if (jarPath == null) {
-            return;
-        }
         try {
-            URI origin = parseOrigin(rawOrigin);
+            PendingOperation op = context.pendingOperation;
+            ResolvedWatchEndpoint endpoint = resolveHookWatchEndpoint(parsed, context, preloadedRouteConfig);
+            if (endpoint == null) {
+                return;
+            }
+            Path jarPath = resolveClientJarPath();
+            if (jarPath == null) {
+                return;
+            }
+            URI origin = parseOrigin(endpoint.origin());
             Path javaExe = resolveJavaExecutable();
             if (javaExe == null) {
                 return;
@@ -308,10 +322,18 @@ public final class ClientCommand {
                 args.add("--target");
                 args.add(op.targetId());
             }
-            if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
-                Path safeTokenFile = CompletionInbox.validateSafePath(parsed.tokenFile.trim());
+            if (endpoint.tokenFile() != null && !endpoint.tokenFile().isBlank()) {
+                Path safeTokenFile = CompletionInbox.validateSafePath(endpoint.tokenFile().trim());
                 args.add("--token-file");
                 args.add(safeTokenFile.toString());
+            } else if (endpoint.tokenEnv() != null && !endpoint.tokenEnv().isBlank()) {
+                args.add("--token-env");
+                args.add(endpoint.tokenEnv().trim());
+            }
+            if (endpoint.cloudflared() != null && !endpoint.cloudflared().isBlank()) {
+                Path safeCloudflared = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(endpoint.cloudflared().trim()));
+                args.add("--cloudflared");
+                args.add(safeCloudflared.toString());
             }
             Path inboxParent = inbox.inboxFile().getParent();
             Path workDir = inboxParent != null ? inboxParent : Path.of(".").toAbsolutePath().normalize();
@@ -321,6 +343,128 @@ public final class ClientCommand {
             new HookLauncher(commandRunner).ensureResident(config, pidFile);
         } catch (RuntimeException ex) {
             writeError("WATCH_LAUNCH_FAILED", ex.getMessage());
+        }
+    }
+
+    private ResolvedWatchEndpoint resolveHookWatchEndpoint(
+        ParsedArgs parsed,
+        HookContext context,
+        WatchRouteConfig routeConfig
+    ) {
+        if (routeConfig != null) {
+            WatchRouteConfig.Route matched = routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).orElse(null);
+            if (matched != null) {
+                return resolveEndpointFromRoute(matched, parsed);
+            }
+        }
+        String rawOrigin = firstNonBlank(parsed.origin, environment.getProperty("BRIDGE_ORIGIN"));
+        if (rawOrigin == null) {
+            return null;
+        }
+        String token = resolveOptionalToken(parsed);
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        String cfPath = resolveCloudflaredPathRaw(parsed, routeConfig != null ? routeConfig.defaultCloudflared() : null);
+        return new ResolvedWatchEndpoint(rawOrigin, parsed.tokenFile, parsed.tokenEnv, cfPath, false);
+    }
+
+    private ResolvedWatchEndpoint resolveEndpointFromRoute(WatchRouteConfig.Route route, ParsedArgs parsed) {
+        String cfPath = resolveCloudflaredPathRaw(parsed, route.cloudflared());
+        boolean hasExplicitTokenSource = (route.tokenFile() != null && !route.tokenFile().isBlank())
+            || (route.tokenEnv() != null && !route.tokenEnv().isBlank());
+        if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
+            Path safe = CompletionInbox.validateSafePath(route.tokenFile());
+            if (Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS) && readOptionalTokenFile(safe) != null) {
+                return new ResolvedWatchEndpoint(route.origin(), safe.toString(), null, cfPath, true);
+            }
+        }
+        if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
+            String fromEnv = environment.getProperty(route.tokenEnv());
+            if (fromEnv != null && !fromEnv.isBlank()) {
+                return new ResolvedWatchEndpoint(route.origin(), null, route.tokenEnv(), cfPath, true);
+            }
+        }
+        if (hasExplicitTokenSource) {
+            // Never fall back to global tokens when a route pins its own tokenFile/tokenEnv
+            // to prevent cross-origin credential leakage.
+            return null;
+        }
+        String fallback = resolveOptionalToken(parsed);
+        if (fallback != null && !fallback.isBlank()) {
+            return new ResolvedWatchEndpoint(route.origin(), parsed.tokenFile, parsed.tokenEnv, cfPath, false);
+        }
+        return null;
+    }
+
+    private String resolveCloudflaredPathRaw(ParsedArgs parsed, String routeCloudflared) {
+        return firstNonBlank(
+            parsed.cloudflared,
+            firstNonBlank(
+                routeCloudflared,
+                firstNonBlank(
+                    environment.getProperty("OPERMAND_CLOUDFLARED"),
+                    environment.getProperty("PORTAL_CLOUDFLARED")
+                )
+            )
+        );
+    }
+
+    private CloudflareAccessHeaderProvider buildAccessHeaderProvider(ParsedArgs parsed, String routeCloudflared) {
+        String cfRaw = resolveCloudflaredPathRaw(parsed, routeCloudflared);
+        Path cfPath = cfRaw != null ? CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw)) : null;
+        String svcId = environment.getProperty("CF_ACCESS_CLIENT_ID");
+        String svcSecret = environment.getProperty("CF_ACCESS_CLIENT_SECRET");
+        return new CloudflareAccessHeaderProvider(cfPath, svcId, svcSecret, commandRunner, clock);
+    }
+
+    private OperationObserver resolveOperationObserver(ParsedArgs parsed, String routeCloudflared) {
+        if (customOperationObserver) {
+            return operationObserver;
+        }
+        CloudflareAccessHeaderProvider provider = buildAccessHeaderProvider(parsed, routeCloudflared);
+        if (!provider.isConfigured()) {
+            return operationObserver;
+        }
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+        return new HttpOperationObserver(httpClient, jsonMapper, provider);
+    }
+
+    private UploadTransport resolveUploadTransport(ParsedArgs parsed) {
+        if (customUploadTransport) {
+            return uploadTransport;
+        }
+        CloudflareAccessHeaderProvider provider = buildAccessHeaderProvider(parsed, null);
+        if (!provider.isConfigured()) {
+            return uploadTransport;
+        }
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+        return new HttpUploadTransport(httpClient, jsonMapper, provider);
+    }
+
+    private WatchRouteConfig loadOptionalWatchConfigSafely(ParsedArgs parsed) {
+        try {
+            return loadOptionalWatchConfig(parsed);
+        } catch (RuntimeException ex) {
+            writeError("WATCH_CONFIG_INVALID", ex.getMessage());
+            return null;
+        }
+    }
+
+    private WatchRouteConfig loadOptionalWatchConfig(ParsedArgs parsed) {
+        String rawPath = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
+        if (rawPath == null) {
+            return null;
+        }
+        return WatchRouteConfig.load(Path.of(rawPath), jsonMapper);
+    }
+
+    private static String readOptionalTokenFile(Path tokenPath) {
+        try {
+            String content = Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
+            return content.isEmpty() ? null : content;
+        } catch (IOException ex) {
+            return null;
         }
     }
 
@@ -402,6 +546,27 @@ public final class ClientCommand {
             report.put("origin", normalizedOrigin);
         }
         report.put("tokenConfigured", tokenConfigured);
+        String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
+        if (watchConfigRaw != null) {
+            Path safeWatchConfig = CompletionInbox.validateSafePath(watchConfigRaw);
+            WatchRouteConfig config = WatchRouteConfig.load(safeWatchConfig, jsonMapper);
+            List<Map<String, Object>> routeSummaries = new ArrayList<>();
+            for (WatchRouteConfig.Route route : config.routes()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("name", route.name());
+                item.put("origin", parseOrigin(route.origin()).toString());
+                item.put("tokenConfigured", resolveEndpointFromRoute(route, parsed) != null);
+                String cfRaw = resolveCloudflaredPathRaw(parsed, route.cloudflared());
+                item.put("cloudflaredConfigured", cfRaw != null);
+                routeSummaries.add(item);
+            }
+            report.put("watchConfig", safeWatchConfig.toString());
+            report.put("routes", routeSummaries);
+        }
+        String globalCf = resolveCloudflaredPathRaw(parsed, null);
+        if (globalCf != null) {
+            report.put("cloudflaredConfigured", true);
+        }
         out.println(writeJson(report));
         return 0;
     }
@@ -414,7 +579,7 @@ public final class ClientCommand {
         Path file = Path.of(fileRaw);
         RequestKey operationKey = new RequestKey(keyRaw);
 
-        ClientUploadService service = new ClientUploadService(uploadTransport, digester);
+        ClientUploadService service = new ClientUploadService(resolveUploadTransport(parsed), digester);
         ClientUploadService.StagedUploadResult result = service.upload(origin, authHeader, operationKey, file);
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -429,7 +594,7 @@ public final class ClientCommand {
         String uuidRaw = firstNonBlank(parsed.uuid, parsed.positional.isEmpty() ? null : parsed.positional.get(0));
         ArtifactUuid uuid = ArtifactUuid.parse(requireOption(uuidRaw, "--uuid"));
 
-        UploadTransport.StagedStatus status = uploadTransport.stat(origin, authHeader, uuid);
+        UploadTransport.StagedStatus status = resolveUploadTransport(parsed).stat(origin, authHeader, uuid);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("uuid", status.uuid().text());
         body.put("state", status.state());
@@ -486,7 +651,28 @@ public final class ClientCommand {
 
         boolean syntheticLocalRecord = parsed.notifyHook || parsed.outcome != null || parsed.receipt != null;
         String rawOrigin = firstNonBlank(parsed.origin, environment.getProperty("BRIDGE_ORIGIN"));
-        String token = !syntheticLocalRecord && rawOrigin != null ? resolveOptionalToken(parsed) : null;
+        String token = null;
+        String routeCloudflared = null;
+        if (!syntheticLocalRecord && parsed.routeName != null && !parsed.routeName.isBlank()) {
+            WatchRouteConfig cfg = loadOptionalWatchConfig(parsed);
+            if (cfg == null) {
+                throw new IllegalArgumentException("--route requires --watch-config or OPERMAND_WATCH_CONFIG");
+            }
+            WatchRouteConfig.Route route = cfg.findByName(parsed.routeName)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown watch route: " + parsed.routeName));
+            rawOrigin = route.origin();
+            routeCloudflared = route.cloudflared();
+            ResolvedWatchEndpoint ep = resolveEndpointFromRoute(route, parsed);
+            if (ep == null) {
+                throw new IllegalArgumentException("Missing authentication token for watch route: " + route.name());
+            }
+            token = resolveTokenForEndpoint(ep, parsed);
+            if (token == null || token.isBlank()) {
+                throw new IllegalArgumentException("Missing authentication token for watch route: " + route.name());
+            }
+        } else if (!syntheticLocalRecord && rawOrigin != null) {
+            token = resolveOptionalToken(parsed);
+        }
 
         if (!syntheticLocalRecord && rawOrigin != null && token != null) {
             URI origin = parseOrigin(rawOrigin);
@@ -496,7 +682,7 @@ public final class ClientCommand {
                 1L,
                 HttpOperationObserver.MAX_SERVER_WAIT_MS
             );
-            OperationWatcher watcher = new OperationWatcher(operationObserver, clock, watcherSleeper);
+            OperationWatcher watcher = new OperationWatcher(resolveOperationObserver(parsed, routeCloudflared), clock, watcherSleeper);
             OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
                 new OperationWatcher.WatchRequest(
                     origin,
@@ -649,11 +835,11 @@ public final class ClientCommand {
         try {
             byte[] raw = in.readNBytes(MAX_STDIN_BYTES);
             if (raw.length == 0) {
-                return new HookContext(null, null, null, null, null);
+                return new HookContext(null, null, null, null, null, null);
             }
             String text = new String(raw, StandardCharsets.UTF_8).trim();
             if (text.isEmpty()) {
-                return new HookContext(null, null, null, null, null);
+                return new HookContext(null, null, null, null, null, null);
             }
             JsonNode node = jsonMapper.readTree(text);
             if (!node.isObject()) {
@@ -662,32 +848,32 @@ public final class ClientCommand {
             String sessionId = firstNonBlank(textField(node, "session_id"), textField(node, "sessionId"));
             String event = firstNonBlank(textField(node, "hook_event_name"), textField(node, "event"));
             String toolName = firstNonBlank(textField(node, "tool_name"), textField(node, "toolName"));
-            String mcpServerName = extractMcpTargetHint(node);
+            String mcpServerName = extractMcpServerName(node);
+            String mcpToolName = extractMcpToolName(node);
             PendingOperation pendingOp = extractPendingOperation(node);
-            return new HookContext(sessionId, event, toolName, mcpServerName, pendingOp);
+            return new HookContext(sessionId, event, toolName, mcpServerName, mcpToolName, pendingOp);
         } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Failed reading/parsing hook stdin context: " + ex.getMessage(), ex);
         }
     }
 
-    private static String extractMcpTargetHint(JsonNode root) {
+    private static String extractMcpServerName(JsonNode root) {
         JsonNode toolInput = firstPresent(root, "tool_input", "toolInput", "arguments");
-        StringBuilder hint = new StringBuilder();
         if (toolInput != null && toolInput.isObject()) {
-            appendHint(hint, firstNonBlank(textField(toolInput, "ServerName"), textField(toolInput, "server_name")));
-            appendHint(hint, firstNonBlank(textField(toolInput, "ToolName"), textField(toolInput, "tool_name")));
+            String fromInput = firstNonBlank(textField(toolInput, "ServerName"), textField(toolInput, "server_name"));
+            if (fromInput != null) {
+                return fromInput;
+            }
         }
-        appendHint(hint, firstNonBlank(textField(root, "server_name"), textField(root, "serverName")));
-        return hint.isEmpty() ? null : hint.toString();
+        return firstNonBlank(textField(root, "server_name"), textField(root, "serverName"));
     }
 
-    private static void appendHint(StringBuilder sb, String value) {
-        if (value != null && !value.isBlank()) {
-            if (!sb.isEmpty()) {
-                sb.append(' ');
-            }
-            sb.append(value);
+    private static String extractMcpToolName(JsonNode root) {
+        JsonNode toolInput = firstPresent(root, "tool_input", "toolInput", "arguments");
+        if (toolInput != null && toolInput.isObject()) {
+            return firstNonBlank(textField(toolInput, "ToolName"), textField(toolInput, "tool_name"));
         }
+        return null;
     }
 
     private PendingOperation extractPendingOperation(JsonNode root) {
@@ -772,16 +958,26 @@ public final class ClientCommand {
         return null;
     }
 
-    private static boolean isOpermandToolName(String toolName, String mcpServerName) {
+    private static boolean isOpermandToolName(String toolName, String mcpServerName, String mcpToolName) {
+        if (toolName == null || toolName.isBlank()) {
+            return false;
+        }
         String lower = toolName.toLowerCase(Locale.ROOT);
         if (lower.startsWith("mcp__") || lower.startsWith("mcp_")) {
             return lower.contains("ssh") || lower.contains("opermand") || lower.contains("portal");
         }
-        if ("call_mcp_tool".equals(lower) && mcpServerName != null) {
-            String serverLower = mcpServerName.toLowerCase(Locale.ROOT);
-            return serverLower.contains("ssh") || serverLower.contains("opermand") || serverLower.contains("portal");
+        if ("call_mcp_tool".equals(lower)) {
+            return containsOpermandHint(mcpServerName) || containsOpermandHint(mcpToolName);
         }
         return false;
+    }
+
+    private static boolean containsOpermandHint(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("ssh") || lower.contains("opermand") || lower.contains("portal");
     }
 
     private static String textField(JsonNode node, String field) {
@@ -888,6 +1084,17 @@ public final class ClientCommand {
                 throw new IllegalStateException("Failed reading token from stdin", ex);
             }
         }
+        if (parsed.tokenEnv != null && !parsed.tokenEnv.isBlank()) {
+            String envName = parsed.tokenEnv.trim();
+            if (!WatchRouteConfig.isSafeEnvName(envName)) {
+                throw new IllegalArgumentException("Invalid --token-env variable name: " + envName);
+            }
+            String fromNamedEnv = environment.getProperty(envName);
+            if (fromNamedEnv != null && !fromNamedEnv.isBlank()) {
+                return fromNamedEnv.trim();
+            }
+            return null;
+        }
         return firstNonBlank(
             environment.getProperty("OPERMAND_DEVICE_TOKEN"),
             firstNonBlank(
@@ -895,6 +1102,32 @@ public final class ClientCommand {
                 environment.getProperty("BRIDGE_ADMIN_TOKEN")
             )
         );
+    }
+
+    private String resolveTokenForEndpoint(ResolvedWatchEndpoint ep, ParsedArgs parsed) {
+        if (ep.tokenFile() != null && !ep.tokenFile().isBlank()) {
+            Path safe = CompletionInbox.validateSafePath(ep.tokenFile().trim());
+            if (Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
+                String content = readOptionalTokenFile(safe);
+                if (content != null) {
+                    return content;
+                }
+            }
+        }
+        if (ep.tokenEnv() != null && !ep.tokenEnv().isBlank()) {
+            String envName = ep.tokenEnv().trim();
+            if (!WatchRouteConfig.isSafeEnvName(envName)) {
+                throw new IllegalArgumentException("Invalid tokenEnv variable name: " + envName);
+            }
+            String fromEnv = environment.getProperty(envName);
+            if (fromEnv != null && !fromEnv.isBlank()) {
+                return fromEnv.trim();
+            }
+        }
+        if (ep.strictTokenSource()) {
+            return null;
+        }
+        return resolveOptionalToken(parsed);
     }
 
     private static String validateHost(String host) {
@@ -1016,7 +1249,11 @@ public final class ClientCommand {
             case "--wait-timeout-ms" -> parsed.waitTimeoutMs = Long.parseLong(value);
             case "--poll-wait-ms" -> parsed.pollWaitMs = Long.parseLong(value);
             case "--origin" -> parsed.origin = value;
+            case "--watch-config" -> parsed.watchConfig = value;
+            case "--route" -> parsed.routeName = value;
+            case "--cloudflared" -> parsed.cloudflared = value;
             case "--token-file" -> parsed.tokenFile = value;
+            case "--token-env" -> parsed.tokenEnv = value;
             case "--file" -> parsed.file = value;
             case "--operation-key" -> parsed.operationKey = value;
             case "--uuid" -> parsed.uuid = value;
@@ -1043,11 +1280,15 @@ public final class ClientCommand {
     private record PendingOperation(String id, String operationKey, String targetId, String state) {
     }
 
+    private record ResolvedWatchEndpoint(String origin, String tokenFile, String tokenEnv, String cloudflared, boolean strictTokenSource) {
+    }
+
     private record HookContext(
         String sessionId,
         String event,
         String toolName,
         String mcpServerName,
+        String mcpToolName,
         PendingOperation pendingOperation
     ) {
     }
@@ -1065,7 +1306,11 @@ public final class ClientCommand {
         Long waitTimeoutMs;
         Long pollWaitMs;
         String origin;
+        String watchConfig;
+        String routeName;
+        String cloudflared;
         String tokenFile;
+        String tokenEnv;
         String file;
         String operationKey;
         String uuid;

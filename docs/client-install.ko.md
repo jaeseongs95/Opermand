@@ -1,5 +1,7 @@
 # 클라이언트 설치 및 호스트 등록
 
+[English](client-install.md) · [README](../README.ko.md)
+
 `opermand-client.jar`와 Java 25 런타임만으로 호스트 hook(Claude Code, Codex, Antigravity)과 로컬 완료 수신함을 구성할 수 있습니다. Python·Node·npm 설치는 필요하지 않습니다.
 
 ## 준비 및 구성
@@ -31,7 +33,48 @@ source를 교체하기 전 기존 directory source가 같은 설치 루트의 `<
 
 Codex는 새 세션에서 확인합니다. Claude Code의 열린 세션은 `/reload-plugins` 또는 새 세션에서 확인합니다. Antigravity Native는 앱을 재적재하거나 새 세션에서 Settings > Customizations > Hooks를 확인합니다. 호스트의 hook enable·trust 요구는 그대로 유지하며 자동 재시작·권한 우회는 하지 않습니다.
 
-TEST/PROD origin을 지정한 설치는 `completion-watch.json`을 만들고 기존 hook 명령에 `--watch-config`로 연결합니다. 도구 완료 경계에서 같은 작업의 완료 관찰을 자동 시작하므로 에이전트에게 별도 watcher 실행을 요구하지 않습니다. 기본 MCP 별칭과 다른 연결 이름이면 `--test-mcp-tools submit이름,observe이름` 또는 `--prod-mcp-tools`로 실제 이름을 고정합니다. 응답 본문·자격은 구성에 저장하지 않습니다. 설정의 origin은 관리자 HTTPS origin이며 MCP endpoint URL이 아닙니다. 관찰은 기존 클라이언트 코드를 재사용하며 상주 서비스·추가 MCP 서버를 설치하지 않습니다.
+TEST/PROD origin을 지정한 설치는 `completion-watch.json`을 만들고 기존 hook 명령에 `--watch-config`(또는 `OPERMAND_WATCH_CONFIG` 환경 변수)로 연결합니다. 도구 완료 경계에서 같은 작업의 완료 관찰을 자동 시작하므로 에이전트에게 별도 watcher 실행을 요구하지 않습니다. 기본 MCP 별칭과 다른 연결 이름이면 각 route의 `servers`와 `tools` 배열에 실제 서버·도구 이름을 지정합니다. 응답 본문과 리터럴 자격 증명은 구성에 저장하지 않으며(`token`, `bearerToken`, `secret` 키는 거부), 각 route는 소유자 전용 `tokenFile` 경로 또는 환경 변수 이름(`tokenEnv`, `^[A-Z][A-Z0-9_]{1,63}$`)만 참조합니다. route에 `tokenFile`이나 `tokenEnv`가 명시된 경우 전역 토큰 환경 변수로 폴백하지 않아 오리진 간 자격 혼선을 차단합니다. 설정의 origin은 관리자 HTTPS origin이며 MCP endpoint URL이 아닙니다. 관찰은 기존 클라이언트 코드를 재사용하며 상주 서비스·추가 MCP 서버를 설치하지 않습니다.
+
+`completion-watch.json` 예시:
+
+```json
+{
+  "version": 1,
+  "cloudflared": "/path/to/cloudflared",
+  "routes": [
+    {
+      "name": "test",
+      "origin": "https://test-approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/test.tok",
+      "tokenEnv": "OPERMAND_TEST_DEVICE_TOKEN",
+      "servers": ["test_server_mcp", "ssh-test"],
+      "tools": ["ssh-test_submit", "ssh-test_observe", "mcp__ssh-test__submit"]
+    },
+    {
+      "name": "prod",
+      "origin": "https://prod-approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/prod.tok",
+      "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN",
+      "servers": ["prod_server_mcp", "ssh-approval-bridge"],
+      "tools": ["ssh-approval-bridge_submit", "mcp__ssh-approval-bridge__submit"]
+    }
+  ]
+}
+```
+
+Opermand 오리진 앞단에 Cloudflare Access가 적용된 경우, 선택적 `cloudflared` 실행 파일 경로(`completion-watch.json` 최상위 또는 route별 `cloudflared`, `--cloudflared`, 또는 `OPERMAND_CLOUDFLARED`)를 지정하면 기존 `cloudflared access login <origin>` 캐시를 읽어 `cf-access-token` 헤더로 전달합니다(JWT를 로그나 프로세스 인자에 노출하지 않음). 헤드리스 자동화 환경에서는 `CF_ACCESS_CLIENT_ID`·`CF_ACCESS_CLIENT_SECRET` 환경 변수도 지원합니다.
+
+비밀 값을 출력하지 않고 다중 오리진 라우팅과 토큰 설정을 확인합니다:
+
+```sh
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json doctor
+```
+
+수동 감시 실행 시 특정 route를 명시해 지정할 수도 있습니다:
+
+```sh
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --route prod --host claude-code --session <session-id> watch <request-id>
+```
 
 ## 실패와 복구 경계
 

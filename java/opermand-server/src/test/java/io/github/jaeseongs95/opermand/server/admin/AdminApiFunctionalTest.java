@@ -350,7 +350,7 @@ class AdminApiFunctionalTest {
 
             Reply version = get(http, "/api/version", ownerAuth);
             assertThat(version.status()).isEqualTo(200);
-            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("4.2.0");
+            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("4.2.1");
             assertThat(MAPPER.readTree(version.text()).get("status").asString())
                 .isIn("unavailable", "up_to_date", "update_available");
 
@@ -441,7 +441,7 @@ class AdminApiFunctionalTest {
                 reportPath, dlBytes, dlSha, new OwnerId("owner"), "dl-owner-00000001"
             );
 
-            // Device B must receive 404 across all 7 transfer/operation/download routes for Device A and Owner resources
+            // Device B must receive 404 across all Device A resources, and 404 on Owner downloads & full operation view
             assertThat(get(http, "/api/files/uploads/" + transferIdA, devBAuth).status()).isEqualTo(404);
             assertThat(postJson(http, "/api/files/uploads/" + transferIdA + "/chunks", devBAuth,
                 "{\"sequence\":0,\"data\":\"" + Base64.getEncoder().encodeToString(upBytes) + "\"}", Map.of()).status()).isEqualTo(404);
@@ -449,17 +449,24 @@ class AdminApiFunctionalTest {
             assertThat(postJson(http, "/api/" + devADl.id().value() + "/download", devBAuth, "{}", Map.of()).status()).isEqualTo(404);
             assertThat(postJson(http, "/api/" + ownerDl.id().value() + "/download", devBAuth, "{}", Map.of()).status()).isEqualTo(404);
             assertThat(get(http, "/api/operations/by-key?operationKey=dl-dev-a-00000001", devBAuth).status()).isEqualTo(404);
-            assertThat(get(http, "/api/operations/by-key?operationKey=dl-owner-00000001", devBAuth).status()).isEqualTo(404);
             assertThat(get(http, "/api/" + devADl.id().value() + "?observe=1", devBAuth).status()).isEqualTo(404);
-            assertThat(get(http, "/api/" + ownerDl.id().value() + "?observe=1", devBAuth).status()).isEqualTo(404);
             assertThat(get(http, "/api/" + devADl.id().value(), devBAuth).status()).isEqualTo(404);
             assertThat(get(http, "/api/" + ownerDl.id().value(), devBAuth).status()).isEqualTo(404);
 
-            // Device A must receive 404 on Owner's operations/downloads, and 200 on its own
+            // Active device tokens can observe metadata-only completion status of owner/MCP operations
+            // without gaining access to raw command/path views or download capabilities
+            Reply ownerByKeyDevB = get(http, "/api/operations/by-key?operationKey=dl-owner-00000001", devBAuth);
+            assertThat(ownerByKeyDevB.status()).isEqualTo(200);
+            assertThat(ownerByKeyDevB.text()).doesNotContain("/tmp/idor-report.txt");
+            Reply ownerObsDevB = get(http, "/api/" + ownerDl.id().value() + "?observe=1", devBAuth);
+            assertThat(ownerObsDevB.status()).isEqualTo(200);
+            assertThat(ownerObsDevB.text()).doesNotContain("/tmp/idor-report.txt");
+
+            // Device A must receive 404 on Owner's downloads and full operation view, 200 on metadata-only observe, and 200 on its own
             assertThat(postJson(http, "/api/" + ownerDl.id().value() + "/download", devAAuth, "{}", Map.of()).status()).isEqualTo(404);
-            assertThat(get(http, "/api/operations/by-key?operationKey=dl-owner-00000001", devAAuth).status()).isEqualTo(404);
-            assertThat(get(http, "/api/" + ownerDl.id().value() + "?observe=1", devAAuth).status()).isEqualTo(404);
             assertThat(get(http, "/api/" + ownerDl.id().value(), devAAuth).status()).isEqualTo(404);
+            assertThat(get(http, "/api/operations/by-key?operationKey=dl-owner-00000001", devAAuth).status()).isEqualTo(200);
+            assertThat(get(http, "/api/" + ownerDl.id().value() + "?observe=1", devAAuth).status()).isEqualTo(200);
 
             assertThat(get(http, "/api/files/uploads/" + transferIdA, devAAuth).status()).isEqualTo(200);
             assertThat(get(http, "/api/" + devADl.id().value(), devAAuth).status()).isEqualTo(200);

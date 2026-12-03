@@ -33,7 +33,48 @@ Applied results are verified by re-reading installed files and hook JSON. For Cl
 
 Verify Codex in a new session. In an open Claude Code session, use `/reload-plugins` or verify in a new session. For Antigravity Native, reload the app or check Settings > Customizations > Hooks in a new session. Host hook enable/trust requirements remain in place without automatic restarts or permission bypasses.
 
-Installations given TEST/PROD origins create `completion-watch.json` and wire it into existing hook commands via `--watch-config`. Because completion watching for the same operation starts automatically at tool-completion boundaries, agents are not required to invoke a separate watcher. If connection names differ from the default MCP aliases, pin the actual names with `--test-mcp-tools submitName,observeName` or `--prod-mcp-tools`. Response bodies and credentials are never stored in configuration. Configured origins are administrator HTTPS origins, not MCP endpoint URLs. Watching reuses existing client code and installs no resident services or additional MCP servers.
+Installations given TEST/PROD origins create `completion-watch.json` and wire it into existing hook commands via `--watch-config` (or the `OPERMAND_WATCH_CONFIG` environment variable). Because completion watching for the same operation starts automatically at tool-completion boundaries, agents are not required to invoke a separate watcher. If connection names differ from the default MCP aliases, list the actual server/tool names under each route's `servers` and `tools` arrays in `completion-watch.json`. Response bodies and literal credentials are never stored in configuration (`token`, `bearerToken`, and `secret` keys are rejected); each route references only an owner-readable `tokenFile` path or an environment variable name (`tokenEnv`, matching `^[A-Z][A-Z0-9_]{1,63}$`). When a route declares `tokenFile` or `tokenEnv`, the client never falls back to global token variables so credentials cannot cross origins. Configured origins are administrator HTTPS origins, not MCP endpoint URLs. Watching reuses existing client code and installs no resident services or additional MCP servers.
+
+Example `completion-watch.json`:
+
+```json
+{
+  "version": 1,
+  "cloudflared": "/path/to/cloudflared",
+  "routes": [
+    {
+      "name": "test",
+      "origin": "https://test-approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/test.tok",
+      "tokenEnv": "OPERMAND_TEST_DEVICE_TOKEN",
+      "servers": ["test_server_mcp", "ssh-test"],
+      "tools": ["ssh-test_submit", "ssh-test_observe", "mcp__ssh-test__submit"]
+    },
+    {
+      "name": "prod",
+      "origin": "https://prod-approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/prod.tok",
+      "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN",
+      "servers": ["prod_server_mcp", "ssh-approval-bridge"],
+      "tools": ["ssh-approval-bridge_submit", "mcp__ssh-approval-bridge__submit"]
+    }
+  ]
+}
+```
+
+When an Opermand origin is protected by Cloudflare Access, configure the optional `cloudflared` executable path (top-level or per-route in `completion-watch.json`, `--cloudflared`, or `OPERMAND_CLOUDFLARED`) so the client reads your existing `cloudflared access login <origin>` cache and sends `cf-access-token` without logging or passing JWTs in process arguments. For headless automation, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` environment variables are also supported.
+
+Verify multi-origin routing and token configuration without printing secret values:
+
+```sh
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json doctor
+```
+
+You can also target a named route explicitly when running manual watches:
+
+```sh
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --route prod --host claude-code --session <session-id> watch <request-id>
+```
 
 ## Failure and recovery boundaries
 
