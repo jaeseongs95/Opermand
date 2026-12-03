@@ -221,7 +221,9 @@ public class SessionProbeController {
             sessionAdapter.refreshStepUp(session);
         }
         if (family != null && persistentSessionService != null && response != null) {
-            persistentSessionService.refreshStepUp(request, response);
+            if (persistentSessionService.refreshStepUp(request, response).isEmpty()) {
+                return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            }
         }
         return ResponseEntity.ok(probe(request, authentication));
     }

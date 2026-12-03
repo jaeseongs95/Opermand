@@ -83,6 +83,13 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         SET rotated_at = :rotatedAt
         WHERE token_hash = :tokenHash
           AND rotated_at IS NULL
+          AND EXISTS (
+              SELECT 1
+              FROM admin_session_family f
+              WHERE f.family_id = admin_session_token.family_id
+                AND f.revoked_at IS NULL
+                AND f.expires_at > :rotatedAt
+          )
         """;
 
     private static final String TOUCH_FAMILY_SQL = """
@@ -90,6 +97,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         SET last_seen_at = :lastSeenAt
         WHERE family_id = :familyId
           AND revoked_at IS NULL
+          AND expires_at > :lastSeenAt
         """;
 
     private static final String UPDATE_AUTH_TIME_SQL = """
@@ -98,6 +106,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
             last_seen_at = :lastSeenAt
         WHERE family_id = :familyId
           AND revoked_at IS NULL
+          AND expires_at > :lastSeenAt
         """;
 
     private static final String REVOKE_FAMILY_SQL = """
@@ -248,25 +257,25 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     }
 
     @Override
-    public void touchFamily(String familyId, Instant lastSeenAt) {
+    public boolean touchFamily(String familyId, Instant lastSeenAt) {
         Objects.requireNonNull(familyId, "familyId");
         Objects.requireNonNull(lastSeenAt, "lastSeenAt");
-        jdbc.sql(TOUCH_FAMILY_SQL)
+        return jdbc.sql(TOUCH_FAMILY_SQL)
             .param("familyId", familyId)
             .param("lastSeenAt", timestamps.write(lastSeenAt))
-            .update();
+            .update() > 0;
     }
 
     @Override
-    public void updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt) {
+    public boolean updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt) {
         Objects.requireNonNull(familyId, "familyId");
         Objects.requireNonNull(authTime, "authTime");
         Objects.requireNonNull(lastSeenAt, "lastSeenAt");
-        jdbc.sql(UPDATE_AUTH_TIME_SQL)
+        return jdbc.sql(UPDATE_AUTH_TIME_SQL)
             .param("familyId", familyId)
             .param("authTime", timestamps.write(authTime))
             .param("lastSeenAt", timestamps.write(lastSeenAt))
-            .update();
+            .update() > 0;
     }
 
     @Override

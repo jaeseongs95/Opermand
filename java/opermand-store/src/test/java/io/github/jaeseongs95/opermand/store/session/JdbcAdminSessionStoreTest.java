@@ -59,7 +59,7 @@ class JdbcAdminSessionStoreTest {
 
     @Test
     @DisplayName("persists families and hashed tokens, enforces atomic rotation CAS, supports live listing and revocation")
-    void fullSessionLifecycleAndPolicyPersistence() {
+    void fullSessionLifecycleAndPolicyPersistence() throws Exception {
         JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, timestamps);
         assertThat(store.findFamily(null)).isEmpty();
         assertThat(store.findFamily(" ")).isEmpty();
@@ -92,10 +92,10 @@ class JdbcAdminSessionStoreTest {
         assertThat(store.markTokenRotated(HASH_1, t0.plusSeconds(20))).isFalse();
         assertThat(store.findToken(HASH_1).orElseThrow().rotatedAt()).isEqualTo(t0.plusSeconds(10));
 
-        store.touchFamily(FAM_1, t0.plusSeconds(120));
+        assertThat(store.touchFamily(FAM_1, t0.plusSeconds(120))).isTrue();
         assertThat(store.findFamily(FAM_1).orElseThrow().lastSeenAt()).isEqualTo(t0.plusSeconds(120));
 
-        store.updateAuthTime(FAM_1, t0.plusSeconds(150), t0.plusSeconds(150));
+        assertThat(store.updateAuthTime(FAM_1, t0.plusSeconds(150), t0.plusSeconds(150))).isTrue();
         assertThat(store.findFamily(FAM_1).orElseThrow().authTime()).isEqualTo(t0.plusSeconds(150));
 
         assertThat(store.readPolicy()).isEmpty();
@@ -117,11 +117,53 @@ class JdbcAdminSessionStoreTest {
         assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(500), AdminSessionRevocationReason.REVOKED)).isTrue();
         assertThat(store.revokeFamily(FAM_1, t0.plusSeconds(510), AdminSessionRevocationReason.REVOKED)).isFalse();
         assertThat(store.findFamily(FAM_1).orElseThrow().revocationReason()).isEqualTo(AdminSessionRevocationReason.REVOKED.wire());
+        assertThat(store.touchFamily(FAM_1, t0.plusSeconds(520))).isFalse();
+        assertThat(store.updateAuthTime(FAM_1, t0.plusSeconds(520), t0.plusSeconds(520))).isFalse();
 
+        // Revoked and expired families must never pass markTokenRotated / touchFamily / updateAuthTime
+        String hashRevokedFresh = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        store.insertToken(new AdminSessionToken(hashRevokedFresh, FAM_1, t0.plusSeconds(505), null));
+        assertThat(store.markTokenRotated(hashRevokedFresh, t0.plusSeconds(520))).isFalse();
+        assertThat(store.markTokenRotated(HASH_2, t0.plusSeconds(90000))).isFalse();
+        assertThat(store.touchFamily(FAM_2, t0.plusSeconds(90000))).isFalse();
+        assertThat(store.updateAuthTime(FAM_2, t0.plusSeconds(90000), t0.plusSeconds(90000))).isFalse();
+
+        // Concurrent JDBC race between revokeFamily and markTokenRotated: at most one succeeds when racing, never after revocation commits
+        String famRace = "33333333-3333-4333-8333-333333333333";
+        String hashRace = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+        store.insertFamily(new AdminSessionFamily(
+            famRace, "portal-token-owner", "token", CFG, "e".repeat(64),
+            "Chrome / Linux", CLIENT_HASH,
+            t0, t0, t0, t0.plusSeconds(86400), null, null
+        ));
+        store.insertToken(new AdminSessionToken(hashRace, famRace, t0, null));
+        java.util.concurrent.CountDownLatch raceReady = new java.util.concurrent.CountDownLatch(2);
+        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var revokeFuture = exec.submit(() -> {
+                raceReady.countDown();
+                raceReady.await();
+                return store.revokeFamily(famRace, t0.plusSeconds(550), AdminSessionRevocationReason.REVOKED);
+            });
+            var rotateFuture = exec.submit(() -> {
+                raceReady.countDown();
+                raceReady.await();
+                return store.markTokenRotated(hashRace, t0.plusSeconds(551));
+            });
+            boolean revokedOk = revokeFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            boolean rotatedOk = rotateFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(revokedOk).isTrue();
+            if (!rotatedOk) {
+                assertThat(store.findToken(hashRace).orElseThrow().rotatedAt()).isNull();
+            }
+            assertThat(store.markTokenRotated(hashRace, t0.plusSeconds(552))).isFalse();
+        } finally {
+            exec.shutdownNow();
+        }
         assertThat(store.revokeAllLive(t0.plusSeconds(600), AdminSessionRevocationReason.REVOKED_ALL)).isEqualTo(1);
         assertThat(store.findLiveFamilies(t0.plusSeconds(601))).isEmpty();
 
-        assertThat(store.pruneExpired(t0.plusSeconds(600))).isEqualTo(2);
+        assertThat(store.pruneExpired(t0.plusSeconds(600))).isEqualTo(3);
         assertThat(store.findFamily(FAM_1)).isEmpty();
         assertThat(store.findToken(HASH_1)).isEmpty();
     }

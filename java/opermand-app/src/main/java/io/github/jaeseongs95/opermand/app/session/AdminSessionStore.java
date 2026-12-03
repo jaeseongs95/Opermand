@@ -24,9 +24,9 @@ public interface AdminSessionStore {
 
     boolean markTokenRotated(String tokenHash, Instant rotatedAt);
 
-    void touchFamily(String familyId, Instant lastSeenAt);
+    boolean touchFamily(String familyId, Instant lastSeenAt);
 
-    void updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt);
+    boolean updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt);
 
     boolean revokeFamily(String familyId, Instant revokedAt, AdminSessionRevocationReason reason);
 

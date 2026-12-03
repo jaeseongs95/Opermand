@@ -336,8 +336,8 @@ class AdminPersistentSessionServiceTest {
                 store.markTokenRotated(h, at.minusSeconds(2));
                 return false;
             }
-            @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
-            @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
+            @Override public boolean touchFamily(String id, Instant at) { return store.touchFamily(id, at); }
+            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return store.updateAuthTime(id, a, l); }
             @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
             @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
@@ -364,8 +364,8 @@ class AdminPersistentSessionServiceTest {
                 store.markTokenRotated(h, at.minusSeconds(20));
                 return false;
             }
-            @Override public void touchFamily(String id, Instant at) { store.touchFamily(id, at); }
-            @Override public void updateAuthTime(String id, Instant a, Instant l) { store.updateAuthTime(id, a, l); }
+            @Override public boolean touchFamily(String id, Instant at) { return store.touchFamily(id, at); }
+            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return store.updateAuthTime(id, a, l); }
             @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
             @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
@@ -377,6 +377,44 @@ class AdminPersistentSessionServiceTest {
         assertThat(casExpiredService.authenticate(casExpiredReq, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.COMPROMISED);
         assertThat(store.findFamily(casPastFam.familyId())).get().satisfies(f -> assertThat(f.revocationReason()).isEqualTo("REUSE_DETECTED"));
+
+        // Concurrent revocation right before markTokenRotated returns AuthOutcome.INVALID (not COMPROMISED) and never issues a new cookie
+        MockHttpServletResponse revRaceRes = new MockHttpServletResponse();
+        AdminSessionFamily revRaceFam = service.issueSession(reqWithUa(CHROME_WIN), revRaceRes, "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        String revRaceRaw = extractCookieValue(revRaceRes);
+        var revRaceStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }
+            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return store.savePolicy(m, b, t); }
+            @Override public void insertFamily(AdminSessionFamily f) { store.insertFamily(f); }
+            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { store.insertToken(t); }
+            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return store.findFamily(id); }
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return store.findToken(h); }
+            @Override public boolean markTokenRotated(String h, Instant at) {
+                store.revokeFamily(revRaceFam.familyId(), at, AdminSessionRevocationReason.REVOKED);
+                return store.markTokenRotated(h, at);
+            }
+            @Override public boolean touchFamily(String id, Instant at) { return store.touchFamily(id, at); }
+            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return store.updateAuthTime(id, a, l); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
+            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
+            @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
+        };
+        AdminPersistentSessionService revRaceService = new AdminPersistentSessionService(baseSettings, revRaceStore, clock);
+        MockHttpServletRequest revRaceReq = reqWithUa(CHROME_WIN);
+        revRaceReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, revRaceRaw));
+        MockHttpServletResponse revRaceOutRes = new MockHttpServletResponse();
+        assertThat(revRaceService.authenticate(revRaceReq, revRaceOutRes))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+        assertThat(revRaceOutRes.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+        assertThat(store.findFamily(revRaceFam.familyId())).get().satisfies(f -> assertThat(f.revocationReason()).isEqualTo("REVOKED"));
+
+        // refreshStepUp fails closed and clears cookie when family was revoked concurrently
+        MockHttpServletRequest revokedStepReq = reqWithUa(CHROME_WIN);
+        revokedStepReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, revRaceFam);
+        MockHttpServletResponse revokedStepRes = new MockHttpServletResponse();
+        assertThat(service.refreshStepUp(revokedStepReq, revokedStepRes)).isEmpty();
+        assertThat(revokedStepRes.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
 
         // BrowserSessionAdapter edge helpers
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(clock, baseSettings, store);

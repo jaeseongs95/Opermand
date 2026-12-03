@@ -51,14 +51,40 @@ class OptionalAdminControllersTest {
 
         TestingAuthenticationToken auth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
         auth.setAuthenticated(true);
+        org.springframework.mock.web.MockHttpSession freshSession = new org.springframework.mock.web.MockHttpSession();
+        new BrowserSessionAdapter(java.time.Clock.systemUTC()).markAuthenticated(freshSession, java.time.Instant.now());
 
-        mvc.perform(post("/api/desktop/open")
-                .principal(auth)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"target\":\"default\"}"))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.action").value("open"))
-            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("owner-session:sub-1").hex()));
+        // Expired or missing step-up session is blocked with 403 OWNER_REAUTH_REQUIRED on open, input, and authenticate
+        for (String protectedAction : List.of("open", "input", "authenticate")) {
+            mvc.perform(post("/api/desktop/" + protectedAction)
+                    .principal(auth)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"target\":\"default\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        }
+
+        // Read-only / close desktop endpoints do not require step-up
+        for (String nonStepUpAction : List.of("status", "observe", "close")) {
+            mvc.perform(post("/api/desktop/" + nonStepUpAction)
+                    .principal(auth)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"target\":\"default\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value(nonStepUpAction));
+        }
+
+        // Fresh step-up owner session allows open, input, and authenticate
+        for (String protectedAction : List.of("open", "input", "authenticate")) {
+            mvc.perform(post("/api/desktop/" + protectedAction)
+                    .principal(auth)
+                    .session(freshSession)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"target\":\"default\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value(protectedAction))
+                .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("owner-session:sub-1").hex()));
+        }
 
         TestingAuthenticationToken tokenAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
         tokenAuth.setAuthenticated(true);

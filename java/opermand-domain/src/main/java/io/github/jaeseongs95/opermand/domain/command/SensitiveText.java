@@ -106,10 +106,47 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isSensitiveRawToken(String raw) {
+        if (hasUnquotedGlobWildcard(raw)) {
+            return true;
+        }
         if (isSensitiveCandidate(stripQuotesAndNormalizeSeparators(raw))) {
             return true;
         }
         return raw.indexOf('\\') >= 0 && isSensitiveCandidate(unescapePosixWord(raw));
+    }
+
+    private static boolean hasUnquotedGlobWildcard(String raw) {
+        char quote = 0;
+        boolean sawGlobInQuote = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            char toggled = nextQuoteState(quote, c);
+            if (toggled != quote) {
+                quote = toggled;
+                if (quote == 0) {
+                    sawGlobInQuote = false;
+                }
+                continue;
+            }
+            if (c == '\\' && quote != '\'' && i + 1 < raw.length()) {
+                char next = raw.charAt(++i);
+                if (quote == '"' && DOUBLE_QUOTE_ESCAPABLES.indexOf(next) < 0 && isGlobMeta(next)) {
+                    sawGlobInQuote = true;
+                }
+                continue;
+            }
+            if (isGlobMeta(c)) {
+                if (quote == 0) {
+                    return true;
+                }
+                sawGlobInQuote = true;
+            }
+        }
+        return quote != 0 && sawGlobInQuote;
+    }
+
+    private static boolean isGlobMeta(char c) {
+        return c == '*' || c == '?' || c == '[' || c == ']';
     }
 
     private static boolean isSensitiveCandidate(String token) {

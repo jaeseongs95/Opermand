@@ -284,6 +284,13 @@ class SessionProbeControllerTest {
         ).getBody();
         assertThat(revokeAllRes.revokedCount()).isEqualTo(1);
         assertThat(revokeAllRes.signedOut()).isTrue();
+
+        // Revoked persistent session family attempting /api/session/reauth with valid token -> 401 UNAUTHENTICATED
+        MockHttpServletRequest revokedReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
+        revokedReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam1);
+        revokedReauth.setRemoteAddr("198.51.100.99");
+        revokedReauth.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
+        assertProblem(controller.reauth(revokedReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
     }
 
     @Test

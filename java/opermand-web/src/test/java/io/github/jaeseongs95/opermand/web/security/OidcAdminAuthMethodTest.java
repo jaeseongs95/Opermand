@@ -623,7 +623,52 @@ class OidcAdminAuthMethodTest {
                     .andReturn().getResponse().getContentAsString();
                 assertThat(JsonMapper.builder().build().readTree(probe2).path("stepUpFresh").asBoolean()).isTrue();
 
-                // 6. Stale auth_time on unauthenticated ?stepUp=1 clears pre-auth session & context
+                // 6. Abandoned ?stepUp=1 followed by plain /oauth2/authorization/oidc clears STEP_UP_CHALLENGE_ATTR and denies iat fallback
+                authTimeHolder.set(null);
+                issuedAtHolder.set(Instant.now());
+                StartSession s6Start = startOidcFlow(mvc, nonceHolder, null, null, false);
+                MvcResult s6InitCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(s6Start.session())
+                        .param("code", "c-6-init")
+                        .param("state", s6Start.state()))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                MockHttpSession s6Session = (MockHttpSession) s6InitCb.getRequest().getSession(false);
+
+                MvcResult abandonedStepUp = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .queryParam("stepUp", "1")
+                        .session(s6Session))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                assertThat(abandonedStepUp.getResponse().getHeader(HttpHeaders.LOCATION)).contains("prompt=login");
+                assertThat(s6Session.getAttribute(OidcAdminAuthMethod.STEP_UP_CHALLENGE_ATTR)).isNotNull();
+
+                MvcResult downgradedStart = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
+                        .session(s6Session))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                String downgradedLoc = downgradedStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                nonceHolder.set(extractQueryParam(downgradedLoc, "nonce"));
+                assertThat(s6Session.getAttribute(OidcAdminAuthMethod.STEP_UP_CHALLENGE_ATTR)).isNull();
+                authTimeHolder.set(null);
+                issuedAtHolder.set(Instant.now());
+                MvcResult downgradedCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(s6Session)
+                        .param("code", "c-downgraded")
+                        .param("state", extractQueryParam(downgradedLoc, "state")))
+                    .andExpect(status().isFound())
+                    .andReturn();
+                MockHttpSession downgradedSession = (MockHttpSession) downgradedCb.getRequest().getSession(false);
+                String downgradedProbe = mvc.perform(get("/api/session").servletPath("/api/session").session(downgradedSession))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+                assertThat(JsonMapper.builder().build().readTree(downgradedProbe).path("stepUpFresh").asBoolean()).isFalse();
+
+                // 7. Stale auth_time on unauthenticated ?stepUp=1 clears pre-auth session & context
                 StartSession unauthStep = startOidcFlow(mvc, nonceHolder, null, null, true);
                 authTimeHolder.set(Instant.now().minusSeconds(600));
                 mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
@@ -649,6 +694,11 @@ class OidcAdminAuthMethodTest {
         assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(null, now)).isEqualTo(Instant.EPOCH);
         assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(future, now)).isEqualTo(now);
         assertThat(OidcAdminAuthMethod.clampEffectiveAuthTime(older, now)).isEqualTo(older);
+        assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt("not-a-challenge", "s1")).isNull();
+        assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt(new OidcAdminAuthMethod.StepUpChallenge(null, now), "s1")).isNull();
+        assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt(new OidcAdminAuthMethod.StepUpChallenge("s1", now), null)).isNull();
+        assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt(new OidcAdminAuthMethod.StepUpChallenge("s1", now), "s2")).isNull();
+        assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt(new OidcAdminAuthMethod.StepUpChallenge("s1", now), "s1")).isEqualTo(now);
     }
 
     private static RSAKey generateRsaKey(String kid) throws Exception {
