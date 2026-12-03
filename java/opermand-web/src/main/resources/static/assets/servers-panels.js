@@ -156,8 +156,6 @@ export async function renderServersView(root, { isStale = () => false, session =
   function renderCapacityPanel(cap, targets) {
     let capacityVersion = cap.version;
     const capStatus = el('div', { 'aria-live': 'polite' });
-    const queueInput = el('input', { type: 'number', min: 1, value: String(cap.queueCapacity) });
-    const concInput = el('input', { type: 'number', min: 1, value: String(cap.maxConcurrency) });
     const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('saveCapacity') });
 
     const existingMap = new Map((cap.targets ?? []).map(entry => [entry.targetId, entry]));
@@ -201,6 +199,23 @@ export async function renderServersView(root, { isStale = () => false, session =
       )
       : null;
 
+    const globalSummary = el('div', { className: 'capacity-global-box' },
+      el('div', { className: 'capacity-global-head' },
+        el('span', { className: 'muted small-meta', textContent: t('capacityGlobalReadonlyHint') }),
+        el('a', { className: 'link small-link', href: '/bridge', textContent: t('capacityEditGlobalLink') })
+      ),
+      el('div', { className: 'grid-two' },
+        el('div', { className: 'capacity-stat-tile' },
+          el('span', { className: 'muted small-meta', textContent: t('queueCapacity') }),
+          el('strong', { className: 'capacity-stat-value', textContent: String(cap.queueCapacity) })
+        ),
+        el('div', { className: 'capacity-stat-tile' },
+          el('span', { className: 'muted small-meta', textContent: t('maxConcurrency') }),
+          el('strong', { className: 'capacity-stat-value', textContent: String(cap.maxConcurrency) })
+        )
+      )
+    );
+
     const capForm = el('form', {
       onSubmit: async ev => {
         ev.preventDefault();
@@ -223,8 +238,8 @@ export async function renderServersView(root, { isStale = () => false, session =
               method: 'POST',
               body: {
                 expectedVersion: capacityVersion,
-                queueCapacity: Number(queueInput.value),
-                maxConcurrency: Number(concInput.value),
+                queueCapacity: cap.queueCapacity,
+                maxConcurrency: cap.maxConcurrency,
                 targets: targetOverrides,
               },
             });
@@ -242,12 +257,9 @@ export async function renderServersView(root, { isStale = () => false, session =
       },
     },
     capStatus,
-    el('div', { className: 'grid-two' },
-      el('label', { className: 'field' }, t('queueCapacity'), queueInput),
-      el('label', { className: 'field' }, t('maxConcurrency'), concInput)
-    ),
+    globalSummary,
     overridesBlock,
-    el('div', { className: 'actions' }, saveBtn));
+    targets.length ? el('div', { className: 'actions' }, saveBtn) : null);
 
     capacityCard.replaceChildren(
       el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
