@@ -375,8 +375,7 @@ public final class ClientCommand {
             || (route.tokenEnv() != null && !route.tokenEnv().isBlank());
         if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
             Path safe = CompletionInbox.validateSafePath(route.tokenFile());
-            if (!Files.isSymbolicLink(safe) && Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)
-                && readOptionalTokenFile(safe) != null) {
+            if (Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS) && readOptionalTokenFile(safe) != null) {
                 return new ResolvedWatchEndpoint(route.origin(), safe.toString(), null, cfPath, true);
             }
         }
@@ -1064,9 +1063,6 @@ public final class ClientCommand {
     private String resolveOptionalToken(ParsedArgs parsed) {
         if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
             Path tokenPath = CompletionInbox.validateSafePath(parsed.tokenFile.trim());
-            if (Files.isSymbolicLink(tokenPath)) {
-                throw new IllegalArgumentException("Token file must not be a symbolic link: " + tokenPath);
-            }
             try {
                 String content = Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
                 if (content.isEmpty()) {
@@ -1111,7 +1107,7 @@ public final class ClientCommand {
     private String resolveTokenForEndpoint(ResolvedWatchEndpoint ep, ParsedArgs parsed) {
         if (ep.tokenFile() != null && !ep.tokenFile().isBlank()) {
             Path safe = CompletionInbox.validateSafePath(ep.tokenFile().trim());
-            if (!Files.isSymbolicLink(safe) && Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
                 String content = readOptionalTokenFile(safe);
                 if (content != null) {
                     return content;

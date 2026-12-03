@@ -645,10 +645,10 @@ class WatchRouteConfigTest {
 
         assertThatThrownBy(() -> WatchRouteConfig.load(linkCfg, JSON))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("symbolic link");
+            .hasMessageContaining("Symbolic link");
         assertThatThrownBy(() -> CloudflareAccessHeaderProvider.validateCloudflaredBinary(linkCf))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("symbolic link");
+            .hasMessageContaining("Symbolic link");
 
         ByteArrayOutputStream tokErr = new ByteArrayOutputStream();
         assertThat(new ClientCommand(isolatedEnv(Map.of()), JSON, FIXED_CLOCK,
@@ -656,20 +656,16 @@ class WatchRouteConfigTest {
             new PrintStream(tokErr, true, StandardCharsets.UTF_8),
             InputStream.nullInputStream()
         ).run(new String[] {"--token-file", linkTok.toString(), "doctor"})).isEqualTo(1);
-        assertThat(tokErr.toString(StandardCharsets.UTF_8)).contains("symbolic link");
+        assertThat(tokErr.toString(StandardCharsets.UTF_8)).contains("Symbolic link");
 
-        // Route referencing symlink tokenFile must not be considered configured
+        // Watch config referencing a symlink tokenFile must be rejected on load
         Path cfgWithLinkTok = tempDir.resolve("cfg-link-tok.json");
         Files.writeString(cfgWithLinkTok, """
             {"version":1,"routes":[{"name":"r","origin":"https://a.example.test","tokenFile":"%s"}]}
             """.formatted(linkTok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
-        ByteArrayOutputStream docOut = new ByteArrayOutputStream();
-        assertThat(new ClientCommand(isolatedEnv(Map.of("OPERMAND_WATCH_CONFIG", cfgWithLinkTok.toString())), JSON, FIXED_CLOCK,
-            new PrintStream(docOut, true, StandardCharsets.UTF_8),
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-            InputStream.nullInputStream()
-        ).run(new String[] {"--inbox", tempDir.resolve("inbox.jsonl").toString(), "doctor"})).isZero();
-        assertThat(JSON.readTree(docOut.toString(StandardCharsets.UTF_8)).path("routes").get(0).path("tokenConfigured").booleanValue()).isFalse();
+        assertThatThrownBy(() -> WatchRouteConfig.load(cfgWithLinkTok, JSON))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Symbolic link");
     }
 
     private static StandardEnvironment isolatedEnv(Map<String, Object> props) {

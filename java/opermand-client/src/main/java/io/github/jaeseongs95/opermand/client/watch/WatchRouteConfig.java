@@ -57,9 +57,6 @@ public final class WatchRouteConfig {
         Objects.requireNonNull(configPath, "configPath");
         Objects.requireNonNull(jsonMapper, "jsonMapper");
         Path safe = CompletionInbox.validateSafePath(configPath);
-        if (Files.isSymbolicLink(safe)) {
-            throw new IllegalArgumentException("Watch config must not be a symbolic link: " + safe);
-        }
         if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Watch config file not found: " + safe);
         }

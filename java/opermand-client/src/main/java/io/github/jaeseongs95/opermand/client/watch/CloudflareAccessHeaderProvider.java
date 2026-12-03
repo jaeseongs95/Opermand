@@ -123,9 +123,6 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
 
     public static Path validateCloudflaredBinary(Path path) {
         Path safe = CompletionInbox.validateSafePath(Objects.requireNonNull(path, "cloudflaredPath"));
-        if (Files.isSymbolicLink(safe)) {
-            throw new IllegalArgumentException("cloudflared path must not be a symbolic link: " + safe);
-        }
         if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("cloudflared executable not found: " + safe);
         }
