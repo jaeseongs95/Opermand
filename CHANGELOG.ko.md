@@ -8,6 +8,16 @@
 
 ## [미발행]
 
+## [4.2.0] - 2026-12-03
+
+> `v4.2.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.2.0.ko.md](docs/releases/v4.2.0.ko.md)([English](docs/releases/v4.2.0.md))에서 확인할 수 있습니다.
+
+### 신규 기능
+- **클라이언트 서버 완료 감시 및 자동 알림 (`opermand-client`)**: `HttpOperationObserver` · `OperationWatcher`로 `GET /api/{id}?observe=1` 및 `/api/operations/by-key`를 최종 상태까지 long-poll하고, Claude Code · Codex · Antigravity `PostToolUse` 훅에서 토큰 인자 비노출·중복 방지 백그라운드 감시기를 자동 기동하며, 훅 알림에 `summary` 안내를 추가하고 `CompletionInbox`에 스레드·프로세스 파일 잠금을 적용했습니다.
+
+### 변경사항
+- **MCP 도구 계약 및 핸들러 정렬**: 전체 24개 MCP 도구를 전수 점검해 `submit.json` `required`에 `expectedTargetRevision` 추가, `observe`(`waitMs`/`cursor`/`maxBytes`)·`artifact-read`(`offsetBytes`)·`show-file-transfer`(`direction`) 핸들러 검증 일치, `files.json` `overwrite`/`elevate` 기본값 명시, 구버전 `portal-files` 명칭의 `opermand-client` 교체 및 스키마·`WireFormat` 정규식 `$` 통일을 반영했습니다.
+
 ## [4.1.0] - 2026-12-03
 
 > `v4.1.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.1.0.ko.md](docs/releases/v4.1.0.ko.md)([English](docs/releases/v4.1.0.md))에서 확인할 수 있습니다.
