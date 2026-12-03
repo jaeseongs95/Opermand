@@ -108,13 +108,14 @@ class AdminRoutesContractTest {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
         Map<String, Object> props = baseProps(dataDir, profiles);
+        props.put("opermand.env.enabled", "false");
 
         PortalServerApplication app = new PortalServerApplication();
         try (PortalServerApplication.RunningPortal portal = app.start(
             new String[0],
             props,
             Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
-            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0)
+            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0, "opermand.env.enabled", "false")
         )) {
             RequestMappingHandlerMapping mapping = portal.admin().getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
             Set<String> registeredPaths = new TreeSet<>();

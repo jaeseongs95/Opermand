@@ -286,15 +286,14 @@ class AdminUiPlaywrightTest {
                 // Exercise /history date filters, command preview column, inspect + Escape focus return, /servers, /bridge, /preferences
                 List<String> unexpectedConsoleErrors = new ArrayList<>();
                 List<String> unexpectedHttpErrors = new ArrayList<>();
-                Set<String> optionalUnavailablePaths = Set.of("/api/environment");
                 page.onConsoleMessage(msg -> {
-                    if ("error".equals(msg.type()) && !msg.text().contains("status of 404 (Not Found)")) {
+                    if ("error".equals(msg.type())) {
                         unexpectedConsoleErrors.add(msg.text());
                     }
                 });
                 page.onResponse(res -> {
                     String path = URI.create(res.url()).getPath();
-                    if (res.status() >= 400 && !optionalUnavailablePaths.contains(path)) {
+                    if (res.status() >= 400) {
                         unexpectedHttpErrors.add(res.status() + " " + path);
                     }
                 });
@@ -394,6 +393,12 @@ class AdminUiPlaywrightTest {
 
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+                page.locator("h2.env-section-title", new Page.LocatorOptions().setHasText("Editable Settings")).waitFor();
+                Locator displayNameField = page.locator("label.field", new Page.LocatorOptions().setHasText("BRIDGE_DISPLAY_NAME")).locator("input");
+                displayNameField.fill("Playwright Managed Portal");
+                page.locator("label.inline-check input[type='checkbox']").check();
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Save")).click();
+                page.locator(".alert.success").waitFor();
 
                 // Verify Dark Mode WCAG AA primary button contrast and Light override under dark OS emulation
                 page.locator("nav a[href='/preferences']").click();

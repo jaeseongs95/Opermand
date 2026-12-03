@@ -32,6 +32,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.web.client.RestClient;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
@@ -469,6 +471,53 @@ class EnvironmentFileEditorTest {
             CLOCK, MESSAGES
         );
         assertThatThrownBy(hugeEditor::get).isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    @DisplayName("Managed override mode reflects runtime Environment values, masks secrets, and validates against runtime effective combination")
+    void managedOverrideModeReflectsRuntimeEnvironmentAndValidatesCrossFields(@TempDir Path root) throws IOException {
+        Path overrideFile = root.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME);
+        Path backupDir = root.resolve("env-backups");
+        StandardEnvironment runtimeEnv = new StandardEnvironment();
+        runtimeEnv.getPropertySources().addFirst(new MapPropertySource("runtimeTest", Map.of(
+            "BRIDGE_DISPLAY_NAME", "Runtime Display",
+            "BRIDGE_ADMIN_TOKEN", "runtime-super-secret-token-1234",
+            "BRIDGE_TRANSFER_BUDGET_BYTES", "2048"
+        )));
+
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            overrideFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES,
+            new StartupFailureGuard(root),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK, MESSAGES, runtimeEnv, true
+        );
+
+        EnvironmentEditorPort.EnvironmentStateView initial = editor.get();
+        Map<String, EnvironmentEditorPort.EnvironmentEntryView> byKey = new LinkedHashMap<>();
+        for (EnvironmentEditorPort.EnvironmentEntryView entry : initial.entries()) {
+            byKey.put(entry.key(), entry);
+        }
+        assertThat(byKey.get("BRIDGE_DISPLAY_NAME").value()).isEqualTo("Runtime Display");
+        assertThat(byKey.get("BRIDGE_DISPLAY_NAME").configured()).isTrue();
+        assertThat(byKey.get("BRIDGE_ADMIN_TOKEN").configured()).isTrue();
+        assertThat(byKey.get("BRIDGE_ADMIN_TOKEN").value()).isEmpty();
+
+        // Cross-field validation checks against runtime BRIDGE_TRANSFER_BUDGET_BYTES=2048
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + initial.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"4096\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+
+        // Save valid change writes owner-only override file containing only editable keys
+        EnvironmentEditorPort.EnvironmentMutationView saved = editor.save(
+            "{\"expectedRevision\":\"" + initial.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Updated Portal\",\"BRIDGE_TRANSFER_MAX_BYTES\":\"1024\"}}"
+        );
+        assertThat(saved.saved()).isTrue();
+        assertOwnerOnlyPermissions(overrideFile);
+        String disk = Files.readString(overrideFile, StandardCharsets.UTF_8);
+        assertThat(disk).contains("BRIDGE_DISPLAY_NAME='Updated Portal'").contains("BRIDGE_TRANSFER_MAX_BYTES=1024");
+        assertThat(disk).doesNotContain("BRIDGE_ADMIN_TOKEN");
     }
 
     private static void writePrivateEnvFile(Path file, String text) throws IOException {
