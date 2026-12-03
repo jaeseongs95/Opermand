@@ -562,6 +562,186 @@ class DesktopSessionCoordinatorTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
     }
 
+    @Test
+    @DisplayName("reapExpiredSessions re-checks idleExpiresAt inside ioLock so concurrent activity extensions are never evicted")
+    void reapSkipsSessionsExtendedConcurrentlyUnderIoLock(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget target = resolvedRfbTarget("alpha", 5901, Toggle.ON);
+        TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
+        RemoteForwarder forwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override
+                public int localPort() {
+                    return 45901;
+                }
+
+                @Override
+                public CleanupState release() {
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+
+        FakeRfbClient baseClient = new FakeRfbClient(classifier);
+        java.util.concurrent.CountDownLatch statusEnteredIoLock = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowStatusToExtend = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger readStateCalls = new java.util.concurrent.atomic.AtomicInteger();
+        RfbClientPort racingClient = new RfbClientPort() {
+            @Override
+            public DesktopFrame observe(Duration timeout) {
+                return baseClient.observe(timeout);
+            }
+
+            @Override
+            public void sendInput(DesktopActions actions) {
+                baseClient.sendInput(actions);
+            }
+
+            @Override
+            public boolean releaseHeldInputs() {
+                return baseClient.releaseHeldInputs();
+            }
+
+            @Override
+            public DesktopReadiness readState(Instant observedAt) {
+                // On the status() call (second readState, after open), advance the clock past original
+                // idleExpiresAt while ioLock is held and wait for reapExpiredSessions() to enqueue on ioLock.
+                if (readStateCalls.incrementAndGet() == 2) {
+                    clock.advance(Duration.ofSeconds(15));
+                    statusEnteredIoLock.countDown();
+                    try {
+                        assertThat(allowStatusToExtend.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                }
+                return baseClient.readState(observedAt);
+            }
+
+            @Override
+            public boolean isClosed() {
+                return baseClient.isClosed();
+            }
+
+            @Override
+            public void close() {
+                baseClient.close();
+            }
+        };
+
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, (h, p, o, c) -> racingClient,
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+
+        DesktopSessionSnapshot opened = coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-race-open-000001"));
+        assertThat(opened.state()).isEqualTo("open");
+        clock.advance(Duration.ofSeconds(110));
+
+        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<DesktopSessionSnapshot> statusFuture = exec.submit(
+                () -> coordinator.status(OWNER_1, opened.sessionId(), opened.epoch())
+            );
+            assertThat(statusEnteredIoLock.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            java.util.concurrent.atomic.AtomicReference<Thread> reaperThread = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.Future<Integer> reapFuture = exec.submit(() -> {
+                reaperThread.set(Thread.currentThread());
+                return coordinator.reapExpiredSessions();
+            });
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                Thread t = reaperThread.get();
+                if (t != null && t.getState() == Thread.State.BLOCKED) {
+                    break;
+                }
+                Thread.onSpinWait();
+            }
+            assertThat(reaperThread.get()).isNotNull();
+            assertThat(reaperThread.get().getState()).isEqualTo(Thread.State.BLOCKED);
+            allowStatusToExtend.countDown();
+
+            DesktopSessionSnapshot extended = statusFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(reapFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)).isZero();
+            assertThat(extended.idleExpiresAt()).isGreaterThan(opened.idleExpiresAt());
+            assertThat(coordinator.activeSessionCount()).isEqualTo(1);
+            assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo("open");
+        } finally {
+            allowStatusToExtend.countDown();
+            exec.shutdownNow();
+        }
+        assertThat(coordinator.close(OWNER_1, opened.sessionId(), opened.epoch()).teardown().isClean()).isTrue();
+
+        // Closing concurrently via transport failure while reapExpiredSessions() waits for ioLock hits post-lock !closed check
+        FakeRfbClient baseClient2 = new FakeRfbClient(classifier);
+        java.util.concurrent.CountDownLatch observeEnteredIoLock = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowObserveToDispose = new java.util.concurrent.CountDownLatch(1);
+        RfbClientPort failingOnObserveClient = new RfbClientPort() {
+            @Override public void sendInput(DesktopActions actions) { baseClient2.sendInput(actions); }
+            @Override public boolean releaseHeldInputs() { return baseClient2.releaseHeldInputs(); }
+            @Override public DesktopReadiness readState(Instant observedAt) { return baseClient2.readState(observedAt); }
+            @Override public boolean isClosed() { return baseClient2.isClosed(); }
+            @Override public void close() { baseClient2.close(); }
+            @Override public DesktopFrame observe(Duration timeout) {
+                clock.advance(Duration.ofSeconds(150));
+                observeEnteredIoLock.countDown();
+                try {
+                    assertThat(allowObserveToDispose.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new DesktopFailureException(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.ATTEMPTED, "lost"));
+            }
+        };
+        DesktopSessionCoordinator coord2 = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, (h, p, o, c) -> failingOnObserveClient,
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        DesktopSessionSnapshot s2 = coord2.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-race-open-000003"));
+        var exec2 = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<ObserveResult> obsFuture = exec2.submit(
+                () -> coord2.observe(OWNER_1, s2.sessionId(), s2.epoch())
+            );
+            assertThat(observeEnteredIoLock.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            java.util.concurrent.atomic.AtomicReference<Thread> reapThread2 = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.Future<Integer> reapFuture2 = exec2.submit(() -> {
+                reapThread2.set(Thread.currentThread());
+                return coord2.reapExpiredSessions();
+            });
+            long dl2 = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < dl2) {
+                Thread t = reapThread2.get();
+                if (t != null && t.getState() == Thread.State.BLOCKED) {
+                    break;
+                }
+                Thread.onSpinWait();
+            }
+            assertThat(reapThread2.get()).isNotNull();
+            assertThat(reapThread2.get().getState()).isEqualTo(Thread.State.BLOCKED);
+            allowObserveToDispose.countDown();
+            assertThatThrownBy(() -> obsFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                .hasCauseInstanceOf(DesktopFailureException.class);
+            assertThat(reapFuture2.get(5, java.util.concurrent.TimeUnit.SECONDS)).isZero();
+            assertThat(coord2.activeSessionCount()).isZero();
+        } finally {
+            allowObserveToDispose.countDown();
+            exec2.shutdownNow();
+        }
+        // Absolute expiresAt overrides extended idleExpiresAt in reapExpiredSessions
+        DesktopSessionSnapshot s3 = coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-race-open-000004"));
+        assertThat(s3.state()).isEqualTo("open");
+        clock.advance(Duration.ofMinutes(16));
+        assertThat(coordinator.reapExpiredSessions()).isEqualTo(1);
+    }
+
     private DesktopRuntimeSettings testSettings(Path tmpDir) {
         return new DesktopRuntimeSettings(
             Duration.ofMinutes(15),

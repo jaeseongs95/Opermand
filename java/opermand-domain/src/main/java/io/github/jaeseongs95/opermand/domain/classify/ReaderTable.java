@@ -69,7 +69,7 @@ final class ReaderTable {
             .withOperands(OperandRules.matching(PLUS_FORMAT, 1)));
         readers.put("diff", ReaderGrammar.getopt(List.of("-q", "--brief", "-s", "--report-identical-files", "-c", "-u", "-e", "--ed", "-n", "--rcs",
                 "-y", "--side-by-side", "--left-column", "--suppress-common-lines", "-p", "--show-c-function",
-                "-t", "--expand-tabs", "-T", "--initial-tab", "--suppress-blank-empty", "-r", "--recursive",
+                "-t", "--expand-tabs", "-T", "--initial-tab", "--suppress-blank-empty",
                 "--no-dereference", "-N", "--new-file", "--unidirectional-new-file", "--ignore-file-name-case",
                 "--no-ignore-file-name-case", "-i", "--ignore-case", "-E", "--ignore-tab-expansion", "-b",
                 "--ignore-space-change", "-w", "--ignore-all-space", "-B", "--ignore-blank-lines", "-a", "--text",
@@ -174,13 +174,26 @@ final class ReaderTable {
                 continue;
             }
             if (word.startsWith("--")) {
-                if ("--recursive".equals(word) || "--dereference-recursive".equals(word) || word.startsWith("--directories=recurse")) {
+                int eq = word.indexOf('=');
+                String optName = eq >= 0 ? word.substring(0, eq) : word;
+                if ((optName.startsWith("--rec") && "--recursive".startsWith(optName))
+                    || (optName.startsWith("--de") && "--dereference-recursive".startsWith(optName))) {
                     return Optional.of(word);
                 }
-                if ("--directories".equals(word) && i + 1 < words.size() && "recurse".equals(words.get(i + 1))) {
-                    return Optional.of(word);
+                if (optName.startsWith("--di") && "--directories".startsWith(optName)) {
+                    if (eq >= 0) {
+                        if (isRecurseAction(word.substring(eq + 1))) {
+                            return Optional.of(word);
+                        }
+                    } else if (i + 1 < words.size()) {
+                        if (isRecurseAction(words.get(i + 1))) {
+                            return Optional.of(word);
+                        }
+                        i++;
+                    }
+                    continue;
                 }
-                if (GREP_LONG_VALUE_FLAGS.contains(word) && i + 1 < words.size()) {
+                if (eq < 0 && GREP_LONG_VALUE_FLAGS.contains(optName) && i + 1 < words.size()) {
                     i++;
                 }
                 continue;
@@ -194,7 +207,7 @@ final class ReaderTable {
                     String rest = word.substring(k + 1);
                     String action = !rest.isEmpty() ? (rest.startsWith("=") ? rest.substring(1) : rest)
                         : (i + 1 < words.size() ? words.get(i + 1) : "");
-                    if ("recurse".equals(action)) {
+                    if (isRecurseAction(action)) {
                         return Optional.of(word);
                     }
                     if (rest.isEmpty() && i + 1 < words.size()) {
@@ -211,5 +224,9 @@ final class ReaderTable {
             }
         }
         return Optional.empty();
+    }
+
+    private static boolean isRecurseAction(String action) {
+        return !action.isEmpty() && action.startsWith("re") && "recurse".startsWith(action);
     }
 }

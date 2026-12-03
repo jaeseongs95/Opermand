@@ -389,25 +389,38 @@ public class SettingsAssembly {
         return SourceOffer.resolve(properties.source().url(), version);
     }
 
-    /** Ensures target/profile TOML configuration validates cleanly before {@code expandOnStart} applies new DB migrations. */
+    /** Ensures core parent settings beans validate cleanly before {@code expandOnStart} applies new DB migrations. */
     @Bean
     public static BeanFactoryPostProcessor validateTargetsBeforeDatabaseMigration() {
         return beanFactory -> {
-            if (!beanFactory.containsBeanDefinition("expandOnStart")
-                || !beanFactory.containsBeanDefinition("targetSource")) {
+            if (!beanFactory.containsBeanDefinition("expandOnStart")) {
+                return;
+            }
+            List<String> preMigrationBeans = new ArrayList<>();
+            for (String candidate : List.of("storageSettings", "sshSettings", "targetSource", "webSecuritySettings", "concurrencyLimits")) {
+                if (beanFactory.containsBeanDefinition(candidate)) {
+                    preMigrationBeans.add(candidate);
+                }
+            }
+            if (preMigrationBeans.isEmpty()) {
                 return;
             }
             BeanDefinition expandDef = beanFactory.getBeanDefinition("expandOnStart");
+            List<String> dependsOn = new ArrayList<>();
             String[] existing = expandDef.getDependsOn();
-            if (existing == null || existing.length == 0) {
-                expandDef.setDependsOn("targetSource");
-                return;
+            if (existing != null) {
+                for (String dep : existing) {
+                    if (!dependsOn.contains(dep)) {
+                        dependsOn.add(dep);
+                    }
+                }
             }
-            if (!Arrays.asList(existing).contains("targetSource")) {
-                String[] updated = Arrays.copyOf(existing, existing.length + 1);
-                updated[existing.length] = "targetSource";
-                expandDef.setDependsOn(updated);
+            for (String beanName : preMigrationBeans) {
+                if (!dependsOn.contains(beanName)) {
+                    dependsOn.add(beanName);
+                }
             }
+            expandDef.setDependsOn(dependsOn.toArray(String[]::new));
         };
     }
 

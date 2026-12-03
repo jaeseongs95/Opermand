@@ -93,9 +93,12 @@ class InMemoryAdminSessionStoreTest {
 
         assertThat(store.markTokenRotated(HEX_A, T0.plusSeconds(5))).isTrue();
         assertThat(store.markTokenRotated(HEX_A, T0.plusSeconds(6))).isFalse();
+        assertThat(store.markTokenRotated(HEX_B, T0.plusSeconds(31))).isFalse();
 
-        store.touchFamily(liveOld.familyId(), T0.plusSeconds(50));
-        store.updateAuthTime(liveOld.familyId(), T0.plusSeconds(50), T0.plusSeconds(55));
+        assertThat(store.touchFamily(liveOld.familyId(), T0.plusSeconds(50))).isTrue();
+        assertThat(store.updateAuthTime(liveOld.familyId(), T0.plusSeconds(50), T0.plusSeconds(55))).isTrue();
+        assertThat(store.touchFamily(expired.familyId(), T0.plusSeconds(31))).isFalse();
+        assertThat(store.updateAuthTime(expired.familyId(), T0.plusSeconds(31), T0.plusSeconds(31))).isFalse();
         assertThat(store.findFamily(liveOld.familyId())).get().satisfies(f -> {
             assertThat(f.authTime()).isEqualTo(T0.plusSeconds(50));
             assertThat(f.lastSeenAt()).isEqualTo(T0.plusSeconds(55));
@@ -106,8 +109,12 @@ class InMemoryAdminSessionStoreTest {
 
         assertThat(store.revokeFamily(liveNew.familyId(), T0.plusSeconds(70), AdminSessionRevocationReason.REVOKED)).isTrue();
         assertThat(store.revokeFamily(liveNew.familyId(), T0.plusSeconds(71), AdminSessionRevocationReason.REVOKED)).isFalse();
-        store.touchFamily(liveNew.familyId(), T0.plusSeconds(80));
-        store.updateAuthTime(liveNew.familyId(), T0.plusSeconds(80), T0.plusSeconds(80));
+        assertThat(store.touchFamily(liveNew.familyId(), T0.plusSeconds(80))).isFalse();
+        assertThatThrownBy(() -> store.touchFamily(null, T0.plusSeconds(80))).isInstanceOf(NullPointerException.class);
+        assertThat(store.touchFamily("missing", T0.plusSeconds(80))).isFalse();
+        assertThat(store.updateAuthTime(liveNew.familyId(), T0.plusSeconds(80), T0.plusSeconds(80))).isFalse();
+        assertThatThrownBy(() -> store.updateAuthTime(null, T0.plusSeconds(80), T0.plusSeconds(80))).isInstanceOf(NullPointerException.class);
+        assertThat(store.updateAuthTime("missing", T0.plusSeconds(80), T0.plusSeconds(80))).isFalse();
         assertThat(store.findFamily(liveNew.familyId())).get().satisfies(f -> assertThat(f.lastSeenAt()).isEqualTo(T0.plusSeconds(20)));
 
         // pruneExpired removes expired & revoked families and their orphaned tokens while keeping liveOld

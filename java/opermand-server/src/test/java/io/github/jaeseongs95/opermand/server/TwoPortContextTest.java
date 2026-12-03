@@ -167,11 +167,15 @@ class TwoPortContextTest {
         assertThat(emptyFactory.getBeanDefinition("expandOnStart").getDependsOn()).containsExactly("targetSource");
 
         var existingDepends = new org.springframework.beans.factory.support.RootBeanDefinition(Object.class);
-        existingDepends.setDependsOn("dataSource");
+        existingDepends.setDependsOn("dataSource", "targetSource");
         emptyFactory.registerBeanDefinition("expandOnStart", existingDepends);
+        for (String extraBean : java.util.List.of("storageSettings", "sshSettings", "webSecuritySettings", "concurrencyLimits")) {
+            emptyFactory.registerBeanDefinition(extraBean, new org.springframework.beans.factory.support.RootBeanDefinition(Object.class));
+        }
         bfpp.postProcessBeanFactory(emptyFactory);
         bfpp.postProcessBeanFactory(emptyFactory);
-        assertThat(emptyFactory.getBeanDefinition("expandOnStart").getDependsOn()).containsExactly("dataSource", "targetSource");
+        assertThat(emptyFactory.getBeanDefinition("expandOnStart").getDependsOn())
+            .containsExactly("dataSource", "targetSource", "storageSettings", "sshSettings", "webSecuritySettings", "concurrencyLimits");
 
         // 2. End-to-end startup with invalid profiles.toml must fail BEFORE PortalServerApplication touches/creates DB migration history
         Path dataDir = root.resolve("fresh-data");
@@ -198,6 +202,27 @@ class TwoPortContextTest {
         assertThatThrownBy(() -> app.start(new String[0], props, Map.of("server.port", "0"), Map.of("server.port", "0")))
             .isInstanceOf(RuntimeException.class);
         assertThat(Files.exists(dataDir.resolve("portal.mv.db"))).isFalse();
+
+        // 3. Invalid BRIDGE_ADMIN_AUTH_MODE (webSecuritySettings) also fails BEFORE DB migrations run
+        Path okProfiles = Files.writeString(root.resolve("ok-profiles.toml"), """
+            [[profiles]]
+            name = "stub_ro"
+            host = "stub.internal"
+            port = 22
+            user = "ops"
+            auth = "password"
+            trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+            readOnly = true
+            """, StandardCharsets.UTF_8);
+        Path authFailDir = root.resolve("fresh-auth-fail-data");
+        Map<String, Object> authFailProps = new LinkedHashMap<>(props);
+        authFailProps.remove("bridge.targets");
+        authFailProps.put("bridge.data.dir", authFailDir.toString());
+        authFailProps.put("bridge.config.path", okProfiles.toString());
+        authFailProps.put("bridge.admin.auth.mode", "invalid_mode");
+        assertThatThrownBy(() -> app.start(new String[0], authFailProps, Map.of("server.port", "0"), Map.of("server.port", "0")))
+            .isInstanceOf(RuntimeException.class);
+        assertThat(Files.exists(authFailDir.resolve("portal.mv.db"))).isFalse();
     }
 
     private static Reply get(RestClient client, String path, String authorization) {

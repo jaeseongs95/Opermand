@@ -53,6 +53,7 @@ public class StaticPageController {
         "/servers",
         "/history",
         "/devices",
+        "/sessions",
         "/reconciliation",
         "/login",
         "/signed-out"

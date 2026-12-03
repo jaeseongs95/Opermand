@@ -489,6 +489,11 @@ class PosixCommandLineGrammarTest {
             "rsync --temp-dir -n src dst",
             "rsync --filter=-n src dst",
             "rsync -e -n src dst",
+            "rsync -n -M--no-dry-run /tmp/evil host:/tmp/dst",
+            "rsync -n -M --no-dry-run a b",
+            "rsync -n --remote-option=--no-dry-run a b",
+            "rsync -n -Z a b",
+            "rsync --verbose a b",
             "sed --in 's/a/b/' /tmp/file",
             "sed --fi /tmp/evil.sed /tmp/file",
             "sed --ex='1e id' /tmp/file",
@@ -528,7 +533,13 @@ class PosixCommandLineGrammarTest {
             reads("sed 's/foo/bar/g' /tmp/file", "sed"),
             reads("awk '{ print $1 }' /tmp/file", "awk"),
             reads("git status", "git"),
-            reads("sort /tmp/in", "sort")));
+            reads("sort /tmp/in", "sort"),
+            reads("rsync --dry-run a b", "rsync"),
+            reads("rsync --list-only a b", "rsync"),
+            reads("rsync --version", "rsync"),
+            reads("rsync --help", "rsync"),
+            reads("rsync --verbose --dry-run a b", "rsync"),
+            reads("rsync -n - a b", "rsync")));
     }
 
     @Test

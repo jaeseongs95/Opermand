@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
  */
 class PublicRepositoryHygieneTest {
 
-    private static final Pattern INTERNAL_PREFIX_TOKEN = Pattern.compile("\\bags[-_]");
+    private static final Pattern INTERNAL_PREFIX_TOKEN = Pattern.compile("\\bags[-_]", Pattern.CASE_INSENSITIVE);
     private static final Pattern INTERNAL_PHASE_TOKEN = Pattern.compile("\\b(?:B8[a-z]|Wave\\s+\\d+|SSH_PORTAL)\\b");
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b20\\d{2}-\\d{2}-\\d{2}\\b");
 
@@ -97,6 +97,13 @@ class PublicRepositoryHygieneTest {
             assertThat(ISO_DATE_PATTERN.matcher(text).find()).as("%s ISO date", relNote).isTrue();
             assertThat(text).as("%s invalid schema range", relNote).doesNotContain("V30").doesNotContain("V31");
         }
+    }
+
+    @Test
+    void internalPrefixPatternIsCaseInsensitive() {
+        assertThat(INTERNAL_PREFIX_TOKEN.matcher("AGS-123").find()).isTrue();
+        assertThat(INTERNAL_PREFIX_TOKEN.matcher("Ags_slot").find()).isTrue();
+        assertThat(INTERNAL_PREFIX_TOKEN.matcher("ags-1").find()).isTrue();
     }
 
     private static void assertParityInDirectory(Path dir, Set<String> allowedStandalone) throws IOException {

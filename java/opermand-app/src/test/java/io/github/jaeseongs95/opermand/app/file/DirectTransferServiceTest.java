@@ -509,6 +509,43 @@ class DirectTransferServiceTest {
         assertThat(service.trackedKeyCount()).isLessThanOrEqualTo(DirectTransferService.MAX_TRACKED_KEYS);
     }
 
+    @Test
+    void concurrentDuplicateOperationKeyLeavesNoOrphanedTransferKeys() throws Exception {
+        java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong(1L);
+        when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
+            barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            String hex = String.format("%048x", seq.getAndIncrement());
+            return new ArtifactReservation.Reserved(new ArtifactId(hex));
+        });
+        when(registry.find(any())).thenAnswer(inv -> {
+            ArtifactId aid = inv.getArgument(0);
+            ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 10, new ArtifactOrigin.Transfer(OWNER),
+                new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
+            return Optional.of(new ArtifactRecord(aid, spec, ArtifactState.STAGING, 0, 0,
+                new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
+                new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600)));
+        });
+
+        RequestKey duplicateKey = new RequestKey("race-transfer-key-01");
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<DirectTransferService.DirectBegin> first = pool.submit(() -> service.beginUpload(
+                OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1));
+            java.util.concurrent.Future<DirectTransferService.DirectBegin> second = pool.submit(() -> service.beginUpload(
+                OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1));
+            assertThat(first.get(5, java.util.concurrent.TimeUnit.SECONDS)).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
+            assertThat(second.get(5, java.util.concurrent.TimeUnit.SECONDS)).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(service.trackedKeyCount()).isEqualTo(1);
+        assertThat(service.trackedArtifactKeyCount()).isEqualTo(1);
+    }
+
     private ArtifactRecord transferUploadRecord(OwnerId owner, ArtifactState state, long size, long received, int chunks,
                                                 ContentDigest content, ArtifactSubmission submission, ArtifactRetention retention, Instant expiresAt) {
         ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, size, new ArtifactOrigin.Transfer(owner),

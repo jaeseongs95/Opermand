@@ -67,6 +67,10 @@ public final class InMemoryAdminSessionStore implements AdminSessionStore {
             if (existing.rotatedAt() != null) {
                 return existing;
             }
+            AdminSessionFamily family = families.get(existing.familyId());
+            if (family == null || family.isRevoked() || !family.expiresAt().isAfter(rotatedAt)) {
+                return existing;
+            }
             swapped.set(true);
             return existing.withRotatedAt(rotatedAt);
         });
@@ -74,18 +78,34 @@ public final class InMemoryAdminSessionStore implements AdminSessionStore {
     }
 
     @Override
-    public void touchFamily(String familyId, Instant lastSeenAt) {
+    public boolean touchFamily(String familyId, Instant lastSeenAt) {
         Objects.requireNonNull(familyId, "familyId");
         Objects.requireNonNull(lastSeenAt, "lastSeenAt");
-        families.computeIfPresent(familyId, (k, existing) -> existing.isRevoked() ? existing : existing.withLastSeenAt(lastSeenAt));
+        AtomicBoolean updated = new AtomicBoolean(false);
+        families.computeIfPresent(familyId, (k, existing) -> {
+            if (existing.isRevoked() || !existing.expiresAt().isAfter(lastSeenAt)) {
+                return existing;
+            }
+            updated.set(true);
+            return existing.withLastSeenAt(lastSeenAt);
+        });
+        return updated.get();
     }
 
     @Override
-    public void updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt) {
+    public boolean updateAuthTime(String familyId, Instant authTime, Instant lastSeenAt) {
         Objects.requireNonNull(familyId, "familyId");
         Objects.requireNonNull(authTime, "authTime");
         Objects.requireNonNull(lastSeenAt, "lastSeenAt");
-        families.computeIfPresent(familyId, (k, existing) -> existing.isRevoked() ? existing : existing.withAuthTime(authTime, lastSeenAt));
+        AtomicBoolean updated = new AtomicBoolean(false);
+        families.computeIfPresent(familyId, (k, existing) -> {
+            if (existing.isRevoked() || !existing.expiresAt().isAfter(lastSeenAt)) {
+                return existing;
+            }
+            updated.set(true);
+            return existing.withAuthTime(authTime, lastSeenAt);
+        });
+        return updated.get();
     }
 
     @Override

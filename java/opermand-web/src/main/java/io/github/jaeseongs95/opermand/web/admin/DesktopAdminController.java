@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
 import java.util.Objects;
+import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -25,6 +26,7 @@ import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 public class DesktopAdminController {
 
     private static final int MAX_DESKTOP_BODY_BYTES = 65_536;
+    private static final Set<String> STEP_UP_ACTIONS = Set.of("open", "input", "authenticate");
 
     private final DesktopAdminPort desktopPort;
     private final Digester digester;
@@ -48,6 +50,9 @@ public class DesktopAdminController {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
         }
         AdminPrincipal principal = helper.requirePrincipal(authentication);
+        if (STEP_UP_ACTIONS.contains(action)) {
+            helper.requireStepUp(request, authentication);
+        }
         String subject = switch (principal) {
             case AdminPrincipal.OwnerToken ignored -> "owner-token";
             case AdminPrincipal.OperatorToken ignored -> "operator-token";

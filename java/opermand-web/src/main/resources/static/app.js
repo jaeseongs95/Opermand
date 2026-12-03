@@ -15,6 +15,7 @@ import {
   renderPreferencesView,
   renderReconciliationView,
   renderServersView,
+  renderSessionsView,
   renderSignedOutView,
   renderWorkView,
 } from './assets/views.js';
@@ -172,6 +173,7 @@ function routeTitleFor(pathname, authed) {
     case '/servers':
     case '/settings': return t('serversTitle');
     case '/devices': return t('devicesTitle');
+    case '/sessions': return t('sessionsTitle');
     case '/reconciliation': return t('reconciliationTitle');
     case '/bridge': return t('envTitle');
     case '/preferences': return t('prefsTitle');
@@ -370,6 +372,13 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
     case '/devices':
       await renderDevicesView(viewRoot, { isStale });
       break;
+    case '/sessions':
+      await renderSessionsView(viewRoot, {
+        session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
+        isStale,
+      });
+      break;
     case '/reconciliation':
       await renderReconciliationView(viewRoot, { onRefreshBanner: refreshReconciliationBanner, isStale });
       break;
@@ -383,8 +392,6 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
     case '/preferences':
       await renderPreferencesView(viewRoot, {
         onPreferenceChange: () => void renderCurrentRoute({ moveFocus: false }),
-        session: currentSession,
-        onSessionUpdated: updated => updateChrome(updated),
         isStale,
       });
       break;

@@ -1,8 +1,10 @@
 package io.github.jaeseongs95.opermand.web.security;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -173,9 +175,10 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         requestPolicy.applyStandardHeaders(response);
         HttpSession existing = request.getSession(false);
         Instant stepUpChallengeAt = null;
-        if (existing != null && existing.getAttribute(STEP_UP_CHALLENGE_ATTR) instanceof Instant challenge) {
-            stepUpChallengeAt = challenge;
+        if (existing != null) {
+            Object rawChallenge = existing.getAttribute(STEP_UP_CHALLENGE_ATTR);
             existing.removeAttribute(STEP_UP_CHALLENGE_ATTR);
+            stepUpChallengeAt = resolveMatchingChallengeIssuedAt(rawChallenge, request.getParameter("state"));
         }
 
         Instant claimedAuthTime = null;
@@ -239,6 +242,21 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         return serverBoundStepUpChallenge ? issuedAt : null;
     }
 
+    static Instant resolveMatchingChallengeIssuedAt(Object rawChallenge, String callbackState) {
+        if (!(rawChallenge instanceof StepUpChallenge challenge)) {
+            return null;
+        }
+        String expectedState = challenge.state();
+        if (expectedState == null || callbackState == null) {
+            return null;
+        }
+        boolean matched = MessageDigest.isEqual(
+            expectedState.getBytes(StandardCharsets.UTF_8),
+            callbackState.getBytes(StandardCharsets.UTF_8)
+        );
+        return matched ? challenge.issuedAt() : null;
+    }
+
     /** Clamps future ID token timestamps to {@code now} so upstream clock skew cannot extend step-up windows. */
     static Instant clampEffectiveAuthTime(Instant proofTime, Instant now) {
         if (proofTime == null) {
@@ -280,13 +298,16 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             if (base == null) {
                 return null;
             }
+            HttpSession session = request.getSession(false);
             String stepUp = request.getParameter("stepUp");
             if (!"1".equals(stepUp) && !"true".equalsIgnoreCase(stepUp)) {
+                if (session != null) {
+                    session.removeAttribute(STEP_UP_CHALLENGE_ATTR);
+                }
                 return base;
             }
-            HttpSession session = request.getSession(false);
             if (session != null) {
-                session.setAttribute(STEP_UP_CHALLENGE_ATTR, sessionAdapter.now());
+                session.setAttribute(STEP_UP_CHALLENGE_ATTR, new StepUpChallenge(base.getState(), sessionAdapter.now()));
             }
             return OAuth2AuthorizationRequest.from(base)
                 .additionalParameters(params -> {
@@ -295,6 +316,9 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
                 })
                 .build();
         }
+    }
+
+    record StepUpChallenge(String state, Instant issuedAt) implements Serializable {
     }
 
     private void onOidcFailure(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception) throws IOException {

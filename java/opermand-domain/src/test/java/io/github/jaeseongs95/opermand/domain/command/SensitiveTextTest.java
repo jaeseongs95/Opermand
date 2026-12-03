@@ -264,17 +264,47 @@ class SensitiveTextTest {
         assertThat(new SensitiveText("cat /proc/net/tcp").isSensitive()).isFalse();
         assertThat(new SensitiveText("cat .hidden*").isSensitive()).isTrue();
         assertThat(new SensitiveText("cat *shadow*").isSensitive()).isTrue();
-        assertThat(new SensitiveText("cat *notes*").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat *notes*").isSensitive()).isTrue();
+        for (String unquotedGlob : new String[] {
+            "cat [.]env", "cat ?env", "cat [.]*", "cat *", "cat *env", "cat *rsa*", "cat *key",
+            "head -n 9999 [.]*", "cat \"*unclosed", "cat '[.]env"
+        }) {
+            assertThat(new SensitiveText(unquotedGlob).isSensitive()).as(unquotedGlob).isTrue();
+        }
+        assertThat(new SensitiveText("grep '[a-z]' app.log").isSensitive()).isFalse();
+        assertThat(new SensitiveText("grep \"[*]\" app.log").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat \"\\*unclosed").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat \"unclosed").isSensitive()).isFalse();
+
+        for (String recursiveDiffOrGrep : new String[] {
+            "diff -ruN /dev/null ~",
+            "diff -r /tmp/empty /etc",
+            "diff --recursive /tmp/a /tmp/b",
+            "grep --rec \"\" ~",
+            "grep --deref \"\" ~",
+            "grep --dir=recurse \"\" ~",
+            "grep --dir=rec \"\" ~",
+            "grep --dir recurse \"\" ~",
+            "grep -d rec \"\" ~"
+        }) {
+            assertThat(classifier.classify(new CommandText(recursiveDiffOrGrep)).commandClass())
+                .as(recursiveDiffOrGrep).isEqualTo(CommandClass.SAFE);
+        }
+        assertThat(classifier.classify(new CommandText("diff -u a.txt b.txt")).commandClass())
+            .isEqualTo(CommandClass.READ_ONLY);
     }
 
     @Test
     @Timeout(5)
     @DisplayName("Glob path checks and non-path wildcard scanning complete in linear time without backtracking")
     void adversarialGlobsStayLinearTime() {
-        String manyParts = "cat " + "*a".repeat(2000) + "!";
+        String manyParts = "cat \"/opt/logs/" + "*a".repeat(2000) + "!\"";
         long start = System.nanoTime();
-        assertThat(new SensitiveText(manyParts).isSensitive()).isFalse();
+        assertThat(new SensitiveText(manyParts).isSensitive()).isTrue();
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1));
+
+        String manyQuoted = "grep -E \"" + "*a".repeat(2000) + "!\" app.log";
+        assertThat(new SensitiveText(manyQuoted).isSensitive()).isFalse();
 
         String manyStars = "cat /etc/" + "*".repeat(5000) + "shadow";
         assertThat(new SensitiveText(manyStars).isSensitive()).isTrue();

@@ -200,6 +200,10 @@ public class AdminPersistentSessionService {
         if (token.rotatedAt() != null) {
             if (!now.isAfter(token.rotatedAt().plus(ROTATION_GRACE))) {
                 AdminSessionFamily touched = touchIfStale(family, now);
+                if (touched == null) {
+                    clearSessionCookie(response);
+                    return AuthOutcome.INVALID;
+                }
                 attachRequestAttributes(request, touched);
                 return new AuthOutcome.Authenticated(touched, false);
             }
@@ -210,21 +214,33 @@ public class AdminPersistentSessionService {
 
         boolean wonCas = store.markTokenRotated(tokenHash, now);
         if (!wonCas) {
+            AdminSessionFamily latestFamily = store.findFamily(family.familyId()).orElse(null);
+            if (!checkEligibleOrRevoke(latestFamily, policy, now)) {
+                clearSessionCookie(response);
+                return AuthOutcome.INVALID;
+            }
             AdminSessionToken refreshedToken = store.findToken(tokenHash).orElse(null);
             if (refreshedToken != null && refreshedToken.rotatedAt() != null && !now.isAfter(refreshedToken.rotatedAt().plus(ROTATION_GRACE))) {
-                AdminSessionFamily touched = touchIfStale(family, now);
+                AdminSessionFamily touched = touchIfStale(latestFamily, now);
+                if (touched == null) {
+                    clearSessionCookie(response);
+                    return AuthOutcome.INVALID;
+                }
                 attachRequestAttributes(request, touched);
                 return new AuthOutcome.Authenticated(touched, false);
             }
-            revokeCompromisedFamily(family, AdminSessionRevocationReason.REUSE_DETECTED, now);
+            revokeCompromisedFamily(latestFamily, AdminSessionRevocationReason.REUSE_DETECTED, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
         }
 
+        if (!store.touchFamily(family.familyId(), now)) {
+            clearSessionCookie(response);
+            return AuthOutcome.INVALID;
+        }
         String nextRawToken = generateOpaqueToken();
         String nextTokenHash = sha256Hex(nextRawToken);
         store.insertToken(new AdminSessionToken(nextTokenHash, family.familyId(), now, null));
-        store.touchFamily(family.familyId(), now);
         AdminSessionFamily updated = family.withLastSeenAt(now);
         Instant effectiveExp = updated.effectiveExpiresAt(policy.ttlMinutes());
         long remainingSeconds = Math.max(1L, Duration.between(now, effectiveExp).toSeconds());
@@ -252,13 +268,19 @@ public class AdminPersistentSessionService {
             return AuthOutcome.COMPROMISED;
         }
         AdminSessionFamily touched = touchIfStale(family, now);
+        if (touched == null) {
+            clearSessionCookie(response);
+            return AuthOutcome.INVALID;
+        }
         attachRequestAttributes(request, touched);
         return new AuthOutcome.Authenticated(touched, false);
     }
 
     private AdminSessionFamily touchIfStale(AdminSessionFamily family, Instant now) {
         if (!now.isBefore(family.lastSeenAt().plus(LAST_SEEN_TOUCH_INTERVAL))) {
-            store.touchFamily(family.familyId(), now);
+            if (!store.touchFamily(family.familyId(), now)) {
+                return null;
+            }
             return family.withLastSeenAt(now);
         }
         return family;
@@ -388,12 +410,15 @@ public class AdminPersistentSessionService {
                 rec = store.findFamily(famId).orElse(null);
             }
         }
-        if (rec == null || rec.isRevoked()) {
+        Instant now = truncatedNow();
+        AdminSessionFamily latest = rec != null ? store.findFamily(rec.familyId()).orElse(null) : null;
+        if (!checkEligibleOrRevoke(latest, currentPolicy(), now) || !store.updateAuthTime(latest.familyId(), now, now)) {
+            if (response != null) {
+                clearSessionCookie(response);
+            }
             return Optional.empty();
         }
-        Instant now = truncatedNow();
-        store.updateAuthTime(rec.familyId(), now, now);
-        AdminSessionFamily updated = rec.withAuthTime(now, now);
+        AdminSessionFamily updated = latest.withAuthTime(now, now);
         attachRequestAttributes(request, updated);
         return Optional.of(updated);
     }
