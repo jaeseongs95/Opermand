@@ -253,6 +253,10 @@ class UiToolDefinitionsTest {
                 assertThat(sshApproval.containsKey("outputTicket")).isFalse();
             }
 
+            assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+                "direction", "bogus", "remotePath", "/tmp/up.txt", "target", "default"
+            ), "INVALID_OPERATION_INPUT");
+
             CallToolResult showFt = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
                 "direction", "upload", "remotePath", "/tmp/up.txt", "target", "default", "elevate", false, "overwrite", false
             ));

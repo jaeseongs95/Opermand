@@ -99,7 +99,9 @@ class PublicRepositoryHygieneTest {
             "docs/releases/v4.0.1.md",
             "docs/releases/v4.0.1.ko.md",
             "docs/releases/v4.1.0.md",
-            "docs/releases/v4.1.0.ko.md"
+            "docs/releases/v4.1.0.ko.md",
+            "docs/releases/v4.2.0.md",
+            "docs/releases/v4.2.0.ko.md"
         )) {
             String text = Files.readString(repoRoot.resolve(relNote), StandardCharsets.UTF_8);
             assertThat(ISO_DATE_PATTERN.matcher(text).find()).as("%s ISO date", relNote).isTrue();

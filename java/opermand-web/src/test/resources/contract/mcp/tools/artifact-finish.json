@@ -25,7 +25,7 @@
       "identifier": { "type": "string", "pattern": "^[a-f0-9]{48}$" },
       "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
       "target": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
-      "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}$" },
       "nint": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
       "errorData": {
         "type": "object",

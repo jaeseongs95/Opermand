@@ -452,11 +452,17 @@ public class PublicToolDefinitions {
             }
             boolean includeOutput = optBoolean(args, "includeOutput", false);
             long cursor = optLong(args, "cursor", 0L);
-            int maxBytes = optIntInRange(args, "maxBytes", 4096, 1, Integer.MAX_VALUE, RequestErrorCode.INVALID_OPERATION_INPUT);
+            if (cursor < 0L) {
+                throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+            }
+            int maxBytes = optIntInRange(args, "maxBytes", 4096, 4, OperationViewPresenter.OUTPUT_PAGE_BYTES, RequestErrorCode.INVALID_OPERATION_INPUT);
             if (!includeOutput && (cursor != 0L || maxBytes != 4096)) {
                 throw new RequestRefusedException(RequestErrorCode.OUTPUT_READ_NOT_REQUESTED);
             }
             long waitMs = optLong(args, "waitMs", 0L);
+            if (waitMs < 0L || waitMs > OperationViewPresenter.MAX_WAIT_MS) {
+                throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+            }
 
             OwnerId callerOwner = resolveCallerOwner();
             Operation targetOp;
@@ -616,6 +622,9 @@ public class PublicToolDefinitions {
             Map<String, Object> args = safeArgs(request);
             OperationId id = parseOpId(requireString(args, "id", RequestErrorCode.OPERATION_LOOKUP_REQUIRED));
             long offsetBytes = optLong(args, "offsetBytes", 0L);
+            if (offsetBytes < 0L) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
+            }
             int maxBytes = optIntInRange(args, "maxBytes", 65536, 1, ChunkDigest.MAX_CHUNK_BYTES, ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
             return directTransfers.readDownloadPage(id, offsetBytes, maxBytes, callerOwner);
         });

@@ -45,7 +45,7 @@
           "state": { "enum": ["transport_ready", "auth_required", "desktop_ready", "capture_unavailable"] },
           "observedAt": { "$ref": "#/$defs/nint" },
           "generation": { "anyOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
-          "sessionRef": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_.:-]{1,256}(?![\\s\\S])" },
+          "sessionRef": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_.:-]{1,256}$" },
           "resourceGeneration": { "anyOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
           "osSessionId": { "type": ["integer", "null"], "exclusiveMinimum": 0, "maximum": 9007199254740991 },
           "locked": { "type": ["boolean", "null"] },

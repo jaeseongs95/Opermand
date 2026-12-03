@@ -8,6 +8,16 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-03
+
+> Detailed EN/KO release notes for `v4.2.0` are available in [docs/releases/v4.2.0.md](docs/releases/v4.2.0.md) ([한국어](docs/releases/v4.2.0.ko.md)).
+
+### Added
+- **Client Server-Completion Watcher & Auto-Notify (`opermand-client`)**: Added `HttpOperationObserver` and `OperationWatcher` to long-poll `GET /api/{id}?observe=1` and `/api/operations/by-key` until terminal state, automatically spawned deduplicated background watchers from `PostToolUse` hooks across Claude Code, Codex, and Antigravity without leaking tokens on process arguments, added actionable `summary` fields to hook notices, and serialized `CompletionInbox` writes with cross-thread/cross-process file locking.
+
+### Changed
+- **MCP Tool Contracts & Handlers**: Audited all 24 MCP tools, added `expectedTargetRevision` to `submit.json` `required`, aligned handler validation for `observe` (`waitMs`/`cursor`/`maxBytes`), `artifact-read` (`offsetBytes`), and `show-file-transfer` (`direction`), declared `files.json` `overwrite`/`elevate` defaults, replaced legacy `portal-files` references with `opermand-client`, and normalized schema/`WireFormat` end anchors to standard `$`.
+
 ## [4.1.0] - 2026-12-03
 
 > Detailed EN/KO release notes for `v4.1.0` are available in [docs/releases/v4.1.0.md](docs/releases/v4.1.0.md) ([한국어](docs/releases/v4.1.0.ko.md)).

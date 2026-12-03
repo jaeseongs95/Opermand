@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.1.0 .
+docker build -f docker/Dockerfile.java -t opermand:4.2.0 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.1.0
+  opermand:4.2.0
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 4.1.0:
+Core environment variables supported by Opermand 4.2.0:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -139,7 +139,7 @@ Core environment variables supported by Opermand 4.1.0:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v4.1.0 Release Notes](docs/releases/v4.1.0.md) | Latest 4.1.0 managed runtime environment overrides, pill-tabbed `/bridge` settings UI, and read-only global capacity in `/servers` ([한국어](docs/releases/v4.1.0.ko.md)) |
+| [v4.2.0 Release Notes](docs/releases/v4.2.0.md) | Latest 4.2.0 automatic client completion watcher & agent notifications (Claude Code, Codex, Antigravity) and 24-tool MCP contract alignment ([한국어](docs/releases/v4.2.0.ko.md)) |
 | [v4.0.0 Release Notes](docs/releases/v4.0.0.md) | 4.0.0 dynamic target server management (`V18`), encrypted write-only vault, and Agent CLI removal (`V17`) ([한국어](docs/releases/v4.0.0.ko.md)) |
 | [v3.5.0 Release Notes](docs/releases/v3.5.0.md) | 3.5.0 dedicated `/sessions` console, session/step-up/command hardening, and concurrency fixes ([한국어](docs/releases/v3.5.0.ko.md)) |
 | [v3.4.3 Release Notes](docs/releases/v3.4.3.md) | 3.4.3 legacy `profiles.toml` upgrade compatibility & pre-migration validation hotfix ([한국어](docs/releases/v3.4.3.ko.md)) |

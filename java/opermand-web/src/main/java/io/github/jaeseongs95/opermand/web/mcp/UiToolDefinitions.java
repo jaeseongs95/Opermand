@@ -162,6 +162,9 @@ public class UiToolDefinitions {
         return formatter.executeUi(() -> {
             Map<String, Object> args = safeArgs(request);
             String direction = requireString(args, "direction");
+            if (!"upload".equals(direction) && !"download".equals(direction)) {
+                throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+            }
             String remotePath = requireString(args, "remotePath");
             boolean elevate = Boolean.TRUE.equals(args.get("elevate"));
             boolean overwrite = Boolean.TRUE.equals(args.get("overwrite"));

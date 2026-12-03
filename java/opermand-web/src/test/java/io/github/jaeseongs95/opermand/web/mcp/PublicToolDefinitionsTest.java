@@ -419,6 +419,11 @@ class PublicToolDefinitionsTest {
         assertError(invoke(f.specs, "observe", Map.of("id", opId, "waitMs", "not-num")), "INVALID_OPERATION_INPUT");
         assertError(invoke(f.specs, "observe", Map.of("id", opId, "includeOutput", "yes")), "INVALID_OPERATION_INPUT");
         assertError(invoke(f.specs, "observe", Map.of("id", opId, "includeOutput", true, "maxBytes", 0)), "INVALID_OPERATION_INPUT");
+        assertError(invoke(f.specs, "observe", Map.of("id", opId, "includeOutput", true, "maxBytes", 3)), "INVALID_OPERATION_INPUT");
+        assertError(invoke(f.specs, "observe", Map.of("id", opId, "includeOutput", true, "maxBytes", 16385)), "INVALID_OPERATION_INPUT");
+        assertError(invoke(f.specs, "observe", Map.of("id", opId, "includeOutput", true, "cursor", -1)), "INVALID_OPERATION_INPUT");
+        assertError(invoke(f.specs, "observe", Map.of("id", opId, "waitMs", -1)), "INVALID_OPERATION_INPUT");
+        assertError(invoke(f.specs, "observe", Map.of("id", opId, "waitMs", 60001)), "INVALID_OPERATION_INPUT");
         assertError(invoke(f.specs, "observe", Map.of("id", opId, "includeOutput", true, "maxBytes", 1L << 33)), "INVALID_OPERATION_INPUT");
 
         // cancel
@@ -523,7 +528,8 @@ class PublicToolDefinitionsTest {
         assertThat(invoke(f.specs, "artifact-chunk", Map.of("id", artId, "sequence", 0, "data", artB64)).isError()).isFalse();
         assertThat(invoke(f.specs, "artifact-status", Map.of("id", artId)).isError()).isFalse();
         assertThat(invoke(f.specs, "artifact-finish", Map.of("id", artId)).isError()).isFalse();
-        // artifact-read on an operation without a ready download artifact returns ARTIFACT_NOT_READY
+        // artifact-read rejects negative offsetBytes and returns ARTIFACT_NOT_READY when download artifact is absent
+        assertError(invoke(f.specs, "artifact-read", Map.of("id", opId, "offsetBytes", -1, "maxBytes", 64)), "ARTIFACT_INVALID_RANGE");
         assertError(invoke(f.specs, "artifact-read", Map.of("id", opId, "offsetBytes", 0, "maxBytes", 64)), "ARTIFACT_NOT_READY");
 
         // Staged files happy path: stat, copy, remove

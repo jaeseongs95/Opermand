@@ -6,7 +6,7 @@
     "type": "object",
     "properties": {
       "id": { "type": "string", "pattern": "^[a-f0-9]{48}$" },
-      "operationKey": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "operationKey": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}$" },
       "waitMs": { "default": 0, "type": "integer", "minimum": 0, "maximum": 60000 },
       "includeOutput": { "default": false, "type": "boolean" },
       "cursor": { "default": 0, "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
@@ -34,7 +34,7 @@
       "identifier": { "type": "string", "pattern": "^[a-f0-9]{48}$" },
       "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
       "target": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
-      "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}(?![\\s\\S])" },
+      "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{16,128}$" },
       "nint": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
       "errorData": {
         "type": "object",

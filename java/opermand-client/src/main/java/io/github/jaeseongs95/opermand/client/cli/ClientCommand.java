@@ -30,12 +30,16 @@ import io.github.jaeseongs95.opermand.client.autostart.AutostartConfig;
 import io.github.jaeseongs95.opermand.client.autostart.ClientAutostartManager;
 import io.github.jaeseongs95.opermand.client.autostart.ClientPlatform;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
+import io.github.jaeseongs95.opermand.client.autostart.HookLauncher;
 import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.upload.ClientUploadService;
 import io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport;
 import io.github.jaeseongs95.opermand.client.upload.UploadTransport;
+import io.github.jaeseongs95.opermand.client.watch.HttpOperationObserver;
+import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
+import io.github.jaeseongs95.opermand.client.watch.OperationWatcher;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
@@ -47,7 +51,8 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 public final class ClientCommand {
 
     public static final long MAX_WAIT_TIMEOUT_MS = 86_340_000L;
-    private static final int MAX_STDIN_BYTES = 65_536;
+    private static final int MAX_STDIN_BYTES = 262_144;
+    private static final java.util.regex.Pattern HEX48_ID = java.util.regex.Pattern.compile("^[a-f0-9]{48}$");
     private static final Set<String> SUPPORTED_HOSTS = Set.of("claude-code", "codex", "antigravity");
     private static final Set<String> VALUE_FLAGS = Set.of(
         "--host",
@@ -55,6 +60,7 @@ public final class ClientCommand {
         "--session",
         "--inbox",
         "--wait-timeout-ms",
+        "--poll-wait-ms",
         "--origin",
         "--token-file",
         "--file",
@@ -83,22 +89,25 @@ public final class ClientCommand {
     private final PrintStream err;
     private final InputStream in;
     private final UploadTransport uploadTransport;
+    private final OperationObserver operationObserver;
     private final Digester digester;
     private final CommandRunner commandRunner;
+    private final OperationWatcher.Sleeper watcherSleeper;
     private final TerminalOperationStates terminalStates = new TerminalOperationStates();
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
-        this(
-            environment,
-            jsonMapper,
-            clock,
-            out,
-            err,
-            in,
-            new HttpUploadTransport(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build(), jsonMapper),
-            new Sha256Digester(),
-            new ProcessCommandRunner()
-        );
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+        this.environment = Objects.requireNonNull(environment, "environment");
+        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.out = Objects.requireNonNull(out, "out");
+        this.err = Objects.requireNonNull(err, "err");
+        this.in = Objects.requireNonNull(in, "in");
+        this.uploadTransport = new HttpUploadTransport(httpClient, jsonMapper);
+        this.operationObserver = new HttpOperationObserver(httpClient, jsonMapper);
+        this.digester = new Sha256Digester();
+        this.commandRunner = new ProcessCommandRunner();
+        this.watcherSleeper = Thread::sleep;
     }
 
     public ClientCommand(
@@ -125,6 +134,34 @@ public final class ClientCommand {
         Digester digester,
         CommandRunner commandRunner
     ) {
+        this(
+            environment,
+            jsonMapper,
+            clock,
+            out,
+            err,
+            in,
+            uploadTransport,
+            new HttpOperationObserver(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build(), jsonMapper),
+            digester,
+            commandRunner,
+            Thread::sleep
+        );
+    }
+
+    public ClientCommand(
+        Environment environment,
+        JsonMapper jsonMapper,
+        Clock clock,
+        PrintStream out,
+        PrintStream err,
+        InputStream in,
+        UploadTransport uploadTransport,
+        OperationObserver operationObserver,
+        Digester digester,
+        CommandRunner commandRunner,
+        OperationWatcher.Sleeper watcherSleeper
+    ) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -132,8 +169,10 @@ public final class ClientCommand {
         this.err = Objects.requireNonNull(err, "err");
         this.in = Objects.requireNonNull(in, "in");
         this.uploadTransport = Objects.requireNonNull(uploadTransport, "uploadTransport");
+        this.operationObserver = Objects.requireNonNull(operationObserver, "operationObserver");
         this.digester = Objects.requireNonNull(digester, "digester");
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
+        this.watcherSleeper = Objects.requireNonNull(watcherSleeper, "watcherSleeper");
     }
 
     public int run(String[] args) {
@@ -178,11 +217,16 @@ public final class ClientCommand {
         String sessionId = firstNonBlank(parsed.sessionId, context.sessionId);
         String event = firstNonBlank(parsed.event, context.event);
         if ("claude-code".equals(host) && "PostToolUse".equals(event)
-            && context.toolName != null && !isOpermandToolName(context.toolName)) {
+            && context.toolName != null && !isOpermandToolName(context.toolName, context.mcpServerName)) {
             return 0;
         }
 
         CompletionInbox inbox = openInbox(parsed.inbox);
+        if ("PostToolUse".equals(event) && context.pendingOperation != null
+            && (context.toolName == null || isOpermandToolName(context.toolName, context.mcpServerName))) {
+            maybeSpawnBackgroundWatcher(parsed, host, sessionId, inbox, context.pendingOperation);
+        }
+
         List<CompletionNotice> pending;
         if (parsed.wait) {
             long waitMs = Math.clamp(parsed.waitTimeoutMs != null ? parsed.waitTimeoutMs : MAX_WAIT_TIMEOUT_MS, 0L, MAX_WAIT_TIMEOUT_MS);
@@ -213,6 +257,130 @@ public final class ClientCommand {
             out.println(writeJson(payload));
         }
         return 0;
+    }
+
+    private void maybeSpawnBackgroundWatcher(
+        ParsedArgs parsed,
+        String host,
+        String sessionId,
+        CompletionInbox inbox,
+        PendingOperation op
+    ) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        String rawOrigin = firstNonBlank(parsed.origin, environment.getProperty("BRIDGE_ORIGIN"));
+        if (rawOrigin == null) {
+            return;
+        }
+        String token = resolveOptionalToken(parsed);
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        Path jarPath = resolveClientJarPath();
+        if (jarPath == null) {
+            return;
+        }
+        try {
+            URI origin = parseOrigin(rawOrigin);
+            Path javaExe = resolveJavaExecutable();
+            if (javaExe == null) {
+                return;
+            }
+            List<String> args = new ArrayList<>();
+            args.add("-jar");
+            args.add(jarPath.toString());
+            args.add("watch");
+            args.add(op.id());
+            args.add("--host");
+            args.add(host);
+            args.add("--session");
+            args.add(sessionId);
+            args.add("--origin");
+            args.add(origin.toString());
+            args.add("--inbox");
+            args.add(inbox.inboxFile().toString());
+            if (op.operationKey() != null && !op.operationKey().isBlank()) {
+                args.add("--operation-key");
+                args.add(op.operationKey());
+            }
+            if (op.targetId() != null && !op.targetId().isBlank()) {
+                args.add("--target");
+                args.add(op.targetId());
+            }
+            if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
+                Path safeTokenFile = CompletionInbox.validateSafePath(parsed.tokenFile.trim());
+                args.add("--token-file");
+                args.add(safeTokenFile.toString());
+            }
+            Path inboxParent = inbox.inboxFile().getParent();
+            Path workDir = inboxParent != null ? inboxParent : Path.of(".").toAbsolutePath().normalize();
+            String pidHash = digester.digestUtf8(host + "|" + sessionId + "|" + op.id()).hex().substring(0, 24);
+            Path pidFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("watch-" + pidHash + ".pid"));
+            AutostartConfig config = new AutostartConfig("opermand-watch-" + pidHash, javaExe, List.copyOf(args), workDir, workDir);
+            new HookLauncher(commandRunner).ensureResident(config, pidFile);
+        } catch (RuntimeException ex) {
+            writeError("WATCH_LAUNCH_FAILED", ex.getMessage());
+        }
+    }
+
+    private Path resolveClientJarPath() {
+        String configured = environment.getProperty("OPERMAND_CLIENT_JAR");
+        if (configured != null && !configured.isBlank()) {
+            return CompletionInbox.validateSafePath(configured.trim());
+        }
+        Path fromHome = resolveJarFromApplicationHome();
+        if (fromHome != null) {
+            return fromHome;
+        }
+        String[] processArgs = ProcessHandle.current().info().arguments().orElse(null);
+        if (processArgs != null) {
+            for (int i = 0; i + 1 < processArgs.length; i++) {
+                if ("-jar".equals(processArgs[i]) && processArgs[i + 1] != null && !processArgs[i + 1].isBlank()) {
+                    Path candidate = Path.of(processArgs[i + 1]).toAbsolutePath().normalize();
+                    if (Files.isRegularFile(candidate)) {
+                        return CompletionInbox.validateSafePath(candidate);
+                    }
+                }
+            }
+        }
+        String classpath = environment.getProperty("java.class.path");
+        if (classpath != null && !classpath.isBlank() && classpath.trim().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            Path candidate = Path.of(classpath.trim()).toAbsolutePath().normalize();
+            if (Files.isRegularFile(candidate)) {
+                return CompletionInbox.validateSafePath(candidate);
+            }
+        }
+        return null;
+    }
+
+    private static Path resolveJarFromApplicationHome() {
+        try {
+            java.io.File source = new org.springframework.boot.system.ApplicationHome(ClientMain.class).getSource();
+            if (source != null && source.isFile() && source.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                return CompletionInbox.validateSafePath(source.toPath().toAbsolutePath().normalize());
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private Path resolveJavaExecutable() {
+        String current = ProcessHandle.current().info().command().orElse(null);
+        if (current != null && !current.isBlank()) {
+            return Path.of(current).toAbsolutePath().normalize();
+        }
+        String javaHome = environment.getProperty("java.home");
+        if (javaHome == null || javaHome.isBlank()) {
+            return null;
+        }
+        Path javaExe = Path.of(javaHome, "bin", "java.exe").toAbsolutePath().normalize();
+        if (Files.isRegularFile(javaExe)) {
+            return javaExe;
+        }
+        Path javaBin = Path.of(javaHome, "bin", "java").toAbsolutePath().normalize();
+        return Files.isRegularFile(javaBin) ? javaBin : null;
     }
 
     private int runDoctor(ParsedArgs parsed) {
@@ -308,13 +476,66 @@ public final class ClientCommand {
 
     private int runWatch(ParsedArgs parsed) {
         String requestId = firstNonBlank(parsed.requestId, parsed.positional.isEmpty() ? null : parsed.positional.get(0));
-        requestId = requireOption(requestId, "<requestId>");
+        String operationKey = firstNonBlank(parsed.operationKey, null);
+        if (requestId == null && operationKey == null) {
+            throw new IllegalArgumentException("Missing required option: <requestId> or --operation-key");
+        }
         String host = validateHost(requireOption(parsed.host, "--host"));
         String sessionId = requireOption(parsed.sessionId, "--session");
         CompletionInbox inbox = openInbox(parsed.inbox);
 
+        boolean syntheticLocalRecord = parsed.notifyHook || parsed.outcome != null || parsed.receipt != null;
+        String rawOrigin = firstNonBlank(parsed.origin, environment.getProperty("BRIDGE_ORIGIN"));
+        String token = !syntheticLocalRecord && rawOrigin != null ? resolveOptionalToken(parsed) : null;
+
+        if (!syntheticLocalRecord && rawOrigin != null && token != null) {
+            URI origin = parseOrigin(rawOrigin);
+            long maxWaitMs = Math.clamp(parsed.waitTimeoutMs != null ? parsed.waitTimeoutMs : MAX_WAIT_TIMEOUT_MS, 0L, MAX_WAIT_TIMEOUT_MS);
+            long pollWaitMs = Math.clamp(
+                parsed.pollWaitMs != null ? parsed.pollWaitMs : OperationWatcher.DEFAULT_POLL_WAIT_MS,
+                1L,
+                HttpOperationObserver.MAX_SERVER_WAIT_MS
+            );
+            OperationWatcher watcher = new OperationWatcher(operationObserver, clock, watcherSleeper);
+            OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
+                new OperationWatcher.WatchRequest(
+                    origin,
+                    "Bearer " + token,
+                    host,
+                    sessionId,
+                    requestId,
+                    operationKey,
+                    parsed.target,
+                    parsed.receipt,
+                    parsed.claim,
+                    pollWaitMs,
+                    maxWaitMs
+                ),
+                inbox
+            );
+            List<CompletionNotice> pending = inbox.listPending(host, sessionId);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("mode", "server");
+            result.put("requestId", outcome.notice() != null ? outcome.notice().requestId() : requestId);
+            if (operationKey != null) {
+                result.put("operationKey", operationKey);
+            }
+            result.put("host", host);
+            result.put("sessionId", sessionId);
+            result.put("reachedTerminal", outcome.reachedTerminal());
+            result.put("stopReason", outcome.stopReason());
+            if (outcome.lastState() != null) {
+                result.put("lastState", outcome.lastState());
+            }
+            result.put("pendingCount", pending.size());
+            result.put("notices", summarizeNotices(pending));
+            out.println(writeJson(result));
+            return (outcome.reachedTerminal() || "TIMEOUT".equals(outcome.stopReason())) ? 0 : 1;
+        }
+
+        requestId = requireOption(requestId, "<requestId>");
         String outcome = firstNonBlank(parsed.outcome, "COMPLETED");
-        if (parsed.notifyHook || parsed.outcome != null || parsed.receipt != null) {
+        if (syntheticLocalRecord) {
             CompletionNotice notice = new CompletionNotice(
                 firstNonBlank(parsed.receipt, UUID.randomUUID().toString()),
                 firstNonBlank(parsed.claim, UUID.randomUUID().toString()),
@@ -428,11 +649,11 @@ public final class ClientCommand {
         try {
             byte[] raw = in.readNBytes(MAX_STDIN_BYTES);
             if (raw.length == 0) {
-                return new HookContext(null, null, null);
+                return new HookContext(null, null, null, null, null);
             }
             String text = new String(raw, StandardCharsets.UTF_8).trim();
             if (text.isEmpty()) {
-                return new HookContext(null, null, null);
+                return new HookContext(null, null, null, null, null);
             }
             JsonNode node = jsonMapper.readTree(text);
             if (!node.isObject()) {
@@ -441,16 +662,126 @@ public final class ClientCommand {
             String sessionId = firstNonBlank(textField(node, "session_id"), textField(node, "sessionId"));
             String event = firstNonBlank(textField(node, "hook_event_name"), textField(node, "event"));
             String toolName = firstNonBlank(textField(node, "tool_name"), textField(node, "toolName"));
-            return new HookContext(sessionId, event, toolName);
+            String mcpServerName = extractMcpTargetHint(node);
+            PendingOperation pendingOp = extractPendingOperation(node);
+            return new HookContext(sessionId, event, toolName, mcpServerName, pendingOp);
         } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Failed reading/parsing hook stdin context: " + ex.getMessage(), ex);
         }
     }
 
-    private static boolean isOpermandToolName(String toolName) {
+    private static String extractMcpTargetHint(JsonNode root) {
+        JsonNode toolInput = firstPresent(root, "tool_input", "toolInput", "arguments");
+        StringBuilder hint = new StringBuilder();
+        if (toolInput != null && toolInput.isObject()) {
+            appendHint(hint, firstNonBlank(textField(toolInput, "ServerName"), textField(toolInput, "server_name")));
+            appendHint(hint, firstNonBlank(textField(toolInput, "ToolName"), textField(toolInput, "tool_name")));
+        }
+        appendHint(hint, firstNonBlank(textField(root, "server_name"), textField(root, "serverName")));
+        return hint.isEmpty() ? null : hint.toString();
+    }
+
+    private static void appendHint(StringBuilder sb, String value) {
+        if (value != null && !value.isBlank()) {
+            if (!sb.isEmpty()) {
+                sb.append(' ');
+            }
+            sb.append(value);
+        }
+    }
+
+    private PendingOperation extractPendingOperation(JsonNode root) {
+        JsonNode response = firstPresent(root, "tool_response", "toolResponse", "tool_result", "toolResult", "response");
+        if (response == null || response.isNull() || response.isMissingNode()) {
+            return null;
+        }
+        JsonNode envelope = unwrapToolResponseEnvelope(response);
+        if (envelope == null || !envelope.isObject()) {
+            return null;
+        }
+        if (envelope.has("ok") && !envelope.path("ok").booleanValue()) {
+            return null;
+        }
+        JsonNode data = envelope.path("data");
+        if (!data.isObject()) {
+            return null;
+        }
+        JsonNode opNode = data.has("request") && data.path("request").isObject() ? data.path("request") : data;
+        String id = textField(opNode, "id");
+        String state = textField(opNode, "state");
+        if (id == null || !HEX48_ID.matcher(id).matches() || state == null) {
+            return null;
+        }
+        try {
+            if (terminalStates.isTerminalWire(state)) {
+                return null;
+            }
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+        String operationKey = textField(opNode, "operationKey");
+        String targetId = textField(opNode, "targetId");
+        return new PendingOperation(id, operationKey, targetId, state);
+    }
+
+    private JsonNode unwrapToolResponseEnvelope(JsonNode response) {
+        if (response.isString()) {
+            return tryParseJsonObject(response.stringValue());
+        }
+        if (!response.isObject()) {
+            return null;
+        }
+        if (response.has("structuredContent") && response.path("structuredContent").isObject()) {
+            return response.path("structuredContent");
+        }
+        if (response.has("data") && response.path("data").isObject()) {
+            return response;
+        }
+        JsonNode content = response.path("content");
+        if (content.isArray()) {
+            for (JsonNode item : content) {
+                if (item.isObject() && "text".equals(textField(item, "type"))) {
+                    JsonNode parsed = tryParseJsonObject(textField(item, "text"));
+                    if (parsed != null) {
+                        return parsed;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private JsonNode tryParseJsonObject(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode parsed = jsonMapper.readTree(raw.trim());
+            return parsed != null && parsed.isObject() ? parsed : null;
+        } catch (JacksonException ex) {
+            return null;
+        }
+    }
+
+    private static JsonNode firstPresent(JsonNode node, String... fields) {
+        for (String field : fields) {
+            if (node.has(field) && !node.get(field).isNull()) {
+                return node.get(field);
+            }
+        }
+        return null;
+    }
+
+    private static boolean isOpermandToolName(String toolName, String mcpServerName) {
         String lower = toolName.toLowerCase(Locale.ROOT);
-        return lower.startsWith("mcp__")
-            && (lower.contains("ssh") || lower.contains("opermand") || lower.contains("portal"));
+        if (lower.startsWith("mcp__") || lower.startsWith("mcp_")) {
+            return lower.contains("ssh") || lower.contains("opermand") || lower.contains("portal");
+        }
+        if ("call_mcp_tool".equals(lower) && mcpServerName != null) {
+            String serverLower = mcpServerName.toLowerCase(Locale.ROOT);
+            return serverLower.contains("ssh") || serverLower.contains("opermand") || serverLower.contains("portal");
+        }
+        return false;
     }
 
     private static String textField(JsonNode node, String field) {
@@ -473,9 +804,17 @@ public final class ClientCommand {
             item.put("exitCode", notice.exitCode());
             item.put("terminal", notice.terminal());
             item.put("createdAt", notice.createdAt());
+            item.put("summary", formatNoticeSummary(notice));
             list.add(item);
         }
         return list;
+    }
+
+    private static String formatNoticeSummary(CompletionNotice notice) {
+        String targetPart = notice.target() != null && !notice.target().isBlank() ? " on " + notice.target() : "";
+        return "Operation " + notice.requestId() + targetPart
+            + " finished: " + notice.outcome() + " (exitCode=" + notice.exitCode() + "). "
+            + "Call observe(id=" + notice.requestId() + ", includeOutput=true) to inspect output, then ack receipt/claim.";
     }
 
     private URI requireOrigin(ParsedArgs parsed) {
@@ -605,7 +944,7 @@ public final class ClientCommand {
               upload     Stage a file: --origin <https-url> [--token-file <path> | --token-stdin] --file <path> --operation-key <key>
               status     Query staged artifact: --origin <https-url> [--token-file <path> | --token-stdin] <uuid>
               record     Record completion notice into inbox
-              watch      Watch or record request notice in inbox: <requestId> --host <host> --session <id> [--notify-hook] [--wait]
+              watch      Watch operation on server until terminal (or record/wait inbox): <requestId> --host <host> --session <id> [--origin <https-url>] [--poll-wait-ms <ms>] [--wait-timeout-ms <ms>] [--notify-hook] [--wait]
               ack        Acknowledge completion notice: --host <host> --session <id> --receipt <id> --claim <id>
               autostart  Register or unregister autostart: <register|unregister> --platform <windows|linux> --executable <path> [--name <entry>] [--workdir <dir>] [--home <dir>] [--arg <v>]
             """.stripTrailing());
@@ -675,6 +1014,7 @@ public final class ClientCommand {
             case "--session" -> parsed.sessionId = value;
             case "--inbox" -> parsed.inbox = value;
             case "--wait-timeout-ms" -> parsed.waitTimeoutMs = Long.parseLong(value);
+            case "--poll-wait-ms" -> parsed.pollWaitMs = Long.parseLong(value);
             case "--origin" -> parsed.origin = value;
             case "--token-file" -> parsed.tokenFile = value;
             case "--file" -> parsed.file = value;
@@ -700,7 +1040,16 @@ public final class ClientCommand {
         }
     }
 
-    private record HookContext(String sessionId, String event, String toolName) {
+    private record PendingOperation(String id, String operationKey, String targetId, String state) {
+    }
+
+    private record HookContext(
+        String sessionId,
+        String event,
+        String toolName,
+        String mcpServerName,
+        PendingOperation pendingOperation
+    ) {
     }
 
     private static final class ParsedArgs {
@@ -714,6 +1063,7 @@ public final class ClientCommand {
         String sessionId;
         String inbox;
         Long waitTimeoutMs;
+        Long pollWaitMs;
         String origin;
         String tokenFile;
         String file;
