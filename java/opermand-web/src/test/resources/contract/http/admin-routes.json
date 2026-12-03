@@ -219,7 +219,7 @@
     "responseShape": "200 same headers as GET, empty body"
   },
   {
-    "port": "admin", "method": "GET", "pathPattern": "^(/|/settings|/bridge|/preferences|/servers|/history|/devices|/reconciliation|/login|/app\\.js)$", "source": "src/adapters/http/protocol.mjs:242-246",
+    "port": "admin", "method": "GET", "pathPattern": "^(/|/settings|/bridge|/preferences|/servers|/history|/devices|/sessions|/reconciliation|/login|/app\\.js)$", "source": "src/adapters/http/protocol.mjs:242-246",
     "auth": "routeKind static (admin-policy.mjs:16): mode token => no authentication; mode access|oidc => verified identity required, no browser session. (/signed-out is also static, listed separately.)",
     "auth30": "static",
     "requestShape": "none",

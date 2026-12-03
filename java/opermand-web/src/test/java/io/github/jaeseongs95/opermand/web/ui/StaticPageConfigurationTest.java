@@ -85,6 +85,7 @@ class StaticPageConfigurationTest {
         "/servers",
         "/history",
         "/devices",
+        "/sessions",
         "/reconciliation",
         "/login",
         "/signed-out"
@@ -145,7 +146,8 @@ class StaticPageConfigurationTest {
                 "/assets/command-policy.js",
                 "/assets/servers-panels.js",
                 "/assets/history-view.js",
-                "/assets/bridge-view.js"
+                "/assets/bridge-view.js",
+                "/assets/sessions-view.js"
             )) {
                 mvc.perform(get(moduleAsset))
                     .andExpect(status().isOk())
@@ -243,6 +245,7 @@ class StaticPageConfigurationTest {
         String serversJs = readClasspath("static/assets/servers-panels.js");
         String historyJs = readClasspath("static/assets/history-view.js");
         String bridgeJs = readClasspath("static/assets/bridge-view.js");
+        String sessionsJs = readClasspath("static/assets/sessions-view.js");
         String importJs = readClasspath("static/assets/command-line-import.js");
         String domJs = readClasspath("static/assets/dom.js");
         String stylesCss = readClasspath("static/assets/styles.css");
@@ -267,13 +270,15 @@ class StaticPageConfigurationTest {
             .contains("./work-view.js")
             .contains("./history-view.js")
             .contains("./servers-panels.js")
-            .contains("./bridge-view.js");
+            .contains("./bridge-view.js")
+            .contains("./sessions-view.js");
         assertThat(workJs).contains("/api/pending").contains("/api/targets");
         assertThat(policyJs).contains("/api/command-policy").contains("/api/command-policy/review");
         assertThat(serversJs).contains("/api/capacity").contains("/api/desktop/").contains("/api/agent-cli")
             .contains("action: 'credential'").contains("action: 'sas'").doesNotContain("action: 'unlock'");
         assertThat(historyJs).contains("/api/history").contains("/api/automation-metrics").contains("/download");
         assertThat(bridgeJs).contains("/api/environment").contains("/api/version");
+        assertThat(sessionsJs).contains("/api/session/policy").contains("/api/session/revoke").contains("/api/session/revoke-all");
         assertThat(stylesCss).contains(".banner.saturated");
 
         CardResource card = new CardResource();

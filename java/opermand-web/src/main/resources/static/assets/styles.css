@@ -1185,6 +1185,92 @@ tbody tr:hover {
   color: var(--accent);
 }
 
+.sessions-page-header .page-header {
+  margin-bottom: 14px;
+}
+
+.session-info-banner {
+  margin-bottom: 16px;
+  font-weight: 500;
+  border-radius: var(--radius);
+}
+
+.session-policy-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.session-policy-meta p {
+  margin: 0;
+}
+
+.session-policy-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.session-policy-form .field {
+  margin-bottom: 0;
+}
+
+.session-ttl-field {
+  flex: 0 1 130px;
+  min-width: 104px;
+}
+
+.session-unit-field {
+  flex: 0 1 120px;
+  min-width: 100px;
+}
+
+.session-policy-submit {
+  display: flex;
+  align-items: flex-end;
+}
+
+.session-policy-hint {
+  margin: 4px 0 0;
+}
+
+.session-count-label {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.session-id-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.session-id-chip {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+#active-sessions-table th,
+#active-sessions-table .cell-action .btn {
+  white-space: nowrap;
+}
+
+@media (min-width: 781px) {
+  #active-sessions-table .session-id-group {
+    flex-wrap: nowrap;
+  }
+}
+
 .toast-region {
   position: fixed;
   right: 20px;

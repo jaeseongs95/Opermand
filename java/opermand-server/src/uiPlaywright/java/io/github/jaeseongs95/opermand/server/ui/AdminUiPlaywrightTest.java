@@ -415,14 +415,20 @@ class AdminUiPlaywrightTest {
 
                 for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {390, 844}}) {
                     page.setViewportSize(vp[0], vp[1]);
-                    for (String route : List.of("/", "/history", "/servers", "/devices", "/reconciliation", "/bridge", "/preferences")) {
+                    for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/reconciliation", "/bridge", "/preferences")) {
                         page.locator("nav a[href='" + route + "']").click();
                         page.locator("#view-root h1").waitFor();
+                        if ("/sessions".equals(route)) {
+                            page.locator("#active-sessions-table tbody tr").first().waitFor();
+                        }
                         Boolean noOverflow = (Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth");
                         assertThat(noOverflow).as("no horizontal overflow on %s at %dx%d", route, vp[0], vp[1]).isTrue();
                         if (screenshotDir != null && vp[0] == 390 && "/".equals(route)) {
                             page.locator("#view-root pre.code-block").first().waitFor();
                             page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("06-work-mobile-ko.png")));
+                        }
+                        if (screenshotDir != null && vp[0] == 1280 && "/sessions".equals(route)) {
+                            page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("07-sessions-ko.png")).setFullPage(true));
                         }
                     }
                 }
@@ -558,15 +564,17 @@ class AdminUiPlaywrightTest {
                     assertThat(page.locator("#view-root section.inspector-panel").count()).isZero();
                 }
 
-                // Configure persistent session TTL on /preferences and verify active sessions table
+                // Configure persistent session TTL on /sessions and verify active sessions table
                 page.setViewportSize(1280, 900);
-                page.locator("nav a[href='/preferences']").click();
-                page.locator("#pref-session-ttl-min").waitFor();
-                page.locator("#pref-session-ttl-min").fill("60");
-                page.locator("#pref-session-save").click();
-                page.locator("#session-security-card .alert.success").waitFor();
-                page.locator("#pref-active-sessions tbody tr").first().waitFor();
-                assertThat(page.locator("#pref-active-sessions").textContent()).contains("This browser");
+                page.locator("nav a[href='/sessions']").click();
+                page.locator("#session-ttl-value").waitFor();
+                page.locator("#session-ttl-value").fill("1");
+                page.locator("#session-ttl-unit").selectOption("hours");
+                page.locator("#session-policy-save").click();
+                page.locator("#session-feedback .alert.success").waitFor();
+                page.locator("#active-sessions-table tbody tr").first().waitFor();
+                assertThat(page.locator("#active-sessions-table").textContent()).contains("Current session");
+                assertThat(page.locator("#active-sessions-table thead th").count()).isEqualTo(7);
 
                 cookieBeforeRestart = context.cookies(proxy.origin()).stream()
                     .filter(c -> "__Host-portal-admin".equals(c.name))
@@ -586,9 +594,10 @@ class AdminUiPlaywrightTest {
             )) {
                 proxy.forwardTo(portal2.adminPort());
                 page.reload();
-                page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Admin Sessions")).waitFor();
                 assertThat(page.locator("#login-token-input").count()).isZero();
-                assertThat(page.locator("#pref-session-ttl-min").inputValue()).isEqualTo("60");
+                assertThat(page.locator("#session-ttl-value").inputValue()).isEqualTo("1");
+                assertThat(page.locator("#session-ttl-unit").inputValue()).isEqualTo("hours");
 
                 String cookieAfterRestart = context.cookies(proxy.origin()).stream()
                     .filter(c -> "__Host-portal-admin".equals(c.name))
@@ -598,8 +607,8 @@ class AdminUiPlaywrightTest {
                 assertThat(cookieAfterRestart).isNotEqualTo(cookieBeforeRestart);
 
                 // Sign out all devices revokes active session immediately and sends browser to /signed-out
-                page.locator("#pref-session-revoke-all").click();
-                page.locator("#pref-session-revoke-all").click();
+                page.locator("#session-revoke-all").click();
+                page.locator("#session-revoke-all").click();
                 page.waitForURL("**/signed-out");
                 page.navigate(proxy.origin() + "/");
                 page.locator("#login-token-input").waitFor();
