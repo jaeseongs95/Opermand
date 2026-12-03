@@ -72,7 +72,7 @@ public record RefusalResult(ErrorCode code, boolean retryable, ExecutionAttempt 
             case QUEUE_FULL, BUSY -> OperationErrorCode.OPERATION_QUEUE_FULL;
             case AUDIT_FAILED, PERSISTENCE_FAILED -> OperationErrorCode.OPERATION_STORE_FAILED;
             case REQUEST_STATE -> OperationErrorCode.INVALID_OPERATION_TRANSITION;
-            case AUTHORITY, POLICY_DENIED, PRIVATE_PLAN, PLAN_EXPIRED, CLAIM_FAILED, UNKNOWN -> RequestErrorCode.REQUEST_REFUSED;
+            case AUTHORITY, POLICY_DENIED, PRIVATE_PLAN, CLAIM_FAILED, UNKNOWN -> RequestErrorCode.REQUEST_REFUSED;
         };
         return new RefusalResult(code, code.retryableByDefault(), ExecutionAttempt.NOT_ATTEMPTED, null);
     }

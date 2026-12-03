@@ -21,7 +21,7 @@ flowchart LR
 - **Audited Command Execution**: Submit multiline Linux shell commands, Windows PowerShell commands, and explicit Python scripts with persistent operation IDs (`targets`, `submit`, `observe`), deterministic command policy rules, and configurable per-target queues and concurrency limits.
 - **Out-of-Context File Transfer**: Stage files via direct HTTPS with private UUID references (`files copy`, `files move`, `files stat`, `files remove`) so binary payloads never pass through model context as base64.
 - **Managed OS Desktop Control**: Open scoped desktop leases to observe frames, send keyboard/pointer input, and close sessions on configured Linux X11 or RFB targets.
-- **Administrator Web Portal**: Review pending approvals, manage up to 32 targets and policies, issue/revoke device tokens, inspect execution history, and reconcile interrupted operations.
+- **Administrator Web Portal**: Attach, edit, toggle, test connectivity, and detach SSH targets dynamically without restarting, review pending approvals, manage command policies and capacity overrides, issue/revoke device tokens, inspect execution history, and reconcile interrupted operations.
 - **Java 25 Multi-Module Server**: Built on Java 25 and Spring Boot 4 with H2-backed durable state, built-in expand/contract schema migrations, optional HashiCorp Vault secret resolution, and OIDC or token-based administrator authentication.
 
 ## Prerequisites

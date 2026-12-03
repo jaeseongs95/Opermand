@@ -2,7 +2,7 @@
 
 [한국어](windows-targets.ko.md) · [README](../README.md)
 
-Register a Windows OpenSSH server with an existing bridge. On Windows targets, you can use commands, file transfers, name policies, Python source submission, and server CLIs. Hosting the bridge itself on Windows belongs to a later release scope and is not supported by this document. Administrator authentication, per-target approval, auditing, and transfer limits are shared with existing Linux targets. Addresses and accounts below are examples; never put real production addresses or credentials into public configs.
+Register a Windows OpenSSH server with an existing bridge. On Windows targets, you can use commands, file transfers, name policies, and Python source submission. Hosting the bridge itself on Windows belongs to a later release scope and is not supported by this document. Administrator authentication, per-target approval, auditing, and transfer limits are shared with existing Linux targets. Addresses and accounts below are examples; never put real production addresses or credentials into public configs.
 
 ## Supported scope
 
@@ -15,7 +15,6 @@ Register a Windows OpenSSH server with an existing bridge. On Windows targets, y
 | Command name pre-approval | Conservatively recognizes explicit executables, module-qualified commands, and literal syntax for absolute executable paths; case-insensitive |
 | Elevated file transfers & code execution | Checks the existing SSH connection's actual administrator token before execution; no new credential acquisition or UAC bypass |
 | `python-source-v1` code submission & execution | Supported when the absolute executable path of a manually installed Python is registered on the target |
-| Server agent CLI install & login status diagnosis | Supported. Managed installs and updates require trusted Node.js 22+ and npm |
 
 Raw command text is up to 32 KiB (32,768 UTF-8 bytes) and is sent verbatim to the standard input of a fixed receiver. The receiver verifies length, hash, and EOF before executing. Only the fixed launcher passed to `-EncodedCommand` is kept within 8,000 characters, so long raw commands are never stuffed into command-line arguments. Oversized commands are rejected without automatic splitting, truncation, or fallback execution in another shell. Use single-line PowerShell commands with no newlines or control characters. PowerShell profiles are not loaded.
 

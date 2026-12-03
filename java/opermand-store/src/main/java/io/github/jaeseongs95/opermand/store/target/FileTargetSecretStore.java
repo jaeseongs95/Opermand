@@ -1,0 +1,257 @@
+package io.github.jaeseongs95.opermand.store.target;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Repository;
+
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.target.TargetSecretKind;
+import io.github.jaeseongs95.opermand.app.target.TargetSecretStore;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.store.StorageRoots;
+import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+
+/**
+ * File-backed AES-256-GCM vault for write-only SSH secrets entered via the Admin Console.
+ * Uses {@link AttachmentKeyring} for key management and {@link PrivateStorages} for strict owner-only permissions
+ * and symlink refusal without storing secrets in database columns.
+ */
+@Repository
+public class FileTargetSecretStore implements TargetSecretStore {
+
+    private static final Logger LOG = LoggerFactory.getLogger(FileTargetSecretStore.class);
+    private static final byte[] MAGIC = {'T', 'S', '1', 0};
+    private static final byte VERSION = 1;
+    private static final int IV_BYTES = 12;
+    private static final int GCM_TAG_BITS = 128;
+    private static final int GCM_TAG_BYTES = GCM_TAG_BITS / 8;
+    private static final int SECRET_ID_BYTES = 24;
+    private static final Pattern HEX_48 = Pattern.compile("[0-9a-f]{48}");
+    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+
+    private final Path rootFolder;
+    private final AttachmentKeyring keyring;
+    private final PrivateStorages storages;
+    private final SecureRandom random;
+
+    public FileTargetSecretStore(
+        StorageRoots roots,
+        AttachmentKeyring keyring,
+        PrivateStorages storages,
+        SecureRandom random
+    ) {
+        this.rootFolder = Objects.requireNonNull(roots, "roots").targetSecrets().toAbsolutePath().normalize();
+        this.keyring = Objects.requireNonNull(keyring, "keyring");
+        this.storages = Objects.requireNonNull(storages, "storages");
+        this.random = Objects.requireNonNull(random, "random");
+    }
+
+    @Override
+    public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) {
+        Objects.requireNonNull(alias, "alias");
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(secret, "secret");
+
+        byte[] idBytes = new byte[SECRET_ID_BYTES];
+        random.nextBytes(idBytes);
+        String secretId = HexFormat.of().formatHex(idBytes);
+
+        char[] chars = secret.reveal();
+        ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
+        byte[] plaintext = new byte[encoded.remaining()];
+        encoded.get(plaintext);
+        Arrays.fill(chars, '\0');
+        if (encoded.hasArray()) {
+            Arrays.fill(encoded.array(), (byte) 0);
+        }
+        try {
+            byte[] envelope = encrypt(secretId, alias, kind, plaintext);
+            writeEnvelope(secretId, envelope);
+            return secretId;
+        } finally {
+            Arrays.fill(plaintext, (byte) 0);
+        }
+    }
+
+    @Override
+    public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) {
+        Objects.requireNonNull(alias, "alias");
+        Objects.requireNonNull(kind, "kind");
+        if (secretId == null || !HEX_48.matcher(secretId).matches()) {
+            return new SecretResolution.Missing();
+        }
+        Path file = rootFolder.resolve(secretId + ".enc");
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            return new SecretResolution.Missing();
+        }
+        try {
+            if (!Files.isDirectory(rootFolder, LinkOption.NOFOLLOW_LINKS)) {
+                return new SecretResolution.Missing();
+            }
+            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                return new SecretResolution.Missing();
+            }
+            storages.requireOwnerOnlyFile(file);
+            byte[] envelope = Files.readAllBytes(file);
+            byte[] plaintext = decrypt(secretId, alias, kind, envelope);
+            if (plaintext == null) {
+                return new SecretResolution.Missing();
+            }
+            try {
+                return new SecretResolution.Found(SecretValue.of(new String(plaintext, StandardCharsets.UTF_8)));
+            } finally {
+                Arrays.fill(plaintext, (byte) 0);
+            }
+        } catch (IOException | RuntimeException ex) {
+            LOG.warn("Unable to read stored {} secret for profile {} ({})", kind, alias.value(), ex.getClass().getSimpleName());
+            return new SecretResolution.Missing();
+        }
+    }
+
+    @Override
+    public void deleteIfExists(String secretId) {
+        if (secretId == null || !HEX_48.matcher(secretId).matches()) {
+            return;
+        }
+        Path file = rootFolder.resolve(secretId + ".enc");
+        try {
+            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isSymbolicLink(file)
+                && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException ex) {
+            LOG.debug("Best-effort secret blob delete failed for secretId {} ({})", secretId, ex.getClass().getSimpleName());
+        }
+    }
+
+    private byte[] encrypt(String secretId, ProfileAlias alias, TargetSecretKind kind, byte[] plaintext) {
+        AttachmentKeyring.KeyEntry active = keyring.activeKey();
+        byte[] keyIdBytes = active.keyId().getBytes(StandardCharsets.UTF_8);
+        if (keyIdBytes.length == 0 || keyIdBytes.length > 255) {
+            throw new IllegalStateException("Key id length out of range: " + keyIdBytes.length);
+        }
+        byte[] iv = new byte[IV_BYTES];
+        random.nextBytes(iv);
+        byte[] aad = aad(secretId, alias, kind);
+        byte[] sealed;
+        try {
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+            cipher.init(Cipher.ENCRYPT_MODE, active.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.updateAAD(aad);
+            sealed = cipher.doFinal(plaintext);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Failed to encrypt target secret", e);
+        }
+        int headerLen = MAGIC.length + 1 + 1 + keyIdBytes.length + IV_BYTES;
+        byte[] out = new byte[headerLen + sealed.length];
+        int pos = 0;
+        System.arraycopy(MAGIC, 0, out, pos, MAGIC.length);
+        pos += MAGIC.length;
+        out[pos++] = VERSION;
+        out[pos++] = (byte) keyIdBytes.length;
+        System.arraycopy(keyIdBytes, 0, out, pos, keyIdBytes.length);
+        pos += keyIdBytes.length;
+        System.arraycopy(iv, 0, out, pos, IV_BYTES);
+        pos += IV_BYTES;
+        System.arraycopy(sealed, 0, out, pos, sealed.length);
+        return out;
+    }
+
+    private byte[] decrypt(String secretId, ProfileAlias alias, TargetSecretKind kind, byte[] envelope) {
+        int minHeader = MAGIC.length + 1 + 1 + 1 + IV_BYTES + GCM_TAG_BYTES;
+        if (envelope.length < minHeader) {
+            return null;
+        }
+        for (int i = 0; i < MAGIC.length; i++) {
+            if (envelope[i] != MAGIC[i]) {
+                return null;
+            }
+        }
+        if (envelope[4] != VERSION) {
+            return null;
+        }
+        int keyIdLen = Byte.toUnsignedInt(envelope[5]);
+        int ivOffset = 6 + keyIdLen;
+        if (keyIdLen == 0 || envelope.length < ivOffset + IV_BYTES + GCM_TAG_BYTES) {
+            return null;
+        }
+        String keyId = new String(envelope, 6, keyIdLen, StandardCharsets.UTF_8);
+        SecretKey key = keyring.findKey(keyId).orElse(null);
+        if (key == null) {
+            return null;
+        }
+        byte[] iv = Arrays.copyOfRange(envelope, ivOffset, ivOffset + IV_BYTES);
+        int cipherOffset = ivOffset + IV_BYTES;
+        byte[] ciphertext = Arrays.copyOfRange(envelope, cipherOffset, envelope.length);
+        try {
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.updateAAD(aad(secretId, alias, kind));
+            return cipher.doFinal(ciphertext);
+        } catch (GeneralSecurityException e) {
+            return null;
+        }
+    }
+
+    private void writeEnvelope(String secretId, byte[] envelope) {
+        Path tmp = null;
+        try {
+            storages.createFolder(rootFolder);
+            if (Files.isSymbolicLink(rootFolder) || !Files.isDirectory(rootFolder, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Target secrets folder is not a regular directory");
+            }
+            byte[] suffix = new byte[8];
+            random.nextBytes(suffix);
+            tmp = rootFolder.resolve(".tmp-" + HexFormat.of().formatHex(suffix));
+            try (FileChannel ch = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                ByteBuffer buf = ByteBuffer.wrap(envelope);
+                while (buf.hasRemaining()) {
+                    ch.write(buf);
+                }
+                ch.force(true);
+            }
+            Path dest = rootFolder.resolve(secretId + ".enc");
+            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+            tmp = null;
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed to write encrypted target secret", ex);
+        } finally {
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ex) {
+                    LOG.debug("Best-effort temp secret cleanup failed ({})", ex.getClass().getSimpleName());
+                }
+            }
+        }
+    }
+
+    private static byte[] aad(String secretId, ProfileAlias alias, TargetSecretKind kind) {
+        return ("opermand-target-secret:v1:" + secretId + ":" + alias.value() + ":" + kind.name()).getBytes(StandardCharsets.UTF_8);
+    }
+}

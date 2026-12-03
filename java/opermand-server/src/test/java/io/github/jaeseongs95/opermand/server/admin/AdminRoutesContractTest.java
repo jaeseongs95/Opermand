@@ -126,6 +126,7 @@ class AdminRoutesContractTest {
             assertThat(registeredPaths).contains(
                 "/api/session",
                 "/api/targets",
+                "/api/targets/manage",
                 "/api/pending",
                 "/api/requests",
                 "/api/operations/by-key",
@@ -224,7 +225,9 @@ class AdminRoutesContractTest {
                 {"POST", "/api/capacity", "{}"},
                 {"GET", "/api/command-policy", null},
                 {"POST", "/api/command-policy/review", "{}"},
-                {"GET", "/api/automation-metrics", null}
+                {"GET", "/api/automation-metrics", null},
+                {"GET", "/api/targets/manage", null},
+                {"POST", "/api/targets/manage", "{}"}
             };
             for (String[] call : ownerOnlyCalls) {
                 Reply r = send(adminHttp, call[0], call[1], deviceAuth, call[2]);
@@ -246,12 +249,13 @@ class AdminRoutesContractTest {
             for (String getPath : new String[]{
                 "/api/targets", "/api/pending", "/api/requests", "/api/history", "/api/devices",
                 "/api/operations/reconciliation", "/api/version", "/api/capacity", "/api/command-policy",
-                "/api/automation-metrics", "/api/agent-cli", "/api/maintenance/capabilities", "/api/maintenance/status"
+                "/api/automation-metrics", "/api/maintenance/capabilities", "/api/maintenance/status"
             }) {
                 assertThat(send(adminHttp, "GET", getPath, ownerAuth, null).status())
                     .as("GET %s should succeed", getPath)
                     .isEqualTo(200);
             }
+            assertThat(send(adminHttp, "GET", "/api/agent-cli", ownerAuth, null).status()).isEqualTo(404);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(auditBefore);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class)).isEqualTo(opsBefore);
 

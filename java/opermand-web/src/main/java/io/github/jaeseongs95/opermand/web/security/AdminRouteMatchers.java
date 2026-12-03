@@ -55,10 +55,6 @@ public class AdminRouteMatchers {
         new MethodPathPattern("GET", Pattern.compile("^/api/" + HEX48 + "/source$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/outputs/" + HEX48 + "$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/targets$")),
-        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli$")),
-        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli/history$")),
-        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli/lookup$")),
-        new MethodPathPattern("GET", Pattern.compile("^/api/agent-cli/requests/" + HEX48 + "$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/devices$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/session$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/source-offer$"))

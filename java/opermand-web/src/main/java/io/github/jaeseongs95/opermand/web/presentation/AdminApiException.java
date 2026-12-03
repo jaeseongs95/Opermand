@@ -16,17 +16,27 @@ public final class AdminApiException extends RuntimeException {
 
     private final HttpStatus status;
     private final String code;
+    private final String detail;
     private final boolean retryable;
     private final ExecutionAttempt executionAttempted;
 
     public AdminApiException(HttpStatus status, String code) {
-        this(status, code, false, ExecutionAttempt.NOT_ATTEMPTED);
+        this(status, code, null, false, ExecutionAttempt.NOT_ATTEMPTED);
+    }
+
+    public AdminApiException(HttpStatus status, String code, String detail) {
+        this(status, code, detail, false, ExecutionAttempt.NOT_ATTEMPTED);
     }
 
     public AdminApiException(HttpStatus status, String code, boolean retryable, ExecutionAttempt executionAttempted) {
+        this(status, code, null, retryable, executionAttempted);
+    }
+
+    public AdminApiException(HttpStatus status, String code, String detail, boolean retryable, ExecutionAttempt executionAttempted) {
         super(Objects.requireNonNull(code, "code"));
         this.status = Objects.requireNonNull(status, "status");
         this.code = code;
+        this.detail = detail;
         this.retryable = retryable;
         this.executionAttempted = Objects.requireNonNull(executionAttempted, "executionAttempted");
     }
@@ -37,6 +47,10 @@ public final class AdminApiException extends RuntimeException {
 
     public String code() {
         return code;
+    }
+
+    public String detail() {
+        return detail;
     }
 
     public boolean retryable() {

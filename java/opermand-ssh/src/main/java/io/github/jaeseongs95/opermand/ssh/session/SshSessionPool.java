@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.ssh.session;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
+import io.github.jaeseongs95.opermand.app.remote.SessionPoolControl;
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
@@ -43,7 +44,7 @@ import org.springframework.stereotype.Component;
  * <p>Making a connection runs on the injected executor (it blocks for the connection timeout); a caller waits for it together with its {@link CancelToken}.
  */
 @Component
-public final class SshSessionPool implements InitializingBean, DisposableBean {
+public final class SshSessionPool implements InitializingBean, DisposableBean, SessionPoolControl {
 
     private static final Logger LOG = LoggerFactory.getLogger(SshSessionPool.class);
 
@@ -252,6 +253,22 @@ public final class SshSessionPool implements InitializingBean, DisposableBean {
         } catch (IOException | RuntimeException e) {
             LOG.debug("The probe of a session did not get an answer; the session is dead", e);
             return false;
+        }
+    }
+
+    /** Closes any cached session for {@code alias} and ensures an in-flight connect attempt retires immediately on completion. */
+    @Override
+    public void evict(ProfileAlias alias) {
+        if (alias == null) {
+            return;
+        }
+        CompletableFuture<SlotValue> slot = slots.remove(alias);
+        if (slot != null) {
+            slot.whenComplete((val, err) -> {
+                if (val instanceof SlotValue.Live live) {
+                    live.session().unfit();
+                }
+            });
         }
     }
 

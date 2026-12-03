@@ -19,7 +19,6 @@ import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
 import io.github.jaeseongs95.opermand.domain.operation.Admission;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionKind;
@@ -44,7 +43,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 /**
  * Judges a new operation at intake by the owner's rule: reads the current policy and the grammar and classification of the target's platform, hands them
  * to the pure {@link RuleApprovalPolicy} and returns the {@link Admission}, whose kind is the first state the operation is stored in. The judgement is the same one every
- * entrance gets, because {@link OperationIntake#submit} calls it. An agent CLI operation is not judged: the owner starts it (decision Q10).
+ * entrance gets, because {@link OperationIntake#submit} calls it.
  *
  * <p>The rule is looked up with the target's write profile, whatever profile the operation uses, so the owner's deny list reaches a read-only command on the read profile
  * too. A command runs as read-only only on the target's read profile (the read tool's path, as in 2.x); the write profile may be a privileged account, so a read-only command
@@ -134,7 +133,6 @@ public class ApprovalJudge {
                 download.elevation() == Elevation.SUDO,
                 hasConfinedTransferRoot(target)
             );
-            case AgentCliInput agentCli -> DecisionReason.AGENT_CLI_REVIEW;
         };
     }
 

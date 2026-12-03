@@ -20,7 +20,6 @@ public enum DispatchStage {
     FILE_GUARD(DispatchReason.UNKNOWN, DispatchReason.AUTHORITY, DispatchReason.CAPABILITY_UNSUPPORTED, DispatchReason.INVALID_INPUT),
     SOURCE_PLAN(DispatchReason.PRIVATE_PLAN),
     TARGET_GUARD(DispatchReason.TARGET_CHANGED),
-    CLI_GUARD(DispatchReason.UNKNOWN, DispatchReason.PRIVATE_PLAN, DispatchReason.PLAN_EXPIRED, DispatchReason.CAPABILITY_UNSUPPORTED, DispatchReason.INVALID_INPUT),
     POLICY_GUARD(DispatchReason.UNKNOWN, DispatchReason.POLICY_CHANGED, DispatchReason.POLICY_DENIED),
     BUSY_CHECK(DispatchReason.BUSY),
     EXECUTION_QUEUE(DispatchReason.QUEUE_FULL),

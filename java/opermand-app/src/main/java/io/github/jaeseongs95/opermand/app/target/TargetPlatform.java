@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.target;
 
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
@@ -9,8 +8,6 @@ import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
 import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
@@ -97,12 +94,6 @@ public interface TargetPlatform {
 
     /** How the target is asked for elevated rights; {@code ElevationPlan.NotSupported} when it has none. */
     ElevationPlan elevationPlan();
-
-    /**
-     * The release and the fixed commands that install an agent CLI on this kind of target. It is only called for a target whose {@link #capabilities(Target)} say
-     * {@code agentCli}.
-     */
-    AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release);
 
     /**
      * Whether the server of this kind of target answers the {@code exec} request. A platform whose server does not answer returns

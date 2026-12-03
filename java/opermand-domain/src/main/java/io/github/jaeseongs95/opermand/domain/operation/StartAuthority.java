@@ -46,7 +46,7 @@ public sealed interface StartAuthority permits StartAuthority.Owner, StartAuthor
                 return new Policy(PolicyScope.READ);
             }
             return new Policy(switch (kind) {
-                case COMMAND, SOURCE, AGENT_CLI -> PolicyScope.COMMAND;
+                case COMMAND, SOURCE -> PolicyScope.COMMAND;
                 case UPLOAD -> PolicyScope.UPLOAD;
                 case DOWNLOAD -> PolicyScope.DOWNLOAD;
             });
@@ -60,7 +60,7 @@ public sealed interface StartAuthority permits StartAuthority.Owner, StartAuthor
         @Override
         public boolean covers(OperationKind kind) {
             return switch (scope) {
-                case COMMAND -> kind == OperationKind.COMMAND || kind == OperationKind.SOURCE || kind == OperationKind.AGENT_CLI;
+                case COMMAND -> kind == OperationKind.COMMAND || kind == OperationKind.SOURCE;
                 case READ -> kind == OperationKind.COMMAND;
                 case UPLOAD -> kind == OperationKind.UPLOAD;
                 case DOWNLOAD -> kind == OperationKind.DOWNLOAD;

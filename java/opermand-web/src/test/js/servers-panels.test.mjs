@@ -77,15 +77,16 @@ function jsonResponse(obj, status = 200) {
 
 test('desktop authentication sends credential and sas actions cleanly and rejects unlock or empty credentials', async () => {
   const authCalls = [];
+  const requestedUrls = [];
   const frameDetail = JSON.stringify({ frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, data: '' });
 
   globalThis.fetch = async (url, opts) => {
+    requestedUrls.push(url);
     if (url === '/api/targets') {
       return jsonResponse({ targets: [{ id: 'alpha', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
     }
     if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
     if (url === '/api/capacity') return jsonResponse({});
-    if (url === '/api/agent-cli') return jsonResponse({ providers: [], targets: [] });
     if (url === '/api/desktop/open') return jsonResponse({ sessionId: 's1', epoch: 1, state: 'active', detail: frameDetail });
     if (url === '/api/desktop/observe') return jsonResponse({ sessionId: 's1', epoch: 1, state: 'active', detail: frameDetail });
     if (url === '/api/desktop/authenticate') {
@@ -97,6 +98,11 @@ test('desktop authentication sends credential and sas actions cleanly and reject
 
   const root = new FakeElement('div');
   await renderServersView(root, { isStale: () => false });
+
+  const tabs = root.queryAll(n => n.getAttribute('role') === 'tab');
+  assert.equal(tabs.length, 4);
+  assert.equal(tabs.some(t => t.getAttribute('id') === 'servers-tab-agent-cli'), false);
+  assert.equal(requestedUrls.some(u => u.startsWith('/api/agent-cli')), false);
 
   const openBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
   await openBtn.click();

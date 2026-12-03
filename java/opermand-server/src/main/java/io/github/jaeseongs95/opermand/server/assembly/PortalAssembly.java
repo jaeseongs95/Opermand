@@ -25,7 +25,6 @@ import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
     "io.github.jaeseongs95.opermand.ssh.exec",
     "io.github.jaeseongs95.opermand.ssh.sftp",
     "io.github.jaeseongs95.opermand.ssh.platform",
-    "io.github.jaeseongs95.opermand.ssh.cli",
     "io.github.jaeseongs95.opermand.ssh.profile",
     "io.github.jaeseongs95.opermand.ssh.hostkey"
 })

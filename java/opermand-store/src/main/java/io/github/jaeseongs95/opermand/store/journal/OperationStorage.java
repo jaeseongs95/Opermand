@@ -25,7 +25,6 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionRecord;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
@@ -138,9 +137,6 @@ class OperationStorage {
                 addAttachmentId(attachmentIds, download.callerContextAttachmentId());
                 addAttachmentId(attachmentIds, download.displayContextAttachmentId());
             }
-            case AGENT_CLI -> {
-                // Intent digest lives on operation.input_digest.
-            }
         }
         OperationDecisionRow decision = decisions.findById(id).orElse(null);
         OperationResultRow result = row.outcomeCertainty() == null ? null : results.findById(id).orElse(null);
@@ -197,7 +193,6 @@ class OperationStorage {
                 String display = readBody(d.displayContextAttachmentId(), AttachmentRole.DISPLAY_CONTEXT, raw.metadata(), maskUnreadable, MASKED_BODY);
                 yield mapper.downloadInput(d, caller, display);
             }
-            case AGENT_CLI -> mapper.agentCliInput(row);
         };
         DecisionRecord decision = raw.decision() == null ? new DecisionRecord.NoDecision() : mapper.decision(raw.decision());
         RecordedResult result = raw.result() == null ? new RecordedResult.NoResult() : readResult(raw.result(), raw.metadata(), maskUnreadable);
@@ -275,9 +270,6 @@ class OperationStorage {
                 case SourceInput source -> aggregates.insert(mapper.sourceRow(s.id(), source, prepared));
                 case UploadInput upload -> aggregates.insert(mapper.uploadRow(s.id(), upload));
                 case DownloadInput download -> aggregates.insert(mapper.downloadRow(s.id(), download, prepared));
-                case AgentCliInput agentCli -> {
-                    // The digest of the intent is the column input_digest of the operation row; the rest of the install is AgentCliRequestStore's.
-                }
             }
             writeDecision(s);
             aggregates.insert(new OperationEventRow(s.id().value(), s.version(), s.state(), s.updatedAt()));

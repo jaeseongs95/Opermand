@@ -46,6 +46,9 @@ public class AdminExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatus(ex.status());
         problem.setType(URI.create(ResultPresenter.ERROR_TYPE_PREFIX + ex.code()));
         problem.setTitle(ex.code());
+        if (ex.detail() != null && !ex.detail().isBlank()) {
+            problem.setDetail(ex.detail());
+        }
         problem.setProperty("code", ex.code());
         problem.setProperty("retryable", ex.retryable());
         problem.setProperty("executionAttempted", ex.executionAttempted().wire());

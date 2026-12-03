@@ -27,8 +27,8 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
     DownloadCapabilityController.class,
     AdminSystemController.class,
     DesktopAdminController.class,
-    AgentCliAdminController.class,
-    EnvironmentAdminController.class
+    EnvironmentAdminController.class,
+    TargetManagementAdminController.class
 })
 public class AdminApiConfiguration {
 

@@ -24,6 +24,7 @@ import io.github.jaeseongs95.opermand.app.remote.CredentialMiss;
 import io.github.jaeseongs95.opermand.app.remote.CredentialPart;
 import io.github.jaeseongs95.opermand.app.remote.KeychainCredentialProvider;
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
+import io.github.jaeseongs95.opermand.app.remote.ProfileMetadataSource;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SshCredential;
 import io.github.jaeseongs95.opermand.app.remote.SshCredentialSource;
@@ -109,35 +110,49 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private final ProfileCatalog catalog;
     private final PrivateStorages storages;
     private final KeychainCredentialProvider keychain;
+    private final ProfileMetadataSource metadataSource;
 
     @Autowired
     public EnvironmentCredentialSource(
         Environment environment,
         ProfileCatalog catalog,
         PrivateStorages storages,
-        ObjectProvider<KeychainCredentialProvider> keychain
+        ObjectProvider<KeychainCredentialProvider> keychain,
+        ObjectProvider<ProfileMetadataSource> metadataSource
     ) {
         this(
             environment,
             catalog,
             storages,
-            Objects.requireNonNull(keychain, "keychain").getIfAvailable(() -> KeychainCredentialProvider.UNAVAILABLE)
+            Objects.requireNonNull(keychain, "keychain").getIfAvailable(() -> KeychainCredentialProvider.UNAVAILABLE),
+            Objects.requireNonNull(metadataSource, "metadataSource").getIfAvailable()
         );
     }
 
     public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages, KeychainCredentialProvider keychain) {
+        this(environment, catalog, storages, keychain, null);
+    }
+
+    public EnvironmentCredentialSource(
+        Environment environment,
+        ProfileCatalog catalog,
+        PrivateStorages storages,
+        KeychainCredentialProvider keychain,
+        ProfileMetadataSource metadataSource
+    ) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.storages = Objects.requireNonNull(storages, "storages");
         this.keychain = Objects.requireNonNull(keychain, "keychain");
+        this.metadataSource = metadataSource;
     }
 
     public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog, PrivateStorages storages) {
-        this(environment, catalog, storages, KeychainCredentialProvider.UNAVAILABLE);
+        this(environment, catalog, storages, KeychainCredentialProvider.UNAVAILABLE, null);
     }
 
     public EnvironmentCredentialSource(Environment environment, ProfileCatalog catalog) {
-        this(environment, catalog, new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())), KeychainCredentialProvider.UNAVAILABLE);
+        this(environment, catalog, new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())), KeychainCredentialProvider.UNAVAILABLE, null);
     }
 
     @Override
@@ -154,7 +169,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     }
 
     private CredentialLookup keychain(ProfileAlias alias, CredentialPrefix prefix, ConnectionProfile profile) {
-        Setting<String> entrySetting = catalog.find(alias).map(entry -> entry.options().keychainEntry()).orElseGet(Setting::unset);
+        Setting<String> entrySetting = lookupKeychainEntry(alias);
         String service = "ssh-mcp";
         String account = alias.value();
         if (entrySetting instanceof Setting.Given<String> given) {
@@ -270,7 +285,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private CredentialLookup withPassphraseAndCertificate(SecretValue pem, ProfileAlias alias, CredentialPrefix prefix, Path keyFile, String keySource) {
         Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE")).or(() -> secret(GLOBAL_PASSPHRASE)).<Setting<SecretValue>>map(Setting::given)
             .orElseGet(Setting::unset);
-        if (!catalog.wantsCertificate(alias)) {
+        if (!wantsCertificate(alias)) {
             return new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
         }
         String certSource = text(prefix.variable("CERT")).isPresent() ? "the certificate file named by " + prefix.variable("CERT")
@@ -376,5 +391,19 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             LOG.warn("{} cannot be read ({})", source, e.getClass().getSimpleName());
             return new FileRead.Unreadable();
         }
+    }
+
+    private boolean wantsCertificate(ProfileAlias alias) {
+        if (metadataSource != null && metadataSource.lookupMetadata(alias) instanceof ProfileMetadataSource.ProfileMetadataLookup.Found found) {
+            return found.cert();
+        }
+        return catalog.wantsCertificate(alias);
+    }
+
+    private Setting<String> lookupKeychainEntry(ProfileAlias alias) {
+        if (metadataSource != null && metadataSource.lookupMetadata(alias) instanceof ProfileMetadataSource.ProfileMetadataLookup.Found found) {
+            return found.keychainEntry();
+        }
+        return catalog.find(alias).map(entry -> entry.options().keychainEntry()).orElseGet(Setting::unset);
     }
 }

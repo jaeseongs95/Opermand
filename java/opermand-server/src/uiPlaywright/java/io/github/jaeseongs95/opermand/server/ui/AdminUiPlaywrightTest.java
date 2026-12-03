@@ -286,7 +286,7 @@ class AdminUiPlaywrightTest {
                 // Exercise /history date filters, command preview column, inspect + Escape focus return, /servers, /bridge, /preferences
                 List<String> unexpectedConsoleErrors = new ArrayList<>();
                 List<String> unexpectedHttpErrors = new ArrayList<>();
-                Set<String> optionalUnavailablePaths = Set.of("/api/environment", "/api/agent-cli");
+                Set<String> optionalUnavailablePaths = Set.of("/api/environment");
                 page.onConsoleMessage(msg -> {
                     if ("error".equals(msg.type()) && !msg.text().contains("status of 404 (Not Found)")) {
                         unexpectedConsoleErrors.add(msg.text());
@@ -315,10 +315,44 @@ class AdminUiPlaywrightTest {
 
                 page.locator("nav a[href='/servers']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Servers, Command Policy & Capacity")).waitFor();
-                page.locator("#servers-panel-targets .target-chip-grid").waitFor();
+                page.locator("#servers-panel-targets .target-manage-grid").waitFor();
                 assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
                 assertThat(page.locator("#servers-panel-targets").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+
+                // End-to-end UI flow: Attach new SSH server -> Toggle -> Edit -> Test Connection -> Detach
+                page.locator("#target-add-btn").click();
+                page.locator("#target-manage-form").waitFor();
+                page.locator("#tm-id").fill("edge-ui-1");
+                page.locator("#tm-display").fill("Edge UI Node");
+                page.locator("#tm-host").fill("127.0.0.1");
+                page.locator("#tm-port").fill("1");
+                page.locator("#tm-user").fill("ops");
+                page.locator("#tm-auth").selectOption("password");
+                page.locator("#tm-pin").fill("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU");
+                page.locator("#tm-password").fill("edge-ui-secret");
+                page.locator("#tm-submit-btn").click();
+                page.locator("[data-target-card='edge-ui-1']").waitFor();
+
+                // Toggle disable & verify badge updates cleanly
+                page.locator("[data-target-action='toggle'][data-target-id='edge-ui-1']").click();
+                page.locator("[data-target-card='edge-ui-1'] .status-pill", new Page.LocatorOptions().setHasText("disabled")).waitFor();
+
+                // Connection test against closed port 127.0.0.1:1 surfaces unreachable banner cleanly without HTTP error
+                page.locator("[data-target-action='test'][data-target-id='edge-ui-1']").click();
+                page.locator("[data-target-card='edge-ui-1'] .target-test-slot .alert").waitFor();
+
+                // Edit display name & re-enable
+                page.locator("[data-target-action='edit'][data-target-id='edge-ui-1']").click();
+                page.locator("#tm-display").fill("Edge UI Node v2");
+                page.locator("#tm-enabled").check();
+                page.locator("#tm-submit-btn").click();
+                page.locator("[data-target-card='edge-ui-1']", new Page.LocatorOptions().setHasText("Edge UI Node v2")).waitFor();
+
+                // Two-step detach removes card
+                page.locator("[data-target-action='detach'][data-target-id='edge-ui-1']").click();
+                page.locator("[data-target-action='confirm-detach'][data-target-id='edge-ui-1']").click();
+                page.waitForCondition(() -> page.locator("[data-target-card='edge-ui-1']").count() == 0);
 
                 // Verify keyboard roving tabindex navigation across /servers tabs
                 page.locator("#servers-tab-targets").focus();
@@ -326,11 +360,11 @@ class AdminUiPlaywrightTest {
                 assertThat(page.locator("#servers-tab-policy").getAttribute("aria-selected")).isEqualTo("true");
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isTrue();
                 page.keyboard().press("End");
-                assertThat(page.locator("#servers-tab-agent-cli").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#servers-tab-desktop").getAttribute("aria-selected")).isEqualTo("true");
                 page.keyboard().press("ArrowRight");
                 assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
                 page.keyboard().press("ArrowLeft");
-                assertThat(page.locator("#servers-tab-agent-cli").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#servers-tab-desktop").getAttribute("aria-selected")).isEqualTo("true");
                 page.keyboard().press("Home");
                 assertThat(page.locator("#servers-tab-targets").getAttribute("aria-selected")).isEqualTo("true");
                 assertThat(page.evaluate("document.activeElement?.id")).isEqualTo("servers-tab-targets");
@@ -355,9 +389,8 @@ class AdminUiPlaywrightTest {
                 page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Remote Desktop")).click();
                 assertThat(page.locator("#servers-panel-desktop").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
-                page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Agent CLI")).click();
-                assertThat(page.locator("#servers-panel-agent-cli").isVisible()).isTrue();
-                assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+                assertThat(page.locator("#servers-tab-agent-cli").count()).isZero();
+                assertThat(page.locator("#servers-panel-agent-cli").count()).isZero();
 
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();

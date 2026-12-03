@@ -29,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.Admission;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
@@ -152,21 +151,6 @@ class HistoryServiceTest {
     }
 
     @Test
-    @DisplayName("an agent CLI installation is listed only while its target is enabled with the revision and the write profile it was approved for")
-    void anInstallationIsListedOnlyWhileItIsBoundToTheTarget() {
-        Operation bound = agentCli(2, targets.current().revision(), WRITE);
-        Operation otherRevision = agentCli(1, TargetRevision.of("d".repeat(64)), WRITE);
-        Operation otherProfile = agentCli(3, targets.current().revision(), new ProfileAlias("other-rw"));
-        HistoryService service = new HistoryService(new ListQuery(List.of(otherProfile, bound, otherRevision)), targets);
-
-        assertThat(service.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.FirstPage()).entries())
-            .extracting(entry -> entry.operation().id()).containsExactly(bound.id());
-
-        targets.disable();
-        assertThat(service.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.FirstPage()).entries()).isEmpty();
-    }
-
-    @Test
     @DisplayName("more than 10,000 rows that are not listed before a listed one never end the history; the cursor goes on after the last row read, and the walk reaches the old entry")
     void aLongRunOfUnlistedRowsIsNotTheEndOfTheHistory() {
         TargetId gone = new TargetId("gone-1");
@@ -198,10 +182,6 @@ class HistoryServiceTest {
 
     private Operation command(int number, TargetId target, TargetRevision revision, ProfileAlias profile, String text) {
         return accept(number, target, revision, profile, new CommandInput(new CommandText(text), new Utf8Text("caller"), new Utf8Text("display")));
-    }
-
-    private Operation agentCli(int number, TargetRevision revision, ProfileAlias profile) {
-        return accept(number, KNOWN, revision, profile, new AgentCliInput(new Digest("e".repeat(64))));
     }
 
     private Operation accept(int number, TargetId target, TargetRevision revision, ProfileAlias profile, OperationInput input) {

@@ -66,7 +66,7 @@ class ErrorCodeBaselineTest {
     }
 
     @Test
-    @DisplayName("S2-CO-01 S3-UC-07 the categories hold the counted number of codes: 31, 24, 45, 9, 13, 69, 18 and 8 (removed MAINTENANCE_OWNER_USED, contract 3.0 removed the three open request codes)")
+    @DisplayName("S2-CO-01 S3-UC-07 the categories hold the counted number of codes: 31, 24, 45, 9, 13, 69, 17 and 8 (removed MAINTENANCE_OWNER_USED, contract 3.0 removed the three open request codes and INSTALL_FAILED)")
     void categoriesHoldTheCountedCodes() {
         assertThat(RequestErrorCode.values()).hasSize(31);
         assertThat(OperationErrorCode.values()).hasSize(24);
@@ -74,9 +74,9 @@ class ErrorCodeBaselineTest {
         assertThat(HistoryErrorCode.values()).hasSize(9);
         assertThat(CapacityErrorCode.values()).hasSize(13);
         assertThat(DesktopErrorCode.values()).hasSize(69);
-        assertThat(TransferErrorCode.values()).hasSize(18);
+        assertThat(TransferErrorCode.values()).hasSize(17);
         assertThat(ExecutionErrorCode.values()).hasSize(8);
-        assertThat(allNames()).hasSize(217);
+        assertThat(allNames()).hasSize(216);
     }
 
     @Test
@@ -111,7 +111,7 @@ class ErrorCodeBaselineTest {
     }
 
     @Test
-    @DisplayName("the contract 3.0 removals are the three desktop open request codes: listed in the baseline with a 2.x source and a reason, and in no enum")
+    @DisplayName("the contract 3.0 removals are the three desktop open request codes and INSTALL_FAILED: listed in the baseline with a 2.x source and a reason, and in no enum")
     void theContractThreeRemovalsAreInNoEnum() {
         JsonNode entries = readBaseline().path("x-portal-errorCodes").path("contract30Removals").path("entries");
         for (JsonNode entry : entries) {
@@ -119,7 +119,7 @@ class ErrorCodeBaselineTest {
             assertThat(entry.get(2).stringValue()).isNotBlank();
         }
         assertThat(contract30Removals()).containsExactlyInAnyOrder("DESKTOP_OPEN_REQUEST_CAPACITY", "DESKTOP_OPEN_REQUEST_GENERATION",
-            "DESKTOP_OPEN_REQUEST_EXPIRED");
+            "DESKTOP_OPEN_REQUEST_EXPIRED", "INSTALL_FAILED");
         assertThat(baselineCodes()).containsAll(contract30Removals());
         assertThat(allNames()).doesNotContainAnyElementsOf(contract30Removals());
     }

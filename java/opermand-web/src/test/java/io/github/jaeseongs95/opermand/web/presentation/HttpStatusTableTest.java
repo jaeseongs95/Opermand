@@ -39,7 +39,7 @@ class HttpStatusTableTest {
         all.addAll(List.of(TransferErrorCode.values()));
         all.addAll(List.of(ExecutionErrorCode.values()));
 
-        assertThat(all).hasSize(217);
+        assertThat(all).hasSize(216);
         for (ErrorCode code : all) {
             HttpStatus status = table.statusFor(code);
             assertThat(status).as("status for %s", code.name()).isNotNull();

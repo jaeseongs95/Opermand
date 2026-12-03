@@ -18,8 +18,8 @@ import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 
 /**
  * The context of the assembly tests: the real {@link PortalAssembly} (the real storage adapters over the embedded H2 database and real files below a temporary folder, the
- * real use cases) with plain test classes standing where the other modules will stand: the SSH boundary ({@link FakeRemote}, {@link FakeInstaller}), the target platforms,
- * the targets, the registry of agent CLI releases and the intake of uploads. The limits are small numbers a test can reach: a 100,000 byte budget, files of at most 10,000 bytes.
+ * real use cases) with plain test classes standing where the other modules will stand: the SSH boundary ({@link FakeRemote}), the target platforms,
+ * the targets, and the intake of uploads. The limits are small numbers a test can reach: a 100,000 byte budget, files of at most 10,000 bytes.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
@@ -56,15 +56,5 @@ class AssemblyTestApplication {
     @Bean
     FakeAdmission admission() {
         return new FakeAdmission();
-    }
-
-    @Bean
-    FakeCatalog catalog() {
-        return new FakeCatalog();
-    }
-
-    @Bean
-    FakeInstaller installer(FakeCatalog catalog) {
-        return new FakeInstaller(catalog.log);
     }
 }

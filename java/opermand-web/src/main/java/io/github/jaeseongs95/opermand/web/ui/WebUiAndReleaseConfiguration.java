@@ -9,22 +9,15 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.web.client.RestClient;
 
-import io.github.jaeseongs95.opermand.web.release.NpmRegistryCatalog;
 import io.github.jaeseongs95.opermand.web.release.PortalReleaseChecker;
 
 /**
  * Wires static admin UI serving ({@link StaticPageConfiguration}) and release adapters
- * ({@link NpmRegistryCatalog}, {@link PortalReleaseChecker}).
+ * ({@link PortalReleaseChecker}).
  */
 @Configuration(proxyBeanMethods = false)
 @Import(StaticPageConfiguration.class)
 public class WebUiAndReleaseConfiguration {
-
-    @Bean
-    @Primary
-    public NpmRegistryCatalog npmRegistryCatalog(ObjectProvider<RestClient.Builder> restClientBuilder) {
-        return new NpmRegistryCatalog(restClientBuilder.getIfAvailable(RestClient::builder));
-    }
 
     @Bean
     @Primary

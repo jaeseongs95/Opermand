@@ -12,7 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
 import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
@@ -76,9 +75,6 @@ public class OperationAttachmentPreparer {
                 }
                 case UploadInput upload -> {
                     // UploadInput has no long body text columns.
-                }
-                case AgentCliInput agentCli -> {
-                    // AgentCliInput stores only its intent digest on the operation row.
                 }
             }
             return PreparedOperationAttachments.of(prepared);

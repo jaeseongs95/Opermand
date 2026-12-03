@@ -128,7 +128,6 @@ import io.github.jaeseongs95.opermand.app.output.StreamFrame;
 import io.github.jaeseongs95.opermand.app.output.StreamInfo;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyService;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
@@ -148,8 +147,6 @@ import io.github.jaeseongs95.opermand.app.storage.PayloadWrite;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.approval.MaintenanceState;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
@@ -1223,11 +1220,6 @@ class AdminControllersCoverageTest {
 
             @Override
             public ElevationPlan elevationPlan() {
-                throw new IllegalStateException("unused");
-            }
-
-            @Override
-            public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
                 throw new IllegalStateException("unused");
             }
 

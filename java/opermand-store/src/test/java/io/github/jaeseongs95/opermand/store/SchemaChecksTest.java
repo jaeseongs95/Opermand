@@ -100,13 +100,17 @@ class SchemaChecksTest {
             + " automatic_downloads, automatic_sudo, test_server, source_contract) VALUES ('alpha', '" + HEX + "', 1, 'default', 'LINUX', 'OFF', 'OFF',"
             + " 'OFF', 'OFF', 'NONE')");
         jdbc.update("INSERT INTO command_policy_name (target_id, list_kind, position, command_name) VALUES ('alpha', 'ALLOWED', 1, 'ls')");
-        jdbc.update("INSERT INTO agent_cli_request (operation_id, provider, action, package_name, release_version, release_tarball, release_integrity, release_digest,"
-            + " expected_installation_revision, intent_digest, plan_expires_at, remote_state, remote_error) VALUES ('" + OP + "', 'CODEX', 'INSTALL', 'p', '1.0.0', 'https://x', 'sha512-x',"
-            + " 'sha256:" + HEX + "', '" + HEX + "', 'sha256:" + HEX + "', " + STAMP + ", 'FAILED', 'INSTALL_FAILED')");
         jdbc.update("INSERT INTO audit_record (id, occurred_at, action, subject_kind, subject_id, correlation_key, actor_kind, note) VALUES ('" + "9".repeat(48) + "', " + STAMP
             + ", 'SUBMITTED', 'OPERATION', '" + OP + "', 'corr-1', 'OWNER', 'submitted')");
         jdbc.update("INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) VALUES ('ADMIN_LOGIN_REFUSED', '127.0.0.1',"
             + " 'admin', 1, 1, " + STAMP + ", " + STAMP + ", 'OPEN', 1)");
+        jdbc.update("INSERT INTO managed_target_state (id, version, updated_at) VALUES (1, 1, " + STAMP + ")");
+        jdbc.update("INSERT INTO managed_profile (alias, owner_target_id, origin, host, port, username, auth_method, access_mode, tty_mode, cert_flag, updated_at)"
+            + " VALUES ('alpha_ro', 'alpha', 'MANAGED', '10.0.0.1', 22, 'ops', 'KEY', 'READ_ONLY', 'NO_TTY', 0, " + STAMP + ")");
+        jdbc.update("INSERT INTO managed_profile (alias, owner_target_id, origin, host, port, username, auth_method, access_mode, tty_mode, cert_flag, updated_at)"
+            + " VALUES ('alpha_rw', 'alpha', 'MANAGED', '10.0.0.1', 22, 'ops', 'KEY', 'READ_WRITE', 'NO_TTY', 0, " + STAMP + ")");
+        jdbc.update("INSERT INTO managed_target (id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag, os,"
+            + " desktop_backend, desktop_enabled, updated_at) VALUES ('alpha', 'Alpha', 'MANAGED', 'alpha_ro', 'alpha_rw', 'v1', 1, 'LINUX', 'NONE', 0, " + STAMP + ")");
     }
 
     /** One enum column of the fixture: the table and the column. */
@@ -134,10 +138,13 @@ class SchemaChecksTest {
             new Column("command_policy_rule", "automatic_uploads"),
             new Column("command_policy_rule", "automatic_downloads"), new Column("command_policy_rule", "automatic_sudo"), new Column("command_policy_rule", "test_server"),
             new Column("command_policy_rule", "source_contract"), new Column("command_policy_name", "list_kind"),
-            new Column("agent_cli_request", "action"), new Column("agent_cli_request", "remote_state"),
-            new Column("agent_cli_request", "remote_error"), new Column("audit_record", "action"),
+            new Column("audit_record", "action"),
             new Column("audit_record", "subject_kind"), new Column("audit_record", "actor_kind"),
-            new Column("audit_refusal_streak", "kind"), new Column("audit_refusal_streak", "state"));
+            new Column("audit_refusal_streak", "kind"), new Column("audit_refusal_streak", "state"),
+            new Column("managed_profile", "origin"), new Column("managed_profile", "auth_method"),
+            new Column("managed_profile", "access_mode"), new Column("managed_profile", "tty_mode"),
+            new Column("managed_target", "origin"), new Column("managed_target", "os"),
+            new Column("managed_target", "desktop_backend"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -152,10 +159,9 @@ class SchemaChecksTest {
     @Test
     @DisplayName("S2-DB-02: every constant of the domain enums that map to a column is accepted by that column's CHECK")
     void everyDomainConstantIsAccepted() {
-        // An agent CLI operation must hold the digest of its intent (ck_operation_input_digest), so that kind is accepted together with it.
-        acceptAll("operation", "kind", Stream.of(OperationKind.values()).filter(kind -> kind != OperationKind.AGENT_CLI).map(Enum::name).toList());
-        assertThat(jdbc.update("UPDATE operation SET kind = 'AGENT_CLI', input_digest = '" + HEX + "'")).isEqualTo(1);
-        assertThat(jdbc.update("UPDATE operation SET kind = 'COMMAND', input_digest = NULL")).isEqualTo(1);
+        acceptAll("operation", "kind", Stream.of(OperationKind.values()).map(Enum::name).toList());
+        assertThatThrownBy(() -> inSavepoint("UPDATE operation SET kind = 'AGENT_CLI'")).as("AGENT_CLI kind removed in V17")
+            .isInstanceOf(DataIntegrityViolationException.class);
         acceptAll("operation", "approval_mode", Stream.of(ApprovalMode.values()).map(Enum::name).toList());
         acceptAll("operation", "outcome_certainty", Stream.of(OutcomeCertainty.values()).map(Enum::name).toList());
         acceptAll("operation", "recovery_reason", Stream.of(RecoveryReason.values()).map(Enum::name).toList());
@@ -196,9 +202,7 @@ class SchemaChecksTest {
         assertThatThrownBy(() -> inSavepoint("UPDATE command_policy SET id = 2")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE command_policy_rule SET rule_revision = 0")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE operation_result SET exit_kind = 'SIGNALED'")).as("a signal exit needs a signal name").isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> inSavepoint("UPDATE operation SET input_digest = '" + HEX + "'")).as("only an agent CLI operation has an input digest")
-            .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> inSavepoint("UPDATE agent_cli_request SET provider = ''")).as("provider cannot be empty")
+        assertThatThrownBy(() -> inSavepoint("UPDATE operation SET input_digest = '" + HEX + "'")).as("input_digest is always NULL after V17")
             .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE attachment SET size_bytes = -1")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE attachment SET size_bytes = 1048577")).isInstanceOf(DataIntegrityViolationException.class);
@@ -216,7 +220,13 @@ class SchemaChecksTest {
         assertThatThrownBy(() -> inSavepoint("UPDATE audit_refusal_streak SET state = 'DONE'"))
             .as("DONE streak requires open_flag IS NULL")
             .isInstanceOf(DataIntegrityViolationException.class);
-        inSavepoint("UPDATE agent_cli_request SET provider = 'custom-provider'");
+        assertThatThrownBy(() -> inSavepoint("UPDATE managed_target_state SET id = 2")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE managed_target_state SET version = 0")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE managed_profile SET port = 0")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE managed_profile SET cert_flag = 2")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE managed_target SET enabled_flag = 2")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE managed_target SET read_profile = 'alpha_rw'")).isInstanceOf(DataIntegrityViolationException.class);
+        acceptAll("audit_record", "subject_kind", List.of("OPERATION", "DEVICE", "TARGET"));
     }
 
     @Test
@@ -240,7 +250,7 @@ class SchemaChecksTest {
             jdbc.update("INSERT INTO operation_decision (operation_id, decision, reason_code, review_reason, policy_revision) VALUES ('" + OP + "', '" + reason.kind().name()
                 + "', '" + reason.name() + "', 'NONE', 0)");
         }
-        for (String removedReason : new String[] {"MODEL_PASSED", "MODEL_REVIEW", "EVALUATION_FAILED", "BUDGET_EXHAUSTED", "DISCLOSURE_NOT_ENABLED"}) {
+        for (String removedReason : new String[] {"MODEL_PASSED", "MODEL_REVIEW", "EVALUATION_FAILED", "BUDGET_EXHAUSTED", "DISCLOSURE_NOT_ENABLED", "AGENT_CLI_REVIEW"}) {
             assertThatThrownBy(() -> inSavepoint("UPDATE operation_decision SET reason_code = '" + removedReason + "'")).as(removedReason)
                 .isInstanceOf(DataIntegrityViolationException.class);
         }
@@ -248,9 +258,14 @@ class SchemaChecksTest {
             assertThatThrownBy(() -> inSavepoint("UPDATE operation_decision SET review_reason = '" + removedReview + "'")).as(removedReview)
                 .isInstanceOf(DataIntegrityViolationException.class);
         }
+        for (String removedStage : new String[] {"EVALUATION_PERSISTENCE", "CLI_GUARD"}) {
+            assertThatThrownBy(() -> inSavepoint("INSERT INTO operation_result (operation_id, result_kind, result_flag, exit_kind, failure_kind, dispatch_kind, dispatch_reason,"
+                + " dispatch_stage, evidence_kind, result_texts_attachment_id) VALUES ('" + OP + "', 'REFUSED', 'FAILED', 'NO_EXIT', 'NONE', 'REFUSED', 'PERSISTENCE_FAILED',"
+                + " '" + removedStage + "', 'NO_EVIDENCE', '" + ATT + "')")).as(removedStage).isInstanceOf(DataIntegrityViolationException.class);
+        }
         assertThatThrownBy(() -> inSavepoint("INSERT INTO operation_result (operation_id, result_kind, result_flag, exit_kind, failure_kind, dispatch_kind, dispatch_reason,"
-            + " dispatch_stage, evidence_kind, result_texts_attachment_id) VALUES ('" + OP + "', 'REFUSED', 'FAILED', 'NO_EXIT', 'NONE', 'REFUSED', 'PERSISTENCE_FAILED',"
-            + " 'EVALUATION_PERSISTENCE', 'NO_EVIDENCE', '" + ATT + "')")).isInstanceOf(DataIntegrityViolationException.class);
+            + " dispatch_stage, evidence_kind, result_texts_attachment_id) VALUES ('" + OP + "', 'REFUSED', 'FAILED', 'NO_EXIT', 'NONE', 'REFUSED', 'PLAN_EXPIRED',"
+            + " 'UNKNOWN', 'NO_EVIDENCE', '" + ATT + "')")).as("PLAN_EXPIRED").isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

@@ -5,7 +5,7 @@ import java.util.Objects;
 
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
-/** A position in the history, newest first (keyset paging on {@code (created_at, id)}, 2.x {@code agent-cli-state.mjs:33-43}). */
+/** A position in the history, newest first (keyset paging on {@code (created_at, id)}). */
 public sealed interface HistoryCursor permits HistoryCursor.FirstPage, HistoryCursor.After, HistoryCursor.End {
 
     /** Before the newest row; the argument of the first call. */

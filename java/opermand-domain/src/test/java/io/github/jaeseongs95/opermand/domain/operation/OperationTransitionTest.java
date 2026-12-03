@@ -440,7 +440,6 @@ class OperationTransitionTest {
         assertThat(Admission.of(DecisionReason.AUTOMATIC_UPLOAD, OperationKind.UPLOAD, 0)).isInstanceOfSatisfying(Admission.Queue.class,
             queue -> assertThat(queue.authority()).isEqualTo(new StartAuthority.Policy(StartAuthority.PolicyScope.UPLOAD)));
         assertThat(Admission.of(DecisionReason.NO_MATCHING_RULE, OperationKind.UPLOAD, 0)).isInstanceOf(Admission.Review.class);
-        assertThat(Admission.of(DecisionReason.AGENT_CLI_REVIEW, OperationKind.AGENT_CLI, 0)).isInstanceOf(Admission.Review.class);
         assertThatThrownBy(() -> Operation.admit(command("admission-key-0002", "ls"), id('6'), T0, Admission.of(DecisionReason.AUTOMATIC_UPLOAD, OperationKind.UPLOAD, 0)))
             .isInstanceOf(IllegalArgumentException.class);
         assertThat(Arrays.stream(DecisionReason.values()).filter(DecisionReason::isAutomatic)).containsExactlyInAnyOrder(DecisionReason.COMMAND_SET,

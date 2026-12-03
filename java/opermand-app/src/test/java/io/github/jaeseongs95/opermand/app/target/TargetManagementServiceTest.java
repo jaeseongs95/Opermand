@@ -1,0 +1,787 @@
+package io.github.jaeseongs95.opermand.app.target;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+
+import io.github.jaeseongs95.opermand.app.audit.AuditAction;
+import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.remote.SessionPoolControl;
+import io.github.jaeseongs95.opermand.app.remote.SshConnectionTester;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.target.AccessMode;
+import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
+import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+
+class TargetManagementServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-03T10:00:00Z");
+    private static final String PIN = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
+
+    private static final class InMemoryTargetStore implements ManagedTargetStore {
+        private boolean initialized;
+        private long version;
+        private Instant updatedAt = NOW;
+        private final Map<ProfileAlias, ManagedProfileRecord> profiles = new LinkedHashMap<>();
+        private final Map<TargetId, ManagedTargetRecord> targets = new LinkedHashMap<>();
+
+        private record Checkpoint(boolean initialized, long version, Instant updatedAt,
+            Map<ProfileAlias, ManagedProfileRecord> profiles, Map<TargetId, ManagedTargetRecord> targets) {
+        }
+
+        Checkpoint checkpoint() {
+            return new Checkpoint(initialized, version, updatedAt, new LinkedHashMap<>(profiles), new LinkedHashMap<>(targets));
+        }
+
+        void restore(Checkpoint cp) {
+            this.initialized = cp.initialized();
+            this.version = cp.version();
+            this.updatedAt = cp.updatedAt();
+            this.profiles.clear();
+            this.profiles.putAll(cp.profiles());
+            this.targets.clear();
+            this.targets.putAll(cp.targets());
+        }
+
+        @Override
+        public boolean isInitialized() {
+            return initialized;
+        }
+
+        @Override
+        public ManagedTargetSnapshot loadAll() {
+            return new ManagedTargetSnapshot(version, updatedAt, List.copyOf(profiles.values()), List.copyOf(targets.values()));
+        }
+
+        @Override
+        public void initializeSeed(ManagedTargetSnapshot initial) {
+            initialized = true;
+            version = initial.version();
+            updatedAt = initial.updatedAt();
+            profiles.clear();
+            targets.clear();
+            for (ManagedProfileRecord p : initial.profiles()) profiles.put(p.alias(), p);
+            for (ManagedTargetRecord t : initial.targets()) targets.put(t.target().id(), t);
+        }
+
+        @Override
+        public boolean advanceVersion(long expectedVersion, Instant at) {
+            if (!initialized || version != expectedVersion) {
+                return false;
+            }
+            version++;
+            updatedAt = at;
+            return true;
+        }
+
+        @Override
+        public void upsertProfile(ManagedProfileRecord profile) {
+            profiles.put(profile.alias(), profile);
+        }
+
+        @Override
+        public void upsertTarget(ManagedTargetRecord target) {
+            targets.put(target.target().id(), target);
+        }
+
+        @Override
+        public void deleteTarget(TargetId id) {
+            targets.remove(id);
+        }
+
+        @Override
+        public void deleteProfile(ProfileAlias alias) {
+            profiles.remove(alias);
+        }
+    }
+
+    private static final class MemorySecretStore implements TargetSecretStore {
+        final Map<String, String> stored = new HashMap<>();
+        final AtomicInteger seq = new AtomicInteger();
+
+        @Override
+        public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) {
+            String id = String.format("%048x", seq.incrementAndGet());
+            stored.put(id, alias.value() + ":" + kind.name());
+            return id;
+        }
+
+        @Override
+        public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) {
+            return stored.containsKey(secretId)
+                ? new SecretResolution.Found(SecretValue.of("ok"))
+                : new SecretResolution.Missing();
+        }
+
+        @Override
+        public void deleteIfExists(String secretId) {
+            stored.remove(secretId);
+        }
+    }
+
+    private static final class InMemoryTxManager implements PlatformTransactionManager {
+        private final InMemoryTargetStore store;
+        private InMemoryTargetStore.Checkpoint checkpoint;
+
+        InMemoryTxManager(InMemoryTargetStore store) {
+            this.store = store;
+        }
+
+        @Override
+        public TransactionStatus getTransaction(TransactionDefinition definition) {
+            checkpoint = store.checkpoint();
+            return new SimpleTransactionStatus();
+        }
+
+        @Override
+        public void commit(TransactionStatus status) {
+            checkpoint = null;
+        }
+
+        @Override
+        public void rollback(TransactionStatus status) {
+            if (checkpoint != null) {
+                store.restore(checkpoint);
+                checkpoint = null;
+            }
+        }
+    }
+
+    private static TargetManagementPort.AttachTargetCommand directAttach(String id, String host, String via, SecretValue pw) {
+        return directAttach(1L, id, host, via, pw);
+    }
+
+    private static TargetManagementPort.AttachTargetCommand directAttach(
+        long expectedVersion, String id, String host, String via, SecretValue pw
+    ) {
+        return new TargetManagementPort.AttachTargetCommand(
+            expectedVersion, id, "Display " + id, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            host, 22, "ops", PIN, via, AuthMethod.PASSWORD,
+            null, "/srv", false, null, false,
+            null, pw, null, null, null,
+            "/srv", "/usr/bin/python3", null, null, 12, 4
+        );
+    }
+
+    @Test
+    @DisplayName("attaches, updates with secret keep/replace/clear + eviction, probes connection, and detaches cleanly with audit trail")
+    void fullLifecycleWorksEndToEnd() {
+        ManagedProfileRecord jump = new ManagedProfileRecord(
+            new ProfileAlias("bastion"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("bastion.internal", 22, "jump", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(jump), List.of());
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        MemorySecretStore secretStore = new MemorySecretStore();
+        AtomicBoolean busy = new AtomicBoolean();
+        List<ProfileAlias> evicted = new ArrayList<>();
+        List<AuditEvent> audits = new ArrayList<>();
+        AtomicBoolean failProbe = new AtomicBoolean();
+
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, secretStore,
+            id -> busy.get() ? new ActiveTargetWorkCheck.TargetBusyStatus(1, 0) : new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            (SessionPoolControl) evicted::add,
+            alias -> failProbe.get()
+                ? new SshConnectionTester.ConnectionTestResult.Unreachable("AUTHENTICATION_FAILED", "denied")
+                : new SshConnectionTester.ConnectionTestResult.Reachable(12L),
+            (AuditLog) audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.afterSingletonsInstantiated();
+        assertThat(store.isInitialized()).isTrue();
+
+        // 1. Attach direct Linux node via bastion jump host with write-only password (stored for _ro and _rw = 2 blobs)
+        var attached = svc.attach(directAttach("web01", "10.0.0.10", "bastion", SecretValue.of("pw-1")), "owner-1");
+        assertThat(attached.version()).isEqualTo(2L);
+        assertThat(attached.target().hasStoredPassword()).isTrue();
+        assertThat(secretStore.stored).hasSize(2);
+        assertThat(registry.lookup(new TargetId("web01"))).isInstanceOf(TargetLookup.Found.class);
+        assertThat(audits.getLast().action()).isEqualTo(AuditAction.TARGET_ATTACHED);
+
+        // 2. Test reachable & unreachable
+        assertThat(svc.testConnection(new TargetId("web01"), "owner-1").reachable()).isTrue();
+        failProbe.set(true);
+        assertThat(svc.testConnection(new TargetId("web01"), "owner-1").statusCode()).isEqualTo("AUTHENTICATION_FAILED");
+
+        // 3. Update replacing password and clearing later -> obsolete secrets cleaned & sessions evicted
+        svc.update(new TargetId("web01"), new TargetManagementPort.UpdateTargetCommand(
+            2L, "Web 01 Edited", TargetOs.LINUX, false, ProfileMode.DIRECT,
+            "10.0.0.11", 2222, "ops", PIN, "bastion", AuthMethod.PASSWORD,
+            null, "/srv/v2", false, null, false,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.CLEAR, null, SecretUpdateAction.KEEP, null,
+            null, null, "/srv/v2", null, null, null, 20, 5
+        ), "owner-1");
+        assertThat(secretStore.stored).isEmpty();
+        assertThat(evicted).contains(new ProfileAlias("web01_ro"), new ProfileAlias("web01_rw"));
+        assertThat(registry.lookup(new TargetId("web01"))).isInstanceOf(TargetLookup.Disabled.class);
+        assertThat(audits.getLast().action()).isEqualTo(AuditAction.TARGET_UPDATED);
+
+        // 4. Busy detach blocked with TARGET_BUSY and carries active counts
+        busy.set(true);
+        assertThatThrownBy(() -> svc.detach(new TargetId("web01"), 3L, "owner-1"))
+            .isInstanceOf(TargetManagementException.class)
+            .satisfies(e -> {
+                TargetManagementException ex = (TargetManagementException) e;
+                assertThat(ex.error()).isEqualTo(TargetManagementError.BUSY);
+                assertThat(ex.activeOperations()).isEqualTo(1L);
+                assertThat(ex.openDesktopLeases()).isZero();
+            });
+
+        // 5. Idle detach succeeds
+        busy.set(false);
+        var deleted = svc.detach(new TargetId("web01"), 3L, "owner-1");
+        assertThat(deleted.version()).isEqualTo(4L);
+        assertThat(registry.lookup(new TargetId("web01"))).isInstanceOf(TargetLookup.NotRegistered.class);
+        assertThat(audits.getLast().action()).isEqualTo(AuditAction.TARGET_DETACHED);
+    }
+
+    @Test
+    @DisplayName("rolls back pre-written secret files on tx failure and rejects invalid/conflict inputs")
+    void validatesFailuresAndCleansUpSecretsOnRollback() {
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(), List.of());
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        MemorySecretStore secretStore = new MemorySecretStore();
+        AtomicBoolean failAudit = new AtomicBoolean();
+
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, secretStore,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {
+                if (failAudit.get()) {
+                    throw new IllegalStateException("simulated tx abort");
+                }
+            },
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.afterSingletonsInstantiated();
+
+        // Revision conflict
+        assertThatThrownBy(() -> svc.attach(
+            new TargetManagementPort.AttachTargetCommand(
+                99L, "n1", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null
+            ), "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.REVISION_CONFLICT);
+
+        // ID > 29 chars in direct mode
+        assertThatThrownBy(() -> svc.attach(directAttach("a".repeat(30), "h", null, null), "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // TX failure cleans up pre-written secrets
+        failAudit.set(true);
+        assertThatThrownBy(() -> svc.attach(directAttach("n1", "h", null, SecretValue.of("pw-secret")), "owner"))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(secretStore.stored).isEmpty();
+    }
+
+    @Test
+    @DisplayName("supports EXISTING_PROFILES, WINDOWS runtime, switching direct->existing, reverse-jump eviction, and enforces all jump/secret/pin boundaries")
+    void coversExistingProfilesWindowsAndValidationBoundaries() {
+        ManagedProfileRecord extRo = new ManagedProfileRecord(
+            new ProfileAlias("ext_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ext.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord extRw = new ManagedProfileRecord(
+            new ProfileAlias("ext_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ext.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(extRo, extRw), List.of());
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        MemorySecretStore secretStore = new MemorySecretStore();
+        List<ProfileAlias> evicted = new ArrayList<>();
+        AtomicBoolean failReadProbe = new AtomicBoolean();
+        AtomicBoolean failAudit = new AtomicBoolean();
+
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, secretStore,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            evicted::add,
+            alias -> failReadProbe.get() && alias.value().endsWith("_ro")
+                ? new SshConnectionTester.ConnectionTestResult.Unreachable("AUTHENTICATION_FAILED", "read denied")
+                : new SshConnectionTester.ConnectionTestResult.Reachable(7L),
+            ev -> {
+                if (failAudit.get()) {
+                    throw new IllegalStateException("abort update");
+                }
+            },
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+
+        // Lazy initialize on list()/testConnection() + correlation key truncation/control rejection
+        assertThat(svc.list().version()).isEqualTo(1L);
+
+        // Attach Windows target in EXISTING_PROFILES mode (32-char ID allowed since it does not auto-create _ro/_rw)
+        var winAttached = svc.attach(new TargetManagementPort.AttachTargetCommand(
+            1L, "winbox_existing_30char_target_id", "Win Box", TargetOs.WINDOWS, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null,
+            null, null, false, null, false,
+            null, null, null, "ext_ro", "ext_rw",
+            null, null, "C:\\Work", "C:\\Python\\python.exe", 8, 2
+        ), "o".repeat(150));
+        assertThat(winAttached.version()).isEqualTo(2L);
+        assertThat(winAttached.target().profileMode()).isEqualTo("existing");
+
+        // Attach direct node 'jumpnode', then 'leaf' referencing 'jumpnode_rw' as via jump host
+        var jumpAttached = svc.attach(new TargetManagementPort.AttachTargetCommand(
+            2L, "jumpnode", "Jump", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "jump.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, "/srv", false, null, false,
+            SecretValue.of("pem"), SecretValue.of("pw"), SecretValue.of("phrase"),
+            null, null, "/srv", null, null, null, null, null
+        ), "   ");
+        assertThat(jumpAttached.version()).isEqualTo(3L);
+
+        var leafAttached = svc.attach(new TargetManagementPort.AttachTargetCommand(
+            3L, "leaf", "Leaf", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "leaf.internal", 22, "ops", PIN, "jumpnode_rw", AuthMethod.AGENT,
+            null, "/srv", false, null, false,
+            null, null, null, null, null, "/srv", null, null, null, null, null
+        ), "bad\nactor");
+        assertThat(leafAttached.version()).isEqualTo(4L);
+
+        // Test connection where write succeeds but read fails
+        failReadProbe.set(true);
+        var partialFail = svc.testConnection(new TargetId("jumpnode"), "owner");
+        assertThat(partialFail.reachable()).isFalse();
+        assertThat(partialFail.statusCode()).isEqualTo("AUTHENTICATION_FAILED");
+        failReadProbe.set(false);
+
+        // Updating jumpnode evicts reverse jump dependent 'leaf_rw' + self-jump rejected
+        assertThatThrownBy(() -> svc.update(new TargetId("jumpnode"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Jump", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "jump.internal", 22, "ops", PIN, "jumpnode_rw", AuthMethod.KEY,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, "/srv", null, null, null, null, null
+        ), "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // Update jumpnode host -> reverse dependent leaf_rw is evicted; DB failure during update rolls back new secret
+        int secretCountBefore = secretStore.stored.size();
+        failAudit.set(true);
+        assertThatThrownBy(() -> svc.update(new TargetId("jumpnode"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Jump", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "jump2.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.REPLACE, SecretValue.of("new-pem"), SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, "/srv", null, null, null, null, null
+        ), "owner")).isInstanceOf(IllegalStateException.class);
+        assertThat(secretStore.stored).hasSize(secretCountBefore);
+        failAudit.set(false);
+
+        evicted.clear();
+        var jumpUpdated = svc.update(new TargetId("jumpnode"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Jump", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "jump2.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, "/srv", null, null, null, null, null
+        ), "owner");
+        assertThat(jumpUpdated.version()).isEqualTo(5L);
+        assertThat(evicted).contains(new ProfileAlias("leaf_ro"), new ProfileAlias("leaf_rw"));
+
+        // Detaching jumpnode while leaf still uses jumpnode_rw as jump host fails with PROFILE_IN_USE
+        assertThatThrownBy(() -> svc.detach(new TargetId("jumpnode"), 5L, "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.PROFILE_IN_USE);
+
+        // Switch leaf from DIRECT -> EXISTING_PROFILES (orphaned leaf_ro/leaf_rw deleted) and convert OS Linux -> Windows
+        var leafSwitched = svc.update(new TargetId("leaf"), new TargetManagementPort.UpdateTargetCommand(
+            5L, "Leaf Ext", TargetOs.WINDOWS, false, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null,
+            null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ext_ro", "ext_rw", null, null, "C:\\Leaf", null, 5, 2
+        ), "owner");
+        assertThat(leafSwitched.version()).isEqualTo(6L);
+        assertThat(leafSwitched.target().profileMode()).isEqualTo("existing");
+
+        // Now jumpnode can be detached cleanly and stored secrets removed
+        var jumpDetached = svc.detach(new TargetId("jumpnode"), 6L, "owner");
+        assertThat(jumpDetached.version()).isEqualTo(7L);
+        assertThat(secretStore.stored).isEmpty();
+
+        // Validation & lifecycle rejection matrix
+        assertThatThrownBy(() -> svc.attach(directAttach(7L, "leaf", "h", null, null), "o"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.ALREADY_EXISTS);
+        assertThatThrownBy(() -> svc.update(new TargetId("missing"), new TargetManagementPort.UpdateTargetCommand(
+            7L, null, TargetOs.LINUX, true, null, null, 22, null, null, null, null,
+            null, null, false, null, false, null, null, null, null, null, null,
+            "ext_ro", "ext_rw", null, null, null, null, null, null
+        ), "o")).extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.NOT_FOUND);
+        assertThatThrownBy(() -> svc.detach(new TargetId("missing"), 7L, "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.NOT_FOUND);
+        assertThatThrownBy(() -> svc.testConnection(new TargetId("missing"), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.NOT_FOUND);
+
+        // Invalid attach/update field combinations
+        List<TargetManagementPort.AttachTargetCommand> invalidAttaches = List.of(
+            // Self-jump via _ro
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad1", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, "bad1_ro", AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null),
+            // Unknown via
+            directAttach(7L, "bad2", "h.internal", "no_such_via", null),
+            // Invalid port
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad3", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 70000, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null),
+            // Invalid pin
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad4", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", "SHA256:short", null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null),
+            // Windows target with POSIX workdir
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad5", null, TargetOs.WINDOWS, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, "/posix", false, null, false, null, null, null, null, null, null, null, null, null, null, null),
+            // Windows target with tty=true
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad6", null, TargetOs.WINDOWS, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, true, null, null, null, null, null, null, null, null, null, null, null),
+            // Linux target with windowsWorkdir
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad7", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, "C:\\Win", null, null, null),
+            // Existing mode with identical read & write profiles
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad8", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null, null, null, false, null, false,
+                null, null, null, "ext_rw", "ext_rw", null, null, null, null, null, null),
+            // Existing mode with missing profile
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad9", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null, null, null, false, null, false,
+                null, null, null, "ext_ro", "missing_rw", null, null, null, null, null, null),
+            // Out-of-range queueCapacity
+            new TargetManagementPort.AttachTargetCommand(
+                7L, "bad10", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, 2000, null),
+            // Oversized password secret > 4096 bytes
+            directAttach(7L, "bad11", "h.internal", null, SecretValue.of("p".repeat(5000)))
+        );
+        for (TargetManagementPort.AttachTargetCommand bad : invalidAttaches) {
+            assertThatThrownBy(() -> svc.attach(bad, "o"))
+                .isInstanceOf(TargetManagementException.class)
+                .extracting(e -> ((TargetManagementException) e).error())
+                .isEqualTo(TargetManagementError.INVALID_CONFIG);
+        }
+
+        // Null secretStore rejects stored secret write with SECRET_ERROR
+        TargetManagementService noVaultSvc = new TargetManagementService(
+            registry, store, null, id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {}, alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        assertThatThrownBy(() -> noVaultSvc.attach(directAttach(7L, "nv1", "h.internal", null, SecretValue.of("pw")), "o"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.SECRET_ERROR);
+
+        // Additional boundary validations: null OS, alias collisions, cyclic/deep jump chains, profile_in_use on readProfile, empty REPLACE secret, snapshot negative version
+        assertThatThrownBy(() -> new ManagedTargetSnapshot(-1L, NOW, List.of(), List.of()))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            7L, "   ", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "h", 22, "ops", PIN, null, AuthMethod.KEY, null, null, false, null, false,
+            null, null, null, null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            7L, "noos", null, null, true, ProfileMode.DIRECT,
+            "h", 22, "ops", PIN, null, AuthMethod.KEY, null, null, false, null, false,
+            null, null, null, null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.attach(directAttach(7L, "ext", "h.internal", null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.PROFILE_IN_USE);
+        assertThatThrownBy(() -> svc.update(new TargetId("winbox_existing_30char_target_id"), new TargetManagementPort.UpdateTargetCommand(
+            7L, null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "h.internal", 22, "ops", PIN, null, AuthMethod.KEY, null, null, false, null, false,
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.update(new TargetId("leaf"), new TargetManagementPort.UpdateTargetCommand(
+            7L, null, null, true, ProfileMode.DIRECT,
+            "h.internal", 22, "ops", PIN, null, AuthMethod.KEY, null, null, false, null, false,
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.update(new TargetId("leaf"), new TargetManagementPort.UpdateTargetCommand(
+            7L, null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null, "ext_rw", "ext_rw", null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.update(new TargetId("leaf"), new TargetManagementPort.UpdateTargetCommand(
+            7L, null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null, "ext_ro", "missing_rw", null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.update(new TargetId("leaf"), new TargetManagementPort.UpdateTargetCommand(
+            7L, null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "leaf.internal", 22, "ops", PIN, null, AuthMethod.PASSWORD, null, null, false, null, false,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.REPLACE, null, SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // Whitespace host, oversized optional keyRef, and >5-hop / cyclic jump chain checks
+        assertThatThrownBy(() -> svc.attach(directAttach(7L, "badhost", "bad host", null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            7L, "longref", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "h.internal", 22, "ops", PIN, null, AuthMethod.KEY, "k".repeat(1025), null, false, null, false,
+            null, null, null, null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // Seed deep/cyclic jump profiles + shared readProfile for delete PROFILE_IN_USE verification
+        ManagedProfileRecord j1 = new ManagedProfileRecord(new ProfileAlias("j1"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("j1.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("j2")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord j2 = new ManagedProfileRecord(new ProfileAlias("j2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("j2.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("j1")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord chainStart = new ManagedProfileRecord(new ProfileAlias("c1"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("c1.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("c2")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord c2 = new ManagedProfileRecord(new ProfileAlias("c2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("c2.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("c3")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord c3 = new ManagedProfileRecord(new ProfileAlias("c3"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("c3.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("c4")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord c4 = new ManagedProfileRecord(new ProfileAlias("c4"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("c4.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("c5")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord c5 = new ManagedProfileRecord(new ProfileAlias("c5"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("c5.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("c6")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord c6 = new ManagedProfileRecord(new ProfileAlias("c6"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("c6.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedTargetSnapshot jumpSeed = new ManagedTargetSnapshot(1L, NOW, List.of(j1, j2, chainStart, c2, c3, c4, c5, c6, extRo, extRw), List.of());
+        InMemoryTargetStore jumpStore = new InMemoryTargetStore();
+        TargetManagementService jumpSvc = new TargetManagementService(
+            new LiveTargetRegistry(jumpSeed, new Sha256Digester()), jumpStore, secretStore,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {}, new InMemoryTxManager(jumpStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), jumpSeed
+        );
+        jumpSvc.afterSingletonsInstantiated();
+        assertThatThrownBy(() -> jumpSvc.attach(directAttach(1L, "cyc", "h.internal", "j1", null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> jumpSvc.attach(directAttach(1L, "deep", "h.internal", "c1", null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // Detaching a target whose owned profile is used by another target's readProfile fails with PROFILE_IN_USE
+        jumpSvc.attach(directAttach(1L, "owner1", "h.internal", null, null), "o");
+        jumpSvc.attach(new TargetManagementPort.AttachTargetCommand(
+            2L, "borrower", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, "owner1_ro", "owner1_rw", null, null, null, null, null, null), "o");
+        assertThatThrownBy(() -> jumpSvc.detach(new TargetId("owner1"), 3L, "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.PROFILE_IN_USE);
+    }
+
+    @Test
+    @DisplayName("rejects invalid identifiers, mismatched existing profiles, direct-alias hijack, concurrent CAS conflicts, and preserves matching desktop settings")
+    void enforcesDomainInvariantsAndConcurrencyConflicts() {
+        ManagedProfileRecord extRo = new ManagedProfileRecord(
+            new ProfileAlias("ex_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            true, Setting.given("svc/k"), null, null, null, NOW
+        );
+        ManagedProfileRecord extRw = new ManagedProfileRecord(
+            new ProfileAlias("ex_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_WRITE, TtyMode.TTY),
+            true, Setting.given("svc/k"), null, null, null, NOW
+        );
+        ManagedProfileRecord ext2Ro = new ManagedProfileRecord(
+            new ProfileAlias("ex2_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord ext2Rw = new ManagedProfileRecord(
+            new ProfileAlias("ex2_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord otherHostRw = new ManagedProfileRecord(
+            new ProfileAlias("other_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("other.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord hijackRo = new ManagedProfileRecord(
+            new ProfileAlias("hijack_ro"), new TargetId("other_owner"), TargetOrigin.MANAGED,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        // Existing target with desktop settings & credentialRevision = v2 to test preservation & revision bump collision
+        io.github.jaeseongs95.opermand.domain.target.Target deskTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            new TargetId("desknode"),
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Desk"),
+            new ProfileAlias("ex_ro"), new ProfileAlias("ex_rw"), new ProfileAlias("v2"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            Setting.unset(), new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.ManagedXvnc(
+                io.github.jaeseongs95.opermand.domain.target.Toggle.ON,
+                new io.github.jaeseongs95.opermand.domain.target.DesktopGeometry(1280, 720)),
+            Setting.unset()
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(
+            1L, NOW, List.of(extRo, extRw, ext2Ro, ext2Rw, otherHostRw, hijackRo),
+            List.of(new ManagedTargetRecord(deskTarget, TargetOrigin.MANAGED, NOW))
+        );
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        MemorySecretStore secretStore = new MemorySecretStore();
+
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, secretStore,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
+            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        svc.afterSingletonsInstantiated();
+
+        // Bad targetId chars, blank/bad profile aliases, control chars in host, mismatched existing profiles -> INVALID_CONFIG
+        for (TargetManagementPort.AttachTargetCommand bad : List.of(
+            directAttach(1L, "BAD_UPPER", "h.internal", null, null),
+            directAttach(1L, "ctlhost", "bad\u0001host", null, null),
+            new TargetManagementPort.AttachTargetCommand(
+                1L, "ex1", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null, null, null, false, null, false,
+                null, null, null, "   ", "ex_rw", null, null, null, null, null, null),
+            new TargetManagementPort.AttachTargetCommand(
+                1L, "ex2", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null, null, null, false, null, false,
+                null, null, null, "BAD!ALIAS", "ex_rw", null, null, null, null, null, null),
+            new TargetManagementPort.AttachTargetCommand(
+                1L, "ex3", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null, null, null, false, null, false,
+                null, null, null, "ex_ro", "other_rw", null, null, null, null, null, null)
+        )) {
+            assertThatThrownBy(() -> svc.attach(bad, "owner"))
+                .extracting(e -> ((TargetManagementException) e).error())
+                .isEqualTo(TargetManagementError.INVALID_CONFIG);
+        }
+
+        // Preserve desktop settings on Linux->Linux update + switch profiles (bumps v2 -> v3 safely)
+        var deskUpdated = svc.update(new TargetId("desknode"), new TargetManagementPort.UpdateTargetCommand(
+            1L, "Desk Renamed", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ex2_ro", "ex2_rw", "/srv", null, null, null, null, null
+        ), "owner");
+        assertThat(deskUpdated.version()).isEqualTo(2L);
+        assertThat(deskUpdated.target().credentialRevision()).isEqualTo("v3");
+
+        // Attach 'hijack' using existing profiles then attempt switch to DIRECT while 'hijack_ro' belongs to other_owner -> PROFILE_IN_USE
+        svc.attach(new TargetManagementPort.AttachTargetCommand(
+            2L, "hijack", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, "ex_ro", "ex_rw", null, null, null, null, null, null), "owner");
+        assertThatThrownBy(() -> svc.update(new TargetId("hijack"), new TargetManagementPort.UpdateTargetCommand(
+            3L, null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, null, AuthMethod.KEY, "~/.ssh/id", "/srv", true, "svc/k", true,
+            null, null, null, null, null, null, null, null, "/srv", null, null, null, null, null
+        ), "owner"))
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.PROFILE_IN_USE);
+
+        // Simulate concurrent advanceVersion() failure -> REVISION_CONFLICT
+        ManagedTargetStore racingCasStore = new ManagedTargetStore() {
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() { return store.loadAll(); }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return false; }
+            @Override public void upsertProfile(ManagedProfileRecord profile) {}
+            @Override public void upsertTarget(ManagedTargetRecord target) {}
+            @Override public void deleteTarget(TargetId id) {}
+            @Override public void deleteProfile(ProfileAlias alias) {}
+        };
+        TargetManagementService casSvc = new TargetManagementService(
+            registry, racingCasStore, secretStore,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        casSvc.afterSingletonsInstantiated();
+        assertThatThrownBy(() -> casSvc.attach(directAttach(3L, "race1", "h.internal", null, null), "owner"))
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.REVISION_CONFLICT);
+    }
+}

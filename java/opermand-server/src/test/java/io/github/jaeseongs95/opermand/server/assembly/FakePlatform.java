@@ -1,9 +1,7 @@
 package io.github.jaeseongs95.opermand.server.assembly;
 
-import java.util.List;
 import java.util.Objects;
 
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
@@ -16,8 +14,6 @@ import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
 import io.github.jaeseongs95.opermand.app.remote.UnsupportedReason;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
 import io.github.jaeseongs95.opermand.domain.command.TargetRule;
@@ -96,11 +92,6 @@ final class FakePlatform implements TargetPlatform {
     public ElevationPlan elevationPlan() {
         return os == TargetOs.WINDOWS ? new ElevationPlan.NotSupported()
             : new ElevationPlan.SudoNonInteractive(new FixedRemoteCommand("sudo-probe", "sudo -n true"));
-    }
-
-    @Override
-    public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
-        return new AgentCliPlan(release.provider(), release, List.of(new FixedRemoteCommand("unpack", "tar -xzf package.tgz")));
     }
 
     @Override

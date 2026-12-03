@@ -8,8 +8,8 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
  * The per-execution {@link DispatchGuard} created by {@link DispatchChecks#guardFor(OperationId)} for one run of an operation. An execution may cross to
- * its target in several remote steps (a Windows link probe and administrator check before an SFTP transfer, a file upload followed by {@code chmod}, an agent CLI
- * preparation, upload and unpack), and each step calls {@link #beforeDispatch()} after opening its channel.
+ * its target in several remote steps (a Windows link probe and administrator check before an SFTP transfer, a file upload followed by {@code chmod}),
+ * and each step calls {@link #beforeDispatch()} after opening its channel.
  *
  * <p>The start check, the start audit and the {@code STARTING -> RUNNING} journal transition belong to the start of the execution, not to each transport channel: the
  * first call runs {@link DispatchChecks#beforeDispatch(OperationId)}; once that call succeeds, subsequent calls on the same execution return without repeating the audit

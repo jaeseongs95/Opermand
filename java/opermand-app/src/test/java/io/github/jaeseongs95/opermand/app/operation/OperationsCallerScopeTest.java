@@ -32,7 +32,6 @@ import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
@@ -44,8 +43,6 @@ import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.approval.MaintenanceState;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
@@ -248,11 +245,6 @@ class OperationsCallerScopeTest {
 
             @Override
             public ElevationPlan elevationPlan() {
-                throw new IllegalStateException("unused");
-            }
-
-            @Override
-            public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
                 throw new IllegalStateException("unused");
             }
 

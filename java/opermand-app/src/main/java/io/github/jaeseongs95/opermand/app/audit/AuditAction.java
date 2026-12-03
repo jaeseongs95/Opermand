@@ -30,7 +30,13 @@ public enum AuditAction {
     /** A device token was revoked by the owner (stage 4 design B-2 / B-12). */
     DEVICE_TOKEN_REVOKED("device-token-revoked", AuditSubjectKind.DEVICE),
     /** A {@code files stat} read recorded with its caller {@code operationKey} as correlation key (stage 4 design B-12 / B-14). */
-    FILES_STAT("files-stat", AuditSubjectKind.NONE);
+    FILES_STAT("files-stat", AuditSubjectKind.NONE),
+    /** A target server was attached dynamically via admin management. */
+    TARGET_ATTACHED("target-attached", AuditSubjectKind.TARGET),
+    /** A target server configuration or status was updated dynamically via admin management. */
+    TARGET_UPDATED("target-updated", AuditSubjectKind.TARGET),
+    /** A target server was detached dynamically via admin management. */
+    TARGET_DETACHED("target-detached", AuditSubjectKind.TARGET);
 
     private final String wire;
     private final AuditSubjectKind subjectKind;

@@ -14,7 +14,7 @@ Command output is read separately. Even if a request record remains, its output 
 
 ## Server management
 
-Select a server explicitly before managing its policies and command-line tools. The filter server for the operations list and the policy-editing server are separate states. Navigating from a request to that server's policy does not change the original list filter.
+On `/servers`, the **Targets** tab lets owners attach new SSH servers, test SSH reachability, toggle enabled status, edit connection settings or write-only encrypted credentials, and detach idle servers without restarting the bridge. Detaching a server requires two-step confirmation and is refused if non-terminal operations or open remote desktop leases remain on that target. Select a server explicitly before managing its policies and capacity overrides. The filter server for the operations list and the policy-editing server are separate states. Navigating from a request to that server's policy does not change the original list filter.
 
 Policies distinguish among saved values, in-progress drafts, and review/save results. When switching to another server, in-memory drafts are preserved per server, but refreshing or closing the page discards them. Credentials and policy drafts are never stored in persistent browser storage.
 

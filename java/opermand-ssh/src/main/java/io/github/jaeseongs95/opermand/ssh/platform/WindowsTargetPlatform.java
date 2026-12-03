@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.ssh.platform;
 
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.FixedRemoteCommand;
@@ -12,8 +11,6 @@ import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
 import io.github.jaeseongs95.opermand.app.remote.UnsupportedReason;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
@@ -31,7 +28,6 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -43,12 +39,12 @@ import org.springframework.stereotype.Component;
 /**
  * What differs about a Windows target running Windows PowerShell 5.1 over the Win32-OpenSSH server: the path grammar with its allowed-root rule, the capabilities, the
  * wrapping of a command for PowerShell (an encoded command that reports errors, silences progress records and stays under the 8000-character limit of the shell), the
- * Python receiver, the lack of {@code chmod} in its SFTP server, the check of an administrator connection, and the fixed commands of an agent CLI installation (stage 3
+ * Python receiver, the lack of {@code chmod} in its SFTP server, and the check of an administrator connection (stage 3
  * design 2.3). The class has no operating-system test in it: it is the {@link TargetPlatform} the registry finds for {@code TargetOs.WINDOWS}.
  *
- * <p>Everything this class makes is run on the target, not here: PowerShell, {@code python.exe} and {@code tar.exe} are programs of the target. Java cannot replace
+ * <p>Everything this class makes is run on the target, not here: PowerShell and {@code python.exe} are programs of the target. Java cannot replace
  * them because the target is another machine that has no JVM and the work is to run what the owner approved there; they are a product feature and not a helper of this
- * server (docs/external-programs). Nothing here starts a process on this server. The fixed commands hold no text of a caller.
+ * server (docs/external-programs). Nothing here starts a process on this server.
  *
  * <p>{@link #execReply()} is {@link ExecReply#AWAITED} for now, the same as for POSIX targets. Whether Win32-OpenSSH answers the {@code exec} request is shown by the
  * Windows tests against a real server (S3-RW-01); if it does not, this method answers {@link ExecReply#NOT_AWAITED} and nothing else changes.
@@ -190,29 +186,9 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         return new ElevationPlan.WindowsAdministratorCheck(new FixedRemoteCommand("admin-probe", wrapper.wrap(ADMINISTRATOR_PROBE).commandLine()));
     }
 
-    /**
-     * The fixed PowerShell command that unpacks a release under the profile folder of the account: {@code tar.exe} (Windows 10 version 1803 and later; the target's own) on
-     * the package file the installer uploaded. It is the only command of the installation; the installer does the rest over SFTP. Unchecked against a real Windows server
-     * (S3-RW).
-     */
-    @Override
-    public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
-        AgentCliLayout layout = new AgentCliLayout(intent.provider(), release);
-        // The one command: unpack the package where the installer put it, and end with the exit code of tar.exe.
-        List<FixedRemoteCommand> commands = new ArrayList<>();
-        String unpackScript = "Set-Location -LiteralPath " + profilePath(layout.partialDirectory()) + ";tar.exe -xzf package.tgz;exit $LASTEXITCODE";
-        commands.add(new FixedRemoteCommand(AgentCliPlan.UNPACK_STEP, wrapper.wrap(unpackScript).commandLine()));
-        return new AgentCliPlan(intent.provider(), release, commands);
-    }
-
     /** Whether the server of a Windows target answers the {@code exec} request is shown by the real-server tests; see the class comment. */
     @Override
     public ExecReply execReply() {
         return ExecReply.AWAITED;
-    }
-
-    /** A path under the profile folder, as a PowerShell expression; the relative part is made of validated release parts and has no character PowerShell reads. */
-    private static String profilePath(String relative) {
-        return "(Join-Path $env:USERPROFILE '" + relative.replace('/', '\\') + "')";
     }
 }

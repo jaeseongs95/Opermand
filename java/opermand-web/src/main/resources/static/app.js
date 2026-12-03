@@ -384,7 +384,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       break;
     case '/servers':
     case '/settings':
-      await renderServersView(viewRoot, { isStale });
+      await renderServersView(viewRoot, { isStale, session: currentSession });
       break;
     case '/bridge':
       await renderBridgeView(viewRoot, { registerCleanup, isStale, session: currentSession });

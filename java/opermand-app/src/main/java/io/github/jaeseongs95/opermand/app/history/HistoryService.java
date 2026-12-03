@@ -22,11 +22,9 @@ import io.github.jaeseongs95.opermand.domain.error.HistoryErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
-import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
@@ -41,7 +39,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
  * <ul>
  * <li>an operation whose target is no longer registered is not listed ;</li>
  * <li>every listed operation says whether its target is still as it ran ({@code ACTIVE}), was changed or is switched off;</li>
- * <li>an agent CLI installation is listed only while its target is enabled with the revision and the write profile it was approved for ;</li>
  * <li>a page holds at most {@value #PAGE_SIZE} entries and about {@value #RESPONSE_BYTES} bytes of text; the first entry that alone is larger than the limit is
  * {@code HISTORY_ENTRY_TOO_LARGE}, and a page that fills up early continues exactly after its last entry ;</li>
  * <li>one request reads a bounded number of rows. When that many rows were read and the page is still not full (because the rows that are not listed come in a long run),
@@ -161,15 +158,12 @@ public class HistoryService {
         return new HistoryCursor.After(last.operation().createdAt(), last.operation().id());
     }
 
-    /** {@code Optional} here has the one meaning "not listed": the target is not registered, or an installation is not bound to the target as it is now. */
+    /** {@code Optional} here has the one meaning "not listed": the target is not registered. */
     private Optional<TargetStatus> statusOf(Operation operation) {
         return switch (targets.lookup(operation.targetId())) {
             case TargetLookup.NotRegistered notRegistered -> Optional.empty();
-            case TargetLookup.Disabled disabled -> operation.kind() == OperationKind.AGENT_CLI ? Optional.empty() : Optional.of(TargetStatus.DISABLED);
-            case TargetLookup.Found found -> {
-                TargetStatus status = isAsItRan(operation, found.target()) ? TargetStatus.ACTIVE : TargetStatus.CHANGED;
-                yield operation.kind() == OperationKind.AGENT_CLI && status != TargetStatus.ACTIVE ? Optional.empty() : Optional.of(status);
-            }
+            case TargetLookup.Disabled disabled -> Optional.of(TargetStatus.DISABLED);
+            case TargetLookup.Found found -> Optional.of(isAsItRan(operation, found.target()) ? TargetStatus.ACTIVE : TargetStatus.CHANGED);
         };
     }
 
@@ -186,7 +180,6 @@ public class HistoryService {
                 + utf8(source.displayContext().value());
             case UploadInput upload -> utf8(upload.remotePath().value()) + utf8(upload.fileName().value());
             case DownloadInput download -> utf8(download.remotePath().value()) + utf8(download.callerContext().value()) + utf8(download.displayContext().value());
-            case AgentCliInput agentCli -> 0L;
         };
         if (operation.settlement() instanceof Settlement.Settled settled && settled.result() instanceof RecordedResult.Executed executed) {
             for (String text : executed.outcome().texts()) {

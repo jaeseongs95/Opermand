@@ -306,7 +306,6 @@ public class TransferOutcomes {
             case FILE_CHANGED -> "The file differs from the approved content or state.";
             case INVALID_REQUEST -> "The file request is not valid.";
             case WINDOWS_COMMAND_TOO_LARGE -> "The command line for the Windows target is too long.";
-            case INSTALL_FAILED -> "The installation failed.";
             case UNTRUSTED_OWNER, MISSING_DACL, UNSAFE_ANCESTOR, UNTRUSTED_WRITER, UNSUPPORTED_ACE, SECURITY_DESCRIPTOR_TOO_LARGE ->
                 "The ownership and access checks of the target refused the file.";
         };

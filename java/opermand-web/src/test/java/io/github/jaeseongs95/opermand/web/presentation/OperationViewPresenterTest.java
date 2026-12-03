@@ -76,10 +76,6 @@ import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
 import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliAction;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliProviderId;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliRequest;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.contract.CloseData;
 import io.github.jaeseongs95.opermand.domain.contract.DesktopSessionStateWire;
 import io.github.jaeseongs95.opermand.domain.contract.FileAccessModeWire;
@@ -115,7 +111,6 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.Admission;
-import io.github.jaeseongs95.opermand.domain.operation.AgentCliInput;
 import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
 import io.github.jaeseongs95.opermand.domain.operation.AuditState;
 import io.github.jaeseongs95.opermand.domain.operation.CancellationRequest;
@@ -188,7 +183,6 @@ class OperationViewPresenterTest {
     private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
     private static final Digest SHA = new Digest("a".repeat(64));
     private static final TargetRevision REV = TargetRevision.of("b".repeat(64));
-    private static final AgentCliProviderId CODEX = AgentCliProviderId.parse("codex");
     private static final OwnerId OWNER = new OwnerId("owner");
     private static final OperationId OP_ID = new OperationId("1".repeat(48));
     private static final ArtifactId ART_ID = new ArtifactId("2".repeat(48));
@@ -259,7 +253,7 @@ class OperationViewPresenterTest {
     }
 
     @Test
-    @DisplayName("presentAdminOperationView and presentOperation cover AGENT_CLI, UPLOAD, DOWNLOAD, reconciliations, and execution reasons")
+    @DisplayName("presentAdminOperationView and presentOperation cover UPLOAD, DOWNLOAD, reconciliations, and execution reasons")
     void presentOperationsAndReconciliations() {
         StubArtifactRegistry artifacts = new StubArtifactRegistry();
         StubOutputManifestStore outputs = new StubOutputManifestStore();
@@ -268,18 +262,7 @@ class OperationViewPresenterTest {
         OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
             artifacts, outputs, payloads, journal, null, null);
 
-        // 1. AGENT_CLI with Failed reconciliation
-        Operation cliOp = restoreOp(OP_ID, VALID_KEY, OperationKind.AGENT_CLI, new AgentCliInput(SHA), OperationState.FAILED,
-            ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.At(NOW.plusSeconds(60)),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
-            AuditState.FAILED, new ReconciledAs(new ReconciliationEvidence.Failed(), NOW));
-        AdminOperationView cliView = presenter.presentAdminOperationView(cliOp, true, null);
-        assertThat(cliView.kind()).isEqualTo("agent_cli");
-        assertThat(cliView.reconciliation().outcome()).isEqualTo("failed");
-        assertThat(cliView.auditFailure()).isTrue();
-        assertThat(cliView.failed()).isTrue();
-
-        // 2. UPLOAD with Completed(OwnerConfirmed) reconciliation + denied decision diagnostic
+        // 1. UPLOAD with Completed(OwnerConfirmed) reconciliation + denied decision diagnostic
         FileBinding binding = FileBinding.of("default", REV.hex());
         UploadInput uploadInput = new UploadInput(ART_ID, new PosixRemotePath("/tmp/up.bin"), new FileName("up.bin"), 10L, SHA, OverwriteMode.REPLACE, Elevation.NONE, binding, UploadProtocol.MCP_JSON_V1);
         Operation uploadOp = restoreOp(OP_ID, VALID_KEY, OperationKind.UPLOAD, uploadInput, OperationState.COMPLETED,
@@ -604,7 +587,7 @@ class OperationViewPresenterTest {
         assertThat(td.targets().get(1).gui().status()).isEqualTo(GuiStatusWire.CONFIGURED);
         assertThat(td.targets().get(0).filePolicy().mode()).isEqualTo(FileAccessModeWire.SSH_ACCOUNT_PERMISSIONS);
 
-        // 2. Non-matching short requestKey, AuditState.FAILED, AGENT_CLI via presentOperation & Unsettled via presentAdminOperationView,
+        // 2. Non-matching short requestKey, AuditState.FAILED via presentOperation & Unsettled via presentAdminOperationView,
         //    verified reconciliation evidence, NoResult failed flags for DENIED/EXPIRED/UNKNOWN/CANCELLED
         StubArtifactRegistry artifacts = new StubArtifactRegistry();
         StubOutputManifestStore outputs = new StubOutputManifestStore();
@@ -612,21 +595,22 @@ class OperationViewPresenterTest {
         OperationViewPresenter p = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
             artifacts, outputs, payloads, new StubJournal(), null, null);
 
-        Operation unsettledCli = restoreOp(OP_ID, VALID_KEY, OperationKind.AGENT_CLI, new AgentCliInput(SHA), OperationState.RUNNING,
+        CommandInput dummyCmd = new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT);
+        Operation unsettledCmd = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, dummyCmd, OperationState.RUNNING,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Unsettled(), AuditState.FAILED, null);
-        AdminOperationView cliUnsettledView = p.presentAdminOperationView(unsettledCli, false, null);
-        assertThat(cliUnsettledView.finishedAt()).isNull();
-        OperationData cliOpData = p.presentOperation(unsettledCli, false, null);
-        assertThat(cliOpData.operationKey()).isEqualTo(VALID_KEY);
-        assertThat(cliOpData.auditFailure()).isTrue();
+        AdminOperationView cmdUnsettledView = p.presentAdminOperationView(unsettledCmd, false, null);
+        assertThat(cmdUnsettledView.finishedAt()).isNull();
+        OperationData cmdOpData = p.presentOperation(unsettledCmd, false, null);
+        assertThat(cmdOpData.operationKey()).isEqualTo(VALID_KEY);
+        assertThat(cmdOpData.auditFailure()).isTrue();
 
-        Operation verifiedCli = restoreOp(OP_ID, VALID_KEY, OperationKind.AGENT_CLI, new AgentCliInput(SHA), OperationState.COMPLETED,
+        Operation verifiedCmd = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, dummyCmd, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             AuditState.NONE,
             new ReconciledAs(new ReconciliationEvidence.Completed(new CompletionEvidence.CommandExited(0)), NOW));
-        assertThat(p.presentAdminOperationView(verifiedCli, false, null).reconciliation().evidenceKind()).isEqualTo("verified");
+        assertThat(p.presentAdminOperationView(verifiedCmd, false, null).reconciliation().evidenceKind()).isEqualTo("verified");
 
         for (OperationState st : List.of(OperationState.DENIED, OperationState.EXPIRED, OperationState.UNKNOWN, OperationState.CANCELLED)) {
             ApprovalMode mode = (st == OperationState.DENIED || st == OperationState.EXPIRED) ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;

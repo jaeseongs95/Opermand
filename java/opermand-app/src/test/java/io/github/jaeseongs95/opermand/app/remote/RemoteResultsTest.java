@@ -9,8 +9,6 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import io.github.jaeseongs95.opermand.app.cli.CliVersion;
-import io.github.jaeseongs95.opermand.app.cli.RemoteStatus;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
@@ -70,17 +68,6 @@ class RemoteResultsTest {
             case ElevationResult.Denied denied -> "denied";
             case ElevationResult.NotApplicable notApplicable -> "not-applicable";
             case ElevationResult.Unavailable unavailable -> "unavailable";
-        };
-    }
-
-    private static String name(AgentCliInstallResult result) {
-        return switch (result) {
-            case AgentCliInstallResult.Installed installed -> "installed";
-            case AgentCliInstallResult.Reused reused -> "reused";
-            case AgentCliInstallResult.Refused refused -> "refused";
-            case AgentCliInstallResult.RolledBack rolledBack -> "rolled-back";
-            case AgentCliInstallResult.Unconfirmed unconfirmed -> "unconfirmed";
-            case AgentCliInstallResult.NotDispatched notDispatched -> "not-dispatched";
         };
     }
 
@@ -220,35 +207,6 @@ class RemoteResultsTest {
         assertThat(name(new ProfileLookup.NotConfigured(alias))).isEqualTo("not-configured:jump-1");
         assertThat(name(new ProfileLookup.Found(profile))).isEqualTo("found");
         assertThatThrownBy(() -> new ProfileLookup.Found(null)).isInstanceOf(NullPointerException.class);
-    }
-
-    @Test
-    @DisplayName("S3-AG-05 S3-AG-06 S3-AG-08 an installation is installed, reused, refused, rolled back, unconfirmed or not dispatched; a failed-removal count is not negative")
-    void installResults() {
-        CliVersion version = new CliVersion("1.2.3");
-        List<AgentCliInstallResult> all = List.of(new AgentCliInstallResult.Installed(version, 0, T0), new AgentCliInstallResult.Reused(version),
-            new AgentCliInstallResult.Refused(AgentCliRefusal.PACKAGE_INTEGRITY_MISMATCH),
-            new AgentCliInstallResult.RolledBack(AgentCliRefusal.INSTALL_COMMAND_FAILED, new RestoreEvidence(T0), 1),
-            new AgentCliInstallResult.Unconfirmed(new UnconfirmedCause.TransportLost(), 2), new AgentCliInstallResult.NotDispatched(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(all.stream().map(RemoteResultsTest::name).toList()).containsExactly("installed", "reused", "refused", "rolled-back", "unconfirmed", "not-dispatched");
-        assertThat(new AgentCliInstallResult.Installed(version, 0, T0).cleanupFailures()).isZero();
-        assertThatThrownBy(() -> new AgentCliInstallResult.Installed(version, -1, T0)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AgentCliInstallResult.Unconfirmed(new UnconfirmedCause.TransportLost(), -1)).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    @DisplayName("S3-AG-07 a status answer carries the installation, its revision and the login state; a failed question changes nothing")
-    void statusResults() {
-        AgentCliStatusResult observed = new AgentCliStatusResult.Observed(new RemoteStatus.NotFound(), DIGEST, LoginState.NOT_INSTALLED);
-        AgentCliStatusResult failed = new AgentCliStatusResult.Failed(TransferFailureCause.TRANSPORT_LOST);
-        for (AgentCliStatusResult result : List.of(observed, failed)) {
-            String text = switch (result) {
-                case AgentCliStatusResult.Observed seen -> "observed:" + seen.login();
-                case AgentCliStatusResult.Failed lost -> "failed:" + lost.cause();
-            };
-            assertThat(text).isNotBlank();
-        }
-        assertThat(LoginState.values()).containsExactly(LoginState.SIGNED_IN, LoginState.SIGNED_OUT, LoginState.NOT_INSTALLED);
     }
 
     @Test

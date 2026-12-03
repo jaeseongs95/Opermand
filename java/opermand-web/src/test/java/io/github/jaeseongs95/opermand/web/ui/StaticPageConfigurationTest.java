@@ -52,7 +52,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.web.mcp.CardResource;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
-import io.github.jaeseongs95.opermand.web.release.NpmRegistryCatalog;
 import io.github.jaeseongs95.opermand.web.release.PortalReleaseChecker;
 import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
@@ -145,6 +144,7 @@ class StaticPageConfigurationTest {
                 "/assets/work-view.js",
                 "/assets/command-policy.js",
                 "/assets/servers-panels.js",
+                "/assets/targets-manage.js",
                 "/assets/history-view.js",
                 "/assets/bridge-view.js",
                 "/assets/sessions-view.js"
@@ -173,7 +173,6 @@ class StaticPageConfigurationTest {
                 .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
                 .build();
 
-            assertThat(ctx.getBean(NpmRegistryCatalog.class)).isNotNull();
             assertThat(ctx.getBean(PortalReleaseChecker.class)).isNotNull();
 
             // Pre-auth static resources & /login?error work anonymously without setting a session cookie
@@ -243,6 +242,7 @@ class StaticPageConfigurationTest {
         String workJs = readClasspath("static/assets/work-view.js");
         String policyJs = readClasspath("static/assets/command-policy.js");
         String serversJs = readClasspath("static/assets/servers-panels.js");
+        String targetsManageJs = readClasspath("static/assets/targets-manage.js");
         String historyJs = readClasspath("static/assets/history-view.js");
         String bridgeJs = readClasspath("static/assets/bridge-view.js");
         String sessionsJs = readClasspath("static/assets/sessions-view.js");
@@ -274,8 +274,9 @@ class StaticPageConfigurationTest {
             .contains("./sessions-view.js");
         assertThat(workJs).contains("/api/pending").contains("/api/targets");
         assertThat(policyJs).contains("/api/command-policy").contains("/api/command-policy/review");
-        assertThat(serversJs).contains("/api/capacity").contains("/api/desktop/").contains("/api/agent-cli")
+        assertThat(serversJs).contains("/api/capacity").contains("/api/desktop/").doesNotContain("/api/agent-cli")
             .contains("action: 'credential'").contains("action: 'sas'").doesNotContain("action: 'unlock'");
+        assertThat(targetsManageJs).contains("/api/targets/manage").contains("renderManagedTargetsPanel");
         assertThat(historyJs).contains("/api/history").contains("/api/automation-metrics").contains("/download");
         assertThat(bridgeJs).contains("/api/environment").contains("/api/version");
         assertThat(sessionsJs).contains("/api/session/policy").contains("/api/session/revoke").contains("/api/session/revoke-all");

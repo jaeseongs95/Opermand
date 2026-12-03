@@ -9,7 +9,6 @@ import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.INVALID
 import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.INVALID_INPUT;
 import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.MAINTENANCE;
 import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.PERSISTENCE_FAILED;
-import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.PLAN_EXPIRED;
 import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.POLICY_CHANGED;
 import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.POLICY_DENIED;
 import static io.github.jaeseongs95.opermand.domain.error.DispatchReason.PRIVATE_PLAN;
@@ -56,7 +55,6 @@ class DispatchFailureTest {
         pairs.put(DispatchStage.FILE_GUARD, EnumSet.of(UNKNOWN, AUTHORITY, CAPABILITY_UNSUPPORTED, INVALID_INPUT));
         pairs.put(DispatchStage.SOURCE_PLAN, EnumSet.of(PRIVATE_PLAN));
         pairs.put(DispatchStage.TARGET_GUARD, EnumSet.of(TARGET_CHANGED));
-        pairs.put(DispatchStage.CLI_GUARD, EnumSet.of(UNKNOWN, PRIVATE_PLAN, PLAN_EXPIRED, CAPABILITY_UNSUPPORTED, INVALID_INPUT));
         pairs.put(DispatchStage.POLICY_GUARD, EnumSet.of(UNKNOWN, POLICY_CHANGED, POLICY_DENIED));
         pairs.put(DispatchStage.BUSY_CHECK, EnumSet.of(BUSY));
         pairs.put(DispatchStage.EXECUTION_QUEUE, EnumSet.of(QUEUE_FULL));
@@ -85,7 +83,7 @@ class DispatchFailureTest {
                 }
             }
         }
-        assertThat(accepted).isEqualTo(27);
+        assertThat(accepted).isEqualTo(22);
         assertThat(new DispatchFailure.Unclassified().reason()).isEqualTo(UNKNOWN);
         assertThat(new DispatchFailure.Unclassified().stage()).isEqualTo(DispatchStage.UNKNOWN);
     }
@@ -146,10 +144,10 @@ class DispatchFailureTest {
     @DisplayName("S2-CO-04 TC-D0122-01 the wire values of reasons and stages are the lowercase 15 and 18 values without EVALUATION_PERSISTENCE")
     void wireValues() throws Exception {
         assertThat(Arrays.stream(DispatchReason.values()).map(DispatchReason::wire)).containsExactly("unknown", "maintenance", "request_state", "authority", "invalid_command",
-            "private_plan", "target_changed", "policy_changed", "policy_denied", "plan_expired", "busy", "queue_full", "claim_failed", "audit_failed", "persistence_failed",
+            "private_plan", "target_changed", "policy_changed", "policy_denied", "busy", "queue_full", "claim_failed", "audit_failed", "persistence_failed",
             "capability_unsupported", "invalid_input");
         assertThat(Arrays.stream(DispatchStage.values()).map(DispatchStage::wire)).containsExactly("unknown", "maintenance", "request_state", "authority", "command_validation",
-            "command_guard", "file_guard", "source_plan", "target_guard", "cli_guard", "policy_guard", "busy_check", "execution_queue", "execution_claim", "decision_persistence",
+            "command_guard", "file_guard", "source_plan", "target_guard", "policy_guard", "busy_check", "execution_queue", "execution_claim", "decision_persistence",
             "decision_audit", "start_audit", "start_persistence");
         JsonMapper mapper = new JsonMapper();
         assertThat(mapper.writeValueAsString(DispatchReason.POLICY_CHANGED)).isEqualTo("\"policy_changed\"");

@@ -341,7 +341,8 @@
       "entries": [
         ["DESKTOP_OPEN_REQUEST_CAPACITY", "src/application/desktop.mjs:21", "no server-issued open request key in 3.0"],
         ["DESKTOP_OPEN_REQUEST_GENERATION", "src/application/desktop.mjs:27", "no server-issued open request key in 3.0"],
-        ["DESKTOP_OPEN_REQUEST_EXPIRED", "src/application/desktop.mjs:31", "no server-issued open request key in 3.0"]
+        ["DESKTOP_OPEN_REQUEST_EXPIRED", "src/application/desktop.mjs:31", "no server-issued open request key in 3.0"],
+        ["INSTALL_FAILED", "src/adapters/ssh/agent-cli.mjs:126", "agent CLI management removed"]
       ]
     },
     "webLayerCodes": {

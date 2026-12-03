@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.ssh.platform;
 
-import io.github.jaeseongs95.opermand.app.remote.AgentCliPlan;
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
@@ -12,8 +11,6 @@ import io.github.jaeseongs95.opermand.app.remote.SourceArguments;
 import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentCliIntent;
-import io.github.jaeseongs95.opermand.domain.agentcli.AgentRelease;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassifier;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
@@ -29,8 +26,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.ssh.sftp.ShellWord;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import org.springframework.stereotype.Component;
 
@@ -39,10 +34,10 @@ import org.springframework.stereotype.Component;
  * how it is asked for elevated rights (stage 3 design 2.3). The class has no operating-system test in it: it is the {@link TargetPlatform} the registry finds for
  * {@code TargetOs.LINUX}, and the shared code never asks which system it talks to.
  *
- * <p>The commands this class makes are run on the target, not here: a command line, the Python receiver and the fixed commands of an agent CLI installation are programs of
- * the target (the shell, {@code python3}, {@code tar}, {@code ln}, {@code sudo}). Java cannot replace them because the target is another machine that has no JVM and the
+ * <p>The commands this class makes are run on the target, not here: a command line, the Python receiver, and {@code sudo} are programs of
+ * the target (the shell, {@code python3}, {@code sudo}). Java cannot replace them because the target is another machine that has no JVM and the
  * work is to run what the owner approved there; they are a product feature and not a helper of this server (docs/external-programs). Nothing in this class starts a process
- * on this server. The fixed commands hold no text of a caller: the parts they are made of are validated values of the release.
+ * on this server.
  */
 @Component
 public final class LinuxTargetPlatform implements TargetPlatform {
@@ -140,28 +135,9 @@ public final class LinuxTargetPlatform implements TargetPlatform {
         return ELEVATION;
     }
 
-    /**
-     * The fixed command that unpacks a release under the home directory of the account: {@code tar} on the package file the installer uploaded. It is the only command
-     * of the installation; nothing that was installed is run, so a package that lies about itself cannot execute anything on the target. Whether a target needs
-     * {@code npm} or {@code node} for the tool to work after that is not known (pilot P3-6).
-     */
-    @Override
-    public AgentCliPlan agentCliPlan(AgentCliIntent intent, AgentRelease release) {
-        AgentCliLayout layout = new AgentCliLayout(intent.provider(), release);
-        // The one command: unpack the package where the installer put it. The directories, the version, the switch and the removals are the installer's SFTP and Java.
-        List<FixedRemoteCommand> commands = new ArrayList<>();
-        commands.add(new FixedRemoteCommand(AgentCliPlan.UNPACK_STEP, "cd " + home(layout.partialDirectory()) + " && tar -xzf package.tgz"));
-        return new AgentCliPlan(intent.provider(), release, commands);
-    }
-
     /** The reply to {@code exec} is awaited: OpenSSH answers it. */
     @Override
     public ExecReply execReply() {
         return ExecReply.AWAITED;
-    }
-
-    /** A path under the home directory, in double quotes so that the shell expands only {@code $HOME}; the relative part has no character the shell reads. */
-    private static String home(String relative) {
-        return "\"$HOME/" + relative + "\"";
     }
 }

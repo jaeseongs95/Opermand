@@ -67,10 +67,9 @@ import io.github.jaeseongs95.opermand.store.output.OutputConfiguration;
     TransferSupport.class, TransferOutcomes.class, OperationUploadAdmission.class, ArtifactImporter.class, QuarantineNotice.class, StartupSequence.class})
 @ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.attachment", "io.github.jaeseongs95.opermand.app.event", "io.github.jaeseongs95.opermand.app.admission",
     "io.github.jaeseongs95.opermand.app.operation", "io.github.jaeseongs95.opermand.app.execution", "io.github.jaeseongs95.opermand.app.recovery",
-    "io.github.jaeseongs95.opermand.app.storage"}, excludeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
-    pattern = "io\\.github\\.jaeseongs95\\.opermand\\.app\\.execution\\.AgentCliOperationRunner"))
+    "io.github.jaeseongs95.opermand.app.storage"})
 @ComponentScan(basePackages = "io.github.jaeseongs95.opermand.store", excludeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
-    pattern = "io\\.github\\.jaeseongs95\\.opermand\\.store\\.(audit|capacity|cli)\\..*|io\\.github\\.jaeseongs95\\.opermand\\.store\\.StoreConfiguration"))
+    pattern = "io\\.github\\.jaeseongs95\\.opermand\\.store\\.(audit|capacity)\\..*|io\\.github\\.jaeseongs95\\.opermand\\.store\\.StoreConfiguration"))
 @EnableJdbcRepositories(basePackages = "io.github.jaeseongs95.opermand.store")
 class UseCaseWiring {
 
