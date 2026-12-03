@@ -239,8 +239,9 @@ public class DirectTransferService {
     private void trackTransferKey(RequestKey operationKey, ArtifactId artifactId, Instant expiresAt, Instant now) {
         synchronized (keyCacheLock) {
             pruneExpiredKeysLocked(now);
-            transferByKey.putIfAbsent(operationKey.value(), new TrackedTransferKey(artifactId, operationKey, expiresAt));
-            transferKeys.putIfAbsent(artifactId, operationKey);
+            if (transferByKey.putIfAbsent(operationKey.value(), new TrackedTransferKey(artifactId, operationKey, expiresAt)) == null) {
+                transferKeys.putIfAbsent(artifactId, operationKey);
+            }
         }
     }
 
@@ -264,6 +265,12 @@ public class DirectTransferService {
     int trackedKeyCount() {
         synchronized (keyCacheLock) {
             return transferByKey.size();
+        }
+    }
+
+    int trackedArtifactKeyCount() {
+        synchronized (keyCacheLock) {
+            return transferKeys.size();
         }
     }
 

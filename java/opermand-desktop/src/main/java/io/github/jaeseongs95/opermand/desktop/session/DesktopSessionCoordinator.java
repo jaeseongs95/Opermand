@@ -139,7 +139,7 @@ public final class DesktopSessionCoordinator {
 
         private ManagedXvncEndpoint managedEndpoint;
         private RfbClientPort client;
-        private Instant idleExpiresAt;
+        private volatile Instant idleExpiresAt;
         private DesktopReadiness readiness;
         private long frameSequence;
         private String lastFrameId;
@@ -686,17 +686,22 @@ public final class DesktopSessionCoordinator {
         }
         int reaped = 0;
         for (LiveSession session : candidates) {
-            if (!sessions.remove(session.sessionId, session)) {
-                continue;
-            }
-            synchronized (admissionLock) {
-                activeResources.remove(session.resourceKey, session.sessionId);
-            }
+            boolean disposed = false;
             synchronized (session.ioLock) {
+                if (session.closed || sessions.get(session.sessionId) != session) {
+                    continue;
+                }
+                Instant checkNow = clock.instant();
+                if (session.expiresAt.isAfter(checkNow) && session.idleExpiresAt.isAfter(checkNow)) {
+                    continue;
+                }
                 disposeLocked(session, false);
+                disposed = true;
             }
-            closePersistentLeaseQuietly(session.sessionId, session.epoch);
-            reaped++;
+            if (disposed) {
+                closePersistentLeaseQuietly(session.sessionId, session.epoch);
+                reaped++;
+            }
         }
         return reaped;
     }
