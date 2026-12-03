@@ -82,20 +82,35 @@ class CloudflareAccessHeaderProviderTest {
         assertThat(provider.apply(origin)).containsEntry("cf-access-token", "jwt-token-v2");
         assertThat(calls.get()).isEqualTo(2);
 
-        // Rejects non-zero exit, control chars, or oversized stdout safely
+        // Rejects non-zero exit, null/blank stdout, control chars, or oversized stdout safely
         provider.invalidate(origin);
+        provider.invalidate(null);
         nextExit.set(1);
         assertThat(provider.apply(origin)).doesNotContainKey("cf-access-token");
 
         nextExit.set(0);
+        nextStdout.set(null);
+        assertThat(provider.apply(origin)).doesNotContainKey("cf-access-token");
+
+        nextStdout.set("   ");
+        assertThat(provider.apply(origin)).doesNotContainKey("cf-access-token");
+
         nextStdout.set("bad\r\nheader-injection");
         assertThat(provider.apply(origin)).doesNotContainKey("cf-access-token");
 
         nextStdout.set("a".repeat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES + 1));
         assertThat(provider.apply(origin)).doesNotContainKey("cf-access-token");
 
-        // Unconfigured provider returns empty map
-        CloudflareAccessHeaderProvider empty = new CloudflareAccessHeaderProvider(null, null, null, runner, clock);
+        // Service-token-only provider without cloudflared binary
+        CloudflareAccessHeaderProvider svcOnly = new CloudflareAccessHeaderProvider(null, "only-id", "only-sec", runner, clock);
+        assertThat(svcOnly.isConfigured()).isTrue();
+        assertThat(svcOnly.apply(origin))
+            .containsEntry("CF-Access-Client-Id", "only-id")
+            .containsEntry("CF-Access-Client-Secret", "only-sec")
+            .doesNotContainKey("cf-access-token");
+
+        // Unconfigured provider (including half-configured or blank service token) returns empty map
+        CloudflareAccessHeaderProvider empty = new CloudflareAccessHeaderProvider(null, "  ", null, runner, clock);
         assertThat(empty.isConfigured()).isFalse();
         assertThat(empty.apply(origin)).isEmpty();
         assertThat(provider.apply(null)).isEmpty();
