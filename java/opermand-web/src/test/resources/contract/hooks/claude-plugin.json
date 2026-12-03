@@ -1,6 +1,6 @@
 {
   "name": "ssh-completion-client",
-  "version": "3.5.0",
+  "version": "4.0.0",
   "description": "Local durable completion hooks for the existing SSH MCP connection.",
   "hooks": "./hooks/claude-code.json"
 }
