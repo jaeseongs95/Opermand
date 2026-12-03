@@ -8,7 +8,7 @@ name: Java real OpenSSH
 
 on:
   push:
-    branches: [main, develop, 'feature/v300-**', 'feat/**', 'fix/**']
+    branches: [main]
     paths:
       - 'java/**'
       - '.github/workflows/java-openssh.yml'
@@ -23,8 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: java-openssh-${{ github.ref }}
-  cancel-in-progress: true
+  group: java-openssh-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   openssh-linux:

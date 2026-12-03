@@ -2,7 +2,7 @@ name: Packaging & Install Smoke
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - 'packaging/**'
       - 'java/**'
@@ -18,8 +18,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: packaging-smoke-${{ github.ref }}
-  cancel-in-progress: true
+  group: packaging-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   deb-smoke:
