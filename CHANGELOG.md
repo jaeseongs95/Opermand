@@ -8,6 +8,23 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-03
+
+> Detailed EN/KO release notes for `v3.5.0` are available in [docs/releases/v3.5.0.md](docs/releases/v3.5.0.md) ([한국어](docs/releases/v3.5.0.ko.md)).
+
+### Security
+- **Atomic Session Rotation & Step-Up Binding**: Verified active, non-revoked, unexpired session families atomically during token rotation, touch updates, and step-up refreshes; bound OIDC step-up challenges strictly to OAuth2 authorization `state`; and enforced step-up re-authentication across interactive desktop session actions (`open`, `input`, `authenticate`).
+- **Command & Sync Inspection Hardening**: Tightened fail-closed classification on unquoted wildcard tokens, removed recursive directory diff options and ambiguous long-option search recursion abbreviations, and restricted sync inspection to an explicit safe-flag allowlist.
+
+### Added
+- **Dedicated `/sessions` Admin Console**: Separated persistent browser session expiration policy management and active device session inspection/revocation into a dedicated `/sessions` page with English and Korean parity.
+
+### Changed
+- **Startup Validation Ordering & Documentation Alignment**: Extended pre-migration configuration validation across all core server configuration modules and aligned built-in schema migration terminology across documentation and packaging metadata.
+
+### Fixed
+- **Desktop Reaper & Transfer Cache Concurrency**: Re-checked session expiration and liveness inside session I/O locks during idle session reaping, and prevented orphaned reverse idempotency entries during concurrent duplicate transfer begins.
+
 ## [3.4.3] - 2026-12-03
 
 > Detailed EN/KO release notes for `v3.4.3` are available in [docs/releases/v3.4.3.md](docs/releases/v3.4.3.md) ([한국어](docs/releases/v3.4.3.ko.md)).

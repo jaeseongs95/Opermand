@@ -8,8 +8,8 @@ Security updates are provided for the versions listed below. Users running unsup
 
 | Version | Supported |
 | --- | :---: |
-| `3.4.x` | Yes |
-| `3.3.x` and earlier | No |
+| `3.5.x` | Yes |
+| `3.4.x` and earlier | No |
 
 ## Reporting a Vulnerability
 

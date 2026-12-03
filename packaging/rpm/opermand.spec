@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:3.4.3}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:3.5.0}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Thu Dec 03 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.5.0-1
+- Add dedicated /sessions admin session management console, harden atomic session rotation, OIDC/desktop step-up binding, command/sync classification, desktop session reaper, transfer cache key tracking, and pre-migration startup validation
+
 * Thu Dec 03 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.3-1
 - Restore backwards compatibility for legacy [defaults] and deprecated profile keys in profiles.toml and validate target/profile configuration before running ExpandOnStart database migrations
 
