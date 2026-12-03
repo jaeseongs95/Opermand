@@ -8,8 +8,7 @@ on:
       - '.github/workflows/sonarqube.yml'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: sonarqube-${{ github.ref }}
@@ -18,10 +17,12 @@ concurrency:
 jobs:
   sonarqube:
     name: SonarQube Analysis
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -29,6 +30,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
       - name: SonarQube Analysis
         working-directory: java
         env:

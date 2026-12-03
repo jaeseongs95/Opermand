@@ -8,7 +8,7 @@ name: Java real OpenSSH
 
 on:
   push:
-    branches: [main, develop, 'feature/v300-**', 'feat/**', 'fix/**']
+    branches: [main]
     paths:
       - 'java/**'
       - '.github/workflows/java-openssh.yml'
@@ -19,28 +19,35 @@ on:
       - '.github/workflows/java-openssh.yml'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: java-openssh-${{ github.ref }}
-  cancel-in-progress: true
+  group: java-openssh-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   openssh-linux:
     name: Real OpenSSH on Linux
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     timeout-minutes: 30
     steps:
-      # Official pinned action commits (actions/checkout and actions/upload-artifact).
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      # Official pinned action commits (actions/checkout, actions/setup-java, and actions/upload-artifact).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      # Official action, major tag.
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
+      - name: Run Admin UI JavaScript unit tests
+        run: node --test java/opermand-web/src/test/js/*.mjs
       - name: Prepare the OpenSSH server (account, sudoers rule, sshd)
         run: sh java/ci/openssh-linux.sh
       - name: realOpenSshTest on Linux
@@ -84,7 +91,7 @@ jobs:
         run: sh java/ci/openssh-linux.sh stop
       - name: Upload the test results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: real-openssh-linux-test-results
           path: |
@@ -97,15 +104,22 @@ jobs:
   openssh-windows:
     name: Real OpenSSH on Windows
     runs-on: windows-latest
+    permissions:
+      contents: read
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
       - name: Prepare the OpenSSH server (capability, account, sshd as SYSTEM)
         shell: cmd
         run: call java\ci\openssh-windows.cmd
@@ -185,7 +199,7 @@ jobs:
         run: call java\ci\openssh-windows.cmd stop
       - name: Upload the test results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: real-openssh-windows-test-results
           path: |

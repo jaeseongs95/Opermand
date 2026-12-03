@@ -84,6 +84,7 @@ class VernacularRfbClientTest {
                 )));
 
                 server.awaitEvents(12, Duration.ofSeconds(5));
+                server.awaitKey(new RecordedKey(false, 0x100d55c), Duration.ofSeconds(5));
                 assertThat(server.keys).contains(
                     new RecordedKey(true, 0xffe1),
                     new RecordedKey(true, 0x41),
@@ -102,6 +103,7 @@ class VernacularRfbClientTest {
 
                 assertThat(client.releaseHeldInputs()).isTrue();
                 server.awaitEvents(14, Duration.ofSeconds(5));
+                server.awaitKey(new RecordedKey(false, 0xffe1), Duration.ofSeconds(5));
                 assertThat(server.keys).contains(new RecordedKey(false, 0xffe1));
                 assertThat(server.pointers).contains(new RecordedPointer(0, 2, 1));
             }
@@ -528,6 +530,14 @@ class VernacularRfbClientTest {
         void awaitEvents(int minTotal, Duration timeout) throws InterruptedException {
             Instant deadline = Clock.systemUTC().instant().plus(timeout);
             while (keys.size() + pointers.size() < minTotal && Clock.systemUTC().instant().isBefore(deadline)) {
+                CountDownLatch step = new CountDownLatch(1);
+                step.await(15, TimeUnit.MILLISECONDS);
+            }
+        }
+
+        void awaitKey(RecordedKey expected, Duration timeout) throws InterruptedException {
+            Instant deadline = Clock.systemUTC().instant().plus(timeout);
+            while (!keys.contains(expected) && Clock.systemUTC().instant().isBefore(deadline)) {
                 CountDownLatch step = new CountDownLatch(1);
                 step.await(15, TimeUnit.MILLISECONDS);
             }
