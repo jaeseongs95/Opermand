@@ -117,7 +117,8 @@ function unsupportedReasonText(reason) {
 export async function renderBridgeView(root, { registerCleanup, isStale = () => false, session = null } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const versionSlot = el('div', {}, createLoadingState());
-  const formSlot = el('div', {}, createLoadingState());
+  const editorSlot = el('div', {}, createLoadingState());
+  let activeTabKey = 'general';
   let pollTimer = null;
   let pollInFlight = false;
 
@@ -136,7 +137,7 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
       feedbackSlot,
       versionSlot
     ),
-    el('section', { className: 'card env-editor-card' }, formSlot)
+    editorSlot
   );
 
   function showStepUpPrompt(retryFn) {
@@ -409,6 +410,8 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
 
       const ack = el('input', { type: 'checkbox' });
       const dirtyBadge = el('span', { className: 'pill warn', hidden: true });
+      const tabDirtyCounts = new Map();
+
       const discardBtn = el('button', {
         type: 'button',
         className: 'btn secondary small',
@@ -434,7 +437,8 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
       }
 
       function updateDirtyState() {
-        const count = Object.keys(computeChanges()).length;
+        const changes = computeChanges();
+        const count = Object.keys(changes).length;
         if (count > 0) {
           dirtyBadge.textContent = t('unsavedChanges', { count });
           dirtyBadge.hidden = false;
@@ -443,10 +447,22 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
           dirtyBadge.hidden = true;
           discardBtn.hidden = true;
         }
+        const perGroup = new Map();
+        for (const key of Object.keys(changes)) {
+          const info = inputs.get(key);
+          if (info) {
+            perGroup.set(info.groupId, (perGroup.get(info.groupId) ?? 0) + 1);
+          }
+        }
+        for (const [groupId, badge] of tabDirtyCounts.entries()) {
+          const n = perGroup.get(groupId) ?? 0;
+          badge.textContent = String(n);
+          badge.hidden = n === 0;
+        }
       }
 
       const fieldRecords = [];
-      const groupSections = [];
+      const tabSpecs = [];
 
       for (const group of ENV_GROUP_ORDER) {
         const items = groupedEntries.get(group.id) ?? [];
@@ -494,64 +510,31 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
           });
 
           syncFieldUi();
-          inputs.set(entry.key, { control, original, secret: entry.secret, syncFieldUi });
+          inputs.set(entry.key, { control, original, secret: entry.secret, groupId: group.id, syncFieldUi });
           const searchText = `${entry.key} ${title} ${desc}`.toLowerCase();
-          fieldRecords.push({ card, searchText });
+          fieldRecords.push({ card, searchText, groupId: group.id });
           groupCards.push(card);
           grid.append(card);
         }
 
-        const section = el('fieldset', { className: 'env-group' },
-          el('legend', { className: 'env-group-title', textContent: t(group.titleKey) }),
-          grid
-        );
-        groupSections.push({ section, cards: groupCards });
+        const panel = el('div', {
+          className: 'env-tabpanel',
+          id: `env-panel-${group.id}`,
+          role: 'tabpanel',
+          'aria-labelledby': `env-tab-${group.id}`,
+        },
+        el('h3', { className: 'env-panel-heading', textContent: t(group.titleKey) }),
+        grid);
+
+        tabSpecs.push({
+          key: group.id,
+          label: t(group.titleKey),
+          panel,
+          cards: groupCards,
+          editable: true,
+        });
       }
 
-      const emptyFilterSlot = el('div', { className: 'env-filter-empty', hidden: true });
-      const filterInput = el('input', {
-        type: 'search',
-        className: 'env-filter-input',
-        placeholder: t('envFilterPlaceholder'),
-        'aria-label': t('envFilterLabel'),
-      });
-      attachImeSafeEnter(filterInput);
-
-      function applyFilter() {
-        const query = filterInput.value.trim().toLowerCase();
-        let visibleCount = 0;
-        for (const rec of fieldRecords) {
-          const match = !query || rec.searchText.includes(query);
-          rec.card.hidden = !match;
-          if (match) visibleCount++;
-        }
-        for (const grp of groupSections) {
-          grp.section.hidden = grp.cards.every(c => c.hidden);
-        }
-        if (query && visibleCount === 0) {
-          const clearBtn = el('button', {
-            type: 'button',
-            className: 'btn secondary small',
-            textContent: t('envFilterClear'),
-            onClick: () => {
-              filterInput.value = '';
-              applyFilter();
-              filterInput.focus();
-            },
-          });
-          emptyFilterSlot.replaceChildren(
-            alertBox('info', t('envFilterEmpty', { query: filterInput.value.trim() })),
-            el('div', { className: 'actions' }, clearBtn)
-          );
-          emptyFilterSlot.hidden = false;
-        } else {
-          emptyFilterSlot.hidden = true;
-          emptyFilterSlot.replaceChildren();
-        }
-      }
-      filterInput.addEventListener('input', applyFilter);
-
-      let readonlySection = null;
       if (readonlyEntries.length > 0) {
         const configuredSecrets = readonlyEntries.filter(e => e.secret && e.configured).length;
         const readonlyGrid = el('div', { className: 'env-readonly-grid' },
@@ -570,17 +553,147 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
             );
           })
         );
-        readonlySection = el('details', { className: 'env-readonly-details' },
-          el('summary', { className: 'env-readonly-summary' },
-            el('span', { className: 'env-readonly-title', textContent: t('envReadonlySection') }),
-            el('span', {
-              className: 'muted small-meta',
-              textContent: t('envReadonlySummary', { total: readonlyEntries.length, configuredSecrets }),
-            })
-          ),
-          readonlyGrid
-        );
+        const readonlyPanel = el('div', {
+          className: 'env-tabpanel',
+          id: 'env-panel-readonly',
+          role: 'tabpanel',
+          'aria-labelledby': 'env-tab-readonly',
+        },
+        el('div', { className: 'env-readonly-header' },
+          el('h3', { className: 'env-panel-heading', textContent: t('envReadonlySection') }),
+          el('span', {
+            className: 'muted small-meta',
+            textContent: t('envReadonlySummary', { total: readonlyEntries.length, configuredSecrets }),
+          })
+        ),
+        readonlyGrid);
+
+        tabSpecs.push({
+          key: 'readonly',
+          label: t('envReadonlySection'),
+          panel: readonlyPanel,
+          cards: [],
+          editable: false,
+        });
       }
+
+      if (!tabSpecs.some(spec => spec.key === activeTabKey)) {
+        activeTabKey = tabSpecs[0]?.key ?? 'general';
+      }
+
+      const emptyFilterSlot = el('div', { className: 'env-filter-empty', hidden: true });
+      const filterInput = el('input', {
+        type: 'search',
+        className: 'env-filter-input',
+        placeholder: t('envFilterPlaceholder'),
+        'aria-label': t('envFilterLabel'),
+      });
+      attachImeSafeEnter(filterInput);
+
+      const tabButtons = new Map();
+
+      function syncPanelVisibility() {
+        const query = filterInput.value.trim().toLowerCase();
+        if (!query) {
+          emptyFilterSlot.hidden = true;
+          emptyFilterSlot.replaceChildren();
+          for (const rec of fieldRecords) {
+            rec.card.hidden = false;
+          }
+          for (const spec of tabSpecs) {
+            const selected = spec.key === activeTabKey;
+            spec.panel.hidden = !selected;
+          }
+          return;
+        }
+        let visibleCount = 0;
+        for (const rec of fieldRecords) {
+          const match = rec.searchText.includes(query);
+          rec.card.hidden = !match;
+          if (match) visibleCount++;
+        }
+        for (const spec of tabSpecs) {
+          if (!spec.editable) {
+            spec.panel.hidden = true;
+          } else {
+            spec.panel.hidden = spec.cards.every(c => c.hidden);
+          }
+        }
+        if (visibleCount === 0) {
+          const clearBtn = el('button', {
+            type: 'button',
+            className: 'btn secondary small',
+            textContent: t('envFilterClear'),
+            onClick: () => {
+              filterInput.value = '';
+              syncPanelVisibility();
+              filterInput.focus();
+            },
+          });
+          emptyFilterSlot.replaceChildren(
+            alertBox('info', t('envFilterEmpty', { query: filterInput.value.trim() })),
+            el('div', { className: 'actions' }, clearBtn)
+          );
+          emptyFilterSlot.hidden = false;
+        } else {
+          emptyFilterSlot.hidden = true;
+          emptyFilterSlot.replaceChildren();
+        }
+      }
+
+      function selectTab(nextKey, { focusTab = false } = {}) {
+        activeTabKey = nextKey;
+        if (filterInput.value.trim()) {
+          filterInput.value = '';
+        }
+        for (const spec of tabSpecs) {
+          const selected = spec.key === nextKey;
+          const btn = tabButtons.get(spec.key);
+          if (btn) {
+            btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+            btn.tabIndex = selected ? 0 : -1;
+            if (selected && focusTab) btn.focus();
+          }
+        }
+        syncPanelVisibility();
+      }
+
+      const tablist = el('div', {
+        className: 'servers-tablist env-tablist',
+        role: 'tablist',
+        'aria-label': t('envEditableSection'),
+      }, ...tabSpecs.map((spec, idx) => {
+        const countBadge = spec.editable
+          ? el('span', { className: 'env-tab-count', hidden: true })
+          : null;
+        if (countBadge) {
+          tabDirtyCounts.set(spec.key, countBadge);
+        }
+        const btn = el('button', {
+          type: 'button',
+          role: 'tab',
+          className: 'tab-btn env-tab-btn',
+          id: `env-tab-${spec.key}`,
+          'aria-controls': `env-panel-${spec.key}`,
+          onClick: () => selectTab(spec.key),
+          onKeydown: ev => {
+            let nextIdx = null;
+            if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
+            else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
+            else if (ev.key === 'Home') nextIdx = 0;
+            else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
+            if (nextIdx !== null) {
+              ev.preventDefault();
+              selectTab(tabSpecs[nextIdx].key, { focusTab: true });
+            }
+          },
+        }, el('span', { textContent: spec.label }), countBadge);
+        tabButtons.set(spec.key, btn);
+        return btn;
+      }));
+
+      filterInput.addEventListener('input', syncPanelVisibility);
+      selectTab(activeTabKey);
 
       async function performRestart() {
         try {
@@ -666,18 +779,20 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
         el('div', { className: 'env-toolbar-search' }, filterInput)
       ),
       emptyFilterSlot,
-      ...groupSections.map(g => g.section),
-      readonlySection,
+      ...tabSpecs.map(s => s.panel),
       el('div', { className: 'env-sticky-bar' },
         el('label', { className: 'inline-check env-ack-check' }, ack, ` ${t('acknowledgeEnvRestart')}`),
         el('div', { className: 'actions env-sticky-actions' }, discardBtn, saveBtn, restartBtn)
       ));
 
-      formSlot.replaceChildren(form);
+      editorSlot.replaceChildren(
+        tablist,
+        el('section', { className: 'card env-editor-card' }, form)
+      );
     } catch (err) {
       if (isStale()) return;
       if (err.status === 404) {
-        formSlot.replaceChildren(alertBox('info', t('envUnavailable')));
+        editorSlot.replaceChildren(el('section', { className: 'card' }, alertBox('info', t('envUnavailable'))));
       } else {
         feedbackSlot.replaceChildren(alertBox('error', err.message));
       }

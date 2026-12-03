@@ -1151,10 +1151,58 @@ tbody tr:hover {
   padding-bottom: 14px;
 }
 
+.env-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.env-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--amber-bg);
+  color: var(--amber);
+  border: 1px solid var(--amber);
+}
+
+.tab-btn[aria-selected="true"] .env-tab-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--accent-btn-ink);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.env-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.env-panel-heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.env-readonly-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .env-form {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .env-toolbar {

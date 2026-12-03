@@ -394,6 +394,14 @@ class AdminUiPlaywrightTest {
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
                 page.locator("h2.env-section-title", new Page.LocatorOptions().setHasText("Editable Settings")).waitFor();
+                assertThat(page.locator("#env-tab-general").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#env-panel-general").isVisible()).isTrue();
+                assertThat(page.locator("#env-panel-security").isVisible()).isFalse();
+                page.locator("#env-tab-general").focus();
+                page.keyboard().press("ArrowRight");
+                assertThat(page.locator("#env-tab-security").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#env-panel-security").isVisible()).isTrue();
+                page.locator("#env-tab-general").click();
                 Locator displayNameField = page.locator("label.field", new Page.LocatorOptions().setHasText("BRIDGE_DISPLAY_NAME")).locator("input");
                 displayNameField.fill("Playwright Managed Portal");
                 page.locator("label.inline-check input[type='checkbox']").check();
