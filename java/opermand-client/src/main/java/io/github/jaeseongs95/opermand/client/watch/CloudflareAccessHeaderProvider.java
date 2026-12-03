@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.client.watch;
 
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -89,13 +90,18 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
         if (cached != null && now.isBefore(cached.expiresAt())) {
             return cached.token();
         }
-        CommandRunner.CommandResult result = commandRunner.run(List.of(
-            cloudflaredPath.toString(),
-            "access",
-            "token",
-            "-app",
-            key
-        ));
+        CommandRunner.CommandResult result;
+        try {
+            result = commandRunner.run(List.of(
+                cloudflaredPath.toString(),
+                "access",
+                "token",
+                "-app",
+                key
+            ));
+        } catch (UncheckedIOException | IllegalStateException ex) {
+            return null;
+        }
         if (result.exitCode() != 0) {
             return null;
         }

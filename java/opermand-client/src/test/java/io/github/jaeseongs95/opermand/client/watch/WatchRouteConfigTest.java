@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -598,9 +599,77 @@ class WatchRouteConfigTest {
                 "--token-env", "OPERMAND_LOCAL_TOKEN",
                 "status", artifactUuid
             })).isZero();
+
+            // 6. Direct watch with --cloudflared pointing to an unexecutable file degrades safely without crashing
+            Path dummyCf = tempDir.resolve("dummy-cf.bin");
+            Files.writeString(dummyCf, "not-an-exe", StandardCharsets.UTF_8);
+            assertThat(new ClientCommand(plainEnv, JSON, FIXED_CLOCK,
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream()
+            ).run(new String[] {
+                "--inbox", inboxFile.toString(),
+                "--origin", origin,
+                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--cloudflared", dummyCf.toString(),
+                "--host", "claude-code",
+                "--session", "s-cf-err",
+                "watch", opId
+            })).isZero();
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    @DisplayName("Rejects symbolic links for watch config, token files, and cloudflared binaries when filesystem permits symlink creation")
+    void rejectsSymbolicLinksForConfigTokenAndCloudflared(@TempDir Path tempDir) throws Exception {
+        Path realCfg = tempDir.resolve("real-watch.json");
+        Path realTok = tempDir.resolve("real.tok");
+        Path realCf = tempDir.resolve("real-cf");
+        Files.writeString(realTok, "secret-tok", StandardCharsets.UTF_8);
+        Files.writeString(realCf, "cf-bin", StandardCharsets.UTF_8);
+        Files.writeString(realCfg, "{\"version\":1,\"routes\":[{\"name\":\"r\",\"origin\":\"https://a.example.test\"}]}", StandardCharsets.UTF_8);
+
+        Path linkCfg = tempDir.resolve("link-watch.json");
+        Path linkTok = tempDir.resolve("link.tok");
+        Path linkCf = tempDir.resolve("link-cf");
+        try {
+            Files.createSymbolicLink(linkCfg, realCfg);
+            Files.createSymbolicLink(linkTok, realTok);
+            Files.createSymbolicLink(linkCf, realCf);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException ex) {
+            Assumptions.assumeTrue(false, "OS account cannot create symbolic links in this environment: " + ex.getMessage());
+            return;
+        }
+
+        assertThatThrownBy(() -> WatchRouteConfig.load(linkCfg, JSON))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("symbolic link");
+        assertThatThrownBy(() -> CloudflareAccessHeaderProvider.validateCloudflaredBinary(linkCf))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("symbolic link");
+
+        ByteArrayOutputStream tokErr = new ByteArrayOutputStream();
+        assertThat(new ClientCommand(isolatedEnv(Map.of()), JSON, FIXED_CLOCK,
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(tokErr, true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream()
+        ).run(new String[] {"--token-file", linkTok.toString(), "doctor"})).isEqualTo(1);
+        assertThat(tokErr.toString(StandardCharsets.UTF_8)).contains("symbolic link");
+
+        // Route referencing symlink tokenFile must not be considered configured
+        Path cfgWithLinkTok = tempDir.resolve("cfg-link-tok.json");
+        Files.writeString(cfgWithLinkTok, """
+            {"version":1,"routes":[{"name":"r","origin":"https://a.example.test","tokenFile":"%s"}]}
+            """.formatted(linkTok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
+        ByteArrayOutputStream docOut = new ByteArrayOutputStream();
+        assertThat(new ClientCommand(isolatedEnv(Map.of("OPERMAND_WATCH_CONFIG", cfgWithLinkTok.toString())), JSON, FIXED_CLOCK,
+            new PrintStream(docOut, true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream()
+        ).run(new String[] {"--inbox", tempDir.resolve("inbox.jsonl").toString(), "doctor"})).isZero();
+        assertThat(JSON.readTree(docOut.toString(StandardCharsets.UTF_8)).path("routes").get(0).path("tokenConfigured").booleanValue()).isFalse();
     }
 
     private static StandardEnvironment isolatedEnv(Map<String, Object> props) {

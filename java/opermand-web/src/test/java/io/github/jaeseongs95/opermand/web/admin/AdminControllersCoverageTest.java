@@ -1030,6 +1030,18 @@ class AdminControllersCoverageTest {
         // but CANNOT read full AdminOperationView (without observe=1) containing raw command text.
         mvc.perform(get("/api/" + opSrcId.value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         mvc.perform(get("/api/" + opSrcId.value()).principal(devAuth)).andExpect(status().isNotFound());
+        Operation mcpScopedOp = Operation.restore(new OperationSnapshot(
+            new OperationId("b".repeat(48)), new RequestKey("op_mcp_agent_0000001"), new OwnerId("mcp:agent-1"),
+            defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo mcp"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
+            new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
+        ));
+        journal.put(mcpScopedOp);
+        mvc.perform(get("/api/" + mcpScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
+        mvc.perform(get("/api/operations/by-key?operationKey=op_mcp_agent_0000001").principal(devAuth)).andExpect(status().isOk());
+        mvc.perform(get("/api/" + mcpScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
         // Device CANNOT observe another device's operation
         var otherDev = deviceService.issue("other-cli", "owner");
         Operation otherDevOp = Operation.restore(new OperationSnapshot(
