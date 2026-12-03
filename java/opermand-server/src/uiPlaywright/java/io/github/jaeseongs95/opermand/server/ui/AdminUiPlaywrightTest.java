@@ -286,15 +286,14 @@ class AdminUiPlaywrightTest {
                 // Exercise /history date filters, command preview column, inspect + Escape focus return, /servers, /bridge, /preferences
                 List<String> unexpectedConsoleErrors = new ArrayList<>();
                 List<String> unexpectedHttpErrors = new ArrayList<>();
-                Set<String> optionalUnavailablePaths = Set.of("/api/environment");
                 page.onConsoleMessage(msg -> {
-                    if ("error".equals(msg.type()) && !msg.text().contains("status of 404 (Not Found)")) {
+                    if ("error".equals(msg.type())) {
                         unexpectedConsoleErrors.add(msg.text());
                     }
                 });
                 page.onResponse(res -> {
                     String path = URI.create(res.url()).getPath();
-                    if (res.status() >= 400 && !optionalUnavailablePaths.contains(path)) {
+                    if (res.status() >= 400) {
                         unexpectedHttpErrors.add(res.status() + " " + path);
                     }
                 });
@@ -394,6 +393,20 @@ class AdminUiPlaywrightTest {
 
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+                page.locator("h2.env-section-title", new Page.LocatorOptions().setHasText("Editable Settings")).waitFor();
+                assertThat(page.locator("#env-tab-general").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#env-panel-general").isVisible()).isTrue();
+                assertThat(page.locator("#env-panel-security").isVisible()).isFalse();
+                page.locator("#env-tab-general").focus();
+                page.keyboard().press("ArrowRight");
+                assertThat(page.locator("#env-tab-security").getAttribute("aria-selected")).isEqualTo("true");
+                assertThat(page.locator("#env-panel-security").isVisible()).isTrue();
+                page.locator("#env-tab-general").click();
+                Locator displayNameField = page.locator("label.field", new Page.LocatorOptions().setHasText("BRIDGE_DISPLAY_NAME")).locator("input");
+                displayNameField.fill("Playwright Managed Portal");
+                page.locator("label.inline-check input[type='checkbox']").check();
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Save")).click();
+                page.locator(".alert.success").waitFor();
 
                 // Verify Dark Mode WCAG AA primary button contrast and Light override under dark OS emulation
                 page.locator("nav a[href='/preferences']").click();
@@ -680,10 +693,10 @@ class AdminUiPlaywrightTest {
             updateBtn.waitFor();
             assertThat(updateBtn.textContent()).isEqualTo("Update now");
             updateBtn.click();
-            assertThat(updateBtn.textContent()).contains("4.1.0");
+            assertThat(updateBtn.textContent()).contains("4.2.0");
             updateBtn.click();
 
-            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("4.1.0")).waitFor();
+            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("4.2.0")).waitFor();
             assertThat(portal.admin().getBean(StubUpdateRecorder.class).calls()).isEqualTo(1);
         }
     }
@@ -711,8 +724,8 @@ class AdminUiPlaywrightTest {
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker() {
             return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "4.0.1",
                 "4.1.0",
+                "4.2.0",
                 true,
                 "update_available",
                 ReleaseCheckPort.DEFAULT_RELEASE_URL,
@@ -735,7 +748,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "4.0.1", "4.1.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "4.1.0", "4.2.0", "Update staged cleanly", true);
                 }
             };
         }

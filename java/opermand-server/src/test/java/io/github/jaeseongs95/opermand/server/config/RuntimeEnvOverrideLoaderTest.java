@@ -1,0 +1,151 @@
+package io.github.jaeseongs95.opermand.server.config;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.SpringApplication;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
+
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class RuntimeEnvOverrideLoaderTest {
+
+    private static PrivateStorages privateStorages() {
+        return new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+    }
+
+    private static Path writeOwnerOnlyOverride(Path dataDir, String content) throws IOException {
+        Path file = dataDir.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME);
+        Files.deleteIfExists(file);
+        try (var channel = privateStorages().open(
+            file,
+            Set.of(
+                java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE
+            )
+        )) {
+            byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(bytes);
+            while (buf.hasRemaining()) {
+                channel.write(buf);
+            }
+        }
+        return file;
+    }
+
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader overrides systemEnvironment for editable keys only and preserves CLI/explicit precedence")
+    void overridesSystemEnvironmentForEditableKeysOnly(@TempDir Path dataDir) throws IOException {
+        writeOwnerOnlyOverride(dataDir, """
+            BRIDGE_DISPLAY_NAME='Managed Display'
+            BRIDGE_MAX_CONCURRENCY=12
+            BRIDGE_ADMIN_TOKEN=attacker-injected-token
+            BRIDGE_DATA_DIR=/tmp/evil
+            """);
+
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().addLast(new SystemEnvironmentPropertySource(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            Map.of(
+                "BRIDGE_DATA_DIR", dataDir.toString(),
+                "BRIDGE_DISPLAY_NAME", "Systemd Display",
+                "BRIDGE_ADMIN_TOKEN", "real-admin-token-123456"
+            )
+        ));
+        env.getPropertySources().addFirst(new MapPropertySource("explicitCli", Map.of(
+            "BRIDGE_MAX_CONCURRENCY", "99"
+        )));
+
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        loader.postProcessEnvironment(env, new SpringApplication());
+
+        assertThat(env.getPropertySources().contains(RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME)).isTrue();
+        // Overrides systemEnvironment for editable keys
+        assertThat(env.getProperty("BRIDGE_DISPLAY_NAME")).isEqualTo("Managed Display");
+        // Explicit higher-precedence property source still wins
+        assertThat(env.getProperty("BRIDGE_MAX_CONCURRENCY")).isEqualTo("99");
+        // Non-editable / secret keys in override file are strictly ignored
+        assertThat(env.getProperty("BRIDGE_ADMIN_TOKEN")).isEqualTo("real-admin-token-123456");
+        assertThat(env.getProperty("BRIDGE_DATA_DIR")).isEqualTo(dataDir.toString());
+    }
+
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader skips when disabled, when explicit opermand.env.file is set, or when override file is absent")
+    void skipsWhenDisabledExplicitOrAbsent(@TempDir Path dataDir) throws IOException {
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+
+        // Absent file
+        StandardEnvironment absentEnv = new StandardEnvironment();
+        absentEnv.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", dataDir.toString())));
+        loader.postProcessEnvironment(absentEnv, new SpringApplication());
+        assertThat(absentEnv.getPropertySources().contains(RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME)).isFalse();
+
+        // Write override file for opt-out tests
+        writeOwnerOnlyOverride(dataDir, "BRIDGE_DISPLAY_NAME=ShouldNotLoad\n");
+
+        // Disabled via opermand.env.enabled=false
+        StandardEnvironment disabledEnv = new StandardEnvironment();
+        disabledEnv.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+            "BRIDGE_DATA_DIR", dataDir.toString(),
+            "opermand.env.enabled", "false"
+        )));
+        loader.postProcessEnvironment(disabledEnv, new SpringApplication());
+        assertThat(disabledEnv.getPropertySources().contains(RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME)).isFalse();
+
+        // Bypassed when explicit opermand.env.file is configured
+        StandardEnvironment explicitEnv = new StandardEnvironment();
+        explicitEnv.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+            "BRIDGE_DATA_DIR", dataDir.toString(),
+            "opermand.env.file", dataDir.resolve("custom.env").toString()
+        )));
+        loader.postProcessEnvironment(explicitEnv, new SpringApplication());
+        assertThat(explicitEnv.getPropertySources().contains(RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME)).isFalse();
+    }
+
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader rejects directory, oversized file, and world-readable permissions")
+    void rejectsUnsafeOverrideFiles(@TempDir Path dataDir) throws IOException {
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+
+        Path dirAsFile = dataDir.resolve("dir-override");
+        Files.createDirectories(dirAsFile);
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, dirAsFile))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("regular non-symlink");
+
+        Path bigFile = writeOwnerOnlyOverride(dataDir, "BRIDGE_DISPLAY_NAME=" + "A".repeat(EnvironmentFileEditor.MAX_ENV_FILE_BYTES + 64) + "\n");
+        assertThatThrownBy(() -> loader.loadInto(env, bigFile))
+            .hasMessageContaining("Failed to read runtime override file");
+
+        if (Files.getFileStore(dataDir).supportsFileAttributeView("posix")) {
+            Path loose = dataDir.resolve("loose-override.env");
+            Files.writeString(loose, "BRIDGE_DISPLAY_NAME=Loose\n", StandardCharsets.UTF_8);
+            Files.setPosixFilePermissions(loose, Set.of(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.OTHERS_READ
+            ));
+            assertThatThrownBy(() -> loader.loadInto(env, loose))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("owner-only");
+        }
+    }
+}

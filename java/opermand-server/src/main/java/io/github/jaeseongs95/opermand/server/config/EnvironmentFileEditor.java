@@ -30,6 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -104,6 +105,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     private final RestartRequester restartRequester;
     private final Clock clock;
     private final PortalMessages messages;
+    private final Environment springEnvironment;
+    private final boolean managedOverrideMode;
     private final FileReplacer fileReplacer;
     private final SecureRandom secureRandom = new SecureRandom();
     private final byte[] revisionHmacKey = randomKey32(secureRandom);
@@ -128,6 +131,35 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             restartRequester,
             clock,
             messages,
+            null,
+            false,
+            EnvironmentFileEditor::atomicMove
+        );
+    }
+
+    public EnvironmentFileEditor(
+        Path envFile,
+        Path backupDir,
+        SettingsKeys settingsKeys,
+        PrivateStorages privateStorages,
+        StartupFailureGuard startupFailureGuard,
+        RestartRequester restartRequester,
+        Clock clock,
+        PortalMessages messages,
+        Environment springEnvironment,
+        boolean managedOverrideMode
+    ) {
+        this(
+            envFile,
+            backupDir,
+            settingsKeys,
+            privateStorages,
+            startupFailureGuard,
+            restartRequester,
+            clock,
+            messages,
+            springEnvironment,
+            managedOverrideMode,
             EnvironmentFileEditor::atomicMove
         );
     }
@@ -143,6 +175,34 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         PortalMessages messages,
         FileReplacer fileReplacer
     ) {
+        this(
+            envFile,
+            backupDir,
+            settingsKeys,
+            privateStorages,
+            startupFailureGuard,
+            restartRequester,
+            clock,
+            messages,
+            null,
+            false,
+            fileReplacer
+        );
+    }
+
+    EnvironmentFileEditor(
+        Path envFile,
+        Path backupDir,
+        SettingsKeys settingsKeys,
+        PrivateStorages privateStorages,
+        StartupFailureGuard startupFailureGuard,
+        RestartRequester restartRequester,
+        Clock clock,
+        PortalMessages messages,
+        Environment springEnvironment,
+        boolean managedOverrideMode,
+        FileReplacer fileReplacer
+    ) {
         this.envFile = Objects.requireNonNull(envFile, "envFile").toAbsolutePath().normalize();
         this.backupDir = Objects.requireNonNull(backupDir, "backupDir").toAbsolutePath().normalize();
         this.settingsKeys = Objects.requireNonNull(settingsKeys, "settingsKeys");
@@ -151,6 +211,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         this.restartRequester = Objects.requireNonNull(restartRequester, "restartRequester");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.messages = Objects.requireNonNull(messages, "messages");
+        this.springEnvironment = springEnvironment;
+        this.managedOverrideMode = managedOverrideMode;
         this.fileReplacer = Objects.requireNonNull(fileReplacer, "fileReplacer");
     }
 
@@ -164,9 +226,13 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             for (String key : settingsKeys.allowedKeys()) {
                 boolean secret = SECRET_KEYS.contains(key);
                 boolean editable = EDITABLE_KEYS.contains(key);
-                String existing = values.get(key);
-                boolean configured = existing != null && !existing.isEmpty();
-                String exposedValue = (secret || !editable) ? "" : (existing != null ? existing : "");
+                String fileValue = values.get(key);
+                String runtimeValue = (fileValue == null && springEnvironment != null)
+                    ? springEnvironment.getProperty(key)
+                    : null;
+                String effective = fileValue != null ? fileValue : runtimeValue;
+                boolean configured = effective != null && !effective.isEmpty();
+                String exposedValue = (secret || !editable) ? "" : (effective != null ? effective : "");
                 entries.add(new EnvironmentEntryView(key, exposedValue, secret, configured, editable));
             }
             return new EnvironmentStateView(true, revision, List.copyOf(entries));
@@ -192,6 +258,9 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             }
 
             Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
+            if (managedOverrideMode) {
+                updated.keySet().retainAll(EDITABLE_KEYS);
+            }
             for (Map.Entry<String, String> entry : req.changes().entrySet()) {
                 if (entry.getValue() == null) {
                     updated.remove(entry.getKey());
@@ -330,15 +399,15 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     }
 
     private void validateEffectiveCombination(Map<String, String> env) {
-        String maxRaw = env.getOrDefault("BRIDGE_TRANSFER_MAX_BYTES", settingsKeys.defaults().get("BRIDGE_TRANSFER_MAX_BYTES"));
-        String budgetRaw = env.getOrDefault("BRIDGE_TRANSFER_BUDGET_BYTES", settingsKeys.defaults().get("BRIDGE_TRANSFER_BUDGET_BYTES"));
+        String maxRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_MAX_BYTES");
+        String budgetRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_BUDGET_BYTES");
         long max = parsePositiveLong(maxRaw);
         long budget = parsePositiveLong(budgetRaw);
         if (max > budget) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
-        String idleRaw = env.getOrDefault("BRIDGE_ADMIN_SESSION_IDLE_SECONDS", settingsKeys.defaults().get("BRIDGE_ADMIN_SESSION_IDLE_SECONDS"));
-        String sessionMaxRaw = env.getOrDefault("BRIDGE_ADMIN_SESSION_MAX_SECONDS", settingsKeys.defaults().get("BRIDGE_ADMIN_SESSION_MAX_SECONDS"));
+        String idleRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_IDLE_SECONDS");
+        String sessionMaxRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_MAX_SECONDS");
         if (!idleRaw.isEmpty() && !sessionMaxRaw.isEmpty()) {
             long idleSeconds = parseBoundedLong(idleRaw, 900L, 2_592_000L);
             long maxSeconds = parseBoundedLong(sessionMaxRaw, 900L, 2_592_000L);
@@ -346,6 +415,19 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
             }
         }
+    }
+
+    private String effectiveCombinationValue(Map<String, String> env, String key) {
+        if (env.containsKey(key)) {
+            return env.get(key);
+        }
+        if (managedOverrideMode && springEnvironment != null) {
+            String runtime = springEnvironment.getProperty(key);
+            if (runtime != null) {
+                return runtime;
+            }
+        }
+        return settingsKeys.defaults().get(key);
     }
 
     private static long parseBoundedLong(String raw, long min, long max) {

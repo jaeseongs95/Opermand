@@ -280,7 +280,7 @@ class ServerConfigCoverageTest {
         EnvironmentEditorConfiguration cfg = new EnvironmentEditorConfiguration();
         BridgeProperties propsNoData = new BridgeProperties(null, null, null, null, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null, null, null);
-        EnvironmentEditorProperties envProps = new EnvironmentEditorProperties(tempDir.resolve("opermand.env"), null);
+        EnvironmentEditorProperties envProps = new EnvironmentEditorProperties(null, tempDir.resolve("opermand.env"), null);
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         StartupFailureGuard failureGuard = new StartupFailureGuard(tempDir);
         RestartRequester requester = reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of());
@@ -305,13 +305,21 @@ class ServerConfigCoverageTest {
                 return null;
             }
         };
+        StandardEnvironment mockEnv = new StandardEnvironment();
         EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(),
-            storages, failureGuard, requester, Clock.systemUTC(), emptyProvider);
+            storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, mockEnv);
         assertThat(built).isNotNull();
         EnvironmentFileEditor builtExplicitBackup = cfg.environmentFileEditor(
-            new EnvironmentEditorProperties(tempDir.resolve("opermand.env"), tempDir.resolve("explicit-backups")),
-            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider);
+            new EnvironmentEditorProperties(true, tempDir.resolve("opermand.env"), tempDir.resolve("explicit-backups")),
+            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, mockEnv);
         assertThat(builtExplicitBackup).isNotNull();
+        // Managed override mode resolves <dataDir>/opermand-overrides.env when explicit file is null
+        StandardEnvironment dataDirEnv = new StandardEnvironment();
+        dataDirEnv.getPropertySources().addFirst(new MapPropertySource("dataDirOnly", Map.of("BRIDGE_DATA_DIR", tempDir.toString())));
+        EnvironmentFileEditor builtManaged = cfg.environmentFileEditor(
+            new EnvironmentEditorProperties(null, null, null),
+            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, dataDirEnv);
+        assertThat(builtManaged).isNotNull();
         assertThatThrownBy(() -> cfg.environmentAdminController(built, null))
             .isInstanceOf(NullPointerException.class);
     }

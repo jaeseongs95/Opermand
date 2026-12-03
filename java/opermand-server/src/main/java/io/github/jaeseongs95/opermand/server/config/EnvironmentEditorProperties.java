@@ -5,8 +5,9 @@ import java.nio.file.Path;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Configuration properties for {@link EnvironmentFileEditor} ({@code opermand.env.file}, {@code opermand.env.backup-dir}).
+ * Configuration properties for {@link EnvironmentFileEditor}
+ * ({@code opermand.env.enabled}, {@code opermand.env.file}, {@code opermand.env.backup-dir}).
  */
 @ConfigurationProperties(prefix = "opermand.env")
-public record EnvironmentEditorProperties(Path file, Path backupDir) {
+public record EnvironmentEditorProperties(Boolean enabled, Path file, Path backupDir) {
 }

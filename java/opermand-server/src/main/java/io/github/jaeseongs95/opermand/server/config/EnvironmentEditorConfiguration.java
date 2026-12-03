@@ -6,10 +6,11 @@ import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -20,12 +21,14 @@ import io.github.jaeseongs95.opermand.web.admin.EnvironmentAdminController;
 import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 
 /**
- * Standalone configuration registering {@link EnvironmentFileEditor} when {@code opermand.env.file} is configured.
- * Leaves {@code /api/environment*} disabled (404) when unconfigured.
+ * Standalone configuration registering {@link EnvironmentFileEditor} either for an explicit
+ * {@code opermand.env.file} or, by default, for the managed runtime override file
+ * {@code <BRIDGE_DATA_DIR>/opermand-overrides.env}. Leaves {@code /api/environment*} disabled (404)
+ * when {@code opermand.env.enabled=false} or when neither path nor data directory is configured.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(EnvironmentEditorProperties.class)
-@ConditionalOnProperty(prefix = "opermand.env", name = "file")
+@Conditional(EnvironmentEditorCondition.class)
 public class EnvironmentEditorConfiguration {
 
     @Bean
@@ -43,12 +46,21 @@ public class EnvironmentEditorConfiguration {
         StartupFailureGuard startupFailureGuard,
         RestartRequester restartRequester,
         Clock clock,
-        ObjectProvider<PortalMessages> messagesProvider
+        ObjectProvider<PortalMessages> messagesProvider,
+        Environment environment
     ) {
-        Path envFile = envProperties.file();
+        Path explicitFile = envProperties.file();
+        Path dataDir = bridgeProperties.data() != null ? bridgeProperties.data().dir() : null;
+        if (dataDir == null && environment != null) {
+            dataDir = RuntimeEnvOverrideLoader.resolveDataDir(environment);
+        }
+        boolean managedOverrideMode = explicitFile == null;
+        Path envFile = managedOverrideMode
+            ? dataDir.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME)
+            : explicitFile;
+
         Path backupDir = envProperties.backupDir();
         if (backupDir == null) {
-            Path dataDir = bridgeProperties.data().dir();
             backupDir = dataDir != null
                 ? dataDir.resolve("env-backups")
                 : envFile.toAbsolutePath().normalize().getParent().resolve("env-backups");
@@ -64,7 +76,9 @@ public class EnvironmentEditorConfiguration {
             startupFailureGuard,
             restartRequester,
             clock,
-            messages
+            messages,
+            environment,
+            managedOverrideMode
         );
     }
 
