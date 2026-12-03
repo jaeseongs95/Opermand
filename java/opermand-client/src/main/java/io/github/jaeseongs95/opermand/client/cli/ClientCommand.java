@@ -329,18 +329,41 @@ public final class ClientCommand {
         if (configured != null && !configured.isBlank()) {
             return CompletionInbox.validateSafePath(configured.trim());
         }
-        try {
-            var codeSource = ClientMain.class.getProtectionDomain().getCodeSource();
-            if (codeSource != null && codeSource.getLocation() != null) {
-                Path location = Path.of(codeSource.getLocation().toURI()).toAbsolutePath().normalize();
-                if (location.toString().toLowerCase(Locale.ROOT).endsWith(".jar") && Files.isRegularFile(location)) {
-                    return location;
+        Path fromHome = resolveJarFromApplicationHome();
+        if (fromHome != null) {
+            return fromHome;
+        }
+        String[] processArgs = ProcessHandle.current().info().arguments().orElse(null);
+        if (processArgs != null) {
+            for (int i = 0; i + 1 < processArgs.length; i++) {
+                if ("-jar".equals(processArgs[i]) && processArgs[i + 1] != null && !processArgs[i + 1].isBlank()) {
+                    Path candidate = Path.of(processArgs[i + 1]).toAbsolutePath().normalize();
+                    if (Files.isRegularFile(candidate)) {
+                        return CompletionInbox.validateSafePath(candidate);
+                    }
                 }
             }
-        } catch (Exception ex) {
-            return null;
+        }
+        String classpath = environment.getProperty("java.class.path");
+        if (classpath != null && !classpath.isBlank() && classpath.trim().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            Path candidate = Path.of(classpath.trim()).toAbsolutePath().normalize();
+            if (Files.isRegularFile(candidate)) {
+                return CompletionInbox.validateSafePath(candidate);
+            }
         }
         return null;
+    }
+
+    private static Path resolveJarFromApplicationHome() {
+        try {
+            java.io.File source = new org.springframework.boot.system.ApplicationHome(ClientMain.class).getSource();
+            if (source != null && source.isFile() && source.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                return CompletionInbox.validateSafePath(source.toPath().toAbsolutePath().normalize());
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     private Path resolveJavaExecutable() {
