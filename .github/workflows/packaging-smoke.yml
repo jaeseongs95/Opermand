@@ -36,6 +36,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
       - name: Build server and client boot JARs
         working-directory: java
         run: |
@@ -87,6 +92,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
       - name: Build server boot JAR
         working-directory: java
         run: |
@@ -126,6 +136,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
       - name: Verify architecture, unit tests, and package assembly on ARM64
         working-directory: java
         run: |
@@ -149,6 +164,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
       - name: Run Windows packaging & dangling-junction checks
         working-directory: java
         run: ./gradlew.bat --no-daemon --console=plain :opermand-server:test --tests "*PackagingDeliverables*"
