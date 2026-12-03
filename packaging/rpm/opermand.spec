@@ -106,7 +106,7 @@ fi
 - Restore backwards compatibility for legacy [defaults] and deprecated profile keys in profiles.toml and validate target/profile configuration before running ExpandOnStart database migrations
 
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.2-1
-- Track EXPIRED persistent session revocation with Flyway V16 migration, strengthen auth step-up and command/path classification guards, aggregate metrics in SQL, bound caches, harden Linux packaging and self-update rollback, and align bilingual docs
+- Track EXPIRED persistent session revocation with built-in schema V16 migration, strengthen auth step-up and command/path classification guards, aggregate metrics in SQL, bound caches, harden Linux packaging and self-update rollback, and align bilingual docs
 
 * Wed Dec 02 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 3.4.1-1
 - Fall back to ID token iat when OIDC providers omit auth_time (strictly preferring auth_time when present) so Google OIDC logins and ?stepUp=1 re-authentication succeed

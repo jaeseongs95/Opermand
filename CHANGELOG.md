@@ -28,7 +28,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Aggregated Metrics, Bounded Caches & Documentation Parity**: Switched target automation metrics to SQL `GROUP BY state` queries, capped throttle and direct-transfer tracking caches with LRU/TTL eviction, added scheduled expired desktop session reaping, and established 1:1 English/Korean `docs/` parity.
 
 ### Fixed
-- **Session Expiration Reason, Updater Rollback & Docs Alignment**: Added `EXPIRED` revocation support with Flyway `V16`, rolled back refused or failed self-update restarts cleanly with `RestartPreventExitStatus=78` preservation and stale backup pruning, and aligned `/health` examples and schema migration notes.
+- **Session Expiration Reason, Updater Rollback & Docs Alignment**: Added `EXPIRED` revocation support with built-in schema `V16`, rolled back refused or failed self-update restarts cleanly with `RestartPreventExitStatus=78` preservation and stale backup pruning, and aligned `/health` examples and schema migration notes.
 
 ## [3.4.1] - 2026-12-02
 
