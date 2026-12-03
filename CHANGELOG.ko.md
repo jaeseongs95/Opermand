@@ -8,6 +8,21 @@
 
 ## [미발행]
 
+## [4.2.1] - 2026-12-03
+
+> `v4.2.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.2.1.ko.md](docs/releases/v4.2.1.ko.md)([English](docs/releases/v4.2.1.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **라우트별 자격 격리 및 경로 안전성**: `tokenFile`/`tokenEnv`가 명시된 라우트의 전역 토큰 폴백 차단, `--token-env` 변수명 검증, 감시 설정 내 리터럴 시크릿 키 거부, 설정·토큰·`cloudflared` 심볼릭 링크 차단을 적용했습니다.
+- **장치 토큰 완료 관찰 경계 분리**: `/devices`에서 발급한 활성 장치 토큰이 소유자/MCP 작업의 메타데이터 전용 완료 감시(`GET /api/{id}?observe=1`, `GET /api/operations/by-key`)를 수행할 수 있도록 허용하면서 명령 원문 조회(`observe=1` 미지정 `GET /api/{id}`)와 타 장치 작업 격리는 그대로 유지했습니다.
+
+### 신규 기능
+- **다중 오리진 `completion-watch.json` 라우팅 및 Cloudflare Access 지원 (`opermand-client`)**: `--watch-config` / `OPERMAND_WATCH_CONFIG`, `--route`, `--token-env`, 커스텀 MCP 별칭 매칭과 완료 감시·파일 업로드용 `--cloudflared` / `OPERMAND_CLOUDFLARED` / `CF_ACCESS_CLIENT_ID`+`CF_ACCESS_CLIENT_SECRET` Access 헤더 지원(HTTP 302 자동 재조회 포함)을 추가했습니다.
+- **상용 라이선스 및 기여 정책 문서화**: `CONTRIBUTING.md`/`CONTRIBUTING.ko.md`(외부 PR 미수령·단독 저작권)와 `ADDITIONAL-TERMS`·`README`의 상용 라이선스 고지를 추가했습니다.
+
+### 버그 수정
+- **관찰 응답 파싱 및 훅 회복성 개선**: `HttpOperationObserver`에서 생략 가능한 불리언 필드(`waitTimedOut`, `retryable`)를 안전하게 처리하고, `PostToolUse` 훅에서 손상된 `completion-watch.json`이 호스트 훅 전체를 실패시키지 않도록 개선했습니다.
+
 ## [4.2.0] - 2026-12-03
 
 > `v4.2.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.2.0.ko.md](docs/releases/v4.2.0.ko.md)([English](docs/releases/v4.2.0.md))에서 확인할 수 있습니다.
