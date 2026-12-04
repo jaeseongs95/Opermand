@@ -8,9 +8,9 @@
 
 미리 설치된 Java 25(JDK/JRE 25)가 필요합니다. 공개 릴리즈 자산의 `SHA256SUMS.txt`와 대조해 내려받은 `opermand-client.jar`의 SHA-256을 확인한 뒤 안전한 전용 디렉터리(예: Windows `%LOCALAPPDATA%/Programs/opermand-client`, Linux/macOS `~/.local/share/opermand-client`)에 배치합니다.
 
-내장 매니페스트(`hooks/claude-code.json`, `hooks/codex.json`, `hooks/antigravity.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`)를 기준으로 각 호스트 hook을 연결하며, 기존 다른 hook·인증 설정을 덮어쓰지 않습니다.
+내장 매니페스트(`hooks/claude-code.json`, `hooks/codex.json`, `hooks/antigravity.json`, `hooks/antigravity-sidecar.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`)를 기준으로 각 호스트 hook을 연결하며, 기존 다른 hook·인증 설정을 덮어쓰지 않습니다.
 
-Codex는 `~/.codex/hooks.json`에 `java -jar ... opermand-client.jar --host codex` handler를 등록하고 같은 그룹의 다른 handler를 보존하며, 백그라운드 워처가 완료 공지를 수신함에 기록한 뒤 `codex queue --thread <session> --message <marker>`로 유휴 세션을 불투명 마커로 깨웁니다. Antigravity는 [공식 Native hook 경로](https://antigravity.google/docs/hooks)인 `~/.gemini/config/hooks.json`의 `ssh-completion-inbox` 항목에 `java -jar ... opermand-client.jar --host antigravity --event ...`를 등록하며, `PostToolUse`는 `matcher`(`call_mcp_tool|mcp[:_].*(ssh|opermand).*`)와 `hooks` 그룹 구조를, `SessionStart`·`PreInvocation`·`PostInvocation`·`Stop`은 평탄 배열을 사용합니다. Antigravity에서 `PostToolUse`는 camelCase `conversationId`와 `toolCall.args`(`operationKey`)를 읽어 백그라운드 서버 감시를 시작하고 `{}`를 반환하며, 작업 완료 후 수신함에 기록되면 `PreInvocation`이 `injectSteps`(`systemMessage`)로 완료 알림을 주입합니다(`Stop`은 `continuationActive`·종료 사유 가드 아래 1회 `{"decision":"continue","reason":"..."}` 반환). `watch`가 Antigravity의 `ANTIGRAVITY_PROJECT_ID`·`ANTIGRAVITY_AGENTAPI_EXE`·`ANTIGRAVITY_LS_ADDRESS`·`ANTIGRAVITY_CSRF_TOKEN` 환경변수를 받는 실행 경로(예: Antigravity 백그라운드 셸 실행; `hooks.json` 하위 프로세스에는 이 환경변수가 전달되지 않음)에서 실행되면 워처가 `agentapi get-conversation-metadata`로 `projectId` 일치를 검증한 뒤 `agentapi send-message`로 유휴 대화를 불투명 마커로 깨웁니다. Claude Code는 `claude-plugin.json` / `hooks/claude-code.json`의 `java -jar ... opermand-client.jar --host claude-code [--wait]` 구성을 사용하며, `SessionStart`와 `PostToolUse`가 세션당 단일 유한 `asyncRewake` 대기 프로세스를 유지해 유휴 세션을 깨웁니다.
+Codex는 `~/.codex/hooks.json`에 `java -jar ... opermand-client.jar --host codex` handler를 등록하고(`codex-plugin.json`은 `extensions["com.openai"].hooks` 사용) 같은 그룹의 다른 handler를 보존하며, 완료 공지가 기록되면 워처 또는 상주 데몬이 `codex queue --thread <session> --message <marker> --resume`으로 유휴 세션을 불투명 마커로 깨웁니다. Antigravity는 [공식 Native hook 경로](https://antigravity.google/docs/hooks)인 `~/.gemini/config/hooks.json`의 `ssh-completion-inbox` 항목에 `java -jar ... opermand-client.jar --host antigravity --event ...`를 등록하며, `PostToolUse`는 `matcher`(`call_mcp_tool|mcp[:_].*(ssh|opermand).*`)와 `hooks` 그룹 구조를, `SessionStart`·`PreInvocation`·`PostInvocation`·`Stop`은 평탄 배열을 사용합니다. Antigravity에서 `PostToolUse`는 camelCase `conversationId`와 `toolCall.args`(`submit`·`observe` 및 `files` `copy`/`move`의 `operationKey`)를 읽어 실행 중인 상주 데몬에 감시를 등록하거나(미실행 시 유한 백그라운드 워처로 폴백) `{}`를 반환하며, 작업 완료 후 기록되면 `PreInvocation`이 `injectSteps`(`systemMessage`)로 완료 알림을 주입합니다(`Stop`은 `continuationActive`·종료 사유 가드 아래 1회 `{"decision":"continue","reason":"..."}` 반환). Antigravity 데스크톱 앱의 유휴 대화를 다음 사용자 입력 없이 즉시 깨우려면 선택적 Pattern S1 App Sidecar 릴레이(`hooks/antigravity-sidecar.json`)를 활성화합니다. 이 릴레이는 Antigravity 앱이 주입하는 `ANTIGRAVITY_AGENTAPI_EXE`·`ANTIGRAVITY_LS_ADDRESS`·`ANTIGRAVITY_CSRF_TOKEN` 환경 안에서만 동작하며, Opermand 토큰과 외부 네트워크 소켓을 전혀 보유하지 않은 채 로컬 상주 데몬에서 깨우기 임대를 받아 `agentapi send-message`로 불투명 마커를 전달합니다. Claude Code는 `claude-plugin.json` / `hooks/claude-code.json`의 `java -jar ... opermand-client.jar --host claude-code [--wait]` 구성을 사용하며, `SessionStart`와 `PostToolUse`가 세션당 단일 유한 `asyncRewake` 대기 프로세스를 유지합니다(상주 데몬 실행 시 단조 증가 `afterSeq` 커서를 사용해 미ACK 건의 무한 재깨우기를 방지).
 
 Claude Code는 기존 marketplace identity `ssh-mcp-client-local`을 사용해 버전 디렉터리의 로컬 wrapper를 등록합니다. [공식 marketplace 등록](https://code.claude.com/docs/en/plugin-marketplaces)과 qualified plugin 명령을 사용합니다. 같은 marketplace 이름의 source 변경에는 `install --marketplace NEW`가 충돌할 수 있으므로 삭제 없이 공식 `marketplace add NEW --scope user`로 source를 추가·교체하고 기존 user 설치에는 `update`, 새 설치에는 `install`을 실행합니다. 이 경로는 TEST Claude Code 2.1.314에서 실측했습니다. 기존 플러그인 권한과 조직 정책을 우회하지 않습니다.
 
@@ -33,7 +33,7 @@ source를 교체하기 전 기존 directory source가 같은 설치 루트의 `<
 
 Codex는 새 세션에서 확인합니다. Claude Code의 열린 세션은 `/reload-plugins` 또는 새 세션에서 확인합니다. Antigravity Native는 앱을 재적재하거나 새 세션에서 Settings > Customizations > Hooks를 확인합니다. 호스트의 hook enable·trust 요구는 그대로 유지하며 자동 재시작·권한 우회는 하지 않습니다.
 
-TEST/PROD origin을 지정한 설치는 `completion-watch.json`을 만들고 기존 hook 명령에 `--watch-config`(또는 `OPERMAND_WATCH_CONFIG` 환경 변수)로 연결합니다. 도구 완료 경계에서 같은 작업의 완료 관찰을 자동 시작하므로 에이전트에게 별도 watcher 실행을 요구하지 않습니다. 기본 MCP 별칭과 다른 연결 이름이면 각 route의 `servers`와 `tools` 배열에 실제 서버·도구 이름을 지정합니다. 응답 본문과 리터럴 자격 증명은 구성에 저장하지 않으며(`token`, `bearerToken`, `secret` 키는 거부), 각 route는 소유자 전용 `tokenFile` 경로 또는 환경 변수 이름(`tokenEnv`, `^[A-Z][A-Z0-9_]{1,63}$`)만 참조합니다. route에 `tokenFile`이나 `tokenEnv`가 명시된 경우 전역 토큰 환경 변수로 폴백하지 않아 오리진 간 자격 혼선을 차단합니다. 설정의 origin은 관리자 HTTPS origin이며 MCP endpoint URL이 아닙니다. 관찰은 기존 클라이언트 코드를 재사용하며 상주 서비스·추가 MCP 서버를 설치하지 않습니다.
+TEST/PROD origin을 지정한 설치는 `completion-watch.json`을 만들고 기존 hook 명령에 `--watch-config`(또는 `OPERMAND_WATCH_CONFIG` 환경 변수)로 연결합니다. 도구 완료 경계에서 같은 작업의 완료 관찰을 자동 시작하므로 에이전트에게 별도 watcher 실행을 요구하지 않습니다. 기본 MCP 별칭과 다른 연결 이름이면 각 route의 `servers`와 `tools` 배열에 실제 서버·도구 이름을 지정합니다. 응답 본문과 리터럴 자격 증명은 구성에 저장하지 않으며(`token`, `bearerToken`, `secret` 키는 거부), 각 route는 소유자 전용 `tokenFile` 경로 또는 환경 변수 이름(`tokenEnv`, `^[A-Z][A-Z0-9_]{1,63}$`)만 참조합니다. route에 `tokenFile`이나 `tokenEnv`가 명시된 경우 전역 토큰 환경 변수로 폴백하지 않아 오리진 간 자격 혼선을 차단합니다. 설정의 origin은 관리자 HTTPS origin이며 MCP endpoint URL이 아닙니다. 기본 동작은 상주 서비스 없이 작업별 유한 백그라운드 워처를 사용하며, 다중 작업 일괄 감시와 유휴 세션 깨우기가 필요하면 아래의 선택적 상주 데몬(`daemon`)과 Antigravity App Sidecar 릴레이(`relay`)를 실행할 수 있습니다.
 
 `completion-watch.json` 예시:
 
@@ -75,6 +75,34 @@ java -jar opermand-client.jar --watch-config /path/to/completion-watch.json doct
 ```sh
 java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --route prod --host claude-code --session <session-id> watch <request-id>
 ```
+
+## 상주 데몬 및 Antigravity App Sidecar (선택 기능)
+
+대기 작업마다 단기 JVM을 띄우는 대신 사용자 계정당 단일 OS 상주 완료 데몬을 실행할 수 있습니다:
+
+1. 정적 `completion-watch.json`을 지정해 상주 데몬을 시작합니다(필요 시 `autostart register`로 OS 로그인 자동 시작 등록):
+
+```sh
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json daemon
+```
+
+   데몬은 OS `daemon.lock` 단일 인스턴스 잠금을 유지하고, 소유자 전용 상태 디렉터리에 CRC32C 추가 전용 WAL 및 fsync 스냅샷으로 감시·완료 공지를 영속화합니다. route당 최대 64개 활성 감시를 `POST /api/operations/watch` 하나로 다중화하며(구버전 서버에서는 작업별 엔드포인트로 자동 폴백), 인증된 로컬 IPC 소켓(`AF_UNIX`, OS 경로 길이 제한 초과 시 임시 `127.0.0.1` 폴백)에서 동적 origin·토큰·실행 파일 덮어쓰기를 거부합니다.
+
+2. Antigravity 데스크톱 앱에서 유휴 대화를 즉시 깨우려면 내장 `hooks/antigravity-sidecar.json` 템플릿의 `${OPERMAND_CLIENT_JAR}`를 검증된 `opermand-client.jar` 경로로 지정해 [Antigravity App Sidecar](https://antigravity.google/docs/sidecars)로 등록합니다:
+
+```sh
+java -Xmx64m -jar /path/to/opermand-client.jar relay --host antigravity
+```
+
+   Sidecar 릴레이는 Opermand 토큰을 일절 보유하지 않으며 외부 네트워크 소켓을 열지 않습니다. 인증된 로컬 IPC 소켓으로 `antigravity` 깨우기 임대를 받아 Antigravity 앱이 자체 주입한 `ANTIGRAVITY_AGENTAPI_EXE`·`ANTIGRAVITY_LS_ADDRESS`·`ANTIGRAVITY_CSRF_TOKEN` 환경으로 `agentapi send-message`를 호출합니다.
+
+3. 상주 데몬과 Sidecar 릴레이 상태를 확인합니다:
+
+```sh
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json doctor
+```
+
+   출력 JSON에서 `"daemonRunning": true`, `"daemonTransport"`(`"unix"` 또는 `"loopback"`), 그리고 Antigravity Sidecar 활성화 시 `"sidecarRelayConnected": true`를 확인합니다.
 
 ## 실패와 복구 경계
 

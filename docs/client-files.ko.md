@@ -4,9 +4,9 @@
 
 기존 원격 MCP 연결은 그대로 사용합니다. 로컬 Java 클라이언트(`opermand-client.jar`)가 완료 metadata를 로컬 JSONL 수신함에 먼저 저장하고, 같은 세션의 네이티브 hook이 본문을 인수해 에이전트 문맥에 넣습니다. Claude Code는 공식 `asyncRewake` 백그라운드 hook이 새 본문을 stderr에 출력하고 exit 2로 종료해 유휴 세션을 깨웁니다. 별도 외부 에이전트 런타임이나 추가 MCP 연결은 필요하지 않습니다.
 
-배포본에는 `opermand-client.jar`와 호스트별 `hooks/*.json`(및 플러그인 매니페스트 `claude-plugin.json`, `codex-plugin.json`)이 포함됩니다. 호스트가 실행할 로컬 hook 정의를 신뢰·재적재해야 하며, 파일을 압축 해제한 것만으로 현재 세션에 적재됐다고 판단하지 않습니다. 기존 다른 hook·인증 설정을 덮어쓰지 마세요.
+배포본에는 `opermand-client.jar`와 호스트별 `hooks/*.json`(`hooks/antigravity-sidecar.json` 및 플러그인 매니페스트 `claude-plugin.json`, `codex-plugin.json` 포함)이 포함됩니다. 호스트가 실행할 로컬 hook 정의를 신뢰·재적재해야 하며, 파일을 압축 해제한 것만으로 현재 세션에 적재됐다고 판단하지 않습니다. 기존 다른 hook·인증 설정을 덮어쓰지 마세요.
 
-설치기에 TEST/PROD origin과 기존 cloudflared를 지정하면 `completion-watch.json`을 만들고 기존 호스트 hook에 연결합니다. 등록된 SSH MCP의 `submit`·`observe` 호출이 끝나면 훅이 같은 작업의 관찰을 자동으로 시작합니다. 에이전트는 별도 watch 명령이나 추가 MCP 연결 없이 다른 일을 계속합니다. 관찰은 기존 클라이언트의 유한한 백그라운드 작업이며 원격 명령을 다시 실행하지 않습니다.
+설치기에 TEST/PROD origin과 기존 cloudflared를 지정하면 `completion-watch.json`을 만들고 기존 호스트 hook에 연결합니다. 등록된 SSH MCP의 `submit`·`observe` 또는 `files`(`copy`/`move`) 호출이 끝나면 훅이 실행 중인 상주 데몬(`daemon`)에 인증된 로컬 IPC로 감시를 등록하거나, 데몬이 실행 중이지 않으면 유한한 백그라운드 워처로 폴백해 관찰을 시작합니다. 에이전트는 별도 watch 명령이나 추가 MCP 연결 없이 다른 일을 계속합니다. 관찰은 원격 명령을 다시 실행하지 않습니다.
 
 Codex·Claude Code는 호스트가 전달한 MCP 응답의 ID를 사용합니다. Antigravity는 도구 응답을 제공하지 않으므로 원래 입력의 operationKey 또는 observe ID를 사용하며, operationKey 관찰은 서버의 `/api/operations/by-key` 지원이 필요합니다. 도구 이름이 기본 별칭과 다르면 설치기의 `--test-mcp-tools`·`--prod-mcp-tools`에 실제 submit·observe 이름을 쉼표로 지정합니다. origin·실행 파일은 로컬 설치 설정에서만 읽고 도구 응답에서 가져오지 않습니다.
 
@@ -18,11 +18,11 @@ java -jar opermand-client.jar --origin https://YOUR-PORTAL watch REQUEST_ID --no
 
 이 명령은 호스트의 백그라운드 실행 기능으로 시작하고 에이전트는 다른 작업을 계속합니다. Claude Code는 `--host claude-code`, agy는 `--host antigravity`를 사용합니다. Claude socket/token을 읽거나 복사하지 않습니다. agy의 project/LS 환경은 해당 호스트가 자식 프로세스에 제공한 현재 환경만 사용합니다. 다른 설정·인증 파일을 찾아 복사하지 않습니다.
 
-Claude Code는 같은 client 폴더를 `claude --plugin-dir /absolute/path/to/client`로 해당 실행에 적재할 수 있습니다. `.claude-plugin/plugin.json`은 hook만 등록합니다. `SessionStart`는 짧게 세션을 등록하고 별도의 `asyncRewake` 대기를 시작합니다. 대기 handler는 `async: true`도 명시합니다. Claude Code 2.1.314는 `asyncRewake`만 지정하면 비대화형 단일입력 `-p`에서 동기로 대기하므로, 이 플래그를 생략하면 도구 진행이 막힐 수 있습니다. `PostToolUse`·`Stop`에서도 대기를 준비하되, SQLite의 세션별 lease로 중복 대기를 억제합니다. `SessionEnd`는 대기를 무효화하고 미처리 metadata는 보존합니다.
+Claude Code는 같은 client 폴더를 `claude --plugin-dir /absolute/path/to/client`로 해당 실행에 적재할 수 있습니다. `.claude-plugin/plugin.json`은 hook만 등록합니다. `SessionStart`와 `PostToolUse`는 대기 감시를 등록하고 유한한 `asyncRewake: true` 대기 훅을 시작합니다(세션별 PID 슬롯으로 중복 대기를 억제하며, 상주 데몬 활성화 시 단조 증가 `afterSeq` 커서를 사용해 미ACK 항목의 반복 깨우기 루프를 차단). `SessionEnd`는 미처리 metadata를 자동 ACK 없이 보존합니다.
 
-이 백그라운드 hook은 원격 HTTP나 모델을 기다리지 않고 로컬 수신함만 확인합니다. 네이티브 hook timeout은 86,400초, 내부 대기는 86,340,000ms로 유한합니다. 대기가 만료된 뒤 아무 호스트 이벤트도 없는 유휴 상태까지 자동 수신을 보장하지 않습니다. 다음 시작·도구 실행·턴 종료에서 다시 준비됩니다. `--wait-timeout-ms`로 더 짧은 대기 시간을 지정할 수 있습니다. host가 `asyncRewake`를 지원하고 세션을 유지해야 하며, 종료된 `claude -p` 실행은 다시 깨울 수 없습니다.
+이 백그라운드 hook은 원격 HTTP나 모델을 기다리지 않고 로컬 데몬 IPC 또는 로컬 수신함만 확인합니다. 네이티브 hook timeout은 86,400초이며 내부 대기 역시 유한합니다. 대기가 만료된 뒤 아무 호스트 이벤트도 없는 유휴 상태까지 자동 수신을 보장하지 않습니다. 다음 시작·도구 실행·턴 종료에서 다시 준비됩니다. `--wait-timeout-ms`로 더 짧은 대기 시간을 지정할 수 있습니다. host가 `asyncRewake`를 지원하고 세션을 유지해야 하며, 종료된 `claude -p` 실행은 다시 깨울 수 없습니다.
 
-수신함 기본 위치는 Windows `%LOCALAPPDATA%/ssh-mcp-completion/completion.sqlite`, POSIX `$XDG_STATE_HOME/ssh-mcp-completion/completion.sqlite` 또는 `$HOME/.local/state/ssh-mcp-completion/completion.sqlite`입니다. `--inbox ABSOLUTE_DB`를 쓰면 hook과 watcher 모두 같은 경로를 지정해야 합니다. 인증·SSH 출력·파일 내용은 저장하지 않고 완료 metadata 13필드만 저장합니다. POSIX 전용 leaf는 0700, DB는 0600이며 Windows는 사용자 프로필의 기존 ACL 상속을 유지합니다. Windows ACL 독점성이나 같은 OS 계정 내부의 격리를 보장하지 않습니다.
+수신함 기본 위치는 Windows `%LOCALAPPDATA%/opermand-client/completion-inbox.jsonl`, POSIX `$XDG_STATE_HOME/opermand-client/completion-inbox.jsonl` 또는 `$HOME/.local/state/opermand-client/completion-inbox.jsonl`입니다(상주 데몬의 WAL·스냅샷·IPC 엔드포인트도 같은 상태 디렉터리 또는 `--state-dir`에 저장). `--inbox ABSOLUTE_PATH`를 쓰면 hook·watcher·`ack` 모두 같은 경로를 지정해야 합니다. 인증·SSH 출력·파일 내용은 저장하지 않고 완료 metadata 필드만 저장합니다. POSIX 전용 leaf는 `0700`, 상태 파일은 `0600`이며 Windows 상태 디렉터리에는 소유자 전용 상속 DACL을 적용합니다. 같은 OS 사용자 계정 내부의 격리는 보장하지 않습니다.
 
 hook은 출력 후 자동 ACK하지 않습니다. 에이전트가 기록을 처리한 뒤 본문의 정확한 receipt·claim으로 다음 명령을 실행합니다. 다른 세션이나 오래된 claim의 ACK는 거절됩니다.
 
@@ -34,9 +34,10 @@ java -jar opermand-client.jar ack --host codex --session EXACT_SESSION_ID --rece
 
 | 호스트 | 본문 수신 경계 | 유휴 깨우기 전제 |
 | --- | --- | --- |
-| Codex | SessionStart, UserPromptSubmit, PostToolUse, Stop | 선택한 실행 파일 또는 공식 managed launcher의 `queue`; 살아 있는 같은 세션 필요 |
-| Claude Code | UserPromptSubmit 및 native asyncRewake 본문 | asyncRewake 지원·실행 중인 같은 세션·활성 대기 hook 필요 |
-| Antigravity/agy | SessionStart, PreInvocation, PostToolUse, Stop | 현재 project·agentapi·LS·CSRF 환경(`hooks.json` 하위 프로세스가 아닌 백그라운드 셸 `watch`에 전달됨) 및 project 일치 필요 |
+| Codex | SessionStart, UserPromptSubmit, PostToolUse, Stop | 선택한 실행 파일 또는 공식 managed launcher의 `codex queue --thread <session> --message <marker> --resume`; 살아 있는 같은 세션 필요 |
+| Claude Code | UserPromptSubmit 및 native `asyncRewake` 본문 | `asyncRewake` 지원·실행 중인 같은 세션·활성 대기 hook(상주 데몬 `afterSeq` 커서 포함) 필요 |
+| Antigravity 데스크톱 앱 | SessionStart, PreInvocation, PostToolUse, Stop | 로컬 상주 데몬과 연결된 선택적 App Sidecar 릴레이(`hooks/antigravity-sidecar.json`의 `relay --host antigravity`); Opermand 토큰 없이 Antigravity가 주입한 `agentapi send-message` 사용 |
+| Antigravity CLI / IDE (App Sidecar 미사용) | SessionStart, PreInvocation, PostToolUse, Stop | `ANTIGRAVITY_AGENTAPI_EXE`·`ANTIGRAVITY_LS_ADDRESS`·`ANTIGRAVITY_CSRF_TOKEN` 환경에서 `watch`를 실행하지 않는 한 다음 hook 경계(`PreInvocation`/`Stop`)에서 전달 |
 
 긴 단일 도구 호출 도중에는 다음 hook 경계까지 본문 주입이 늦을 수 있습니다. hook이 없는 ChatGPT 웹·일반 MCP 클라이언트에 로컬 hook 주입이나 자동 재개가 있다고 주장하지 않습니다. 기존 MCP의 즉시 상태 조회와 해당 호스트의 지원 경로를 사용합니다. 위 표는 구현 경계이며 실제 호스트 수용 여부는 해당 릴리스의 시험 근거에서 별도로 확인합니다. 구형 `--notify-codex ... --thread ...` 직접 메시지 옵션은 호환용이고 hook 옵션과 함께 쓰지 않습니다.
 
@@ -48,7 +49,7 @@ java -jar opermand-client.jar ack --host codex --session EXACT_SESSION_ID --rece
 
 Java 25 런타임(JRE/JDK 25)이 필요합니다. 기존 owner/agent 인증 토큰을 사용하며 로그인이나 설치를 자동 실행하지 않습니다.
 
-관리자 HTTPS origin의 인증(`token` 또는 `oidc` 소유자 로그인)과 일치하는 유효한 인증 수단을 사용해야 합니다. `--origin`은 관리자 사이트의 origin이며, 토큰은 `BRIDGE_MCP_TOKEN` 또는 `--token`으로 전달합니다.
+관리자 HTTPS origin의 인증(`token` 또는 `oidc` 소유자/디바이스 토큰)과 일치하는 유효한 인증 수단을 사용해야 합니다. `--origin`은 관리자 사이트의 origin이며, 디바이스 토큰은 `--token-file`, `--token-stdin`, `OPERMAND_DEVICE_TOKEN`, 또는 `BRIDGE_DEVICE_TOKEN`으로 전달합니다(CLI 인자로 직접 토큰을 넘기는 것은 거부됩니다).
 
 ```powershell
 $clientJar = 'C:/tools/opermand-client.jar'
@@ -116,6 +117,6 @@ Claude Code처럼 백그라운드 작업 완료를 자체적으로 통지하는 
 
 ## 배포 파일
 
-실행 진입점은 `opermand-client.jar`(내장 hook/플러그인 매니페스트 `hooks/*.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`)이며 하위 명령은 `doctor`·`upload`·`status`·`record`·`watch`·`ack`입니다. 서버 설치 파일이나 인증 캐시는 포함하지 않습니다.
+실행 진입점은 `opermand-client.jar`(내장 hook/플러그인/사이드카 매니페스트 `hooks/*.json`, `hooks/antigravity-sidecar.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`)이며 하위 명령은 `doctor`·`upload`·`status`·`record`·`watch`·`daemon`·`relay`·`ack`·`autostart`입니다. 서버 설치 파일이나 인증 캐시는 포함하지 않습니다.
 
 자동 설치·호스트 등록은 [클라이언트 설치 안내](client-install.ko.md)를 따릅니다. background watch·native 수신·receipt/claim ACK 순서는 [완료 훅 안내](mcp-tools.ko.md#완료-훅으로-다른-작업과-병행하기)를 참고하세요.
