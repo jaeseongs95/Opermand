@@ -880,6 +880,7 @@ class PublicToolDefinitionsTest {
         final AtomicReference<RuntimeException> failNextSubmit = new AtomicReference<>();
         final AtomicReference<Throwable> nextObserveFailure = new AtomicReference<>();
         final StagedFileService stagedFiles;
+        final List<McpTool> tools;
         final Map<String, SyncToolSpecification> specs;
 
         Fixture(List<ResolvedTarget> targets, DesktopLeaseBackend configuredBackend) {
@@ -1113,12 +1114,18 @@ class PublicToolDefinitionsTest {
                     DIGESTER,
                     fixedProvider(configuredBackend)
                 );
+            this.tools = defs.tools();
             Map<String, SyncToolSpecification> map = new LinkedHashMap<>();
             for (SyncToolSpecification spec : defs.specifications(mcpJson)) {
                 map.put(spec.tool().name(), spec);
             }
             this.specs = map;
         }
+    }
+
+    static List<McpTool> registeredPublicTools() {
+        PublicToolDefinitionsTest holder = new PublicToolDefinitionsTest();
+        return holder.new Fixture(List.of(resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop())), null).tools;
     }
 
     private static ResolvedTarget resolvedTarget(String id, TargetOs os, boolean withSourceRuntime, DesktopSettings desktop) {

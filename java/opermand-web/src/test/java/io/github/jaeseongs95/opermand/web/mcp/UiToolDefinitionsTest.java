@@ -640,6 +640,11 @@ class UiToolDefinitionsTest {
     private record SeededOutput(Operation operation, OutputId outputId) {
     }
 
+    static List<McpTool> registeredUiTools() {
+        UiToolDefinitionsTest holder = new UiToolDefinitionsTest();
+        return holder.new Fixture(true).tools;
+    }
+
     private final class Fixture {
         final WebSecuritySettings settings;
         final UiTicketSigner ticketSigner;
@@ -649,6 +654,7 @@ class UiToolDefinitionsTest {
         final InMemoryOutputManifestStore outputManifests = new InMemoryOutputManifestStore();
         final InMemoryOutputPayloadStore outputPayloads = new InMemoryOutputPayloadStore();
         final ResolvedTarget resolvedTarget;
+        final List<McpTool> tools;
         final Map<String, SyncToolSpecification> uiSpecs;
         final AtomicInteger opSeq = new AtomicInteger(100);
         final AtomicInteger outSeq = new AtomicInteger(100);
@@ -801,6 +807,7 @@ class UiToolDefinitionsTest {
                 fixedProvider(nullSettings ? null : settings),
                 fixedProvider(maintenanceStore)
             );
+            this.tools = defs.tools();
             Map<String, SyncToolSpecification> map = new LinkedHashMap<>();
             for (SyncToolSpecification spec : defs.specifications(mcpJson)) {
                 map.put(spec.tool().name(), spec);

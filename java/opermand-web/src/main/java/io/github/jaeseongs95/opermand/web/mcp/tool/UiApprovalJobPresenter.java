@@ -1,0 +1,212 @@
+package io.github.jaeseongs95.opermand.web.mcp.tool;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
+import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
+import io.github.jaeseongs95.opermand.domain.operation.Deadline;
+import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
+import io.github.jaeseongs95.opermand.domain.operation.Elevation;
+import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
+import io.github.jaeseongs95.opermand.domain.operation.Settlement;
+import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
+import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
+import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+
+/**
+ * Shared MCP Apps card job presenter, interactive-UI gate, and ticket metadata helper
+ * used by {@code show-*} and {@code ui-*} MCP tool implementations.
+ */
+public final class UiApprovalJobPresenter {
+
+    public static final Duration CARD_TICKET_TTL = Duration.ofMinutes(15);
+    public static final String SCOPE_DECIDE = "approval:decide";
+    public static final String SCOPE_DOWNLOAD = "approval:download";
+    public static final String SCOPE_OUTPUT = "approval:output";
+
+    private final OperationViewPresenter presenter;
+    private final WebSecuritySettings securitySettings;
+    private final MaintenanceStore maintenanceStore;
+
+    public UiApprovalJobPresenter(
+        OperationViewPresenter presenter,
+        WebSecuritySettings securitySettings,
+        MaintenanceStore maintenanceStore
+    ) {
+        this.presenter = Objects.requireNonNull(presenter, "presenter");
+        this.securitySettings = securitySettings;
+        this.maintenanceStore = maintenanceStore;
+    }
+
+    public boolean isUiInteractiveEnabled() {
+        return callerIsHumanOwner()
+            && securitySettings != null
+            && securitySettings.uiEnabled()
+            && (maintenanceStore == null || !maintenanceStore.occupied());
+    }
+
+    public void requireUiInteractiveEnabled() {
+        if (!isUiInteractiveEnabled()) {
+            throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+        }
+    }
+
+    public String transferSubject(String direction, String remotePath, boolean elevate, boolean overwrite, String target) {
+        return direction + ":" + (target == null ? "" : target) + ":" + remotePath + ":" + elevate + ":" + overwrite;
+    }
+
+    public String ticketScopeForApproval(Operation op) {
+        if (op.state() == OperationState.PENDING) {
+            return SCOPE_DECIDE;
+        }
+        if (op.kind() == OperationKind.DOWNLOAD && op.state() == OperationState.COMPLETED) {
+            return SCOPE_DOWNLOAD;
+        }
+        if (op.kind() == OperationKind.COMMAND || op.kind() == OperationKind.SOURCE) {
+            return SCOPE_OUTPUT;
+        }
+        return null;
+    }
+
+    public String ticketFieldForScope(String scope) {
+        return switch (scope) {
+            case SCOPE_DECIDE -> "decisionTicket";
+            case SCOPE_DOWNLOAD -> "downloadTicket";
+            default -> "outputTicket";
+        };
+    }
+
+    public Map<String, Object> baseCardMeta(String subject, String ticket, boolean uiEnabled) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("bridgeDisplayName", securitySettings != null ? securitySettings.bridgeDisplayName() : "");
+        meta.put("targetDisplayName", securitySettings != null ? securitySettings.targetDisplayName() : "");
+        meta.put("subject", subject);
+        if (ticket != null) {
+            meta.put("ticket", ticket);
+        }
+        meta.put("uiEnabled", uiEnabled);
+        return meta;
+    }
+
+    public String bridgeDisplayName() {
+        return securitySettings != null ? securitySettings.bridgeDisplayName() : "";
+    }
+
+    public String targetDisplayName() {
+        return securitySettings != null ? securitySettings.targetDisplayName() : "";
+    }
+
+    public String adminOriginOrEmpty() {
+        return securitySettings != null ? securitySettings.adminOrigin() : "";
+    }
+
+    public String adminOriginOrDefault() {
+        return securitySettings != null && !securitySettings.adminOrigin().isBlank()
+            ? securitySettings.adminOrigin()
+            : "https://127.0.0.1:39125";
+    }
+
+    public Map<String, Object> presentJob(Operation op) {
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("id", op.id().value());
+        Map<String, Object> operationDetail = new LinkedHashMap<>();
+        String kind;
+        String commandText = "";
+        switch (op.input()) {
+            case CommandInput cmd -> {
+                kind = "command";
+                commandText = cmd.command().value();
+                operationDetail.put("kind", "command");
+                operationDetail.put("command", commandText);
+            }
+            case SourceInput src -> {
+                kind = "command";
+                commandText = src.launcher().value();
+                operationDetail.put("kind", "command");
+                operationDetail.put("command", commandText);
+            }
+            case UploadInput up -> {
+                kind = "upload";
+                operationDetail.put("kind", "upload");
+                operationDetail.put("artifactId", up.artifactId().value());
+                operationDetail.put("remotePath", up.remotePath().value());
+                operationDetail.put("fileName", up.fileName().value());
+                operationDetail.put("size", up.sizeBytes());
+                operationDetail.put("sha256", up.sha256().hex());
+                operationDetail.put("overwrite", up.overwrite() == OverwriteMode.REPLACE);
+                operationDetail.put("elevate", up.elevation() == Elevation.SUDO);
+            }
+            case DownloadInput dl -> {
+                kind = "download";
+                operationDetail.put("kind", "download");
+                operationDetail.put("remotePath", dl.remotePath().value());
+                operationDetail.put("elevate", dl.elevation() == Elevation.SUDO);
+            }
+            default -> {
+                kind = "command";
+                operationDetail.put("kind", "command");
+                operationDetail.put("command", "");
+            }
+        }
+        job.put("kind", kind);
+        job.put("operation", operationDetail);
+        job.put("command", commandText);
+        job.put("profile", op.profile().value());
+        job.put("commandClass", kind);
+        job.put("target", op.targetId().value());
+        job.put("state", op.state().wire());
+        if (op.approvalMode() != ApprovalMode.NOT_DECIDED) {
+            job.put("approvalMode", op.approvalMode().wire());
+        }
+        job.put("createdAt", op.createdAt().toEpochMilli());
+        long expiresAt = op.expiry() instanceof Deadline.At at
+            ? at.instant().toEpochMilli()
+            : op.createdAt().plus(CARD_TICKET_TTL).toEpochMilli();
+        job.put("expiresAt", expiresAt);
+        if (op.settlement() instanceof Settlement.Settled settled) {
+            job.put("finishedAt", settled.finishedAt().toEpochMilli());
+        }
+        if (op.kind() == OperationKind.COMMAND || op.kind() == OperationKind.SOURCE) {
+            var presented = presenter.presentOperation(op, false, null);
+            if (presented != null && presented.output() != null && presented.output().id() != null) {
+                Map<String, Object> outRef = new LinkedHashMap<>();
+                outRef.put("id", presented.output().id());
+                outRef.put("state", presented.output().state().wire());
+                if (presented.output().bytes() != null) {
+                    outRef.put("bytes", presented.output().bytes());
+                }
+                Map<String, Object> structured = new LinkedHashMap<>();
+                structured.put("output", outRef);
+                Map<String, Object> res = new LinkedHashMap<>();
+                res.put("content", List.of());
+                res.put("structuredContent", structured);
+                job.put("result", res);
+            }
+        }
+        return job;
+    }
+
+    private static boolean callerIsHumanOwner() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        return auth.getAuthorities().stream()
+            .anyMatch(a -> BearerTokenAuthenticationProvider.ROLE_OWNER.equals(a.getAuthority()));
+    }
+}

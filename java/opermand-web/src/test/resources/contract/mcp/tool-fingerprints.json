@@ -1,0 +1,174 @@
+{
+    "schemaVersion":  1,
+    "description":  "Per-tool SHA-256 implementation/schema/DTO contract fingerprints reviewed against mcp/tools/\u003cname\u003e.json. Update only the entry for a tool after reviewing its MCP description.",
+    "tools":  {
+                  "targets":  {
+                                  "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.TargetsMcpTool",
+                                  "sourceSha256":  "2e1e091a20b5b3676eef96a7d8fc3240770aa670d156f7d2ea74945f61d551cc",
+                                  "schemaSha256":  "3a2b7d4a0991640d4fd526494d720d921f214f8e415c2af7cd53de69198aead3",
+                                  "dtoContractSha256":  "1140d9374d393cdbd60243efb2c049ac53b03d9e63b4570ed193943b7db8dde4",
+                                  "combinedSha256":  "574de79a12534b7b337c835c0693d581fb330939b4a19b80960c8777eeda6eba"
+                              },
+                  "submit":  {
+                                 "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.SubmitMcpTool",
+                                 "sourceSha256":  "5b7944dd82ce407da98ab0d480d69e577d99cc317f921432938772e6ff91691e",
+                                 "schemaSha256":  "76c074779124dac91debd9a575ceae730dade925eb5cddb02603662c873c0012",
+                                 "dtoContractSha256":  "afa9ed5a36252dd9a1c9f9a9a384a2813124569a040e2a20094503f6fca2cb9b",
+                                 "combinedSha256":  "f7be745cb214a21d73cb1941a647fddcd196f5e5b18c0a6e03fe8ef9f4f9d7ed"
+                             },
+                  "observe":  {
+                                  "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ObserveMcpTool",
+                                  "sourceSha256":  "1cee3c27420d47bc70dd06c186763a9e8fd3e0a660857eeec0cdd2db50c7b63c",
+                                  "schemaSha256":  "c037587ba981050e9792c08b0f52e5ccbbdadb53c0e09cf075cf6cb09d9432d2",
+                                  "dtoContractSha256":  "afa9ed5a36252dd9a1c9f9a9a384a2813124569a040e2a20094503f6fca2cb9b",
+                                  "combinedSha256":  "a2a8e707f8eea7e02c592e4ab923f5e135ed869703e8de16d77f2bd6223fb9e0"
+                              },
+                  "cancel":  {
+                                 "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.CancelMcpTool",
+                                 "sourceSha256":  "6e8388af2589c2835bcf3a01bcca37e7d54b4cb1debd2f4060e84626ce2481af",
+                                 "schemaSha256":  "3aefe83b3b66d459c28538441698653e31ff70bb13a1504cd7b6f65b6e61312b",
+                                 "dtoContractSha256":  "afa9ed5a36252dd9a1c9f9a9a384a2813124569a040e2a20094503f6fca2cb9b",
+                                 "combinedSha256":  "5bcb62ded5e167211e814c8e53f71b97cb02de1985b2a737d84ae5bfce94206a"
+                             },
+                  "files":  {
+                                "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.FilesMcpTool",
+                                "sourceSha256":  "2082e39ea5a255c0501b81892ef4fd14799c76d263ac8f5eb2ed6f565d7e5f70",
+                                "schemaSha256":  "c9a78ff99422be594cc6009548cb5a65c18c14c3b73ec396c2af97eeb18f281b",
+                                "dtoContractSha256":  "bc728a61be51e5b193763c674eda31afe5cb947403c818895ae3f4feedecc98c",
+                                "combinedSha256":  "6eeea5498049e403ddd7f049c07bcc56889dec86ef5d7d31d786a93c631baa35"
+                            },
+                  "artifact-begin":  {
+                                         "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ArtifactBeginMcpTool",
+                                         "sourceSha256":  "9e5f633fb27d8d57f806dab436a2ab389309a2355283e1db20cce129cc66ff94",
+                                         "schemaSha256":  "e7b00e3a9ac30256ba16584cc73f16c2f08ed63a3a36ca73d0835bd4dfbbfdfc",
+                                         "dtoContractSha256":  "c8b6ad597b5e9914b14ac001f64f91dadc2003ba1e4aa0d15a73c53d7f19ef68",
+                                         "combinedSha256":  "ec16a7e7ec3004b1974d276700eed95e077db564dffb84a61503c155d04186ba"
+                                     },
+                  "artifact-chunk":  {
+                                         "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ArtifactChunkMcpTool",
+                                         "sourceSha256":  "2063b159dd26fc8b9f25d333f63488f48d4f461ae2395c5970e7f624622b2c49",
+                                         "schemaSha256":  "52f1f752e1b3548c7414fe63852e11643d09592a122231dd3548d0a301bb2b08",
+                                         "dtoContractSha256":  "1d7e1f6472df5821bc5b15f0db009d8645e37530be73a104d14ef2932b3d3699",
+                                         "combinedSha256":  "323bee1203d29a500c57a29f7e7a54c2d8b9418246a1cb966959acddf58f8f4d"
+                                     },
+                  "artifact-status":  {
+                                          "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ArtifactStatusMcpTool",
+                                          "sourceSha256":  "e83ac025195d09e8d1bdca3522adb81499e994bbe65205e723e96cc42682872e",
+                                          "schemaSha256":  "035846fc714a68cde0f938c7e185a5eaa129dfcac8e05312e17581a0de6946df",
+                                          "dtoContractSha256":  "3c47c1603a381fa26d3c9e64cb973624dc456a0c6f54187a00985f66d69f295f",
+                                          "combinedSha256":  "a260be5cc6c1caf8dab22054098b88f47cf787c528c47bf2fb43740f55f0bb43"
+                                      },
+                  "artifact-finish":  {
+                                          "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ArtifactFinishMcpTool",
+                                          "sourceSha256":  "951a44580a38a7d22b10a264ca84c30563108768a0af8cb8b1baf218c8bafea8",
+                                          "schemaSha256":  "2404712b2236bbfb09f557aee6584ad4e152b676e3a313967909c031ad53ca26",
+                                          "dtoContractSha256":  "afa9ed5a36252dd9a1c9f9a9a384a2813124569a040e2a20094503f6fca2cb9b",
+                                          "combinedSha256":  "2765770d68d83f61408146cd506a0fe1b2ab315ab4b108f731ef3f54371a7b31"
+                                      },
+                  "artifact-read":  {
+                                        "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ArtifactReadMcpTool",
+                                        "sourceSha256":  "3b5f200408b4f79b8d72fafdc2b5ceed8d23fa5d321e4603ada076d957606e8a",
+                                        "schemaSha256":  "d3b8c5b3281a159c564b51907626c475878caea2e1d132dbff971662e5b1dc07",
+                                        "dtoContractSha256":  "ed6aa4b95f81a1d9fa6759009fb3488825606ff7c4923d5c7d41ebf960b6d942",
+                                        "combinedSha256":  "180b81616cd078a3c414a6b7d82bdf18583dc723ebdd13fcbd6cefd18253af09"
+                                    },
+                  "desktop-open":  {
+                                       "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.DesktopOpenMcpTool",
+                                       "sourceSha256":  "b1b5a760c58ca7aa8d2f628b398715e858f108eaaba30aa5b934bc9fc8d9865d",
+                                       "schemaSha256":  "4abf686de58f14cd6326652d92e4f4aa154634b8c959d5c1d20777cd41f05557",
+                                       "dtoContractSha256":  "1a6f03ac80f86ecf2a3721b235687fb0d6b8fa0996b75bcd7758b9e2a6de8bb5",
+                                       "combinedSha256":  "71ea19a7ec2c00946aa12531f3018f1640085fbf02186599eb61273d8938bd10"
+                                   },
+                  "desktop-status":  {
+                                         "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.DesktopStatusMcpTool",
+                                         "sourceSha256":  "2d860797d8827dfcc711627a9abb6fc07bdd30677f8ae9ca1d1c93ce4e3c4b61",
+                                         "schemaSha256":  "5ca283aa9ee373eb6fe11e2a11c48b293ee3c2174c395ca5b58d58ad620a0aab",
+                                         "dtoContractSha256":  "1a6f03ac80f86ecf2a3721b235687fb0d6b8fa0996b75bcd7758b9e2a6de8bb5",
+                                         "combinedSha256":  "317074079f478a7b04a6dc81af374494001d25661dffb498172af71d283e5fe7"
+                                     },
+                  "desktop-observe":  {
+                                          "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.DesktopObserveMcpTool",
+                                          "sourceSha256":  "0b04d64d5d6faab2b5cb36d08a32bd0f1c08f703ffa1a3fab8f1081a4607fab4",
+                                          "schemaSha256":  "c70af1fa317ab259e9a5dd9572e3d2b379ff8a3f920ef51bda07b605eedc5f36",
+                                          "dtoContractSha256":  "f4935fdccefd635f83cb35f6eb01347a44fb883c0a357e3e1f52d747eca051fc",
+                                          "combinedSha256":  "dbc9ac24255f35669baa93c2e6be8c544de79d9b2f12bff0c8d5bc41c34a9a6a"
+                                      },
+                  "desktop-input":  {
+                                        "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.DesktopInputMcpTool",
+                                        "sourceSha256":  "48174bc10ae3260065df16f27ae3711d6b5a7a6496ecd5e7deeef44a6479e882",
+                                        "schemaSha256":  "bdc15da7384e7e0557d3c6e425c805cb6e4f2ef997d0a5a05fe6a48746003059",
+                                        "dtoContractSha256":  "cbe68c40a3ffe962861bf8f47317743e7dc724ec40ea001d9178bc62ce304d0f",
+                                        "combinedSha256":  "65ca8533b4d34bcb1a206c0b40f374d6d581a727ebf83102643f57bb0b94139f"
+                                    },
+                  "desktop-close":  {
+                                        "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.DesktopCloseMcpTool",
+                                        "sourceSha256":  "ab419e713c44d92b399e68baba9e22713060ba25691eec9611a0d771a4870d63",
+                                        "schemaSha256":  "2a79ca50da528b3c683de63079baeab2f39d0aab624310d68626ae503dc21358",
+                                        "dtoContractSha256":  "03434ded1f77a1f952ba4447ddf95973832065e94ec70707bb4bb2d25b09d306",
+                                        "combinedSha256":  "18836a79b51c7c9373504edff699e62b47a4849d4535f23c6b0630407b764e80"
+                                    },
+                  "show-approval":  {
+                                        "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ShowApprovalMcpTool",
+                                        "sourceSha256":  "552847d01ed9dcd7bca19f8bbe8c1fc776972904dbe9f28e6d5b1fdc6fb98a29",
+                                        "schemaSha256":  "e74a054bc52fa32830b7f3ef5794d2a31b57030f10c26cbcdf56db2ac9754131",
+                                        "dtoContractSha256":  "52cdcc019f20ad5658f89f1df4ccf799a579607826ecdf1c871cb6070dfcf0a9",
+                                        "combinedSha256":  "6e6120d2a575084365579d5e03eeb774c4d63500ad29a9043a310fa93cbfa544"
+                                    },
+                  "show-file-transfer":  {
+                                             "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ShowFileTransferMcpTool",
+                                             "sourceSha256":  "021b57451835d98b5addf0c1c30c8abf4c4fad1a17d34e7011126e0c3362b226",
+                                             "schemaSha256":  "080f7a0c27606f6dc86817ced6bb795738af83110818d261c733611b8fd52935",
+                                             "dtoContractSha256":  "71c17bfb1178564cd2b9f2cd17d5011b63d16921c425450589babf4e44a2b031",
+                                             "combinedSha256":  "7fb634eda3e6c6682825ad568f4c70c5a3338ca110eb31cbf5ef5edde818e399"
+                                         },
+                  "show-ui-probe":  {
+                                        "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.ShowUiProbeMcpTool",
+                                        "sourceSha256":  "e703aeefa613914e83814a69e932cd76d0d618c26cb1bf211bee4db84929f005",
+                                        "schemaSha256":  "48a2148af16119b876568e8db6ba9162d4aeaa13db3bef7dd65549cf3985ab2e",
+                                        "dtoContractSha256":  "71c17bfb1178564cd2b9f2cd17d5011b63d16921c425450589babf4e44a2b031",
+                                        "combinedSha256":  "d251de2a7780532a985b4da00dbf5e3c930e9ee3f3fd2ea927d26c965936faff"
+                                    },
+                  "ui-decide-request":  {
+                                            "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.UiDecideRequestMcpTool",
+                                            "sourceSha256":  "fbe7e3e40b01bf2ab051b4f2a13dbec8566ff0a8917d31b89ff2995d688a6e2f",
+                                            "schemaSha256":  "d1f75539c5369177da506ce71feddac1d5aa2ea68f3d7574c6c8ec586b1b8520",
+                                            "dtoContractSha256":  "52cdcc019f20ad5658f89f1df4ccf799a579607826ecdf1c871cb6070dfcf0a9",
+                                            "combinedSha256":  "7f201da1cdb2c2b0d4426da46290036670558982db2441876d61557fc0dd5c1e"
+                                        },
+                  "ui-upload-begin":  {
+                                          "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.UiUploadBeginMcpTool",
+                                          "sourceSha256":  "c0aa8598a3246c98e92aba056b3b439ba72db1b874f99979eaec91a3cd8bebcf",
+                                          "schemaSha256":  "03733508fa5b1a4527491c345672dd01d290f40f4df21fef188a6b82ae040fa8",
+                                          "dtoContractSha256":  "71c17bfb1178564cd2b9f2cd17d5011b63d16921c425450589babf4e44a2b031",
+                                          "combinedSha256":  "a5ac6265e7d29eaffbe6ca5026b21be91f450a24f562d5b4fe784e0f45f6f9c7"
+                                      },
+                  "ui-upload-chunk":  {
+                                          "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.UiUploadChunkMcpTool",
+                                          "sourceSha256":  "20c04095f06ba510324a8eaf8c5daf5ac5f23fa1cc711b56b2102ec51fc53cb5",
+                                          "schemaSha256":  "3bfc8321ec7c451a9f70eaf7743326d13c7a3f273178e010eee6d4a37f22b465",
+                                          "dtoContractSha256":  "71c17bfb1178564cd2b9f2cd17d5011b63d16921c425450589babf4e44a2b031",
+                                          "combinedSha256":  "bab4ee90882e4e810fa2e54326d81f67fcc8a445ecad608052b198d036398d98"
+                                      },
+                  "ui-upload-finish":  {
+                                           "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.UiUploadFinishMcpTool",
+                                           "sourceSha256":  "005d397ed148084ef2c4382f560f4062e5a9479afe235a2c96e0a29da8def1f5",
+                                           "schemaSha256":  "baa019e46e796bb21f54a064bb67f1e472228781ed6b9ad7df1cda7f1f3c80eb",
+                                           "dtoContractSha256":  "52cdcc019f20ad5658f89f1df4ccf799a579607826ecdf1c871cb6070dfcf0a9",
+                                           "combinedSha256":  "c0756b74bdbace14a86c13c2443d2f93af0537a5b680efef75ccc7b9e4fbd084"
+                                       },
+                  "ui-download-link":  {
+                                           "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.UiDownloadLinkMcpTool",
+                                           "sourceSha256":  "1dd67a5664bfe0360e5fa8d147e3348f5673e22e3c37a81b26d9b876999fdbf7",
+                                           "schemaSha256":  "a96a301c2addd08624cb095a65b88080cd876fa21b1155b4e33344c68269614f",
+                                           "dtoContractSha256":  "71c17bfb1178564cd2b9f2cd17d5011b63d16921c425450589babf4e44a2b031",
+                                           "combinedSha256":  "470d2cc40235bdac41e5702770e2a3823e210fb1e9909400a6006b2faeeff496"
+                                       },
+                  "ui-read-command-output":  {
+                                                 "className":  "io.github.jaeseongs95.opermand.web.mcp.tool.UiReadCommandOutputMcpTool",
+                                                 "sourceSha256":  "b95f9a4f93cc27ad6b16eda4df65aac7bf647999ee209e357443845a2115406f",
+                                                 "schemaSha256":  "12c4ecc0590d91acd320bf08e4d534974c4bac8f9b8577ec4fbefe7479656239",
+                                                 "dtoContractSha256":  "e2136ac28bc399fe300951cfd22e690902c6cbeec4dcf611ec3e62b4b82b8b5c",
+                                                 "combinedSha256":  "a612b901e3f99e2fe8d22a6446909d11e41ecd1652ebd4ecb4fec5546e834498"
+                                             }
+              }
+}
