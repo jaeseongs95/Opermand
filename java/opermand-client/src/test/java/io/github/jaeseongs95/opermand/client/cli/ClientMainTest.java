@@ -698,6 +698,65 @@ class ClientMainTest {
             new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "Stop");
         assertThat(stopGuard.exitCode).isZero();
         assertThat(stopGuard.out.trim()).isEqualTo("{}");
+
+        // 7. Antigravity PostInvocation suppresses duplicate injection; Stop guards USER_CANCELED / fullyIdle=false / error
+        String postInvStdin = "{\"conversationId\":\"" + convId + "\",\"hookEventName\":\"PostInvocation\"}";
+        assertThat(invoke(env, new ByteArrayInputStream(postInvStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostInvocation").out.trim())
+            .isEqualTo("{}");
+        String stopCanceled = "{\"conversationId\":\"" + convId + "\",\"hookEventName\":\"Stop\",\"terminationReason\":\"USER_CANCELED\"}";
+        assertThat(invoke(env, new ByteArrayInputStream(stopCanceled.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "Stop").out.trim())
+            .isEqualTo("{}");
+        String stopNotIdle = "{\"conversationId\":\"" + convId + "\",\"hookEventName\":\"Stop\",\"fullyIdle\":false}";
+        assertThat(invoke(env, new ByteArrayInputStream(stopNotIdle.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "Stop").out.trim())
+            .isEqualTo("{}");
+
+        // 8. --wake-executable propagates to detached watcher and invalid operationKey is ignored
+        Path wakeBin = tempDir.resolve("wake-bin.exe");
+        Files.writeString(wakeBin, "bin", StandardCharsets.UTF_8);
+        String agPostWake = """
+            {
+              "conversationId": "%s",
+              "hookEventName": "PostToolUse",
+              "toolCall": {
+                "id": "toolu_06",
+                "name": "call_mcp_tool",
+                "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-wake-prop-0006"}}
+              }
+            }
+            """.formatted(convId);
+        assertThat(invokeWithRunner(env,
+            new ByteArrayInputStream(agPostWake.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse", "--wake-executable", wakeBin.toString()
+        ).exitCode).isZero();
+        assertThat(spawned).hasSize(4);
+        assertThat(spawned.get(3)).contains("--wake-executable", wakeBin.toString());
+
+        String shortKeyPost = """
+            {"conversationId":"%s","hookEventName":"PostToolUse","toolCall":{"name":"call_mcp_tool","args":{"ServerName":"test_server_mcp","ToolName":"ssh-test_submit","Arguments":{"operationKey":"too-short"}}}}
+            """.formatted(convId);
+        assertThat(invokeWithRunner(env,
+            new ByteArrayInputStream(shortKeyPost.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+        ).out.trim()).isEqualTo("{}");
+        assertThat(spawned).hasSize(4);
+
+        // 9. Codex/Claude Stop with stop_hook_active=true outputs nothing (loop guard)
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", convId,
+            "--request-id", opId, "--receipt", "rcpt-cx-1", "--claim", "clm-cx-1", "--outcome", "DENIED", "--exit-code", "-1"
+        ).exitCode).isZero();
+        String cxStopBlocked = "{\"session_id\":\"" + convId + "\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":true}";
+        assertThat(invoke(env, new ByteArrayInputStream(cxStopBlocked.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "codex").out).isBlank();
+        String cxUps = "{\"session_id\":\"" + convId + "\",\"hook_event_name\":\"UserPromptSubmit\"}";
+        InvocationResult cxUpsRes = invoke(env, new ByteArrayInputStream(cxUps.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(cxUpsRes.out).contains("\"hookSpecificOutput\"", "\"hookEventName\":\"UserPromptSubmit\"", "DENIED", "rcpt-cx-1");
     }
 
     private static StandardEnvironment testEnv(Map<String, Object> properties) {

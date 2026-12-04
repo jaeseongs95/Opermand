@@ -186,4 +186,110 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(envOf(Map.of()), JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
     }
+
+    @Test
+    @DisplayName("Classifies Antigravity metadata/send errors and Codex explicit/PATH/exit boundaries")
+    void classifiesAntigravityAndCodexErrorBoundaries(@TempDir Path tempDir) throws Exception {
+        Path fakeExe = tempDir.resolve("agentapi.exe");
+        Files.writeString(fakeExe, "bin", StandardCharsets.UTF_8);
+        StandardEnvironment agEnv = envOf(Map.of(
+            "ANTIGRAVITY_PROJECT_ID", "proj-1",
+            "ANTIGRAVITY_AGENTAPI_EXE", fakeExe.toString(),
+            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-val"
+        ));
+
+        // Antigravity metadata non-zero, timeout, exec failure, blank/malformed JSON
+        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(1, "", "err")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_METADATA_EXIT_NONZERO"));
+        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("timed out")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_METADATA_TIMEOUT"));
+        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("spawn boom")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_METADATA_EXEC_FAILED"));
+        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(0, "   ", "")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_METADATA_PROJECT_MISSING"));
+        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(0, "{not-json", "")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_METADATA_PROJECT_MISSING"));
+        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(0, "{\"response\":{}}", "")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_METADATA_PROJECT_MISSING"));
+
+        // Antigravity send-message non-zero, timeout, exec failure
+        String validMeta = "{\"response\":{\"conversationMetadata\":{\"metadata\":{\"projectId\":\"proj-1\"}}}}";
+        assertThat(new CompletionWaker(agEnv, JSON, secondCallRunner(validMeta, new CommandRunner.CommandResult(2, "", "fail"), null))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXIT_NONZERO"));
+        assertThat(new CompletionWaker(agEnv, JSON, secondCallRunner(validMeta, null, new IllegalStateException("Command timed out")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_TIMEOUT"));
+        assertThat(new CompletionWaker(agEnv, JSON, secondCallRunner(validMeta, null, new IllegalStateException("io fail")))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXEC_FAILED"));
+
+        // Codex explicit OPERMAND_WAKE_EXECUTABLE, forbidden .bat/.cmd, generic non-zero, generic runtime error, Path fallback
+        Path codexExe = tempDir.resolve("codex.exe");
+        Files.writeString(codexExe, "bin", StandardCharsets.UTF_8);
+        Path badCmd = tempDir.resolve("codex.cmd");
+        Files.writeString(badCmd, "@echo off", StandardCharsets.UTF_8);
+
+        assertThat(new CompletionWaker(envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString())), JSON,
+            fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.requested());
+        assertThat(new CompletionWaker(envOf(Map.of()), JSON,
+            fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, badCmd.toString()))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        assertThat(new CompletionWaker(envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString())), JSON,
+            fixedRun(new CommandRunner.CommandResult(3, "", "unexpected daemon error"))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXIT_NONZERO"));
+        assertThat(new CompletionWaker(envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString())), JSON,
+            throwingRun(new IllegalStateException("exec failed"))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXEC_FAILED"));
+
+        // Mixed-case Path property + single-entry Windows-style path + colon separator path
+        assertThat(new CompletionWaker(envOf(Map.of("Path", tempDir.toString())), JSON,
+            fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.requested());
+        assertThat(new CompletionWaker(envOf(Map.of("PATH", tempDir.toString(), "path.separator", File.pathSeparator)), JSON,
+            fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.requested());
+        // Invalid managed root containing traversal segment falls closed
+        assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", tempDir.toString() + "/../escape")), JSON,
+            fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+    }
+
+    private static CommandRunner fixedRun(CommandRunner.CommandResult result) {
+        return new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return result; }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
+        };
+    }
+
+    private static CommandRunner throwingRun(RuntimeException ex) {
+        return new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { throw ex; }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
+        };
+    }
+
+    private static CommandRunner secondCallRunner(String firstStdout, CommandRunner.CommandResult secondResult, RuntimeException secondError) {
+        return new CommandRunner() {
+            private int count = 0;
+            @Override public CommandResult run(List<String> command) {
+                if (count++ == 0) {
+                    return new CommandResult(0, firstStdout, "");
+                }
+                if (secondError != null) {
+                    throw secondError;
+                }
+                return secondResult;
+            }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
+        };
+    }
 }
