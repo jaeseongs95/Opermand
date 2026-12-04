@@ -66,6 +66,10 @@ class HookContractTest {
         assertThat(agy.path("enabled").booleanValue()).isTrue();
         assertThat(agy.path("PreInvocation").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PreInvocation");
+        JsonNode agyPostTool = agy.path("PostToolUse").get(0);
+        assertThat(agyPostTool.path("matcher").stringValue()).contains("call_mcp_tool");
+        assertThat(agyPostTool.path("hooks").get(0).path("command").stringValue())
+            .contains("opermand-client.jar", "--host antigravity --event PostToolUse");
 
         assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.2.1");
         assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("4.2.1");

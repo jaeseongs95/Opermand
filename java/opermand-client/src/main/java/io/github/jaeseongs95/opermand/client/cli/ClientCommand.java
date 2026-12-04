@@ -39,6 +39,7 @@ import io.github.jaeseongs95.opermand.client.upload.ClientUploadService;
 import io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport;
 import io.github.jaeseongs95.opermand.client.upload.UploadTransport;
 import io.github.jaeseongs95.opermand.client.watch.CloudflareAccessHeaderProvider;
+import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
 import io.github.jaeseongs95.opermand.client.watch.HttpOperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationWatcher;
@@ -56,7 +57,17 @@ public final class ClientCommand {
     public static final long MAX_WAIT_TIMEOUT_MS = 86_340_000L;
     private static final int MAX_STDIN_BYTES = 262_144;
     private static final java.util.regex.Pattern HEX48_ID = java.util.regex.Pattern.compile("^[a-f0-9]{48}$");
+    private static final java.util.regex.Pattern OPERATION_KEY_ID = java.util.regex.Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
     private static final Set<String> SUPPORTED_HOSTS = Set.of("claude-code", "codex", "antigravity");
+    private static final Set<String> ANTIGRAVITY_NON_CONTINUABLE_STOP_REASONS = Set.of(
+        "USER_CANCELED",
+        "ERROR",
+        "MAX_INVOCATIONS",
+        "MAX_FORCED_INVOCATIONS",
+        "MAX_TOKEN_BUDGET_EXCEEDED",
+        "TERMINAL_STEP_TYPE",
+        "TERMINAL_CUSTOM_HOOK"
+    );
     private static final Set<String> VALUE_FLAGS = Set.of(
         "--host",
         "--event",
@@ -238,15 +249,23 @@ public final class ClientCommand {
         }
 
         CompletionInbox inbox = openInbox(parsed.inbox);
-        if ("PostToolUse".equals(event) && context.pendingOperation != null
+        if (!parsed.wait && "PostToolUse".equals(event) && context.pendingOperation != null
             && (context.toolName == null || matchedOpermandTool)) {
             maybeSpawnBackgroundWatcher(parsed, host, sessionId, inbox, context, routeConfig);
         }
 
         List<CompletionNotice> pending;
         if (parsed.wait) {
-            long waitMs = Math.clamp(parsed.waitTimeoutMs != null ? parsed.waitTimeoutMs : MAX_WAIT_TIMEOUT_MS, 0L, MAX_WAIT_TIMEOUT_MS);
-            pending = inbox.waitForPending(host, sessionId, waitMs);
+            Path waiterPidFile = acquireWaiterSlot(inbox, host, sessionId);
+            if (waiterPidFile == null && sessionId != null && !sessionId.isBlank()) {
+                return 0;
+            }
+            try {
+                long waitMs = Math.clamp(parsed.waitTimeoutMs != null ? parsed.waitTimeoutMs : MAX_WAIT_TIMEOUT_MS, 0L, MAX_WAIT_TIMEOUT_MS);
+                pending = inbox.waitForPending(host, sessionId, waitMs);
+            } finally {
+                releaseWaiterSlot(waiterPidFile);
+            }
             if ("claude-code".equals(host) && !pending.isEmpty()) {
                 Map<String, Object> wake = new LinkedHashMap<>();
                 wake.put("notice", "[Opermand completion notice]");
@@ -263,16 +282,154 @@ public final class ClientCommand {
             pending = inbox.listPending(host, sessionId);
         }
 
+        if ("antigravity".equals(host)) {
+            writeAntigravityHookOutput(event, context.stopBlocked(), pending);
+            return 0;
+        }
+
         if (!pending.isEmpty()) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("host", host);
-            if (event != null) {
-                payload.put("event", event);
-            }
-            payload.put("notices", summarizeNotices(pending));
-            out.println(writeJson(payload));
+            writeStandardHostHookOutput(host, event, context.stopBlocked(), pending);
         }
         return 0;
+    }
+
+    private Path acquireWaiterSlot(CompletionInbox inbox, String host, String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return null;
+        }
+        try {
+            Path parent = inbox.inboxFile().getParent();
+            Path workDir = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
+            String hash = digester.digestUtf8(host + "|" + sessionId).hex().substring(0, 24);
+            Path pidFile = CompletionInbox.validateSafePath(workDir.resolve("waiters").resolve("wait-" + hash + ".pid"));
+            if (Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
+                long existingPid = parsePidOrNegative(Files.readString(pidFile, StandardCharsets.UTF_8).trim());
+                if (existingPid > 0L
+                    && existingPid != ProcessHandle.current().pid()
+                    && ProcessHandle.of(existingPid).map(ProcessHandle::isAlive).orElse(false)) {
+                    return null;
+                }
+            }
+            Path waitersDir = pidFile.getParent();
+            if (waitersDir != null) {
+                Files.createDirectories(waitersDir);
+            }
+            Files.writeString(pidFile, Long.toString(ProcessHandle.current().pid()), StandardCharsets.UTF_8);
+            return pidFile;
+        } catch (IOException | RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static long parsePidOrNegative(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return -1L;
+        }
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException ex) {
+            return -1L;
+        }
+    }
+
+    private void releaseWaiterSlot(Path pidFile) {
+        if (pidFile == null) {
+            return;
+        }
+        try {
+            if (Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
+                String raw = Files.readString(pidFile, StandardCharsets.UTF_8).trim();
+                if (Long.toString(ProcessHandle.current().pid()).equals(raw)) {
+                    Files.deleteIfExists(pidFile);
+                }
+            }
+        } catch (IOException | RuntimeException ex) {
+            writeError("WAITER_CLEANUP_FAILED", ex.getMessage());
+        }
+    }
+
+    private void recordLastWakeStatus(
+        CompletionInbox inbox,
+        String host,
+        String sessionId,
+        String requestId,
+        CompletionWaker.WakeResult wakeResult
+    ) {
+        try {
+            Path parent = inbox.inboxFile().getParent();
+            Path workDir = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
+            Path statusFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("last-wake.json"));
+            Path dir = statusFile.getParent();
+            if (dir != null) {
+                Files.createDirectories(dir);
+            }
+            Map<String, Object> record = new LinkedHashMap<>();
+            record.put("recordedAt", Instant.now(clock).toString());
+            record.put("host", host);
+            record.put("sessionId", sessionId);
+            record.put("requestId", requestId);
+            record.put("state", wakeResult.state());
+            if (wakeResult.reasonCode() != null) {
+                record.put("reasonCode", wakeResult.reasonCode());
+            }
+            Files.writeString(statusFile, writeJson(record) + "\n", StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException ex) {
+            writeError("WAKE_STATUS_WRITE_FAILED", ex.getMessage());
+        }
+    }
+
+    private void writeStandardHostHookOutput(String host, String event, boolean stopBlocked, List<CompletionNotice> pending) {
+        if ("Stop".equals(event)) {
+            if (stopBlocked) {
+                return;
+            }
+            Map<String, Object> stopPayload = new LinkedHashMap<>();
+            stopPayload.put("decision", "block");
+            stopPayload.put("reason", formatHostNoticeMessage(pending));
+            out.println(writeJson(stopPayload));
+            return;
+        }
+        if ("SessionStart".equals(event) || "UserPromptSubmit".equals(event) || "PostToolUse".equals(event)) {
+            Map<String, Object> specific = new LinkedHashMap<>();
+            specific.put("hookEventName", event);
+            specific.put("additionalContext", formatHostNoticeMessage(pending));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("hookSpecificOutput", specific);
+            out.println(writeJson(payload));
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("host", host);
+        if (event != null) {
+            payload.put("event", event);
+        }
+        payload.put("notices", summarizeNotices(pending));
+        out.println(writeJson(payload));
+    }
+
+    private void writeAntigravityHookOutput(String event, boolean stopBlocked, List<CompletionNotice> pending) {
+        if ("PostToolUse".equals(event) || "PostInvocation".equals(event) || pending.isEmpty()) {
+            out.println("{}");
+            return;
+        }
+        if ("Stop".equals(event)) {
+            if (stopBlocked) {
+                out.println("{}");
+                return;
+            }
+            Map<String, Object> stopPayload = new LinkedHashMap<>();
+            stopPayload.put("decision", "continue");
+            stopPayload.put("reason", formatHostNoticeMessage(pending));
+            out.println(writeJson(stopPayload));
+            return;
+        }
+        Map<String, Object> sysMsgBody = new LinkedHashMap<>();
+        sysMsgBody.put("systemMessage", formatHostNoticeMessage(pending));
+        Map<String, Object> step = new LinkedHashMap<>();
+        step.put("systemMessage", sysMsgBody);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("injectSteps", List.of(step));
+        out.println(writeJson(payload));
     }
 
     private void maybeSpawnBackgroundWatcher(
@@ -288,6 +445,11 @@ public final class ClientCommand {
         }
         try {
             PendingOperation op = context.pendingOperation;
+            boolean hasId = op.id() != null && !op.id().isBlank();
+            boolean hasKey = op.operationKey() != null && !op.operationKey().isBlank();
+            if (!hasId && !hasKey) {
+                return;
+            }
             ResolvedWatchEndpoint endpoint = resolveHookWatchEndpoint(parsed, context, preloadedRouteConfig);
             if (endpoint == null) {
                 return;
@@ -305,7 +467,9 @@ public final class ClientCommand {
             args.add("-jar");
             args.add(jarPath.toString());
             args.add("watch");
-            args.add(op.id());
+            if (hasId) {
+                args.add(op.id());
+            }
             args.add("--host");
             args.add(host);
             args.add("--session");
@@ -314,7 +478,7 @@ public final class ClientCommand {
             args.add(origin.toString());
             args.add("--inbox");
             args.add(inbox.inboxFile().toString());
-            if (op.operationKey() != null && !op.operationKey().isBlank()) {
+            if (hasKey) {
                 args.add("--operation-key");
                 args.add(op.operationKey());
             }
@@ -335,9 +499,15 @@ public final class ClientCommand {
                 args.add("--cloudflared");
                 args.add(safeCloudflared.toString());
             }
+            if (parsed.wakeExecutable != null && !parsed.wakeExecutable.isBlank()) {
+                Path safeWakeExe = CompletionInbox.validateSafePath(parsed.wakeExecutable.trim());
+                args.add("--wake-executable");
+                args.add(safeWakeExe.toString());
+            }
             Path inboxParent = inbox.inboxFile().getParent();
             Path workDir = inboxParent != null ? inboxParent : Path.of(".").toAbsolutePath().normalize();
-            String pidHash = digester.digestUtf8(host + "|" + sessionId + "|" + op.id()).hex().substring(0, 24);
+            String dedupeKey = hasId ? op.id() : "key:" + op.operationKey();
+            String pidHash = digester.digestUtf8(host + "|" + sessionId + "|" + dedupeKey).hex().substring(0, 24);
             Path pidFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("watch-" + pidHash + ".pid"));
             AutostartConfig config = new AutostartConfig("opermand-watch-" + pidHash, javaExe, List.copyOf(args), workDir, workDir);
             new HookLauncher(commandRunner).ensureResident(config, pidFile);
@@ -699,6 +869,12 @@ public final class ClientCommand {
                 ),
                 inbox
             );
+            CompletionWaker.WakeResult wakeResult = null;
+            if (outcome.reachedTerminal() && outcome.notice() != null) {
+                CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
+                wakeResult = waker.wake(host, sessionId, outcome.notice().receipt(), parsed.wakeExecutable);
+                recordLastWakeStatus(inbox, host, sessionId, outcome.notice().requestId(), wakeResult);
+            }
             List<CompletionNotice> pending = inbox.listPending(host, sessionId);
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("mode", "server");
@@ -712,6 +888,14 @@ public final class ClientCommand {
             result.put("stopReason", outcome.stopReason());
             if (outcome.lastState() != null) {
                 result.put("lastState", outcome.lastState());
+            }
+            if (wakeResult != null) {
+                Map<String, Object> wakeMap = new LinkedHashMap<>();
+                wakeMap.put("state", wakeResult.state());
+                if (wakeResult.reasonCode() != null) {
+                    wakeMap.put("reasonCode", wakeResult.reasonCode());
+                }
+                result.put("wake", wakeMap);
             }
             result.put("pendingCount", pending.size());
             result.put("notices", summarizeNotices(pending));
@@ -835,32 +1019,78 @@ public final class ClientCommand {
         try {
             byte[] raw = in.readNBytes(MAX_STDIN_BYTES);
             if (raw.length == 0) {
-                return new HookContext(null, null, null, null, null, null);
+                return new HookContext(null, null, null, null, null, null, false);
             }
             String text = new String(raw, StandardCharsets.UTF_8).trim();
             if (text.isEmpty()) {
-                return new HookContext(null, null, null, null, null, null);
+                return new HookContext(null, null, null, null, null, null, false);
             }
             JsonNode node = jsonMapper.readTree(text);
             if (!node.isObject()) {
                 throw new IllegalArgumentException("Hook stdin payload must be a JSON object");
             }
-            String sessionId = firstNonBlank(textField(node, "session_id"), textField(node, "sessionId"));
-            String event = firstNonBlank(textField(node, "hook_event_name"), textField(node, "event"));
-            String toolName = firstNonBlank(textField(node, "tool_name"), textField(node, "toolName"));
-            String mcpServerName = extractMcpServerName(node);
-            String mcpToolName = extractMcpToolName(node);
+            String sessionId = firstNonBlank(
+                textField(node, "session_id"),
+                firstNonBlank(textField(node, "sessionId"), textField(node, "conversationId"))
+            );
+            String event = firstNonBlank(
+                textField(node, "hook_event_name"),
+                firstNonBlank(textField(node, "hookEventName"), textField(node, "event"))
+            );
+            JsonNode toolCall = node.path("toolCall");
+            String toolName = firstNonBlank(
+                textField(node, "tool_name"),
+                firstNonBlank(textField(node, "toolName"), toolCall.isObject() ? textField(toolCall, "name") : null)
+            );
+            JsonNode toolInput = extractToolInput(node, toolCall);
+            String mcpServerName = extractMcpServerName(node, toolInput);
+            String mcpToolName = extractMcpToolName(toolInput);
+            boolean continuationActive = node.has("continuationActive")
+                && node.path("continuationActive").isBoolean()
+                && node.path("continuationActive").booleanValue();
+            boolean stopHookActive = node.has("stop_hook_active")
+                && node.path("stop_hook_active").isBoolean()
+                && node.path("stop_hook_active").booleanValue();
+            boolean fullyIdleFalse = node.has("fullyIdle")
+                && node.path("fullyIdle").isBoolean()
+                && !node.path("fullyIdle").booleanValue();
+            String terminationReason = textField(node, "terminationReason");
+            String toolError = textField(node, "error");
+            boolean stopBlocked = continuationActive
+                || stopHookActive
+                || toolError != null
+                || fullyIdleFalse
+                || (terminationReason != null && ANTIGRAVITY_NON_CONTINUABLE_STOP_REASONS.contains(terminationReason));
             PendingOperation pendingOp = extractPendingOperation(node);
-            return new HookContext(sessionId, event, toolName, mcpServerName, mcpToolName, pendingOp);
+            if (pendingOp == null && toolError == null) {
+                pendingOp = extractPendingOperationFromInput(toolName, mcpToolName, toolInput);
+            }
+            return new HookContext(sessionId, event, toolName, mcpServerName, mcpToolName, pendingOp, stopBlocked);
         } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Failed reading/parsing hook stdin context: " + ex.getMessage(), ex);
         }
     }
 
-    private static String extractMcpServerName(JsonNode root) {
-        JsonNode toolInput = firstPresent(root, "tool_input", "toolInput", "arguments");
+    private JsonNode extractToolInput(JsonNode root, JsonNode toolCall) {
+        JsonNode direct = firstPresent(root, "tool_input", "toolInput", "arguments");
+        if (direct != null) {
+            return direct.isString() ? tryParseJsonObject(direct.stringValue()) : direct;
+        }
+        if (toolCall != null && toolCall.isObject()) {
+            JsonNode nested = firstPresent(toolCall, "args", "arguments", "input");
+            if (nested != null) {
+                return nested.isString() ? tryParseJsonObject(nested.stringValue()) : nested;
+            }
+        }
+        return null;
+    }
+
+    private static String extractMcpServerName(JsonNode root, JsonNode toolInput) {
         if (toolInput != null && toolInput.isObject()) {
-            String fromInput = firstNonBlank(textField(toolInput, "ServerName"), textField(toolInput, "server_name"));
+            String fromInput = firstNonBlank(
+                textField(toolInput, "ServerName"),
+                firstNonBlank(textField(toolInput, "server_name"), textField(toolInput, "serverName"))
+            );
             if (fromInput != null) {
                 return fromInput;
             }
@@ -868,12 +1098,55 @@ public final class ClientCommand {
         return firstNonBlank(textField(root, "server_name"), textField(root, "serverName"));
     }
 
-    private static String extractMcpToolName(JsonNode root) {
-        JsonNode toolInput = firstPresent(root, "tool_input", "toolInput", "arguments");
+    private static String extractMcpToolName(JsonNode toolInput) {
         if (toolInput != null && toolInput.isObject()) {
-            return firstNonBlank(textField(toolInput, "ToolName"), textField(toolInput, "tool_name"));
+            return firstNonBlank(
+                textField(toolInput, "ToolName"),
+                firstNonBlank(textField(toolInput, "tool_name"), textField(toolInput, "toolName"))
+            );
         }
         return null;
+    }
+
+    private PendingOperation extractPendingOperationFromInput(String toolName, String mcpToolName, JsonNode toolInput) {
+        if (toolInput == null || !toolInput.isObject()) {
+            return null;
+        }
+        String effectiveTool = firstNonBlank(mcpToolName, toolName);
+        if (!isSubmitToolName(effectiveTool)) {
+            return null;
+        }
+        JsonNode argsNode = toolInput;
+        JsonNode nestedArgs = firstPresent(toolInput, "Arguments", "arguments");
+        if (nestedArgs != null) {
+            if (nestedArgs.isObject()) {
+                argsNode = nestedArgs;
+            } else if (nestedArgs.isString()) {
+                JsonNode parsed = tryParseJsonObject(nestedArgs.stringValue());
+                if (parsed != null) {
+                    argsNode = parsed;
+                }
+            }
+        }
+        String operationKey = textField(argsNode, "operationKey");
+        if (operationKey == null || !OPERATION_KEY_ID.matcher(operationKey).matches()) {
+            return null;
+        }
+        String targetId = textField(argsNode, "target");
+        return new PendingOperation(null, operationKey, targetId, "pending");
+    }
+
+    private static boolean isSubmitToolName(String name) {
+        if (name == null || name.isBlank()) {
+            return false;
+        }
+        String lower = name.trim().toLowerCase(Locale.ROOT);
+        return "submit".equals(lower)
+            || lower.endsWith("_submit")
+            || lower.endsWith("-submit")
+            || lower.endsWith(":submit")
+            || lower.endsWith(".submit")
+            || lower.endsWith("/submit");
     }
 
     private PendingOperation extractPendingOperation(JsonNode root) {
@@ -963,7 +1236,7 @@ public final class ClientCommand {
             return false;
         }
         String lower = toolName.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("mcp__") || lower.startsWith("mcp_")) {
+        if (lower.startsWith("mcp__") || lower.startsWith("mcp_") || lower.startsWith("mcp:")) {
             return lower.contains("ssh") || lower.contains("opermand") || lower.contains("portal");
         }
         if ("call_mcp_tool".equals(lower)) {
@@ -1011,6 +1284,42 @@ public final class ClientCommand {
         return "Operation " + notice.requestId() + targetPart
             + " finished: " + notice.outcome() + " (exitCode=" + notice.exitCode() + "). "
             + "Call observe(id=" + notice.requestId() + ", includeOutput=true) to inspect output, then ack receipt/claim.";
+    }
+
+    private static String formatHostNoticeMessage(List<CompletionNotice> notices) {
+        StringBuilder sb = new StringBuilder("[Opermand completion notice]");
+        for (CompletionNotice notice : notices) {
+            sb.append('\n').append("- ");
+            String reqId = sanitizeSingleLine(notice.requestId());
+            String keyPart = notice.operationKey() != null && !notice.operationKey().isBlank()
+                ? " (key=" + sanitizeSingleLine(notice.operationKey()) + ")" : "";
+            String targetPart = notice.target() != null && !notice.target().isBlank()
+                ? " on " + sanitizeSingleLine(notice.target()) : "";
+            sb.append("Operation ").append(reqId)
+                .append(keyPart)
+                .append(targetPart)
+                .append(" finished: ").append(sanitizeSingleLine(notice.outcome()))
+                .append(" (exitCode=").append(notice.exitCode()).append("). ")
+                .append("Call observe(id=").append(reqId)
+                .append(", includeOutput=true) to inspect output, then ack with: ")
+                .append("ack --host ").append(sanitizeSingleLine(notice.host()))
+                .append(" --session ").append(sanitizeSingleLine(notice.sessionId()))
+                .append(" --receipt ").append(sanitizeSingleLine(notice.receipt()))
+                .append(" --claim ").append(sanitizeSingleLine(notice.claim()));
+        }
+        return sb.toString();
+    }
+
+    private static String sanitizeSingleLine(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        StringBuilder clean = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            clean.append((c < 0x20 || c == 0x7F) ? ' ' : c);
+        }
+        return clean.toString().trim();
     }
 
     private URI requireOrigin(ParsedArgs parsed) {
@@ -1270,9 +1579,7 @@ public final class ClientCommand {
             case "--workdir" -> parsed.workdir = value;
             case "--home" -> parsed.home = value;
             case "--arg" -> parsed.autostartArgs.add(value);
-            case "--wake-executable" -> {
-                // Accepted for backwards-compatible CLI invocations; ignored in 3.x Java launcher.
-            }
+            case "--wake-executable" -> parsed.wakeExecutable = value;
             default -> throw new IllegalArgumentException("Unknown flag: " + flag);
         }
     }
@@ -1289,7 +1596,8 @@ public final class ClientCommand {
         String toolName,
         String mcpServerName,
         String mcpToolName,
-        PendingOperation pendingOperation
+        PendingOperation pendingOperation,
+        boolean stopBlocked
     ) {
     }
 
@@ -1309,6 +1617,7 @@ public final class ClientCommand {
         String watchConfig;
         String routeName;
         String cloudflared;
+        String wakeExecutable;
         String tokenFile;
         String tokenEnv;
         String file;

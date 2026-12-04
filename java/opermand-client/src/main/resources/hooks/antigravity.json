@@ -17,9 +17,14 @@
     ],
     "PostToolUse": [
       {
-        "type": "command",
-        "command": "java -jar ./opermand-client.jar --host antigravity --event PostToolUse",
-        "timeout": 10
+        "matcher": "call_mcp_tool|mcp[:_].*(ssh|opermand).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "java -jar ./opermand-client.jar --host antigravity --event PostToolUse",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostInvocation": [

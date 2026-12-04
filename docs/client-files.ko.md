@@ -36,7 +36,7 @@ java -jar opermand-client.jar ack --host codex --session EXACT_SESSION_ID --rece
 | --- | --- | --- |
 | Codex | SessionStart, UserPromptSubmit, PostToolUse, Stop | 선택한 실행 파일 또는 공식 managed launcher의 `queue`; 살아 있는 같은 세션 필요 |
 | Claude Code | UserPromptSubmit 및 native asyncRewake 본문 | asyncRewake 지원·실행 중인 같은 세션·활성 대기 hook 필요 |
-| Antigravity/agy | SessionStart, PreInvocation, PostToolUse, PostInvocation, Stop | 현재 project·agentapi·LS·CSRF 환경 및 project 일치 필요 |
+| Antigravity/agy | SessionStart, PreInvocation, PostToolUse, Stop | 현재 project·agentapi·LS·CSRF 환경(`hooks.json` 하위 프로세스가 아닌 백그라운드 셸 `watch`에 전달됨) 및 project 일치 필요 |
 
 긴 단일 도구 호출 도중에는 다음 hook 경계까지 본문 주입이 늦을 수 있습니다. hook이 없는 ChatGPT 웹·일반 MCP 클라이언트에 로컬 hook 주입이나 자동 재개가 있다고 주장하지 않습니다. 기존 MCP의 즉시 상태 조회와 해당 호스트의 지원 경로를 사용합니다. 위 표는 구현 경계이며 실제 호스트 수용 여부는 해당 릴리스의 시험 근거에서 별도로 확인합니다. 구형 `--notify-codex ... --thread ...` 직접 메시지 옵션은 호환용이고 hook 옵션과 함께 쓰지 않습니다.
 

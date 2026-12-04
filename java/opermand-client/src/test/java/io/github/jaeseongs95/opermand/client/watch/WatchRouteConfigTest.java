@@ -84,9 +84,11 @@ class WatchRouteConfigTest {
         // Claude Code / Codex tool matching
         assertThat(cfg.matchTool("mcp__ssh-test__submit", null, null).orElseThrow().name()).isEqualTo("test");
         assertThat(cfg.matchTool("mcp__ssh-approval-bridge__submit", null, null).orElseThrow().name()).isEqualTo("prod");
-        // Antigravity call_mcp_tool ServerName / ToolName matching
+        // Antigravity call_mcp_tool ServerName / ToolName and eager mcp:<server>:<tool> matching
         assertThat(cfg.matchTool("call_mcp_tool", "test_server_mcp", "ssh-test_submit").orElseThrow().name()).isEqualTo("test");
         assertThat(cfg.matchTool("call_mcp_tool", "prod_server_mcp", "ssh-approval-bridge_observe").orElseThrow().name()).isEqualTo("prod");
+        assertThat(cfg.matchTool("mcp:test_server_mcp:ssh-test_submit", null, null).orElseThrow().name()).isEqualTo("test");
+        assertThat(cfg.matchTool("mcp:prod_server_mcp:ssh-approval-bridge_submit", null, null).orElseThrow().name()).isEqualTo("prod");
         assertThat(cfg.matchTool("mcp__other__tool", "other", "read")).isEmpty();
 
         // Rejects literal tokens in config

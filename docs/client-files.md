@@ -38,7 +38,7 @@ Completion of saving, wake requests, hook pickup, model receipt, ACK, and remote
 | --- | --- | --- |
 | Codex | SessionStart, UserPromptSubmit, PostToolUse, Stop | `queue` in selected executable or official managed launcher; live same session required |
 | Claude Code | UserPromptSubmit and native asyncRewake payload | asyncRewake support, running same session, and active wait hook required |
-| Antigravity/agy | SessionStart, PreInvocation, PostToolUse, PostInvocation, Stop | Current project, agentapi, LS, CSRF environment, and matching project required |
+| Antigravity/agy | SessionStart, PreInvocation, PostToolUse, Stop | Current project, agentapi, LS, CSRF environment (provided to background shell `watch`, not `hooks.json` subprocesses), and matching project required |
 
 During a long single tool call, payload injection may be delayed until the next hook boundary. Do not claim local hook injection or automatic resumption exists for ChatGPT Web or generic MCP clients without hooks; use existing MCP immediate status queries and the host's supported paths. The table above describes implementation boundaries, and actual host acceptance must be confirmed separately against test evidence for that release. The legacy `--notify-codex ... --thread ...` direct-message option is for compatibility only and must not be combined with hook options.
 

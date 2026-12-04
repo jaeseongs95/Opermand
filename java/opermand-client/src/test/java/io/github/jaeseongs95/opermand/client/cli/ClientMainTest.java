@@ -57,7 +57,7 @@ class ClientMainTest {
             "--inbox", inboxFile.toString(), "--host", "codex"
         );
         assertThat(poll1.exitCode).isZero();
-        assertThat(poll1.out).contains("\"receipt\":\"r-01\"", "\"claim\":\"c-01\"");
+        assertThat(poll1.out).contains("\"hookSpecificOutput\"", "\"hookEventName\":\"PostToolUse\"", "r-01", "c-01");
 
         // 3. Explicit ACK marks notice handled; subsequent hook poll is silent.
         InvocationResult ack = invoke(env, InputStream.nullInputStream(), new StubTransport(),
@@ -194,7 +194,7 @@ class ClientMainTest {
             "--inbox=" + inboxFile, "--host=codex", "--wait", "--wait-timeout-ms=50"
         );
         assertThat(waitCodex.exitCode).isZero();
-        assertThat(waitCodex.out).contains("\"event\":\"PostToolUse\"", "\"receipt\":\"rcpt-eq\"");
+        assertThat(waitCodex.out).contains("\"hookSpecificOutput\"", "\"hookEventName\":\"PostToolUse\"", "rcpt-eq");
 
         InvocationResult recClaude = invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "--inbox=" + inboxFile, "watch", "req-c", "--notify-hook", "--host=claude-code", "--session=sc", "--outcome=FAILED"
@@ -229,7 +229,7 @@ class ClientMainTest {
             "--inbox=" + inboxFile, "--host=claude-code"
         );
         assertThat(opermandTool.exitCode).isZero();
-        assertThat(opermandTool.out).contains("\"requestId\":\"req-c\"");
+        assertThat(opermandTool.out).contains("\"hookSpecificOutput\"", "\"hookEventName\":\"PostToolUse\"", "req-c");
 
         InvocationResult badStdin = invoke(env,
             new ByteArrayInputStream("not-json".getBytes(StandardCharsets.UTF_8)),
@@ -250,7 +250,7 @@ class ClientMainTest {
             "--inbox=" + inboxFile, "--host=codex"
         );
         assertThat(zeroAvailHook.exitCode).isZero();
-        assertThat(zeroAvailHook.out).contains("\"receipt\":\"rcpt-eq\"");
+        assertThat(zeroAvailHook.out).contains("\"decision\":\"block\"", "rcpt-eq");
 
         // --token in argv is forbidden; --token-file and --token-stdin work; non-loopback http is rejected
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
@@ -492,6 +492,212 @@ class ClientMainTest {
         );
         assertThat(postTerminal.exitCode).isZero();
         assertThat(spawnedCommands).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Supports real Antigravity camelCase PostToolUse by operationKey and injectSteps/Stop output contracts")
+    void handlesAntigravityRealHookInputAndOutputContracts(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("inbox.jsonl");
+        Path fakeJar = tempDir.resolve("opermand-client.jar");
+        Files.writeString(fakeJar, "jar", StandardCharsets.UTF_8);
+        StandardEnvironment env = testEnv(Map.of(
+            "BRIDGE_ORIGIN", "https://approve.example.test",
+            "OPERMAND_DEVICE_TOKEN", "secret-ag-device-token",
+            "OPERMAND_CLIENT_JAR", fakeJar.toString()
+        ));
+
+        java.util.List<java.util.List<String>> spawned = new java.util.ArrayList<>();
+        long currentPid = ProcessHandle.current().pid();
+        io.github.jaeseongs95.opermand.client.autostart.CommandRunner recordingRunner =
+            new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+                @Override
+                public CommandResult run(java.util.List<String> command) {
+                    return new CommandResult(0, "", "");
+                }
+
+                @Override
+                public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
+                    spawned.add(command);
+                    return currentPid;
+                }
+            };
+
+        String convId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        String opKeyObj = "ag-live-submit-obj-0001";
+        String opKeyStr = "ag-live-submit-str-0002";
+        String opKeyEager = "ag-live-submit-egr-0003";
+
+        // 1. Real Antigravity PostToolUse with object Arguments and NO tool_response
+        String agPostObj = """
+            {
+              "conversationId": "%s",
+              "hookEventName": "PostToolUse",
+              "toolCall": {
+                "id": "toolu_01",
+                "name": "call_mcp_tool",
+                "args": {
+                  "ServerName": "test_server_mcp",
+                  "ToolName": "ssh-test_submit",
+                  "Arguments": {
+                    "kind": "command",
+                    "command": "echo ok",
+                    "operationKey": "%s",
+                    "target": "default"
+                  }
+                }
+              }
+            }
+            """.formatted(convId, opKeyObj);
+        InvocationResult r1 = invokeWithRunner(env,
+            new ByteArrayInputStream(agPostObj.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+        );
+        assertThat(r1.exitCode).isZero();
+        assertThat(r1.out.trim()).isEqualTo("{}");
+        assertThat(spawned).hasSize(1);
+        assertThat(spawned.get(0)).contains("watch", "--host", "antigravity", "--session", convId, "--operation-key", opKeyObj, "--target", "default");
+
+        // Duplicate call with same operationKey does not respawn while PID is alive
+        InvocationResult r1Dup = invokeWithRunner(env,
+            new ByteArrayInputStream(agPostObj.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+        );
+        assertThat(r1Dup.exitCode).isZero();
+        assertThat(r1Dup.out.trim()).isEqualTo("{}");
+        assertThat(spawned).hasSize(1);
+
+        // 2. Real Antigravity PostToolUse with JSON-string Arguments
+        String agPostStr = """
+            {
+              "conversationId": "%s",
+              "hookEventName": "PostToolUse",
+              "toolCall": {
+                "id": "toolu_02",
+                "name": "call_mcp_tool",
+                "args": {
+                  "ServerName": "prod_server_mcp",
+                  "ToolName": "ssh-approval-bridge_submit",
+                  "Arguments": "{\\"operationKey\\":\\"%s\\",\\"target\\":\\"prod-a\\"}"
+                }
+              }
+            }
+            """.formatted(convId, opKeyStr);
+        InvocationResult r2 = invokeWithRunner(env,
+            new ByteArrayInputStream(agPostStr.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+        );
+        assertThat(r2.exitCode).isZero();
+        assertThat(r2.out.trim()).isEqualTo("{}");
+        assertThat(spawned).hasSize(2);
+        assertThat(spawned.get(1)).contains("--operation-key", opKeyStr, "--target", "prod-a");
+
+        // 3. Eager MCP tool (mcp:<server>:<tool>) with operationKey directly under toolCall.args
+        String agPostEager = """
+            {
+              "conversationId": "%s",
+              "hookEventName": "PostToolUse",
+              "toolCall": {
+                "id": "toolu_03",
+                "name": "mcp:test_server_mcp:ssh-test_submit",
+                "args": {
+                  "operationKey": "%s"
+                }
+              }
+            }
+            """.formatted(convId, opKeyEager);
+        InvocationResult r3 = invokeWithRunner(env,
+            new ByteArrayInputStream(agPostEager.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+        );
+        assertThat(r3.exitCode).isZero();
+        assertThat(r3.out.trim()).isEqualTo("{}");
+        assertThat(spawned).hasSize(3);
+        assertThat(spawned.get(2)).contains("--operation-key", opKeyEager);
+
+        // 4. Failed tool call (error present) or non-submit observe call must NOT spawn watcher
+        String agPostErr = """
+            {
+              "conversationId": "%s",
+              "hookEventName": "PostToolUse",
+              "error": "HTTP 502",
+              "toolCall": {
+                "id": "toolu_04",
+                "name": "call_mcp_tool",
+                "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-submit-err-0004"}}
+              }
+            }
+            """.formatted(convId);
+        assertThat(invokeWithRunner(env,
+            new ByteArrayInputStream(agPostErr.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+        ).out.trim()).isEqualTo("{}");
+        assertThat(spawned).hasSize(3);
+
+        String agPostObserve = """
+            {
+              "conversationId": "%s",
+              "hookEventName": "PostToolUse",
+              "toolCall": {
+                "id": "toolu_05",
+                "name": "call_mcp_tool",
+                "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_observe", "Arguments": {"operationKey": "ag-live-observe-ign-0005"}}
+              }
+            }
+            """.formatted(convId);
+        assertThat(invokeWithRunner(env,
+            new ByteArrayInputStream(agPostObserve.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recordingRunner,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+        ).out.trim()).isEqualTo("{}");
+        assertThat(spawned).hasSize(3);
+
+        // 5. Empty inbox PreInvocation and Stop both emit valid empty JSON {}
+        String preStdin = "{\"conversationId\":\"" + convId + "\",\"hookEventName\":\"PreInvocation\"}";
+        InvocationResult emptyPre = invoke(env, new ByteArrayInputStream(preStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PreInvocation");
+        assertThat(emptyPre.exitCode).isZero();
+        assertThat(emptyPre.out.trim()).isEqualTo("{}");
+
+        String stopStdin = "{\"conversationId\":\"" + convId + "\",\"hookEventName\":\"Stop\",\"continuationActive\":false}";
+        InvocationResult emptyStop = invoke(env, new ByteArrayInputStream(stopStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "Stop");
+        assertThat(emptyStop.exitCode).isZero();
+        assertThat(emptyStop.out.trim()).isEqualTo("{}");
+
+        // 6. Record a terminal notice for conversationId -> PreInvocation injects systemMessage, Stop continues once, Stop with continuationActive=true yields {}
+        String opId = "f".repeat(48);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "record", "--inbox", inboxFile.toString(), "--host", "antigravity", "--session", convId,
+            "--request-id", opId, "--operation-key", opKeyObj, "--target", "default",
+            "--receipt", "rcpt-ag-1", "--claim", "clm-ag-1", "--outcome", "COMPLETED", "--exit-code", "0"
+        ).exitCode).isZero();
+
+        InvocationResult preWithNotice = invoke(env, new ByteArrayInputStream(preStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PreInvocation");
+        assertThat(preWithNotice.exitCode).isZero();
+        JsonNode preJson = JSON.readTree(preWithNotice.out);
+        assertThat(preJson.path("injectSteps").isArray()).isTrue();
+        String sysMsg = preJson.path("injectSteps").get(0).path("systemMessage").path("systemMessage").stringValue();
+        assertThat(sysMsg)
+            .contains("[Opermand completion notice]", opId, opKeyObj, "COMPLETED", "exitCode=0", "rcpt-ag-1", "clm-ag-1", convId);
+
+        InvocationResult stopContinue = invoke(env, new ByteArrayInputStream(stopStdin.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "Stop");
+        assertThat(stopContinue.exitCode).isZero();
+        JsonNode stopJson = JSON.readTree(stopContinue.out);
+        assertThat(stopJson.path("decision").stringValue()).isEqualTo("continue");
+        assertThat(stopJson.path("reason").stringValue()).contains("[Opermand completion notice]", opId, "rcpt-ag-1");
+
+        String stopContTrue = "{\"conversationId\":\"" + convId + "\",\"hookEventName\":\"Stop\",\"continuationActive\":true}";
+        InvocationResult stopGuard = invoke(env, new ByteArrayInputStream(stopContTrue.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "Stop");
+        assertThat(stopGuard.exitCode).isZero();
+        assertThat(stopGuard.out.trim()).isEqualTo("{}");
     }
 
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
