@@ -1,0 +1,827 @@
+package io.github.jaeseongs95.opermand.client.daemon;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import java.util.zip.CRC32C;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Pure-JDK single-writer durable store for the resident {@code opermand-client} daemon.
+ *
+ * <p>Holds an OS-kernel {@link FileLock} on {@code daemon.lock} for its entire lifetime (eliminating
+ * PID-file TOCTOU and OS PID-reuse hazards), appends CRC32C-checksummed records with {@code force(true)}
+ * fsync to {@code state.<gen>.wal}, and compacts into generation-numbered snapshots {@code state.<gen>.snap}.
+ */
+public final class DaemonStateStore implements Closeable {
+
+    private static final int COMPACT_AFTER_WAL_RECORDS = 200;
+    private static final int MAX_WAL_RECORD_BYTES = 262_144;
+    private static final long ACKED_RETENTION_SECONDS = 7L * 24L * 3600L;
+    private static final long DEFAULT_WATCH_TTL_SECONDS = 24L * 3600L;
+
+    private static final Pattern SNAP_PATTERN = Pattern.compile("^state\\.(\\d+)\\.snap$");
+    private static final Pattern HEX48 = Pattern.compile("^[a-f0-9]{48}$");
+    private static final Pattern OP_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
+    private static final Pattern TARGET_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
+    private static final Pattern ROUTE_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
+    private static final Pattern SESSION_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
+    private static final Set<String> ALLOWED_HOSTS = Set.of("claude-code", "codex", "antigravity");
+    private static final Set<String> TERMINAL_OUTCOMES = Set.of("COMPLETED", "FAILED", "DENIED", "CANCELLED", "EXPIRED", "UNKNOWN");
+
+    private final Path stateDir;
+    private final JsonMapper jsonMapper;
+    private final Clock clock;
+    private final SafeFilesystem fs;
+    private final Object monitor = new Object();
+
+    private final FileChannel lockChannel;
+    private final FileLock daemonLock;
+
+    private long generation;
+    private FileChannel walChannel;
+    private int walRecordsSinceSnapshot;
+    private long nextSeq;
+
+    private final Map<String, WatchEntry> watchesById = new LinkedHashMap<>();
+    private final Map<String, NoticeEntry> noticesByReceipt = new LinkedHashMap<>();
+    private final Map<String, String> naturalNoticeKeyToReceipt = new LinkedHashMap<>();
+
+    private DaemonStateStore(
+        Path stateDir,
+        JsonMapper jsonMapper,
+        Clock clock,
+        SafeFilesystem fs,
+        FileChannel lockChannel,
+        FileLock daemonLock
+    ) throws IOException {
+        this.stateDir = stateDir;
+        this.jsonMapper = jsonMapper;
+        this.clock = clock;
+        this.fs = fs;
+        this.lockChannel = lockChannel;
+        this.daemonLock = daemonLock;
+        recover();
+    }
+
+    /**
+     * Attempts to acquire the exclusive OS-held {@code daemon.lock} and open the durable store.
+     * Returns {@link Optional#empty()} if another resident daemon instance already holds the lock.
+     */
+    public static Optional<DaemonStateStore> tryOpen(Path stateDir, JsonMapper jsonMapper, Clock clock, SafeFilesystem fs) {
+        Objects.requireNonNull(stateDir, "stateDir");
+        Objects.requireNonNull(jsonMapper, "jsonMapper");
+        Objects.requireNonNull(clock, "clock");
+        Objects.requireNonNull(fs, "fs");
+        Path dir = fs.ensureOwnerDirectory(stateDir);
+        Path lockFile = dir.resolve("daemon.lock");
+        fs.rejectReparsePoint(lockFile, false);
+        try {
+            FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            fs.applyOwnerFilePermissions(lockFile);
+            FileLock lock;
+            try {
+                lock = ch.tryLock();
+            } catch (OverlappingFileLockException ex) {
+                ch.close();
+                return Optional.empty();
+            }
+            if (lock == null) {
+                ch.close();
+                return Optional.empty();
+            }
+            return Optional.of(new DaemonStateStore(dir, jsonMapper, clock, fs, ch, lock));
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed opening daemon state store in " + dir, ex);
+        }
+    }
+
+    /** Registers or coalesces a durable watch for {@code (routeName, host, sessionId, requestId|operationKey)}. */
+    public WatchEntry registerWatch(
+        String routeName,
+        String host,
+        String sessionId,
+        String requestId,
+        String operationKey,
+        String target
+    ) {
+        validateHost(host);
+        validateSessionId(sessionId);
+        String normRoute = normalizeRouteName(routeName);
+        String normId = normalizeOptionalHex48(requestId);
+        String normKey = normalizeOptionalOperationKey(operationKey);
+        if (normId == null && normKey == null) {
+            throw new IllegalArgumentException("Either requestId or operationKey is required");
+        }
+        String normTarget = normalizeOptionalTarget(target);
+        synchronized (monitor) {
+            WatchEntry existing = findMatchingWatchLocked(normRoute, host, sessionId, normId, normKey);
+            Instant now = clock.instant();
+            if (existing != null) {
+                String mergedId = existing.requestId() != null ? existing.requestId() : normId;
+                String mergedKey = existing.operationKey() != null ? existing.operationKey() : normKey;
+                String mergedTarget = existing.target() != null ? existing.target() : normTarget;
+                if (Objects.equals(mergedId, existing.requestId())
+                    && Objects.equals(mergedKey, existing.operationKey())
+                    && Objects.equals(mergedTarget, existing.target())) {
+                    return existing;
+                }
+                WatchEntry updated = new WatchEntry(
+                    existing.watchId(), existing.routeName(), existing.host(), existing.sessionId(),
+                    mergedId, mergedKey, mergedTarget, existing.lastSeenVersion(), existing.status(),
+                    existing.createdAt(), now.toString(), existing.expiresAt()
+                );
+                applyAndPersistLocked("UPSERT_WATCH", updated);
+                return updated;
+            }
+            WatchEntry created = new WatchEntry(
+                UUID.randomUUID().toString(),
+                normRoute,
+                host,
+                sessionId,
+                normId,
+                normKey,
+                normTarget,
+                0L,
+                "ACTIVE",
+                now.toString(),
+                now.toString(),
+                now.plusSeconds(DEFAULT_WATCH_TTL_SECONDS).toString()
+            );
+            applyAndPersistLocked("UPSERT_WATCH", created);
+            return created;
+        }
+    }
+
+    /** Updates observed {@code requestId}, {@code target}, {@code lastSeenVersion}, and status of a watch. */
+    public WatchEntry updateWatchProgress(
+        String watchId,
+        String observedRequestId,
+        String observedOperationKey,
+        String observedTarget,
+        long observedVersion,
+        String nextStatus
+    ) {
+        synchronized (monitor) {
+            WatchEntry current = watchesById.get(watchId);
+            if (current == null) {
+                return null;
+            }
+            String mergedId = current.requestId() != null ? current.requestId() : normalizeOptionalHex48(observedRequestId);
+            String mergedKey = current.operationKey() != null ? current.operationKey() : normalizeOptionalOperationKey(observedOperationKey);
+            String mergedTarget = normalizeOptionalTarget(observedTarget) != null ? normalizeOptionalTarget(observedTarget) : current.target();
+            long mergedVersion = Math.max(current.lastSeenVersion(), Math.max(0L, observedVersion));
+            WatchEntry updated = new WatchEntry(
+                current.watchId(),
+                current.routeName(),
+                current.host(),
+                current.sessionId(),
+                mergedId,
+                mergedKey,
+                mergedTarget,
+                mergedVersion,
+                nextStatus != null ? nextStatus : current.status(),
+                current.createdAt(),
+                clock.instant().toString(),
+                current.expiresAt()
+            );
+            applyAndPersistLocked("UPSERT_WATCH", updated);
+            return updated;
+        }
+    }
+
+    /** Returns all watches currently in {@code ACTIVE} status (including reconciled follow-up watches). */
+    public List<WatchEntry> activeWatches() {
+        synchronized (monitor) {
+            return watchesById.values().stream()
+                .filter(w -> "ACTIVE".equals(w.status()))
+                .toList();
+        }
+    }
+
+    public boolean hasActiveWatchesForSession(String host, String sessionId) {
+        synchronized (monitor) {
+            return watchesById.values().stream()
+                .anyMatch(w -> "ACTIVE".equals(w.status()) && w.host().equals(host) && w.sessionId().equals(sessionId));
+        }
+    }
+
+    /**
+     * Records a terminal completion notice idempotently by natural key
+     * {@code (host, sessionId, routeName, requestId, outcome)}.
+     */
+    public RecordOutcome recordTerminalNotice(
+        String routeName,
+        String host,
+        String sessionId,
+        String requestId,
+        String operationKey,
+        String target,
+        String outcome,
+        int exitCode
+    ) {
+        validateHost(host);
+        validateSessionId(sessionId);
+        String normRoute = normalizeRouteName(routeName);
+        String normId = requireHex48(requestId);
+        String normKey = normalizeOptionalOperationKey(operationKey);
+        String normTarget = normalizeOptionalTarget(target);
+        String normOutcome = requireTerminalOutcome(outcome);
+        String naturalKey = naturalNoticeKey(host, sessionId, normRoute, normId, normOutcome);
+
+        synchronized (monitor) {
+            String existingReceipt = naturalNoticeKeyToReceipt.get(naturalKey);
+            if (existingReceipt != null) {
+                return new RecordOutcome(false, noticesByReceipt.get(existingReceipt));
+            }
+            long seq = ++nextSeq;
+            NoticeEntry notice = new NoticeEntry(
+                seq,
+                UUID.randomUUID().toString(),
+                UUID.randomUUID().toString(),
+                normRoute,
+                host,
+                sessionId,
+                normId,
+                normKey,
+                normTarget,
+                normOutcome,
+                exitCode,
+                true,
+                clock.instant().toString(),
+                "PENDING",
+                null,
+                0,
+                null,
+                null
+            );
+            applyAndPersistLocked("UPSERT_NOTICE", notice);
+            monitor.notifyAll();
+            return new RecordOutcome(true, notice);
+        }
+    }
+
+    /** Lists un-ACKed notices strictly scoped to {@code (host, sessionId)} with {@code seq > afterSeq}. */
+    public List<NoticeEntry> listPending(String host, String sessionId, long afterSeq) {
+        validateHost(host);
+        validateSessionId(sessionId);
+        synchronized (monitor) {
+            return noticesByReceipt.values().stream()
+                .filter(n -> n.ackedAt() == null
+                    && n.host().equals(host)
+                    && n.sessionId().equals(sessionId)
+                    && n.seq() > afterSeq)
+                .sorted(Comparator.comparingLong(NoticeEntry::seq))
+                .toList();
+        }
+    }
+
+    /** Returns the highest assigned monotonic sequence number across all notices. */
+    public long currentSeq() {
+        synchronized (monitor) {
+            return nextSeq;
+        }
+    }
+
+    /**
+     * Blocks until at least one un-ACKed notice with {@code seq > afterSeq} exists for {@code (host, sessionId)}
+     * or {@code timeoutMs} elapses.
+     */
+    public List<NoticeEntry> waitForPendingAfter(String host, String sessionId, long afterSeq, long timeoutMs) {
+        validateHost(host);
+        validateSessionId(sessionId);
+        long boundedTimeoutMs = Math.max(0L, timeoutMs);
+        long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(boundedTimeoutMs);
+        synchronized (monitor) {
+            while (true) {
+                List<NoticeEntry> ready = listPending(host, sessionId, afterSeq);
+                if (!ready.isEmpty()) {
+                    return ready;
+                }
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    return List.of();
+                }
+                long remainingMs = Math.max(1L, (remainingNanos + 999_999L) / 1_000_000L);
+                try {
+                    monitor.wait(Math.min(remainingMs, 1_000L));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return listPending(host, sessionId, afterSeq);
+                }
+            }
+        }
+    }
+
+    /**
+     * Atomically claims at most one pending wake notice for {@code host}, transitioning
+     * {@code PENDING -> DISPATCHING} (or reclaiming an expired {@code DISPATCHING} lease) to prevent double-wakeups.
+     */
+    public Optional<NoticeEntry> claimNextWake(String host, long leaseMs) {
+        validateHost(host);
+        long clampedLeaseMs = Math.clamp(leaseMs, 1_000L, 120_000L);
+        synchronized (monitor) {
+            Instant now = clock.instant();
+            for (NoticeEntry n : noticesByReceipt.values()) {
+                if (n.ackedAt() != null || !n.host().equals(host)) {
+                    continue;
+                }
+                boolean claimable = "PENDING".equals(n.wakeState())
+                    || ("DISPATCHING".equals(n.wakeState()) && n.wakeAttempts() < 2 && isLeaseExpired(n.wakeLeaseUntil(), now));
+                if (!claimable) {
+                    continue;
+                }
+                NoticeEntry claimed = new NoticeEntry(
+                    n.seq(), n.receipt(), n.claim(), n.routeName(), n.host(), n.sessionId(),
+                    n.requestId(), n.operationKey(), n.target(), n.outcome(), n.exitCode(), n.terminal(),
+                    n.createdAt(), "DISPATCHING", now.plusMillis(clampedLeaseMs).toString(),
+                    n.wakeAttempts() + 1, n.wakeReason(), n.ackedAt()
+                );
+                applyAndPersistLocked("UPSERT_NOTICE", claimed);
+                return Optional.of(claimed);
+            }
+            return Optional.empty();
+        }
+    }
+
+    /** Records final wake dispatch result ({@code REQUESTED | DEFERRED | UNAVAILABLE | FAILED}) for {@code receipt}. */
+    public Optional<NoticeEntry> reportWakeResult(String receipt, String wakeState, String reason) {
+        Objects.requireNonNull(receipt, "receipt");
+        if (!Set.of("REQUESTED", "DEFERRED", "UNAVAILABLE", "FAILED").contains(wakeState)) {
+            throw new IllegalArgumentException("Unsupported wakeState: " + wakeState);
+        }
+        synchronized (monitor) {
+            NoticeEntry current = noticesByReceipt.get(receipt);
+            if (current == null) {
+                return Optional.empty();
+            }
+            NoticeEntry updated = new NoticeEntry(
+                current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
+                current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
+                current.createdAt(), wakeState, null, current.wakeAttempts(), reason, current.ackedAt()
+            );
+            applyAndPersistLocked("UPSERT_NOTICE", updated);
+            return Optional.of(updated);
+        }
+    }
+
+    /** Explicitly acknowledges a pending notice after host verification of {@code (host, sessionId, receipt, claim)}. */
+    public NoticeEntry ack(String host, String sessionId, String receipt, String claim) {
+        validateHost(host);
+        validateSessionId(sessionId);
+        if (receipt == null || receipt.isBlank() || claim == null || claim.isBlank()) {
+            throw new IllegalArgumentException("receipt and claim are required for ack");
+        }
+        synchronized (monitor) {
+            NoticeEntry current = noticesByReceipt.get(receipt);
+            if (current == null) {
+                throw new IllegalArgumentException("Receipt not found: " + receipt);
+            }
+            if (!current.host().equals(host) || !current.sessionId().equals(sessionId)) {
+                throw new IllegalArgumentException("ACK rejected: host or session does not match receipt " + receipt);
+            }
+            if (!current.claim().equals(claim)) {
+                throw new IllegalArgumentException("ACK rejected: stale or mismatched claim for receipt " + receipt);
+            }
+            if (current.ackedAt() != null) {
+                return current;
+            }
+            NoticeEntry acked = new NoticeEntry(
+                current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
+                current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
+                current.createdAt(), current.wakeState(), null, current.wakeAttempts(), current.wakeReason(), clock.instant().toString()
+            );
+            applyAndPersistLocked("UPSERT_NOTICE", acked);
+            return acked;
+        }
+    }
+
+    /** Forces compaction into a new generation snapshot {@code state.<gen+1>.snap} and prunes expired ACKed notices. */
+    public void compactNow() {
+        synchronized (monitor) {
+            compactLocked();
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        synchronized (monitor) {
+            IOException first = null;
+            if (walChannel != null) {
+                try {
+                    walChannel.close();
+                } catch (IOException ex) {
+                    first = ex;
+                }
+                walChannel = null;
+            }
+            try {
+                if (daemonLock != null && daemonLock.isValid()) {
+                    daemonLock.release();
+                }
+            } catch (IOException ex) {
+                if (first == null) {
+                    first = ex;
+                }
+            }
+            try {
+                if (lockChannel != null) {
+                    lockChannel.close();
+                }
+            } catch (IOException ex) {
+                if (first == null) {
+                    first = ex;
+                }
+            }
+            if (first != null) {
+                throw first;
+            }
+        }
+    }
+
+    private void recover() throws IOException {
+        long latestGen = findLatestSnapshotGeneration();
+        if (latestGen > 0L) {
+            Path snapPath = stateDir.resolve("state." + latestGen + ".snap");
+            if (fs.isSafeRegularFile(snapPath)) {
+                loadSnapshot(snapPath);
+            }
+            this.generation = latestGen;
+        } else {
+            this.generation = 1L;
+        }
+        Path walPath = stateDir.resolve("state." + generation + ".wal");
+        fs.rejectReparsePoint(walPath, false);
+        this.walChannel = FileChannel.open(walPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        fs.applyOwnerFilePermissions(walPath);
+        replayAndTruncateTornWal(this.walChannel);
+    }
+
+    private long findLatestSnapshotGeneration() throws IOException {
+        long maxGen = 0L;
+        try (Stream<Path> files = Files.list(stateDir)) {
+            for (Path p : files.toList()) {
+                Matcher m = SNAP_PATTERN.matcher(p.getFileName().toString());
+                if (m.matches()) {
+                    long gen = Long.parseLong(m.group(1));
+                    if (gen > maxGen) {
+                        maxGen = gen;
+                    }
+                }
+            }
+        }
+        return maxGen;
+    }
+
+    private void loadSnapshot(Path snapPath) throws IOException {
+        String raw = Files.readString(snapPath, StandardCharsets.UTF_8);
+        if (raw.isBlank()) {
+            return;
+        }
+        JsonNode root = jsonMapper.readTree(raw);
+        this.nextSeq = Math.max(this.nextSeq, root.path("nextSeq").asLong(0L));
+        JsonNode watchesNode = root.path("watches");
+        if (watchesNode.isArray()) {
+            for (JsonNode n : watchesNode) {
+                WatchEntry entry = jsonMapper.treeToValue(n, WatchEntry.class);
+                watchesById.put(entry.watchId(), entry);
+            }
+        }
+        JsonNode noticesNode = root.path("notices");
+        if (noticesNode.isArray()) {
+            for (JsonNode n : noticesNode) {
+                NoticeEntry entry = jsonMapper.treeToValue(n, NoticeEntry.class);
+                indexNotice(entry);
+            }
+        }
+    }
+
+    private void replayAndTruncateTornWal(FileChannel channel) throws IOException {
+        long fileSize = channel.size();
+        long validPos = 0L;
+        ByteBuffer header = ByteBuffer.allocate(8);
+        while (validPos + 8L <= fileSize) {
+            header.clear();
+            int readHeader = readFully(channel, header, validPos);
+            if (readHeader < 8) {
+                break;
+            }
+            header.flip();
+            int len = header.getInt();
+            int expectedCrc = header.getInt();
+            if (len <= 0 || len > MAX_WAL_RECORD_BYTES || validPos + 8L + len > fileSize) {
+                break;
+            }
+            ByteBuffer payloadBuf = ByteBuffer.allocate(len);
+            int readPayload = readFully(channel, payloadBuf, validPos + 8L);
+            if (readPayload < len) {
+                break;
+            }
+            byte[] payloadBytes = payloadBuf.array();
+            if (crc32c(payloadBytes) != expectedCrc) {
+                break;
+            }
+            try {
+                JsonNode recordNode = jsonMapper.readTree(new String(payloadBytes, StandardCharsets.UTF_8));
+                applyWalRecord(recordNode);
+            } catch (JacksonException ex) {
+                break;
+            }
+            validPos += 8L + len;
+            walRecordsSinceSnapshot++;
+        }
+        if (validPos < fileSize) {
+            channel.truncate(validPos);
+            channel.force(true);
+        }
+        channel.position(validPos);
+    }
+
+    private void applyWalRecord(JsonNode recordNode) {
+        String op = recordNode.path("op").asString("");
+        JsonNode payload = recordNode.path("payload");
+        if ("UPSERT_WATCH".equals(op)) {
+            WatchEntry entry = jsonMapper.treeToValue(payload, WatchEntry.class);
+            watchesById.put(entry.watchId(), entry);
+        } else if ("UPSERT_NOTICE".equals(op)) {
+            NoticeEntry entry = jsonMapper.treeToValue(payload, NoticeEntry.class);
+            indexNotice(entry);
+        }
+    }
+
+    private void applyAndPersistLocked(String op, Object payload) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("op", op);
+        envelope.put("payload", payload);
+        byte[] bytes = jsonMapper.writeValueAsString(envelope).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_WAL_RECORD_BYTES) {
+            throw new IllegalStateException("WAL record exceeds maximum size: " + bytes.length);
+        }
+        ByteBuffer frame = ByteBuffer.allocate(8 + bytes.length);
+        frame.putInt(bytes.length);
+        frame.putInt(crc32c(bytes));
+        frame.put(bytes);
+        frame.flip();
+        try {
+            while (frame.hasRemaining()) {
+                walChannel.write(frame);
+            }
+            walChannel.force(true);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed appending to daemon WAL", ex);
+        }
+        if (payload instanceof WatchEntry w) {
+            watchesById.put(w.watchId(), w);
+        } else if (payload instanceof NoticeEntry n) {
+            indexNotice(n);
+        }
+        walRecordsSinceSnapshot++;
+        if (walRecordsSinceSnapshot >= COMPACT_AFTER_WAL_RECORDS) {
+            compactLocked();
+        }
+    }
+
+    private void compactLocked() {
+        Instant cutoff = clock.instant().minusSeconds(ACKED_RETENTION_SECONDS);
+        noticesByReceipt.values().removeIf(n -> n.ackedAt() != null && parseInstantOrNull(n.ackedAt(), cutoff).isBefore(cutoff));
+        naturalNoticeKeyToReceipt.clear();
+        for (NoticeEntry n : noticesByReceipt.values()) {
+            naturalNoticeKeyToReceipt.put(naturalNoticeKey(n.host(), n.sessionId(), n.routeName(), n.requestId(), n.outcome()), n.receipt());
+        }
+        watchesById.values().removeIf(w -> !"ACTIVE".equals(w.status()) && parseInstantOrNull(w.updatedAt(), cutoff).isBefore(cutoff));
+
+        long nextGen = generation + 1L;
+        Path nextSnap = stateDir.resolve("state." + nextGen + ".snap");
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("schemaVersion", 1);
+        snap.put("generation", nextGen);
+        snap.put("nextSeq", nextSeq);
+        snap.put("watches", new ArrayList<>(watchesById.values()));
+        snap.put("notices", new ArrayList<>(noticesByReceipt.values()));
+        fs.writeAtomicFsync(nextSnap, jsonMapper.writeValueAsString(snap) + "\n");
+
+        long prevGen = generation;
+        try {
+            if (walChannel != null) {
+                walChannel.close();
+            }
+            Path nextWal = stateDir.resolve("state." + nextGen + ".wal");
+            fs.rejectReparsePoint(nextWal, false);
+            walChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+            fs.applyOwnerFilePermissions(nextWal);
+            generation = nextGen;
+            walRecordsSinceSnapshot = 0;
+            Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".wal"));
+            Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".snap"));
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed rotating daemon WAL generation " + nextGen, ex);
+        }
+    }
+
+    private WatchEntry findMatchingWatchLocked(String routeName, String host, String sessionId, String requestId, String operationKey) {
+        for (WatchEntry w : watchesById.values()) {
+            if (!"ACTIVE".equals(w.status())) {
+                continue;
+            }
+            if (!w.routeName().equals(routeName) || !w.host().equals(host) || !w.sessionId().equals(sessionId)) {
+                continue;
+            }
+            if (requestId != null && requestId.equals(w.requestId())) {
+                return w;
+            }
+            if (operationKey != null && operationKey.equals(w.operationKey())) {
+                return w;
+            }
+        }
+        return null;
+    }
+
+    private void indexNotice(NoticeEntry entry) {
+        noticesByReceipt.put(entry.receipt(), entry);
+        naturalNoticeKeyToReceipt.put(
+            naturalNoticeKey(entry.host(), entry.sessionId(), entry.routeName(), entry.requestId(), entry.outcome()),
+            entry.receipt()
+        );
+        if (entry.seq() > nextSeq) {
+            nextSeq = entry.seq();
+        }
+    }
+
+    private static int readFully(FileChannel channel, ByteBuffer buf, long pos) throws IOException {
+        int total = 0;
+        long cursor = pos;
+        while (buf.hasRemaining()) {
+            int n = channel.read(buf, cursor);
+            if (n < 0) {
+                break;
+            }
+            total += n;
+            cursor += n;
+        }
+        return total;
+    }
+
+    private static int crc32c(byte[] bytes) {
+        CRC32C crc = new CRC32C();
+        crc.update(bytes);
+        return (int) crc.getValue();
+    }
+
+    private static boolean isLeaseExpired(String leaseUntil, Instant now) {
+        if (leaseUntil == null || leaseUntil.isBlank()) {
+            return true;
+        }
+        try {
+            return !Instant.parse(leaseUntil).isAfter(now);
+        } catch (RuntimeException ex) {
+            return true;
+        }
+    }
+
+    private static Instant parseInstantOrNull(String raw, Instant fallback) {
+        try {
+            return Instant.parse(raw);
+        } catch (RuntimeException ex) {
+            return fallback;
+        }
+    }
+
+    private static String naturalNoticeKey(String host, String sessionId, String routeName, String requestId, String outcome) {
+        return host + "|" + sessionId + "|" + routeName + "|" + requestId + "|" + outcome;
+    }
+
+    private static void validateHost(String host) {
+        if (host == null || !ALLOWED_HOSTS.contains(host)) {
+            throw new IllegalArgumentException("Unsupported host: " + host);
+        }
+    }
+
+    private static void validateSessionId(String sessionId) {
+        if (sessionId == null || !SESSION_PATTERN.matcher(sessionId).matches()) {
+            throw new IllegalArgumentException("Invalid sessionId");
+        }
+    }
+
+    private static String normalizeRouteName(String routeName) {
+        String value = routeName == null || routeName.isBlank() ? "default" : routeName.trim();
+        if (!ROUTE_PATTERN.matcher(value).matches()) {
+            throw new IllegalArgumentException("Invalid routeName: " + routeName);
+        }
+        return value;
+    }
+
+    private static String requireHex48(String id) {
+        if (id == null || !HEX48.matcher(id).matches()) {
+            throw new IllegalArgumentException("Invalid 48-hex requestId: " + id);
+        }
+        return id;
+    }
+
+    private static String normalizeOptionalHex48(String id) {
+        if (id == null || id.isBlank()) {
+            return null;
+        }
+        return requireHex48(id.trim());
+    }
+
+    private static String normalizeOptionalOperationKey(String key) {
+        if (key == null || key.isBlank()) {
+            return null;
+        }
+        String trimmed = key.trim();
+        if (!OP_KEY_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException("Invalid operationKey: " + key);
+        }
+        return trimmed;
+    }
+
+    private static String normalizeOptionalTarget(String target) {
+        if (target == null || target.isBlank()) {
+            return null;
+        }
+        String trimmed = target.trim();
+        if (!TARGET_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException("Invalid target: " + target);
+        }
+        return trimmed;
+    }
+
+    private static String requireTerminalOutcome(String outcome) {
+        if (outcome == null || outcome.isBlank()) {
+            throw new IllegalArgumentException("Terminal outcome is required");
+        }
+        String upper = outcome.trim().toUpperCase(Locale.ROOT);
+        if (!TERMINAL_OUTCOMES.contains(upper)) {
+            throw new IllegalArgumentException("Unsupported terminal outcome: " + outcome);
+        }
+        return upper;
+    }
+
+    public record WatchEntry(
+        String watchId,
+        String routeName,
+        String host,
+        String sessionId,
+        String requestId,
+        String operationKey,
+        String target,
+        long lastSeenVersion,
+        String status,
+        String createdAt,
+        String updatedAt,
+        String expiresAt
+    ) {
+    }
+
+    public record NoticeEntry(
+        long seq,
+        String receipt,
+        String claim,
+        String routeName,
+        String host,
+        String sessionId,
+        String requestId,
+        String operationKey,
+        String target,
+        String outcome,
+        int exitCode,
+        boolean terminal,
+        String createdAt,
+        String wakeState,
+        String wakeLeaseUntil,
+        int wakeAttempts,
+        String wakeReason,
+        String ackedAt
+    ) {
+    }
+
+    public record RecordOutcome(boolean inserted, NoticeEntry notice) {
+    }
+}

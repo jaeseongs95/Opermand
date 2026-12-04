@@ -1,36 +1,102 @@
 package io.github.jaeseongs95.opermand.client.autostart;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.core.task.TaskExecutor;
 
 /**
- * Default {@link CommandRunner} executing OS service/autostart registration commands ({@code reg.exe}, {@code systemctl}).
+ * Default {@link CommandRunner} executing OS service, token-helper, and host-wake commands with
+ * concurrent bounded stdout/stderr draining (preventing pipe deadlocks) and sensitive environment scrubbing.
  */
 public final class ProcessCommandRunner implements CommandRunner {
 
     private static final long TIMEOUT_SECONDS = 15L;
+    private static final int MAX_CAPTURE_BYTES = 1_048_576;
+
+    /**
+     * Sensitive environment variable names (upper-cased for Windows case-insensitivity) that must never
+     * leak into unrelated child processes unless explicitly preserved for a trusted host binary.
+     */
+    private static final Set<String> SCRUBBED_ENV_KEYS = Set.of(
+        "BRIDGE_ADMIN_TOKEN",
+        "BRIDGE_OPERATOR_TOKEN",
+        "BRIDGE_MCP_TOKEN",
+        "BRIDGE_MCP_AGENT_TOKENS",
+        "OPERMAND_DEVICE_TOKEN",
+        "BRIDGE_DEVICE_TOKEN",
+        "CF_ACCESS_CLIENT_SECRET",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_SIDECAR_UI_TOKEN",
+        "NODE_OPTIONS",
+        "JAVA_TOOL_OPTIONS",
+        "BASH_ENV",
+        "ENV"
+    );
+
+    private final TaskExecutor streamExecutor;
+
+    public ProcessCommandRunner() {
+        this(defaultStreamExecutor());
+    }
+
+    public ProcessCommandRunner(TaskExecutor streamExecutor) {
+        this.streamExecutor = Objects.requireNonNull(streamExecutor, "streamExecutor");
+    }
 
     @Override
     public CommandResult run(List<String> command) {
+        return run(command, Set.of());
+    }
+
+    /**
+     * Runs {@code command} with concurrent stdout/stderr capture and scrubs sensitive env vars except those
+     * explicitly listed in {@code preserveEnvKeys} (case-insensitive).
+     */
+    public CommandResult run(List<String> command, Set<String> preserveEnvKeys) {
         Objects.requireNonNull(command, "command");
+        Objects.requireNonNull(preserveEnvKeys, "preserveEnvKeys");
         if (command.isEmpty()) {
             throw new IllegalArgumentException("command must not be empty");
         }
         try {
-            Process process = new ProcessBuilder(command).start();
-            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+            ProcessBuilder pb = new ProcessBuilder(command);
+            scrubEnvironment(pb.environment(), preserveEnvKeys);
+            Process process = pb.start();
+
+            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(
+                () -> readBoundedUtf8(process.getInputStream()),
+                streamExecutor
+            );
+            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(
+                () -> readBoundedUtf8(process.getErrorStream()),
+                streamExecutor
+            );
+
             boolean finished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
                 throw new IllegalStateException("Command timed out after " + TIMEOUT_SECONDS + "s: " + command.get(0));
             }
+            String stdout = awaitStream(stdoutFuture);
+            String stderr = awaitStream(stderrFuture);
             return new CommandResult(process.exitValue(), stdout, stderr);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed running command: " + command.get(0), ex);
@@ -49,6 +115,7 @@ public final class ProcessCommandRunner implements CommandRunner {
         }
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
+            scrubEnvironment(pb.environment(), Set.of());
             pb.directory(workingDirectory.toFile());
             pb.redirectInput(ProcessBuilder.Redirect.from(nullDevice()));
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
@@ -57,6 +124,53 @@ public final class ProcessCommandRunner implements CommandRunner {
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed spawning detached process: " + command.get(0), ex);
         }
+    }
+
+    private static void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
+        Set<String> preservedUpper = preserveEnvKeys.stream()
+            .filter(Objects::nonNull)
+            .map(k -> k.toUpperCase(Locale.ROOT))
+            .collect(java.util.stream.Collectors.toSet());
+        env.keySet().removeIf(key -> {
+            String upper = key.toUpperCase(Locale.ROOT);
+            return SCRUBBED_ENV_KEYS.contains(upper) && !preservedUpper.contains(upper);
+        });
+    }
+
+    private static String readBoundedUtf8(InputStream in) {
+        try (InputStream stream = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int read;
+            while ((read = stream.read(buf)) != -1) {
+                if (total < MAX_CAPTURE_BYTES) {
+                    int keep = Math.min(read, MAX_CAPTURE_BYTES - total);
+                    out.write(buf, 0, keep);
+                    total += keep;
+                }
+            }
+            return out.toString(StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            return "";
+        }
+    }
+
+    private static String awaitStream(CompletableFuture<String> future) {
+        try {
+            return future.get(2, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return "";
+        } catch (ExecutionException | TimeoutException ex) {
+            return "";
+        }
+    }
+
+    private static TaskExecutor defaultStreamExecutor() {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-proc-");
+        exec.setVirtualThreads(true);
+        return exec;
     }
 
     private static File nullDevice() {

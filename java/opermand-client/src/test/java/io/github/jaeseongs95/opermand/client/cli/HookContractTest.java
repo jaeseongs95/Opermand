@@ -21,6 +21,7 @@ class HookContractTest {
         "claude-code.json",
         "codex.json",
         "antigravity.json",
+        "antigravity-sidecar.json",
         "claude-plugin.json",
         "codex-plugin.json"
     );
@@ -46,8 +47,10 @@ class HookContractTest {
         assertThat(claudeHooks.path("SessionStart").get(0).path("hooks")).hasSize(2);
         JsonNode waitHook = claudeHooks.path("SessionStart").get(0).path("hooks").get(1);
         assertThat(waitHook.path("command").stringValue()).isEqualTo("java");
-        assertThat(waitHook.path("async").booleanValue()).isTrue();
+        assertThat(waitHook.has("async")).isFalse();
         assertThat(waitHook.path("asyncRewake").booleanValue()).isTrue();
+        assertThat(waitHook.has("rewakeMessage")).isFalse();
+        assertThat(waitHook.has("rewakeSummary")).isFalse();
         assertThat(waitHook.path("timeout").intValue()).isEqualTo(86400);
 
         JsonNode postToolUse = claudeHooks.path("PostToolUse").get(0);
@@ -72,7 +75,14 @@ class HookContractTest {
             .contains("opermand-client.jar", "--host antigravity --event PostToolUse");
 
         assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.2.2");
-        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("4.2.2");
+        JsonNode codexPlugin = JSON.readTree(readResource("/hooks/codex-plugin.json"));
+        assertThat(codexPlugin.path("version").stringValue()).isEqualTo("4.2.2");
+        assertThat(codexPlugin.path("extensions").path("com.openai").path("hooks").stringValue()).isEqualTo("./hooks/codex.json");
+
+        JsonNode agySidecar = JSON.readTree(readResource("/hooks/antigravity-sidecar.json"));
+        assertThat(agySidecar.path("command").stringValue()).isEqualTo("java");
+        assertThat(agySidecar.path("args").toString()).contains("-Xmx64m", "relay", "--host", "antigravity");
+        assertThat(agySidecar.path("restart_policy").stringValue()).isEqualTo("on-failure");
     }
 
     private static String readResource(String path) throws IOException {

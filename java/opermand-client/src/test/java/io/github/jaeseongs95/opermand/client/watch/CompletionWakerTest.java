@@ -53,20 +53,23 @@ class CompletionWakerTest {
     }
 
     @Test
-    @DisplayName("Wakes idle Antigravity conversation via agentapi only after verifying exact projectId match")
-    void wakesAntigravityWithProjectBoundaryCheck(@TempDir Path tempDir) throws Exception {
+    @DisplayName("Wakes idle Antigravity conversation directly via agentapi send-message with explicit env allowlist")
+    void wakesAntigravityDirectlyWithAllowlistedEnv(@TempDir Path tempDir) throws Exception {
         Path fakeAgentApi = tempDir.resolve("antigravity-agentapi.exe");
         Files.writeString(fakeAgentApi, "bin", StandardCharsets.UTF_8);
 
         List<List<String>> calls = new ArrayList<>();
+        List<java.util.Set<String>> preservedEnvs = new ArrayList<>();
         CommandRunner okRunner = new CommandRunner() {
             @Override
             public CommandResult run(List<String> command) {
                 calls.add(command);
-                if (command.contains("get-conversation-metadata")) {
-                    return new CommandResult(0,
-                        "{\"response\":{\"conversationMetadata\":{\"metadata\":{\"projectId\":\"proj-abc\"}}}}", "");
-                }
+                return new CommandResult(0, "{}", "");
+            }
+            @Override
+            public CommandResult run(List<String> command, java.util.Set<String> preserveEnvKeys) {
+                calls.add(command);
+                preservedEnvs.add(preserveEnvKeys);
                 return new CommandResult(0, "{}", "");
             }
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
@@ -82,31 +85,24 @@ class CompletionWakerTest {
         CompletionWaker waker = new CompletionWaker(env, JSON, okRunner);
         CompletionWaker.WakeResult result = waker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, null);
         assertThat(result).isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(calls).hasSize(2);
-        assertThat(calls.get(0)).containsExactly(fakeAgentApi.toString(), "agentapi", "get-conversation-metadata", SESSION_UUID);
-        assertThat(calls.get(1)).containsExactly(
+        assertThat(calls).hasSize(1);
+        assertThat(calls.get(0)).containsExactly(
             fakeAgentApi.toString(), "agentapi", "send-message", SESSION_UUID, "[opermand:completion:" + RECEIPT_UUID + "]"
         );
+        assertThat(preservedEnvs).hasSize(1);
+        assertThat(preservedEnvs.get(0)).containsExactlyInAnyOrder(
+            "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID", "ANTIGRAVITY_AGENTAPI_EXE"
+        );
 
-        // Project mismatch must NEVER send message
-        calls.clear();
-        StandardEnvironment mismatchEnv = envOf(Map.of(
-            "ANTIGRAVITY_PROJECT_ID", "proj-other",
-            "ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi.toString(),
-            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
-            "ANTIGRAVITY_CSRF_TOKEN", "csrf-token-value"
-        ));
-        assertThat(new CompletionWaker(mismatchEnv, JSON, okRunner).wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_PROJECT_MISMATCH"));
-        assertThat(calls).hasSize(1);
-
-        // Missing env or forbidden script extension (.ps1/.cmd) fails closed
+        // Missing executable or forbidden script extensions (.ps1/.cmd/.vbs/.js) fail closed
         assertThat(new CompletionWaker(envOf(Map.of()), JSON, okRunner).wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_PROJECT_ID_MISSING"));
-        Path scriptFile = tempDir.resolve("bad.ps1");
-        Files.writeString(scriptFile, "echo hi", StandardCharsets.UTF_8);
-        assertThat(new CompletionWaker(env, JSON, okRunner).wake("antigravity", SESSION_UUID, RECEIPT_UUID, scriptFile.toString()))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_AGENTAPI_UNAVAILABLE"));
+        for (String ext : List.of("bad.ps1", "bad.cmd", "bad.vbs", "bad.js")) {
+            Path scriptFile = tempDir.resolve(ext);
+            Files.writeString(scriptFile, "echo hi", StandardCharsets.UTF_8);
+            assertThat(new CompletionWaker(env, JSON, okRunner).wake("antigravity", SESSION_UUID, RECEIPT_UUID, scriptFile.toString()))
+                .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_AGENTAPI_UNAVAILABLE"));
+        }
         StandardEnvironment noLs = envOf(Map.of(
             "ANTIGRAVITY_PROJECT_ID", "proj-abc",
             "ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi.toString()
@@ -139,7 +135,7 @@ class CompletionWakerTest {
         CompletionWaker.WakeResult res = new CompletionWaker(pathEnv, JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null);
         assertThat(res).isEqualTo(CompletionWaker.WakeResult.requested());
         assertThat(calls.get(0)).containsExactly(
-            codexBin.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]"
+            codexBin.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]", "--resume"
         );
 
         // 2. CODEX_MANAGED_PACKAGE_ROOT + node
@@ -157,7 +153,7 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(managedEnv, JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
         assertThat(calls.get(0)).containsExactly(
-            nodeBin.toString(), codexJs.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]"
+            nodeBin.toString(), codexJs.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]", "--resume"
         );
 
         // 3. No active session / missing rollout -> unavailable
@@ -188,7 +184,7 @@ class CompletionWakerTest {
     }
 
     @Test
-    @DisplayName("Classifies Antigravity metadata/send errors and Codex explicit/PATH/exit boundaries")
+    @DisplayName("Classifies Antigravity send errors and Codex explicit/PATH/exit boundaries")
     void classifiesAntigravityAndCodexErrorBoundaries(@TempDir Path tempDir) throws Exception {
         Path fakeExe = tempDir.resolve("agentapi.exe");
         Files.writeString(fakeExe, "bin", StandardCharsets.UTF_8);
@@ -199,35 +195,14 @@ class CompletionWakerTest {
             "ANTIGRAVITY_CSRF_TOKEN", "csrf-val"
         ));
 
-        // Antigravity metadata non-zero, timeout, exec failure, blank/malformed JSON
-        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(1, "", "err")))
-            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_METADATA_EXIT_NONZERO"));
-        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("timed out")))
-            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_METADATA_TIMEOUT"));
-        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("spawn boom")))
-            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_METADATA_EXEC_FAILED"));
-        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(0, "   ", "")))
-            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_METADATA_PROJECT_MISSING"));
-        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(0, "{not-json", "")))
-            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_METADATA_PROJECT_MISSING"));
-        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(0, "{\"response\":{}}", "")))
-            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_METADATA_PROJECT_MISSING"));
-
         // Antigravity send-message non-zero, timeout, exec failure
-        String validMeta = "{\"response\":{\"conversationMetadata\":{\"metadata\":{\"projectId\":\"proj-1\"}}}}";
-        assertThat(new CompletionWaker(agEnv, JSON, secondCallRunner(validMeta, new CommandRunner.CommandResult(2, "", "fail"), null))
+        assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(2, "", "fail")))
             .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXIT_NONZERO"));
-        assertThat(new CompletionWaker(agEnv, JSON, secondCallRunner(validMeta, null, new IllegalStateException("Command timed out")))
+        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("Command timed out")))
             .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_TIMEOUT"));
-        assertThat(new CompletionWaker(agEnv, JSON, secondCallRunner(validMeta, null, new IllegalStateException("io fail")))
+        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("io fail")))
             .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXEC_FAILED"));
 
@@ -273,22 +248,6 @@ class CompletionWakerTest {
     private static CommandRunner throwingRun(RuntimeException ex) {
         return new CommandRunner() {
             @Override public CommandResult run(List<String> command) { throw ex; }
-            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
-        };
-    }
-
-    private static CommandRunner secondCallRunner(String firstStdout, CommandRunner.CommandResult secondResult, RuntimeException secondError) {
-        return new CommandRunner() {
-            private int count = 0;
-            @Override public CommandResult run(List<String> command) {
-                if (count++ == 0) {
-                    return new CommandResult(0, firstStdout, "");
-                }
-                if (secondError != null) {
-                    throw secondError;
-                }
-                return secondResult;
-            }
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
         };
     }

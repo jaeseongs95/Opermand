@@ -8,6 +8,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
@@ -19,7 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * JDK {@link HttpClient} implementation of {@link OperationObserver} talking to
- * {@code GET /api/{id}?observe=1&waitMs=...} and {@code GET /api/operations/by-key?operationKey=...&waitMs=...}.
+ * {@code POST /api/operations/watch}, {@code GET /api/{id}?observe=1&waitMs=...}, and
+ * {@code GET /api/operations/by-key?operationKey=...&waitMs=...}.
  */
 public final class HttpOperationObserver implements OperationObserver {
 
@@ -71,20 +75,89 @@ public final class HttpOperationObserver implements OperationObserver {
         return executeObserve(adminOrigin, uri, authorizationHeader, clampedWait);
     }
 
-    private ObservedOperation executeObserve(URI adminOrigin, URI uri, String authorizationHeader, long waitMs) {
-        HttpResponse<String> response = sendObserveRequest(adminOrigin, uri, authorizationHeader, waitMs);
-        int status = response.statusCode();
-        if (status == 302 && extraHeadersProvider instanceof CloudflareAccessHeaderProvider cfProvider
-            && cfProvider.isConfigured()) {
-            cfProvider.invalidate(adminOrigin);
-            response = sendObserveRequest(adminOrigin, uri, authorizationHeader, waitMs);
-            status = response.statusCode();
+    @Override
+    public BatchWatchResult watchBatch(
+        URI adminOrigin,
+        String authorizationHeader,
+        List<BatchWatchTarget> targets,
+        long waitMs
+    ) {
+        requireHttpOrigin(adminOrigin);
+        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        Objects.requireNonNull(targets, "targets");
+        if (targets.isEmpty()) {
+            return new BatchWatchResult(true, List.of(), false);
         }
+        long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
+        URI uri = resolveEndpoint(adminOrigin, "/api/operations/watch");
+        List<Map<String, Object>> payloadItems = new ArrayList<>(targets.size());
+        for (BatchWatchTarget target : targets) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            if (target.id() != null && !target.id().isBlank()) {
+                item.put("id", target.id());
+            } else {
+                item.put("operationKey", target.operationKey());
+            }
+            item.put("afterVersion", Math.max(0L, target.afterVersion()));
+            payloadItems.add(item);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("items", payloadItems);
+        body.put("waitMs", clampedWait);
+        String jsonBody = jsonMapper.writeValueAsString(body);
 
+        HttpResponse<String> response = sendRequestWithCfRefresh(adminOrigin, uri, authorizationHeader, clampedWait, jsonBody);
+        int status = response.statusCode();
+        if (status == 404 || status == 405) {
+            return new BatchWatchResult(false, List.of(), false);
+        }
         JsonNode root = tryParseJson(response.body());
         if (status < 200 || status >= 300) {
-            String errorCode = extractErrorCode(root, status);
-            boolean retryable = status == 429 || status >= 500;
+            String errorCode = status == 302 ? "CLOUDFLARE_ACCESS_AUTH_REQUIRED" : extractErrorCode(root, status);
+            boolean retryable = status == 302 || status == 429 || status >= 500;
+            throw new OperationObserveException(status, errorCode, retryable,
+                "Batch watch endpoint returned HTTP " + status + " (" + errorCode + ")");
+        }
+        if (root == null || !root.isObject()) {
+            throw new OperationObserveException(status, "INVALID_RESPONSE", true, "Invalid JSON response from batch watch endpoint");
+        }
+        if (root.has("ok") && root.path("ok").isBoolean() && !root.path("ok").booleanValue()) {
+            JsonNode errNode = root.path("error");
+            String code = textOrNull(errNode, "code");
+            boolean retryable = errNode.has("retryable") && errNode.path("retryable").isBoolean()
+                && errNode.path("retryable").booleanValue();
+            throw new OperationObserveException(status, code == null ? "REQUEST_REFUSED" : code, retryable,
+                "Batch watch refused: " + (code == null ? "REQUEST_REFUSED" : code));
+        }
+
+        JsonNode data = root.has("data") && root.path("data").isObject() ? root.path("data") : root;
+        boolean timedOut = data.has("timedOut") && data.path("timedOut").isBoolean() && data.path("timedOut").booleanValue();
+        List<BatchWatchItemResult> parsedItems = new ArrayList<>();
+        JsonNode itemsNode = data.path("items");
+        if (itemsNode.isArray()) {
+            for (JsonNode itemNode : itemsNode) {
+                String id = textOrNull(itemNode, "id");
+                String operationKey = textOrNull(itemNode, "operationKey");
+                String itemStatus = textOrNull(itemNode, "status");
+                Long version = itemNode.has("version") && itemNode.path("version").isIntegralNumber()
+                    ? itemNode.path("version").longValue()
+                    : null;
+                ObservedOperation op = itemNode.has("operation") && itemNode.path("operation").isObject()
+                    ? parseObservedOperation(itemNode.path("operation"))
+                    : null;
+                parsedItems.add(new BatchWatchItemResult(id, operationKey, itemStatus == null ? "UNKNOWN" : itemStatus, version, op));
+            }
+        }
+        return new BatchWatchResult(true, List.copyOf(parsedItems), timedOut);
+    }
+
+    private ObservedOperation executeObserve(URI adminOrigin, URI uri, String authorizationHeader, long waitMs) {
+        HttpResponse<String> response = sendRequestWithCfRefresh(adminOrigin, uri, authorizationHeader, waitMs, null);
+        int status = response.statusCode();
+        JsonNode root = tryParseJson(response.body());
+        if (status < 200 || status >= 300) {
+            String errorCode = status == 302 ? "CLOUDFLARE_ACCESS_AUTH_REQUIRED" : extractErrorCode(root, status);
+            boolean retryable = status == 302 || status == 429 || status >= 500;
             throw new OperationObserveException(status, errorCode, retryable,
                 "Observe endpoint returned HTTP " + status + " (" + errorCode + ")");
         }
@@ -99,12 +172,15 @@ public final class HttpOperationObserver implements OperationObserver {
             throw new OperationObserveException(status, code == null ? "REQUEST_REFUSED" : code, retryable,
                 "Observe request refused: " + (code == null ? "REQUEST_REFUSED" : code));
         }
-
         JsonNode data = root.has("data") && root.path("data").isObject() ? root.path("data") : root;
+        return parseObservedOperation(data);
+    }
+
+    private ObservedOperation parseObservedOperation(JsonNode data) {
         String id = textOrNull(data, "id");
         String state = textOrNull(data, "state");
         if (id == null || state == null) {
-            throw new OperationObserveException(status, "INVALID_RESPONSE", true,
+            throw new OperationObserveException(200, "INVALID_RESPONSE", true,
                 "Observe response missing required 'id' or 'state' field");
         }
         String operationKey = textOrNull(data, "operationKey");
@@ -117,7 +193,30 @@ public final class HttpOperationObserver implements OperationObserver {
         return new ObservedOperation(id, operationKey, targetId, state, failed, failureCode, exitCode, waitTimedOut);
     }
 
-    private HttpResponse<String> sendObserveRequest(URI adminOrigin, URI uri, String authorizationHeader, long waitMs) {
+    private HttpResponse<String> sendRequestWithCfRefresh(
+        URI adminOrigin,
+        URI uri,
+        String authorizationHeader,
+        long waitMs,
+        String postJsonBody
+    ) {
+        HttpResponse<String> response = sendHttpRequest(adminOrigin, uri, authorizationHeader, waitMs, postJsonBody);
+        if (response.statusCode() == 302
+            && extraHeadersProvider instanceof CloudflareAccessHeaderProvider cfProvider
+            && cfProvider.isConfigured()) {
+            cfProvider.invalidate(adminOrigin);
+            response = sendHttpRequest(adminOrigin, uri, authorizationHeader, waitMs, postJsonBody);
+        }
+        return response;
+    }
+
+    private HttpResponse<String> sendHttpRequest(
+        URI adminOrigin,
+        URI uri,
+        String authorizationHeader,
+        long waitMs,
+        String postJsonBody
+    ) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
             .header("Authorization", authorizationHeader)
             .header("Accept", "application/json")
@@ -128,8 +227,14 @@ public final class HttpOperationObserver implements OperationObserver {
                 builder.header(entry.getKey(), entry.getValue());
             }
         }
+        if (postJsonBody != null) {
+            builder.header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(postJsonBody, StandardCharsets.UTF_8));
+        } else {
+            builder.GET();
+        }
         try {
-            return httpClient.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException ex) {
             throw new OperationObserveException(0, "NETWORK_ERROR", true, "Observe HTTP request failed: " + ex.getMessage(), ex);
         } catch (InterruptedException ex) {

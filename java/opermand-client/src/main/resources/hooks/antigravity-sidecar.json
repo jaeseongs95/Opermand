@@ -1,0 +1,14 @@
+{
+  "display_name": "Opermand Wake Relay",
+  "description": "Credential-free Antigravity App sidecar relay subscribing to the local Opermand resident daemon and waking idle conversations via agentapi send-message.",
+  "command": "java",
+  "args": [
+    "-Xmx64m",
+    "-jar",
+    "${OPERMAND_CLIENT_JAR}",
+    "relay",
+    "--host",
+    "antigravity"
+  ],
+  "restart_policy": "on-failure"
+}

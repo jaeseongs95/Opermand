@@ -1,0 +1,291 @@
+package io.github.jaeseongs95.opermand.client.daemon;
+
+import java.io.Closeable;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+
+import org.springframework.core.task.TaskExecutor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Authenticated, non-HTTP length-prefixed JSON IPC server for the resident {@code opermand-client} daemon.
+ *
+ * <p>Uses {@link StandardProtocolFamily#UNIX} inside the owner-only state directory whenever the socket
+ * path fits safely under Windows/POSIX {@code sun_path} limits (<= 100 UTF-8 bytes), falling back to an
+ * ephemeral {@code 127.0.0.1:0} listener otherwise. Every connection MUST authenticate with the per-boot
+ * 256-bit CSPRNG nonce stored in the owner-only {@code daemon.endpoint} file. Non-HTTP binary length
+ * framing prevents browser CSRF and DNS-rebinding attacks regardless of transport.
+ */
+public final class DaemonIpcServer implements Closeable {
+
+    static final int MAX_FRAME_BYTES = 65_536;
+    static final int MAX_AF_UNIX_PATH_UTF8_BYTES = 100;
+    private static final int MAX_CONCURRENT_IPC_CONNECTIONS = 64;
+
+    private final Path stateDir;
+    private final Path endpointFile;
+    private final Path unixSocketPath;
+    private final JsonMapper jsonMapper;
+    private final SafeFilesystem fs;
+    private final TaskExecutor executor;
+    private final Function<JsonNode, Map<String, Object>> handler;
+
+    private final ServerSocketChannel serverChannel;
+    private final String transport;
+    private final int port;
+    private final String nonce;
+    private final byte[] nonceBytes;
+    private final AtomicBoolean running = new AtomicBoolean(true);
+    private final Semaphore connectionSlots = new Semaphore(MAX_CONCURRENT_IPC_CONNECTIONS);
+
+    public DaemonIpcServer(
+        Path stateDir,
+        JsonMapper jsonMapper,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        Function<JsonNode, Map<String, Object>> handler
+    ) {
+        this.stateDir = fs.ensureOwnerDirectory(Objects.requireNonNull(stateDir, "stateDir"));
+        this.endpointFile = this.stateDir.resolve("daemon.endpoint");
+        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.fs = Objects.requireNonNull(fs, "fs");
+        this.executor = Objects.requireNonNull(executor, "executor");
+        this.handler = Objects.requireNonNull(handler, "handler");
+
+        byte[] rawNonce = new byte[32];
+        new SecureRandom().nextBytes(rawNonce);
+        this.nonce = HexFormat.of().formatHex(rawNonce);
+        this.nonceBytes = this.nonce.getBytes(StandardCharsets.UTF_8);
+
+        BoundChannel bound = bindChannel(this.stateDir, fs);
+        this.serverChannel = bound.channel();
+        this.transport = bound.transport();
+        this.unixSocketPath = bound.socketPath();
+        this.port = bound.port();
+
+        writeEndpointDescriptor();
+        this.executor.execute(this::acceptLoop);
+    }
+
+    public String transport() {
+        return transport;
+    }
+
+    public Path endpointFile() {
+        return endpointFile;
+    }
+
+    public int port() {
+        return port;
+    }
+
+    private void writeEndpointDescriptor() {
+        Map<String, Object> descriptor = new LinkedHashMap<>();
+        descriptor.put("schemaVersion", 1);
+        descriptor.put("transport", transport);
+        if (unixSocketPath != null) {
+            descriptor.put("path", unixSocketPath.toString());
+        } else {
+            descriptor.put("host", "127.0.0.1");
+            descriptor.put("port", port);
+        }
+        descriptor.put("nonce", nonce);
+        descriptor.put("pid", ProcessHandle.current().pid());
+        fs.writeAtomicFsync(endpointFile, jsonMapper.writeValueAsString(descriptor) + "\n");
+    }
+
+    private void acceptLoop() {
+        while (running.get()) {
+            try {
+                SocketChannel client = serverChannel.accept();
+                if (client == null) {
+                    continue;
+                }
+                if (!connectionSlots.tryAcquire()) {
+                    closeQuietly(client);
+                    continue;
+                }
+                executor.execute(() -> {
+                    try {
+                        handleConnection(client);
+                    } finally {
+                        connectionSlots.release();
+                    }
+                });
+            } catch (IOException ex) {
+                if (!running.get()) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private void handleConnection(SocketChannel channel) {
+        try (SocketChannel socket = channel) {
+            byte[] payload = readFrame(socket);
+            JsonNode root = jsonMapper.readTree(new String(payload, StandardCharsets.UTF_8));
+            String providedNonce = root.path("nonce").asString("");
+            if (!MessageDigest.isEqual(providedNonce.getBytes(StandardCharsets.UTF_8), nonceBytes)) {
+                writeResponse(socket, Map.of("ok", false, "error", "UNAUTHORIZED"));
+                return;
+            }
+            Map<String, Object> reply;
+            try {
+                reply = handler.apply(root);
+            } catch (IllegalArgumentException ex) {
+                reply = Map.of("ok", false, "error", "INVALID_REQUEST", "message", ex.getMessage());
+            } catch (RuntimeException ex) {
+                reply = Map.of("ok", false, "error", "INTERNAL_ERROR");
+            }
+            writeResponse(socket, reply);
+        } catch (IOException ex) {
+            // Connection dropped or malformed frame; close cleanly.
+            return;
+        }
+    }
+
+    private void writeResponse(SocketChannel socket, Map<String, Object> reply) throws IOException {
+        byte[] bytes = jsonMapper.writeValueAsString(reply).getBytes(StandardCharsets.UTF_8);
+        writeFrame(socket, bytes);
+    }
+
+    static void writeFrame(SocketChannel channel, byte[] payload) throws IOException {
+        if (payload.length > MAX_FRAME_BYTES) {
+            throw new IOException("IPC frame exceeds max size: " + payload.length);
+        }
+        ByteBuffer buf = ByteBuffer.allocate(4 + payload.length);
+        buf.putInt(payload.length);
+        buf.put(payload);
+        buf.flip();
+        while (buf.hasRemaining()) {
+            channel.write(buf);
+        }
+    }
+
+    static byte[] readFrame(SocketChannel channel) throws IOException {
+        ByteBuffer lenBuf = ByteBuffer.allocate(4);
+        readFully(channel, lenBuf);
+        lenBuf.flip();
+        int len = lenBuf.getInt();
+        if (len <= 0 || len > MAX_FRAME_BYTES) {
+            throw new IOException("Invalid IPC frame length: " + len);
+        }
+        ByteBuffer body = ByteBuffer.allocate(len);
+        readFully(channel, body);
+        return body.array();
+    }
+
+    private static void readFully(SocketChannel channel, ByteBuffer buf) throws IOException {
+        while (buf.hasRemaining()) {
+            int n = channel.read(buf);
+            if (n < 0) {
+                throw new EOFException("Unexpected EOF on IPC socket");
+            }
+        }
+    }
+
+    private static BoundChannel bindChannel(Path stateDir, SafeFilesystem fs) {
+        Path sock = stateDir.resolve("d.sock");
+        if (sock.toString().getBytes(StandardCharsets.UTF_8).length <= MAX_AF_UNIX_PATH_UTF8_BYTES) {
+            try {
+                removeStaleUnixSocket(sock);
+                ServerSocketChannel unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+                unix.bind(UnixDomainSocketAddress.of(sock));
+                return new BoundChannel(unix, "unix", sock, 0);
+            } catch (IOException | UnsupportedOperationException ex) {
+                // Fall back to hardened ephemeral loopback below.
+                unixUnavailable(ex);
+            }
+        }
+        try {
+            ServerSocketChannel tcp = ServerSocketChannel.open();
+            tcp.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0));
+            InetSocketAddress local = (InetSocketAddress) tcp.getLocalAddress();
+            return new BoundChannel(tcp, "loopback", null, local.getPort());
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed binding daemon IPC channel", ex);
+        }
+    }
+
+    private static void removeStaleUnixSocket(Path sock) throws IOException {
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(sock, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.isSymbolicLink() || attrs.isDirectory()) {
+                throw new IOException("Refusing to replace symlink or directory at socket path: " + sock);
+            }
+            Files.deleteIfExists(sock);
+        } catch (NoSuchFileException missing) {
+            // No stale socket present.
+            return;
+        }
+    }
+
+    private static void closeQuietly(SocketChannel channel) {
+        try {
+            channel.close();
+        } catch (IOException ex) {
+            Objects.requireNonNull(ex);
+        }
+    }
+
+    private static void unixUnavailable(Exception ex) {
+        Objects.requireNonNull(ex);
+    }
+
+    @Override
+    public void close() throws IOException {
+        running.set(false);
+        IOException first = null;
+        try {
+            serverChannel.close();
+        } catch (IOException ex) {
+            first = ex;
+        }
+        try {
+            Files.deleteIfExists(endpointFile);
+        } catch (IOException ex) {
+            if (first == null) {
+                first = ex;
+            }
+        }
+        if (unixSocketPath != null) {
+            try {
+                Files.deleteIfExists(unixSocketPath);
+            } catch (IOException ex) {
+                if (first == null) {
+                    first = ex;
+                }
+            }
+        }
+        if (first != null) {
+            throw first;
+        }
+    }
+
+    private record BoundChannel(ServerSocketChannel channel, String transport, Path socketPath, int port) {
+    }
+}

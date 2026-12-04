@@ -51,11 +51,18 @@ public final class OperationWatcher {
         long backoffMs = INITIAL_BACKOFF_MS;
         String currentId = request.requestId();
         String lastState = null;
+        boolean finalProbeDone = false;
 
         while (true) {
             long remainingMs = deadlineMs - clock.millis();
             if (remainingMs < 0L) {
-                return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                if (finalProbeDone) {
+                    return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                }
+                // Always perform one immediate post-sleep / post-deadline probe (waitMs=0) so completions
+                // that occurred during PC sleep are never silently dropped.
+                finalProbeDone = true;
+                remainingMs = 0L;
             }
             long pollWaitMs = Math.min(Math.min(request.pollWaitMs(), HttpOperationObserver.MAX_SERVER_WAIT_MS), Math.max(0L, remainingMs));
             long cycleStartedMs = clock.millis();
