@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.2.1}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.2.2}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Fri Dec 04 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.2.2-1
+- Align native Claude Code, Codex, and Antigravity hook contracts, add CompletionWaker idle session wake, and fix fresh-install watcher directory creation.
+
 * Thu Dec 03 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.2.1-1
 - Add multi-origin completion-watch.json routing, Cloudflare Access pass-through headers, device-token metadata observe support, and commercial licensing/contribution policy
 

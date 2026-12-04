@@ -71,8 +71,8 @@ class HookContractTest {
         assertThat(agyPostTool.path("hooks").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PostToolUse");
 
-        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.2.1");
-        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("4.2.1");
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.2.2");
+        assertThat(JSON.readTree(readResource("/hooks/codex-plugin.json")).path("version").stringValue()).isEqualTo("4.2.2");
     }
 
     private static String readResource(String path) throws IOException {
