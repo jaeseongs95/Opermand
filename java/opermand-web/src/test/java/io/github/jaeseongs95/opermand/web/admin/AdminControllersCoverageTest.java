@@ -920,14 +920,14 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/pending?target=")).andExpect(status().isOk());
         mvc.perform(get("/api/requests?target=default")).andExpect(status().isOk());
         mvc.perform(get("/api/operations/by-key?operationKey=short").principal(ownerAuth)).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/operations/by-key?operationKey=op_cmd_key_000000001&waitMs=1").principal(ownerAuth)
+        performAsync(mvc, get("/api/operations/by-key?operationKey=op_cmd_key_000000001&waitMs=1").principal(ownerAuth)
             .header("Authorization", "Bearer " + ADMIN_TOKEN)).andExpect(status().isOk());
         mvc.perform(get("/api/" + opCmdId.value() + "?observe=0").principal(ownerAuth)).andExpect(status().isBadRequest());
 
         nextObserveFail.set(new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-        mvc.perform(get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isNotFound());
+        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isNotFound());
         nextObserveFail.set(new IllegalStateException("non-portal"));
-        mvc.perform(get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isConflict());
+        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isConflict());
 
         mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true));
         sourcePlans.remove(opSrcId);
@@ -1028,7 +1028,7 @@ class AdminControllersCoverageTest {
         devAuth.setAuthenticated(true);
         // Device can observe owner/MCP operation metadata via observe=1 (no command/output payload),
         // but CANNOT read full AdminOperationView (without observe=1) containing raw command text.
-        mvc.perform(get("/api/" + opSrcId.value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
+        performAsync(mvc, get("/api/" + opSrcId.value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         mvc.perform(get("/api/" + opSrcId.value()).principal(devAuth)).andExpect(status().isNotFound());
         Operation mcpScopedOp = Operation.restore(new OperationSnapshot(
             new OperationId("b".repeat(48)), new RequestKey("op_mcp_agent_0000001"), new OwnerId("mcp:agent-1"),
@@ -1039,8 +1039,8 @@ class AdminControllersCoverageTest {
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(mcpScopedOp);
-        mvc.perform(get("/api/" + mcpScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
-        mvc.perform(get("/api/operations/by-key?operationKey=op_mcp_agent_0000001").principal(devAuth)).andExpect(status().isOk());
+        performAsync(mvc, get("/api/" + mcpScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
+        performAsync(mvc, get("/api/operations/by-key?operationKey=op_mcp_agent_0000001").principal(devAuth)).andExpect(status().isOk());
         mvc.perform(get("/api/" + mcpScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
         // Device CANNOT observe another device's operation
         var otherDev = deviceService.issue("other-cli", "owner");
@@ -1066,8 +1066,47 @@ class AdminControllersCoverageTest {
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(devOp);
-        mvc.perform(get("/api/" + devOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
+        performAsync(mvc, get("/api/" + devOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         mvc.perform(get("/api/" + devOp.id().value()).principal(devAuth)).andExpect(status().isOk());
+
+        // POST /api/operations/watch: capability-scoped batch watch (owner/MCP visible, other-device isolated as NOT_FOUND, no-store)
+        String watchBody = "{\"items\":["
+            + "{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":0},"
+            + "{\"operationKey\":\"op_mcp_agent_0000001\",\"afterVersion\":0},"
+            + "{\"id\":\"" + otherDevOp.id().value() + "\",\"afterVersion\":0},"
+            + "{\"id\":\"" + "f".repeat(48) + "\",\"afterVersion\":0}"
+            + "],\"waitMs\":0}";
+        performAsync(mvc, post("/api/operations/watch").principal(devAuth)
+            .contentType(MediaType.APPLICATION_JSON).content(watchBody))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+            .andExpect(jsonPath("$.ok").value(true))
+            .andExpect(jsonPath("$.data.timedOut").value(false))
+            .andExpect(jsonPath("$.data.items.length()").value(4))
+            .andExpect(jsonPath("$.data.items[0].status").value("CHANGED"))
+            .andExpect(jsonPath("$.data.items[1].status").value("CHANGED"))
+            .andExpect(jsonPath("$.data.items[2].status").value("NOT_FOUND"))
+            .andExpect(jsonPath("$.data.items[3].status").value("NOT_FOUND"));
+        // Invalid watch batches rejected with 400
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[],\"waitMs\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"bad\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":-1}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest());
+    }
+
+    private static org.springframework.test.web.servlet.ResultActions performAsync(
+        MockMvc mvc,
+        org.springframework.test.web.servlet.RequestBuilder request
+    ) throws Exception {
+        org.springframework.test.web.servlet.MvcResult initial = mvc.perform(request).andReturn();
+        if (initial.getRequest().isAsyncStarted()) {
+            return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(initial));
+        }
+        return mvc.perform(request);
     }
 
     private static AdminRequestHelper newHelper(ConfiguredTargets ct, TargetSource source, DeviceTokenStore deviceStore) {

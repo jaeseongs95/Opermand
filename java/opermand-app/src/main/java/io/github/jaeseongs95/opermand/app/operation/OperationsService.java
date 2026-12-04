@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.app.operation;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -103,6 +104,33 @@ public class OperationsService {
             return CompletableFuture.completedStage(observed(again, seen));
         }
         return pending.thenApply(result -> observed(require(id), seen));
+    }
+
+    /**
+     * Waits on a bounded batch of {@code (operationId -> afterVersion)} pairs using a single observer capacity slot.
+     */
+    public CompletionStage<WaitResult> awaitAny(Map<OperationId, Long> afterVersions, Duration timeout, CancelToken cancel) {
+        return waiters.awaitAny(afterVersions, timeout, cancel);
+    }
+
+    /**
+     * Checks whether the target of {@code operation} is still at {@code operation.targetRevision()} without
+     * mutating state. Terminal operations are exempt so completed outcomes are never hidden by later target edits.
+     */
+    public boolean isTargetRevisionCurrent(Operation operation) {
+        Objects.requireNonNull(operation, "operation");
+        if (operation.state().isTerminal()) {
+            return true;
+        }
+        try {
+            targets.requireAt(operation.targetId(), operation.targetRevision());
+            return true;
+        } catch (RequestRefusedException ex) {
+            if (ex.code() == RequestErrorCode.TARGET_REVISION_CONFLICT) {
+                return false;
+            }
+            throw ex;
+        }
     }
 
     /**
