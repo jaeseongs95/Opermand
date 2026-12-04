@@ -14,7 +14,9 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
@@ -54,7 +56,7 @@ public final class UiDecideRequestMcpTool implements McpTool {
 
     @Override
     public List<Class<?>> responseContractTypes() {
-        return List.of(OperationData.class);
+        return List.of(OperationData.class, ApprovalMode.class, OperationInput.class);
     }
 
     @Override

@@ -49,13 +49,20 @@ import tools.jackson.databind.node.ObjectNode;
 final class McpToolFingerprintCalculator {
 
     private static final String PROJECT_PACKAGE_PREFIX = "io.github.jaeseongs95.opermand.";
+    static final String DESCRIPTION_SHA256_FIELD = "descriptionSha256";
 
     private final JsonMapper jsonMapper;
     private final Path mainJavaRoot;
+    private final Path mainResourcesRoot;
 
     McpToolFingerprintCalculator(JsonMapper jsonMapper, Path mainJavaRoot) {
+        this(jsonMapper, mainJavaRoot, mainJavaRoot.getParent().resolve("resources"));
+    }
+
+    McpToolFingerprintCalculator(JsonMapper jsonMapper, Path mainJavaRoot, Path mainResourcesRoot) {
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.mainJavaRoot = Objects.requireNonNull(mainJavaRoot, "mainJavaRoot");
+        this.mainResourcesRoot = Objects.requireNonNull(mainResourcesRoot, "mainResourcesRoot");
     }
 
     ToolFingerprint compute(McpTool tool) {
@@ -65,6 +72,31 @@ final class McpToolFingerprintCalculator {
         String schemaPayload = buildSchemaPayload(readToolSchema(tool.toolName()));
         String dtoPayload = buildDtoContractPayload(tool.responseContractTypes());
         return assemble(tool.toolName(), tool.getClass().getName(), sourcePayload, schemaPayload, dtoPayload);
+    }
+
+    ToolContractDetails inspect(McpTool tool) {
+        Objects.requireNonNull(tool, "tool");
+        List<Class<?>> sourceClasses = collectSourceClasses(tool);
+        List<Path> sourceFiles = new ArrayList<>();
+        for (Class<?> cls : sourceClasses) {
+            Class<?> topLevel = topLevelClass(cls);
+            sourceFiles.add(mainJavaRoot.resolve(topLevel.getName().replace('.', '/') + ".java"));
+        }
+        JsonNode schemaNode = readToolSchema(tool.toolName());
+        String sourcePayload = buildSourcePayload(sourceClasses);
+        String schemaPayload = buildSchemaPayload(schemaNode);
+        Map<String, String> dtoDescriptors = describeDtoContractTree(tool.responseContractTypes());
+        String dtoPayload = formatDtoPayload(dtoDescriptors);
+        ToolFingerprint fingerprint = assemble(tool.toolName(), tool.getClass().getName(), sourcePayload, schemaPayload, dtoPayload);
+        return new ToolContractDetails(
+            tool.toolName(),
+            tool.getClass().getName(),
+            List.copyOf(sourceFiles),
+            mainResourcesRoot.resolve("mcp").resolve("tools").resolve(tool.toolName() + ".json"),
+            schemaNode,
+            List.copyOf(dtoDescriptors.values()),
+            fingerprint
+        );
     }
 
     ToolFingerprint computeFromParts(
@@ -131,6 +163,14 @@ final class McpToolFingerprintCalculator {
     }
 
     private JsonNode readToolSchema(String toolName) {
+        Path filePath = mainResourcesRoot.resolve("mcp").resolve("tools").resolve(toolName + ".json");
+        if (Files.isRegularFile(filePath)) {
+            try {
+                return jsonMapper.readTree(Files.readString(filePath, StandardCharsets.UTF_8));
+            } catch (IOException ex) {
+                throw new UncheckedIOException("Failed reading MCP tool schema file: " + filePath, ex);
+            }
+        }
         String resource = "mcp/tools/" + toolName + ".json";
         try (InputStream in = McpToolFingerprintCalculator.class.getClassLoader().getResourceAsStream(resource)) {
             if (in == null) {
@@ -149,7 +189,8 @@ final class McpToolFingerprintCalculator {
 
     /**
      * Produces a deterministic JSON tree sorted by object key, omitting prose {@code description}
-     * fields except when {@code description} is an actual schema property name inside {@code properties}.
+     * and recorded {@code descriptionSha256} fields except when they are actual schema property
+     * names inside {@code properties}.
      */
     private JsonNode canonicalizeSchemaNode(JsonNode node, boolean insidePropertiesMap) {
         if (node == null || node.isNull()) {
@@ -159,7 +200,7 @@ final class McpToolFingerprintCalculator {
             TreeMap<String, JsonNode> sorted = new TreeMap<>();
             node.properties().forEach(entry -> {
                 String key = entry.getKey();
-                if (!insidePropertiesMap && "description".equals(key)) {
+                if (!insidePropertiesMap && ("description".equals(key) || DESCRIPTION_SHA256_FIELD.equals(key))) {
                     return;
                 }
                 boolean childIsPropertiesMap = !insidePropertiesMap && "properties".equals(key);
@@ -180,8 +221,12 @@ final class McpToolFingerprintCalculator {
     }
 
     private String buildDtoContractPayload(List<Class<?>> rootTypes) {
+        return formatDtoPayload(describeDtoContractTree(rootTypes));
+    }
+
+    private Map<String, String> describeDtoContractTree(List<Class<?>> rootTypes) {
         if (rootTypes == null || rootTypes.isEmpty()) {
-            return "DTO:NONE\n";
+            return Map.of();
         }
         Deque<Class<?>> queue = new ArrayDeque<>();
         Set<Class<?>> visited = new LinkedHashSet<>();
@@ -194,7 +239,13 @@ final class McpToolFingerprintCalculator {
             Class<?> current = queue.poll();
             descriptors.put(current.getName(), describeType(current, queue, visited));
         }
+        return descriptors;
+    }
 
+    private String formatDtoPayload(Map<String, String> descriptors) {
+        if (descriptors.isEmpty()) {
+            return "DTO:NONE\n";
+        }
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, String> entry : descriptors.entrySet()) {
             sb.append(entry.getValue()).append('\n');
@@ -372,6 +423,17 @@ final class McpToolFingerprintCalculator {
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }
+    }
+
+    record ToolContractDetails(
+        String toolName,
+        String className,
+        List<Path> sourceFiles,
+        Path toolJsonPath,
+        JsonNode schemaNode,
+        List<String> dtoDescriptors,
+        ToolFingerprint fingerprint
+    ) {
     }
 
     record ToolFingerprint(

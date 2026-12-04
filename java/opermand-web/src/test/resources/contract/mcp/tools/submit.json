@@ -1,6 +1,7 @@
 {
   "name": "submit",
   "description": "Submit command, Python source, or download with a stable operationKey and exact expectedTargetRevision from targets. Preserve command/source bytes. Command takes command (put sudo inside command for elevation; elevate is for source and download only). Source requires source and cwd (optional argv, elevate); download requires remotePath (optional elevate; once completed, read bytes with artifact-read using the same operation id). Context grants no permission. Returned id means accepted, not completed. Recover uncertainty with observe on the same id/key; never replay with a new key.",
+  "descriptionSha256": "f7be745cb214a21d73cb1941a647fddcd196f5e5b18c0a6e03fe8ef9f4f9d7ed",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

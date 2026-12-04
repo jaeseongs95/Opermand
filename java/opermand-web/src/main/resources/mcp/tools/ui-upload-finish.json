@@ -1,6 +1,7 @@
 {
   "name": "ui-upload-finish",
   "description": "Owner UI only: verify and submit that upload; inspect its request for publication.",
+  "descriptionSha256": "cc0c6b81265b28a39bb41bb896562b45e17a60dd61b1f3a464458309946dcad7",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

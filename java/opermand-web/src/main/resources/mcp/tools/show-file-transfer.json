@@ -1,6 +1,7 @@
 {
   "name": "show-file-transfer",
   "description": "Show an owner file picker/download card for target and remotePath. Without card rendering, use packaged opermand-client for PC bytes. This tool cannot read PC paths.",
+  "descriptionSha256": "b0c576da32d176953bcddc0376b1fc8c5899882bd8472835fe4b38f8cdd0654b",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

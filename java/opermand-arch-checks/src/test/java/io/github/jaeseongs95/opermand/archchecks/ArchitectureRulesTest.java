@@ -284,6 +284,19 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    @DisplayName("A-MCP-TOOL: every MCP tool is a dedicated final *McpTool class in web.mcp.tool and no class registers SyncToolSpecification outside Public/UiToolDefinitions")
+    void a_mcpTool_toolsFollowSingleClassContract() {
+        String mcpToolInterface = TABLE.packageOf("web") + ".mcp.McpTool";
+        long toolImplCount = product.stream()
+            .filter(c -> !c.isInterface() && c.isAssignableTo(mcpToolInterface))
+            .count();
+        assertThat(toolImplCount)
+            .as("all 24 McpTool implementations must be imported so A-MCP-TOOL is non-vacuous")
+            .isEqualTo(24);
+        check(PortalRules.mcpTools(TABLE));
+    }
+
+    @Test
     @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, or TRUNCATE against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
         java.util.regex.Pattern mutation = java.util.regex.Pattern.compile("(?i)\\b(?:UPDATE\\s+audit_record|DELETE\\s+FROM\\s+audit_record|TRUNCATE\\s+(?:TABLE\\s+)?audit_record)\\b");

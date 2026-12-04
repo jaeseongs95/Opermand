@@ -1,10 +1,11 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -27,22 +29,32 @@ import io.github.jaeseongs95.opermand.web.mcp.McpToolFingerprintCalculator.ToolF
 /**
  * Per-tool SHA-256 implementation and contract review gate for all 24 Opermand MCP tools.
  *
- * <p>Prevents release-time bulk version bumps by verifying each {@link McpTool} implementation's
- * source code, wire schema structure, and recursive response DTO contract tree independently.
- * When any single tool's behavior, schema, or downstream response DTO changes, only that tool fails
- * at PR/commit time so its {@code mcp/tools/<name>.json} description is explicitly reviewed.
+ * <p>Each {@link McpTool} implementation's source code, declared collaborator sources, wire schema
+ * structure, and recursive response DTO contract tree are hashed together and pinned in
+ * {@code "descriptionSha256"} immediately below {@code "description"} inside each tool's
+ * {@code mcp/tools/<name>.json} (and mirrored in {@code contract/mcp/tools/<name>.json}).
+ *
+ * <p>On mismatch, the failure message intentionally omits the newly computed SHA-256 hash so
+ * reviewers and agents cannot blindly copy-paste a replacement hash without inspecting the tool's
+ * description and contract via {@code :opermand-web:inspectMcpToolDescription -Ptool=<name>}.
  */
 class McpToolFingerprintGateTest {
 
-    private static final String BASELINE_RESOURCE = "contract/mcp/tool-fingerprints.json";
     private static final Path MODULE_MAIN_JAVA = Path.of("src", "main", "java");
-    private static final Path MODULE_MAIN_MCP_TOOLS = Path.of("src", "main", "resources", "mcp", "tools");
+    private static final Path MODULE_MAIN_RESOURCES = Path.of("src", "main", "resources");
+    private static final Path MODULE_MAIN_MCP_TOOLS = MODULE_MAIN_RESOURCES.resolve(Path.of("mcp", "tools"));
+    private static final Path MODULE_CONTRACT_MCP_TOOLS = Path.of("src", "test", "resources", "contract", "mcp", "tools");
     private static final Path TOOL_IMPL_DIR = MODULE_MAIN_JAVA.resolve(
         Path.of("io", "github", "jaeseongs95", "opermand", "web", "mcp", "tool")
     );
+    private static final Pattern SHA256_HEX = Pattern.compile("^[a-f0-9]{64}$");
+    private static final Pattern DESCRIPTION_LINE = Pattern.compile("^\\s*\"description\"\\s*:\\s*\".*\",\\s*$");
+    private static final Pattern DESCRIPTION_SHA_LINE = Pattern.compile("^\\s*\"descriptionSha256\"\\s*:\\s*\"[a-f0-9]{64}\",\\s*$");
 
     private final JsonMapper json = JsonMapper.builder().build();
-    private final McpToolFingerprintCalculator calculator = new McpToolFingerprintCalculator(json, MODULE_MAIN_JAVA);
+    private final McpToolFingerprintCalculator calculator = new McpToolFingerprintCalculator(
+        json, MODULE_MAIN_JAVA, MODULE_MAIN_RESOURCES
+    );
 
     @Test
     @DisplayName("all 24 MCP tools have dedicated McpTool classes matching mcp/tools/*.json 1:1")
@@ -93,7 +105,7 @@ class McpToolFingerprintGateTest {
     }
 
     @Test
-    @DisplayName("every MCP tool matches its reviewed SHA-256 implementation/schema/DTO contract fingerprint")
+    @DisplayName("every MCP tool pins descriptionSha256 immediately below description and matches its implementation/schema/DTO fingerprint")
     void allTwentyFourToolsMatchReviewedSha256Fingerprints() {
         List<McpTool> registered = allRegisteredTools();
         Map<String, ToolFingerprint> computed = new LinkedHashMap<>();
@@ -107,66 +119,96 @@ class McpToolFingerprintGateTest {
             .collect(Collectors.toSet());
         assertThat(distinctHashes).hasSize(24);
 
-        JsonNode baseline = readBaseline();
-        JsonNode baselineTools = baseline.path("tools");
-        assertThat(baselineTools.isObject()).isTrue();
-
-        List<String> mismatches = new ArrayList<>();
-        Set<String> baselineNames = new TreeSet<>();
-        baselineTools.propertyNames().forEach(baselineNames::add);
-        for (String staleName : baselineNames) {
-            if (!computed.containsKey(staleName)) {
-                mismatches.add("Tool '" + staleName + "' is STALE in " + BASELINE_RESOURCE + " (no longer registered).");
-            }
-        }
-
+        List<MismatchRecord> mismatches = new ArrayList<>();
         for (Map.Entry<String, ToolFingerprint> entry : computed.entrySet()) {
             String name = entry.getKey();
             ToolFingerprint actual = entry.getValue();
-            if (!baselineTools.has(name)) {
-                mismatches.add(
-                    "Tool '" + name + "' is MISSING from " + BASELINE_RESOURCE + ":\n"
-                        + "  actual entry = " + json.writeValueAsString(actual.toOrderedMap())
-                );
-                continue;
-            }
-            JsonNode expected = baselineTools.path(name);
-            List<String> changedAxes = new ArrayList<>();
-            if (!actual.className().equals(expected.path("className").asString())) {
-                changedAxes.add("className");
-            }
-            if (!actual.sourceSha256().equals(expected.path("sourceSha256").asString())) {
-                changedAxes.add("sourceSha256");
-            }
-            if (!actual.schemaSha256().equals(expected.path("schemaSha256").asString())) {
-                changedAxes.add("schemaSha256");
-            }
-            if (!actual.dtoContractSha256().equals(expected.path("dtoContractSha256").asString())) {
-                changedAxes.add("dtoContractSha256");
-            }
-            if (!actual.combinedSha256().equals(expected.path("combinedSha256").asString())) {
-                changedAxes.add("combinedSha256");
-            }
-            if (!changedAxes.isEmpty()) {
-                mismatches.add(
-                    "Tool '" + name + "' changed [" + String.join(", ", changedAxes) + "]:\n"
-                        + "  expected combinedSha256 = " + expected.path("combinedSha256").asString() + "\n"
-                        + "  actual   combinedSha256 = " + actual.combinedSha256() + "\n"
-                        + "  actual   entry          = " + json.writeValueAsString(actual.toOrderedMap())
-                );
+            Path mainFile = MODULE_MAIN_MCP_TOOLS.resolve(name + ".json");
+            Path contractFile = MODULE_CONTRACT_MCP_TOOLS.resolve(name + ".json");
+
+            String mainRaw = readUtf8(mainFile);
+            String contractRaw = readUtf8(contractFile);
+            assertThat(hasDescriptionShaImmediatelyBelowDescription(mainRaw))
+                .as("%s must place \"descriptionSha256\" immediately on the line below \"description\"", mainFile)
+                .isTrue();
+            assertThat(hasDescriptionShaImmediatelyBelowDescription(contractRaw))
+                .as("%s must place \"descriptionSha256\" immediately on the line below \"description\"", contractFile)
+                .isTrue();
+
+            String mainRecorded = json.readTree(mainRaw).path(McpToolFingerprintCalculator.DESCRIPTION_SHA256_FIELD).asString("");
+            String contractRecorded = json.readTree(contractRaw).path(McpToolFingerprintCalculator.DESCRIPTION_SHA256_FIELD).asString("");
+
+            if (!SHA256_HEX.matcher(mainRecorded).matches()
+                || !mainRecorded.equals(contractRecorded)
+                || !actual.combinedSha256().equals(mainRecorded)) {
+                String reason = !SHA256_HEX.matcher(mainRecorded).matches()
+                    ? "missing or malformed descriptionSha256"
+                    : (!mainRecorded.equals(contractRecorded)
+                        ? "main and contract descriptionSha256 differ"
+                        : "implementation/schema/DTO contract changed");
+                mismatches.add(new MismatchRecord(name, actual.className(), reason));
             }
         }
 
-        assertThat(mismatches)
-            .withFailMessage(
-                "MCP tool implementation/contract SHA-256 mismatch detected!\n"
-                    + "Review and update mcp/tools/<name>.json (and contract/mcp/tools/<name>.json) descriptions "
-                    + "for ONLY the changed tool(s) below, then update their entry in "
-                    + "src/test/resources/%s:\n\n%s",
-                BASELINE_RESOURCE,
-                String.join("\n\n", mismatches)
-            )
-            .isEmpty();
+        if (!mismatches.isEmpty()) {
+            throw new AssertionError(formatMismatchFailureMessage(mismatches));
+        }
+    }
+
+    @Test
+    @DisplayName("mismatch failure message intentionally omits newly computed SHA-256 hashes to prevent blind copy-paste")
+    void mismatchFailureMessageNeverLeaksComputedHashes() {
+        JsonNode schema = sampleSchema("Tool desc", "Field desc");
+        ToolFingerprint actual = calculator.computeFromParts(
+            "submit", "io.github.jaeseongs95.opermand.web.mcp.tool.SubmitMcpTool", "class SubmitMcpTool {}\n", schema, List.of(SampleOuterV1.class)
+        );
+        String message = formatMismatchFailureMessage(List.of(
+            new MismatchRecord("submit", actual.className(), "implementation/schema/DTO contract changed")
+        ));
+
+        assertThat(message)
+            .contains("submit")
+            .contains("SubmitMcpTool")
+            .contains("mcp/tools/submit.json")
+            .contains("contract/mcp/tools/submit.json")
+            .contains("inspectMcpToolDescription -Ptool=submit");
+        assertThat(message)
+            .doesNotContain(actual.combinedSha256())
+            .doesNotContain(actual.sourceSha256())
+            .doesNotContain(actual.schemaSha256())
+            .doesNotContain(actual.dtoContractSha256());
+    }
+
+    @Test
+    @DisplayName("descriptionSha256 placement check rejects detached or misplaced fingerprint lines")
+    void descriptionSha256MustImmediatelyFollowDescriptionLine() {
+        String valid = """
+            {
+              "name": "sample",
+              "description": "Sample tool description.",
+              "descriptionSha256": "%s",
+              "inputSchema": {}
+            }
+            """.formatted("a".repeat(64));
+        String misplacedAtBottom = """
+            {
+              "name": "sample",
+              "description": "Sample tool description.",
+              "inputSchema": {},
+              "descriptionSha256": "%s"
+            }
+            """.formatted("a".repeat(64));
+        String missing = """
+            {
+              "name": "sample",
+              "description": "Sample tool description.",
+              "inputSchema": {}
+            }
+            """;
+
+        assertThat(hasDescriptionShaImmediatelyBelowDescription(valid)).isTrue();
+        assertThat(hasDescriptionShaImmediatelyBelowDescription(misplacedAtBottom)).isFalse();
+        assertThat(hasDescriptionShaImmediatelyBelowDescription(missing)).isFalse();
     }
 
     @Test
@@ -212,11 +254,14 @@ class McpToolFingerprintGateTest {
     }
 
     @Test
-    @DisplayName("fingerprint detects schema structural edits but ignores pure description prose refinements")
-    void schemaStructureMutatesHashWhileDescriptionProseDoesNot() {
+    @DisplayName("fingerprint detects schema structural edits while ignoring description prose and recorded descriptionSha256")
+    void schemaStructureMutatesHashWhileDescriptionProseAndRecordedHashDoNot() {
         String sameSource = "class SampleMcpTool {}\n";
         JsonNode baseSchema = sampleSchema("Original tool description", "Original target description");
         JsonNode refinedProseSchema = sampleSchema("Clarified tool description", "Clarified target description");
+
+        ObjectNode updatedRecordedHash = (ObjectNode) sampleSchema("Original tool description", "Original target description");
+        updatedRecordedHash.put("descriptionSha256", "f".repeat(64));
 
         ObjectNode addedParamSchema = (ObjectNode) sampleSchema("Original tool description", "Original target description");
         ((ObjectNode) addedParamSchema.path("inputSchema").path("properties")).set(
@@ -232,17 +277,80 @@ class McpToolFingerprintGateTest {
 
         ToolFingerprint base = calculator.computeFromParts("sample-tool", "example.SampleMcpTool", sameSource, baseSchema, List.of());
         ToolFingerprint proseOnly = calculator.computeFromParts("sample-tool", "example.SampleMcpTool", sameSource, refinedProseSchema, List.of());
+        ToolFingerprint recordedHashOnly = calculator.computeFromParts("sample-tool", "example.SampleMcpTool", sameSource, updatedRecordedHash, List.of());
         ToolFingerprint addedParam = calculator.computeFromParts("sample-tool", "example.SampleMcpTool", sameSource, addedParamSchema, List.of());
         ToolFingerprint descParam = calculator.computeFromParts("sample-tool", "example.SampleMcpTool", sameSource, paramNamedDescriptionSchema, List.of());
 
         assertThat(proseOnly.schemaSha256()).isEqualTo(base.schemaSha256());
         assertThat(proseOnly.combinedSha256()).isEqualTo(base.combinedSha256());
 
+        assertThat(recordedHashOnly.schemaSha256()).isEqualTo(base.schemaSha256());
+        assertThat(recordedHashOnly.combinedSha256()).isEqualTo(base.combinedSha256());
+
         assertThat(addedParam.schemaSha256()).isNotEqualTo(base.schemaSha256());
         assertThat(addedParam.combinedSha256()).isNotEqualTo(base.combinedSha256());
 
         assertThat(descParam.schemaSha256()).isNotEqualTo(base.schemaSha256());
         assertThat(descParam.combinedSha256()).isNotEqualTo(base.combinedSha256());
+    }
+
+    @Test
+    @DisplayName("single-tool description inspector renders full review report and rejects bulk or unknown tool arguments")
+    void inspectorRendersSingleToolContractAndRejectsBulkArgs() {
+        McpToolDescriptionInspector inspector = new McpToolDescriptionInspector(calculator, allRegisteredTools());
+        String report = inspector.renderReport("submit");
+
+        assertThat(report)
+            .contains("Tool        : submit")
+            .contains("SubmitMcpTool")
+            .contains("[Current Description]")
+            .contains("[Input Parameters]")
+            .contains("operationKey")
+            .contains("[Response DTO Contract Tree]")
+            .contains("OperationData")
+            .contains("Status      : MATCH");
+
+        assertThatThrownBy(() -> McpToolDescriptionInspector.parseSingleToolArg(new String[0]))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> McpToolDescriptionInspector.parseSingleToolArg(new String[] {"submit", "observe"}))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> McpToolDescriptionInspector.parseSingleToolArg(new String[] {"--tool=all"}))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> McpToolDescriptionInspector.parseSingleToolArg(new String[] {"--tool=submit,observe"}))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inspector.renderReport("nonexistent-tool"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    static boolean hasDescriptionShaImmediatelyBelowDescription(String rawJson) {
+        String[] lines = rawJson.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        for (int i = 0; i + 1 < lines.length; i++) {
+            if (DESCRIPTION_LINE.matcher(lines[i]).matches()) {
+                return DESCRIPTION_SHA_LINE.matcher(lines[i + 1]).matches();
+            }
+        }
+        return false;
+    }
+
+    static String formatMismatchFailureMessage(List<MismatchRecord> mismatches) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("MCP tool description review required (SHA-256 mismatch detected).\n");
+        sb.append("Computed hashes are intentionally omitted from test failure output.\n");
+        sb.append("For each changed tool below, inspect its current description and contract one tool at a time,\n");
+        sb.append("update description/schema prose if needed, and then update \"descriptionSha256\" immediately\n");
+        sb.append("below \"description\" in both main and contract JSON files:\n\n");
+        for (MismatchRecord mismatch : mismatches) {
+            sb.append("- Tool    : ").append(mismatch.toolName()).append('\n');
+            sb.append("  Class   : ").append(mismatch.className()).append('\n');
+            sb.append("  Reason  : ").append(mismatch.reason()).append('\n');
+            sb.append("  Review  : opermand-web/src/main/resources/mcp/tools/").append(mismatch.toolName()).append(".json\n");
+            sb.append("            opermand-web/src/test/resources/contract/mcp/tools/").append(mismatch.toolName()).append(".json\n");
+            sb.append("  Inspect : ./gradlew :opermand-web:inspectMcpToolDescription -Ptool=").append(mismatch.toolName()).append('\n');
+        }
+        return sb.toString();
+    }
+
+    record MismatchRecord(String toolName, String className, String reason) {
     }
 
     private List<McpTool> allRegisteredTools() {
@@ -252,10 +360,10 @@ class McpToolFingerprintGateTest {
         return List.copyOf(all);
     }
 
-    private JsonNode readBaseline() {
-        try (InputStream in = McpToolFingerprintGateTest.class.getClassLoader().getResourceAsStream(BASELINE_RESOURCE)) {
-            assertThat(in).as("%s on test classpath", BASELINE_RESOURCE).isNotNull();
-            return json.readTree(in);
+    private String readUtf8(Path path) {
+        try {
+            assertThat(Files.isRegularFile(path)).as("expected MCP tool JSON file %s", path).isTrue();
+            return Files.readString(path, StandardCharsets.UTF_8);
         } catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }

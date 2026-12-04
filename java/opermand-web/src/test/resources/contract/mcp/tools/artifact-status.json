@@ -1,6 +1,7 @@
 {
   "name": "artifact-status",
   "description": "Read progress or the submitted request for the same transfer id, not a staged UUID. Missing/expired state or uncertain finish does not permit a replacement transfer.",
+  "descriptionSha256": "a260be5cc6c1caf8dab22054098b88f47cf787c528c47bf2fb43740f55f0bb43",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

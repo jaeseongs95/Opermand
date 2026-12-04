@@ -1,6 +1,7 @@
 {
   "name": "desktop-close",
   "description": "Close the sessionId/epoch lease and release keys/buttons. Check releaseSent, cleanupError and sessionState (terminated/preserved/unknown); logout=false alone does not confirm cleanup. The original open operationKey cannot create another lease.",
+  "descriptionSha256": "18836a79b51c7c9373504edff699e62b47a4849d4535f23c6b0630407b764e80",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

@@ -34,6 +34,11 @@ public final class ShowUiProbeMcpTool implements McpTool {
     }
 
     @Override
+    public List<Class<?>> additionalContractSources() {
+        return List.of(UiApprovalJobPresenter.class);
+    }
+
+    @Override
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executeUi(() -> {
             boolean enabled = jobPresenter.isUiInteractiveEnabled();

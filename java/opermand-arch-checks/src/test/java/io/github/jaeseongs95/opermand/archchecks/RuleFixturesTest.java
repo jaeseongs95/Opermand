@@ -37,7 +37,7 @@ class RuleFixturesTest {
         Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"), "ssh", Set.of("app", "domain"), "web", Set.of("app", "domain")));
     private static final ModuleTable PRODUCT_TABLE = ModuleTable.product();
     private static final Set<String> NEVER_FLAGGED = Set.of("Clean", "GoodApp", "PureDomain", "Counter", "GoodAdvice", "GoodController", "Answer", "Order", "GammaUser",
-        "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore");
+        "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore", "GoodSampleMcpTool");
     /** The sub-packages {@code alpha} and {@code beta} of this package depend on each other on purpose; {@code gamma} only uses {@code alpha}. */
     private static final String CYCLE_FIXTURES = FIXTURES + ".cycle";
 
@@ -247,6 +247,13 @@ class RuleFixturesTest {
     }
 
     @Test
+    @DisplayName("A-MCP-TOOL catches misplaced, misnamed, and non-final McpTool implementations while sparing GoodSampleMcpTool")
+    void a_mcpTool() {
+        assertFlagsAndSparesCleanClasses(PortalRules.mcpTools(S3_TABLE),
+            "MisplacedMcpTool", "MutableSampleMcpTool", "BadNamedTool");
+    }
+
+    @Test
     void cleanClassesAreNeverFlaggedByAnyRule() {
         List<ArchRule> all = new java.util.ArrayList<>();
         all.addAll(PortalRules.out());
@@ -282,6 +289,7 @@ class RuleFixturesTest {
         all.addAll(PortalRules.remoteResult(S3_TABLE));
         all.addAll(PortalRules.auditBoundary(S3_TABLE));
         all.addAll(PortalRules.transactionBoundary(S3_TABLE));
+        all.addAll(PortalRules.mcpTools(S3_TABLE));
         assertThat(flagged(all)).doesNotContainAnyElementsOf(NEVER_FLAGGED);
     }
 

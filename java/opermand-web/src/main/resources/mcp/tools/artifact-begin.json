@@ -1,6 +1,7 @@
 {
   "name": "artifact-begin",
   "description": "Reserve a byte upload bound to operationKey, target revision, destination, size and SHA-256. Use when authorized bytes are already available. For PC files, run packaged opermand-client upload --file PATH --operation-key KEY outside the model and use its UUID with files. This tool cannot read PC paths and starts no SSH work; retain the transfer id.",
+  "descriptionSha256": "ec16a7e7ec3004b1974d276700eed95e077db564dffb84a61503c155d04186ba",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

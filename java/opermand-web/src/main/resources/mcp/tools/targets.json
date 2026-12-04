@@ -1,6 +1,7 @@
 {
   "name": "targets",
   "description": "List target IDs, revisions, capabilities, path policy and limits before submitting. Use the selected revision in writes. GUI configured is not an opened or verified desktop. Remote tools need no local client; PC file transfer and hooks use the packaged client.",
+  "descriptionSha256": "574de79a12534b7b337c835c0693d581fb330939b4a19b80960c8777eeda6eba",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

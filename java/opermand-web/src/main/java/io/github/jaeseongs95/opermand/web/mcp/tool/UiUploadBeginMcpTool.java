@@ -71,6 +71,11 @@ public final class UiUploadBeginMcpTool implements McpTool {
     }
 
     @Override
+    public List<Class<?>> additionalContractSources() {
+        return List.of(UiApprovalJobPresenter.class);
+    }
+
+    @Override
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executeUi(() -> {
             jobPresenter.requireUiInteractiveEnabled();

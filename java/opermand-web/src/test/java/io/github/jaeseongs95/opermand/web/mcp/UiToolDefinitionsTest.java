@@ -332,6 +332,17 @@ class UiToolDefinitionsTest {
         assertThat(readOut.isError()).isFalse();
         assertThat(String.valueOf(readOut.meta().get("sshOutput"))).contains("owner output payload");
 
+        // Omitted maxBytes defaults to 4096 bytes per ui-read-command-output.json schema
+        SeededOutput largeOut = f.seedCompletedCommandWithOutput(UI_OWNER, "ui-owner-large-out-01", "x".repeat(5000));
+        CallToolResult showLarge = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", largeOut.operation().id().value()));
+        String largeTicket = metaString(showLarge, "sshApproval", "outputTicket");
+        CallToolResult readDefault = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", largeOut.operation().id().value(), "outputId", largeOut.outputId().value(), "ticket", largeTicket
+        ));
+        assertThat(readDefault.isError()).isFalse();
+        assertThat(textJson(readDefault).path("bytes").asInt()).isEqualTo(4096);
+        assertThat(textJson(readDefault).path("eof").asBoolean()).isFalse();
+
         CallToolResult showDl = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", ownerDl.id().value()));
         assertThat(showDl.isError()).isFalse();
         String downloadTicket = metaString(showDl, "sshApproval", "downloadTicket");

@@ -1,6 +1,7 @@
 {
   "name": "artifact-finish",
   "description": "Verify transfer size/SHA-256 and submit under file policy. Observe the returned operation id for actual publication. On uncertainty inspect artifact-status with the original transfer id; do not upload again.",
+  "descriptionSha256": "2765770d68d83f61408146cd506a0fe1b2ab315ab4b108f731ef3f54371a7b31",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

@@ -17,3 +17,19 @@ dependencies {
         exclude(group = "org.mockito")
     }
 }
+
+tasks.register<JavaExec>("inspectMcpToolDescription") {
+    group = "verification"
+    description = "Inspects a single MCP tool's description, input schema, and recursive DTO contract tree (-Ptool=<name>)."
+    val toolNameProvider = providers.gradleProperty("tool")
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.jaeseongs95.opermand.web.mcp.McpToolDescriptionInspector")
+    workingDir = projectDir
+    doFirst {
+        val toolName = toolNameProvider.orNull?.trim().orEmpty()
+        if (toolName.isEmpty()) {
+            throw GradleException("Specify a single MCP tool via -Ptool=<name> (for example: :opermand-web:inspectMcpToolDescription -Ptool=submit).")
+        }
+        args("--tool=$toolName")
+    }
+}

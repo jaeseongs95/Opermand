@@ -48,6 +48,8 @@ public final class UiReadCommandOutputMcpTool implements McpTool {
         this.ticketSigner = Objects.requireNonNull(ticketSigner, "ticketSigner");
     }
 
+    private static final int DEFAULT_MAX_BYTES = 4096;
+
     @Override
     public String toolName() {
         return "ui-read-command-output";
@@ -56,6 +58,11 @@ public final class UiReadCommandOutputMcpTool implements McpTool {
     @Override
     public List<Class<?>> responseContractTypes() {
         return List.of(OutputPage.class);
+    }
+
+    @Override
+    public List<Class<?>> additionalContractSources() {
+        return List.of(UiApprovalJobPresenter.class);
     }
 
     @Override
@@ -79,7 +86,7 @@ public final class UiReadCommandOutputMcpTool implements McpTool {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             long offsetBytes = support.optionalUiExactLong(args, "offsetBytes", 0L, Long.MAX_VALUE, 0L);
-            int maxBytes = support.optionalUiExactInt(args, "maxBytes", 4, OperationViewPresenter.OUTPUT_PAGE_BYTES, OperationViewPresenter.OUTPUT_PAGE_BYTES);
+            int maxBytes = support.optionalUiExactInt(args, "maxBytes", 4, OperationViewPresenter.OUTPUT_PAGE_BYTES, DEFAULT_MAX_BYTES);
             OutputFormat format = "json".equals(args.get("format")) ? OutputFormat.JSON : OutputFormat.TEXT;
             OutputPage page = presenter.readAdminOutputPage(op.id(), offsetBytes, maxBytes, format);
             Map<String, Object> payload = new LinkedHashMap<>();

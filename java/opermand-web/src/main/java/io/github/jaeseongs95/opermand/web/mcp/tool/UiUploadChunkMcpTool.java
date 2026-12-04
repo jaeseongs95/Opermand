@@ -58,6 +58,11 @@ public final class UiUploadChunkMcpTool implements McpTool {
     }
 
     @Override
+    public List<Class<?>> additionalContractSources() {
+        return List.of(UiApprovalJobPresenter.class, ArtifactChunkCodec.class);
+    }
+
+    @Override
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executeUi(() -> {
             jobPresenter.requireUiInteractiveEnabled();

@@ -53,6 +53,16 @@ class McpToolListContractTest {
 
             assertThat(built.name()).isEqualTo(baseline.path("name").asString());
             assertThat(built.description()).isEqualTo(baseline.path("description").asString());
+            String builtWireJson = json.writeValueAsString(built);
+            assertThat(builtWireJson)
+                .as("%s MCP wire tool spec must never leak internal descriptionSha256 metadata", name)
+                .doesNotContain("descriptionSha256");
+            String recordedSha = baseline.path("descriptionSha256").asString("");
+            if (!recordedSha.isEmpty()) {
+                assertThat(builtWireJson)
+                    .as("%s MCP wire tool spec must never leak descriptionSha256 value", name)
+                    .doesNotContain(recordedSha);
+            }
             JsonNode builtInput = json.valueToTree(built.inputSchema());
             assertThat(builtInput).as("%s inputSchema", name).isEqualTo(baseline.path("inputSchema"));
 
