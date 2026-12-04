@@ -8,6 +8,19 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.2.2] - 2026-12-04
+
+> Detailed EN/KO release notes for `v4.2.2` are available in [docs/releases/v4.2.2.md](docs/releases/v4.2.2.md) ([한국어](docs/releases/v4.2.2.ko.md)).
+
+### Added
+- **Cross-Host Idle Session Completion Wakeup (`CompletionWaker`)**: Dispatches opaque completion wake markers after terminal inbox commit (`COMPLETED`, `FAILED`, `CANCELLED`, `DENIED`, `EXPIRED`, `UNKNOWN`) via `codex queue --thread` for Codex and project-verified `agentapi send-message` for Antigravity, and re-arms a deduplicated `asyncRewake` waiter on `PostToolUse` for Claude Code.
+
+### Changed
+- **Native Host Hook Contracts**: Updated `hooks/antigravity.json` `PostToolUse` to grouped `matcher`/`hooks`, parsed Antigravity camelCase `conversationId` and `toolCall.args` (`operationKey`) without requiring `tool_response`, added `mcp:<server>:<tool>` route matching, emitted native `injectSteps`/`Stop` JSON for Antigravity, and emitted `hookSpecificOutput.additionalContext` and guarded `Stop` block JSON for Claude Code and Codex.
+
+### Fixed
+- **Fresh-Install Detached Watcher Launch**: Ensured `HookLauncher` creates `workingDirectory` before spawning detached watchers when the inbox directory does not yet exist.
+
 ## [4.2.1] - 2026-12-03
 
 > Detailed EN/KO release notes for `v4.2.1` are available in [docs/releases/v4.2.1.md](docs/releases/v4.2.1.md) ([한국어](docs/releases/v4.2.1.ko.md)).

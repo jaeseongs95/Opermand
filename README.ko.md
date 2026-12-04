@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.2.1 .
+docker build -f docker/Dockerfile.java -t opermand:4.2.2 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.2.1
+  opermand:4.2.2
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,7 +105,7 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 4.2.1이 지원하는 핵심 환경변수입니다:
+Opermand 4.2.2가 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
@@ -139,7 +139,7 @@ Opermand 4.2.1이 지원하는 핵심 환경변수입니다:
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v4.2.1 릴리즈 노트](docs/releases/v4.2.1.ko.md) | 최신 4.2.1 다중 오리진 `completion-watch.json` 라우팅, Cloudflare Access 통과 지원, 장치 토큰 완료 감시 및 라이선스·기여 정책 ([English](docs/releases/v4.2.1.md)) |
+| [v4.2.2 릴리즈 노트](docs/releases/v4.2.2.ko.md) | 최신 4.2.2 전 호스트 유휴 완료 깨우기(`CompletionWaker`), Claude Code·Codex·Antigravity 네이티브 훅 계약 정렬 및 신규 설치 워처 수정 ([English](docs/releases/v4.2.2.md)) |
 | [v4.2.0 릴리즈 노트](docs/releases/v4.2.0.ko.md) | 4.2.0 클라이언트 서버 완료 감시·3호스트 자동 알림 및 전체 24개 MCP 도구 계약 정렬 ([English](docs/releases/v4.2.0.md)) |
 | [v4.0.0 릴리즈 노트](docs/releases/v4.0.0.ko.md) | 4.0.0 동적 대상 서버 관리(`V18`), Write-Only 암호화 보관소 및 에이전트 CLI 제거(`V17`) ([English](docs/releases/v4.0.0.md)) |
 | [v3.5.0 릴리즈 노트](docs/releases/v3.5.0.ko.md) | 3.5.0 전용 `/sessions` 콘솔, 세션·재인증·명령 검사 강화 및 동시성 수정 ([English](docs/releases/v3.5.0.md)) |

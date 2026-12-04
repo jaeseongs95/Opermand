@@ -41,6 +41,11 @@ public final class HookLauncher {
         List<String> command = new ArrayList<>();
         command.add(config.executablePath().toString());
         command.addAll(config.arguments());
+        try {
+            Files.createDirectories(config.workingDirectory());
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed creating watcher working directory: " + config.workingDirectory(), ex);
+        }
         long newPid = runner.spawnDetached(List.copyOf(command), config.workingDirectory());
         if (newPid <= 0) {
             throw new IllegalStateException("spawnDetached returned invalid PID: " + newPid);

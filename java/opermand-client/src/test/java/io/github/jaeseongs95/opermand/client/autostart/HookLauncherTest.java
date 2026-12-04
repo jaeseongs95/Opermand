@@ -86,5 +86,18 @@ class HookLauncherTest {
         assertThatThrownBy(() -> launcher.ensureResident(config, dirAsPid))
             .isInstanceOf(UncheckedIOException.class)
             .hasMessageContaining("Failed writing resident PID file");
+
+        // Non-existent workingDirectory is created before spawning detached process
+        Path freshWorkDir = tempDir.resolve("fresh-inbox-dir").toAbsolutePath();
+        assertThat(Files.exists(freshWorkDir)).isFalse();
+        AutostartConfig freshCfg = new AutostartConfig("opermand-watch-fresh", exe, List.of("watch.mjs"), tempDir.toAbsolutePath(), freshWorkDir);
+        HookLauncher freshLauncher = new HookLauncher(new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                assertThat(Files.isDirectory(workingDirectory)).isTrue();
+                return 6001L;
+            }
+        });
+        assertThat(freshLauncher.ensureResident(freshCfg, freshWorkDir.resolve("watchers/w.pid")).pid()).isEqualTo(6001L);
     }
 }

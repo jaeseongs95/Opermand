@@ -8,6 +8,19 @@
 
 ## [미발행]
 
+## [4.2.2] - 2026-12-04
+
+> `v4.2.2` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.2.2.ko.md](docs/releases/v4.2.2.ko.md)([English](docs/releases/v4.2.2.md))에서 확인할 수 있습니다.
+
+### 신규 기능
+- **전 호스트 유휴 세션 완료 깨우기 (`CompletionWaker`)**: 종료 상태(`COMPLETED`, `FAILED`, `CANCELLED`, `DENIED`, `EXPIRED`, `UNKNOWN`) 공지를 수신함에 커밋한 뒤 Codex(`codex queue --thread`)와 Antigravity(프로젝트 일치 검증 기반 `agentapi send-message`)에 불투명 완료 마커를 전달하고, Claude Code는 `PostToolUse`에서 중복 방지된 `asyncRewake` 대기자를 재무장합니다.
+
+### 변경사항
+- **네이티브 호스트 훅 계약 정렬**: `hooks/antigravity.json`의 `PostToolUse`를 `matcher`/`hooks` 그룹 구조로 갱신하고, `tool_response` 없이 Antigravity camelCase `conversationId`·`toolCall.args`(`operationKey`)를 파싱하며, `mcp:<server>:<tool>` 라우팅과 호스트별 공식 출력 스키마(Antigravity `injectSteps`/`Stop`, Claude Code·Codex `hookSpecificOutput.additionalContext`/`Stop` `block`)를 적용했습니다.
+
+### 버그 수정
+- **신규 설치 분리 워처 기동 수정**: 수신함 디렉터리가 아직 없을 때도 `HookLauncher`가 분리 워처를 기동하기 전에 작업 디렉터리를 먼저 생성하도록 수정했습니다.
+
 ## [4.2.1] - 2026-12-03
 
 > `v4.2.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.2.1.ko.md](docs/releases/v4.2.1.ko.md)([English](docs/releases/v4.2.1.md))에서 확인할 수 있습니다.

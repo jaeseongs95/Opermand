@@ -150,13 +150,14 @@ public final class WatchRouteConfig {
             for (String configuredTool : route.tools()) {
                 String lower = configuredTool.toLowerCase(Locale.ROOT);
                 for (String candidate : candidates) {
-                    if (candidate.equals(lower) || candidate.endsWith("__" + lower) || candidate.endsWith("_" + lower)) {
+                    if (candidate.equals(lower) || candidate.endsWith("__" + lower)
+                        || candidate.endsWith("_" + lower) || candidate.endsWith(":" + lower)) {
                         return Optional.of(route);
                     }
                 }
             }
         }
-        // 2. Server name match (Antigravity ServerName or mcp__<server>__<tool>)
+        // 2. Server name match (Antigravity ServerName / mcp:<server>:<tool> or mcp__<server>__<tool>)
         for (Route route : routes) {
             for (String configuredServer : route.servers()) {
                 String lower = configuredServer.toLowerCase(Locale.ROOT);
@@ -165,7 +166,7 @@ public final class WatchRouteConfig {
                 }
                 for (String candidate : candidates) {
                     if (candidate.startsWith("mcp__" + lower + "__") || candidate.startsWith("mcp_" + lower + "_")
-                        || candidate.startsWith(lower + "_")) {
+                        || candidate.startsWith("mcp:" + lower + ":") || candidate.startsWith(lower + "_")) {
                         return Optional.of(route);
                     }
                 }
