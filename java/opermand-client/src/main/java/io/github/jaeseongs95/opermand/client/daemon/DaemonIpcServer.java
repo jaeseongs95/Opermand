@@ -6,9 +6,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +47,8 @@ public final class DaemonIpcServer implements Closeable {
 
     static final int MAX_FRAME_BYTES = 65_536;
     static final int MAX_AF_UNIX_PATH_UTF8_BYTES = 100;
+    static final long DEFAULT_SERVER_READ_TIMEOUT_MS = 2_000L;
+    static final long DEFAULT_WRITE_TIMEOUT_MS = 5_000L;
     private static final int MAX_CONCURRENT_IPC_CONNECTIONS = 64;
 
     private final Path stateDir;
@@ -53,6 +58,7 @@ public final class DaemonIpcServer implements Closeable {
     private final SafeFilesystem fs;
     private final TaskExecutor executor;
     private final Function<JsonNode, Map<String, Object>> handler;
+    private final long requestReadTimeoutMs;
 
     private final ServerSocketChannel serverChannel;
     private final String transport;
@@ -69,12 +75,24 @@ public final class DaemonIpcServer implements Closeable {
         TaskExecutor executor,
         Function<JsonNode, Map<String, Object>> handler
     ) {
+        this(stateDir, jsonMapper, fs, executor, handler, DEFAULT_SERVER_READ_TIMEOUT_MS);
+    }
+
+    DaemonIpcServer(
+        Path stateDir,
+        JsonMapper jsonMapper,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        Function<JsonNode, Map<String, Object>> handler,
+        long requestReadTimeoutMs
+    ) {
         this.stateDir = fs.ensureOwnerDirectory(Objects.requireNonNull(stateDir, "stateDir"));
         this.endpointFile = this.stateDir.resolve("daemon.endpoint");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.fs = Objects.requireNonNull(fs, "fs");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.handler = Objects.requireNonNull(handler, "handler");
+        this.requestReadTimeoutMs = Math.clamp(requestReadTimeoutMs, 50L, 10_000L);
 
         byte[] rawNonce = new byte[32];
         new SecureRandom().nextBytes(rawNonce);
@@ -146,7 +164,7 @@ public final class DaemonIpcServer implements Closeable {
 
     private void handleConnection(SocketChannel channel) {
         try (SocketChannel socket = channel) {
-            byte[] payload = readFrame(socket);
+            byte[] payload = readFrame(socket, requestReadTimeoutMs);
             JsonNode root = jsonMapper.readTree(new String(payload, StandardCharsets.UTF_8));
             String providedNonce = root.path("nonce").asString("");
             if (!MessageDigest.isEqual(providedNonce.getBytes(StandardCharsets.UTF_8), nonceBytes)) {
@@ -162,18 +180,18 @@ public final class DaemonIpcServer implements Closeable {
                 reply = Map.of("ok", false, "error", "INTERNAL_ERROR");
             }
             writeResponse(socket, reply);
-        } catch (IOException ex) {
-            // Connection dropped or malformed frame; close cleanly.
+        } catch (IOException | RuntimeException ex) {
+            // Connection dropped, timed out, or malformed frame/JSON; close cleanly and free slot.
             return;
         }
     }
 
     private void writeResponse(SocketChannel socket, Map<String, Object> reply) throws IOException {
         byte[] bytes = jsonMapper.writeValueAsString(reply).getBytes(StandardCharsets.UTF_8);
-        writeFrame(socket, bytes);
+        writeFrame(socket, bytes, DEFAULT_WRITE_TIMEOUT_MS);
     }
 
-    static void writeFrame(SocketChannel channel, byte[] payload) throws IOException {
+    static void writeFrame(SocketChannel channel, byte[] payload, long timeoutMs) throws IOException {
         if (payload.length > MAX_FRAME_BYTES) {
             throw new IOException("IPC frame exceeds max size: " + payload.length);
         }
@@ -181,29 +199,57 @@ public final class DaemonIpcServer implements Closeable {
         buf.putInt(payload.length);
         buf.put(payload);
         buf.flip();
-        while (buf.hasRemaining()) {
-            channel.write(buf);
-        }
+        long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs));
+        channel.configureBlocking(false);
+        transferFullyWithTimeout(channel, buf, deadlineNanos, false);
     }
 
-    static byte[] readFrame(SocketChannel channel) throws IOException {
+    static byte[] readFrame(SocketChannel channel, long timeoutMs) throws IOException {
+        long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs));
+        channel.configureBlocking(false);
         ByteBuffer lenBuf = ByteBuffer.allocate(4);
-        readFully(channel, lenBuf);
+        transferFullyWithTimeout(channel, lenBuf, deadlineNanos, true);
         lenBuf.flip();
         int len = lenBuf.getInt();
         if (len <= 0 || len > MAX_FRAME_BYTES) {
             throw new IOException("Invalid IPC frame length: " + len);
         }
         ByteBuffer body = ByteBuffer.allocate(len);
-        readFully(channel, body);
+        transferFullyWithTimeout(channel, body, deadlineNanos, true);
         return body.array();
     }
 
-    private static void readFully(SocketChannel channel, ByteBuffer buf) throws IOException {
-        while (buf.hasRemaining()) {
-            int n = channel.read(buf);
-            if (n < 0) {
-                throw new EOFException("Unexpected EOF on IPC socket");
+    private static void transferFullyWithTimeout(
+        SocketChannel channel,
+        ByteBuffer buf,
+        long deadlineNanos,
+        boolean reading
+    ) throws IOException {
+        Selector selector = null;
+        try {
+            while (buf.hasRemaining()) {
+                int n = reading ? channel.read(buf) : channel.write(buf);
+                if (reading && n < 0) {
+                    throw new EOFException("Unexpected EOF on IPC socket");
+                }
+                if (n > 0) {
+                    continue;
+                }
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    throw new SocketTimeoutException(reading ? "Timed out reading IPC frame" : "Timed out writing IPC frame");
+                }
+                if (selector == null) {
+                    selector = Selector.open();
+                    channel.register(selector, reading ? SelectionKey.OP_READ : SelectionKey.OP_WRITE);
+                }
+                long waitMs = Math.max(1L, (remainingNanos + 999_999L) / 1_000_000L);
+                selector.select(waitMs);
+                selector.selectedKeys().clear();
+            }
+        } finally {
+            if (selector != null) {
+                selector.close();
             }
         }
     }

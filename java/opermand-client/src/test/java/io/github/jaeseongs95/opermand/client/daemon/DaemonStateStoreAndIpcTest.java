@@ -347,4 +347,305 @@ class DaemonStateStoreAndIpcTest {
             }
         }
     }
+
+    @Test
+    @DisplayName("DaemonStateStore.close() wakes blocked claimNextWake/waitForPendingAfter immediately and guards post-close operations without NPE")
+    void storeCloseWakesBlockedWaitersAndGuardsPostCloseOperations(@TempDir Path dir) throws Exception {
+        Clock clock = Clock.systemUTC();
+        Path stateDir = dir.resolve("close-wake-state");
+        DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, clock, fs).orElseThrow();
+
+        java.util.concurrent.CompletableFuture<Optional<DaemonStateStore.NoticeEntry>> claimWaiter =
+            java.util.concurrent.CompletableFuture.supplyAsync(() -> store.claimNextWake("antigravity", 5_000L, 15_000L));
+        java.util.concurrent.CompletableFuture<List<DaemonStateStore.NoticeEntry>> pendingWaiter =
+            java.util.concurrent.CompletableFuture.supplyAsync(() -> store.waitForPendingAfter("claude-code", SESSION_A, 0L, 15_000L));
+
+        Thread.sleep(60L);
+        long t0 = System.nanoTime();
+        store.close();
+        Optional<DaemonStateStore.NoticeEntry> claimRes = claimWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        List<DaemonStateStore.NoticeEntry> pendingRes = pendingWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+
+        assertThat(claimRes).isEmpty();
+        assertThat(pendingRes).isEmpty();
+        assertThat(elapsedMs).isLessThan(1_000L);
+
+        // Post-close calls return empty for readers and throw IllegalStateException (never NPE) for mutators
+        assertThat(store.claimNextWake("antigravity", 5_000L, 1_000L)).isEmpty();
+        assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 1_000L)).isEmpty();
+        assertThat(store.releaseWakeLease("missing", 0L, "CLOSED")).isEmpty();
+        assertThat(store.reportWakeResult("missing", "REQUESTED", null)).isEmpty();
+        assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1"))
+            .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0))
+            .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> store.ack("codex", SESSION_A, "rcpt", "claim"))
+            .isInstanceOf(IllegalStateException.class);
+        // Post-close compactNow and repeated close are safe no-ops without NPE
+        store.compactNow();
+        store.close();
+    }
+
+    @Test
+    @DisplayName("DaemonIpcServer reaps 64 idle unauthenticated connections on read timeout and DaemonIpcClient bounds hung reads")
+    void ipcServerReapsSlowlorisConnectionsAndClientBoundsHungReads(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("slowloris-state");
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("slowloris-ipc-");
+        exec.setVirtualThreads(true);
+        try (DaemonIpcServer server = new DaemonIpcServer(
+            stateDir,
+            json,
+            fs,
+            exec,
+            req -> Map.of("ok", true, "pong", true),
+            200L
+        )) {
+            JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
+            java.net.SocketAddress addr = "unix".equals(ep.path("transport").asString(""))
+                ? java.net.UnixDomainSocketAddress.of(Path.of(ep.path("path").asString("")))
+                : new java.net.InetSocketAddress("127.0.0.1", ep.path("port").asInt());
+
+            // Hold all 64 concurrent IPC slots with idle unauthenticated sockets sending 0 bytes
+            List<java.nio.channels.SocketChannel> idleSockets = new java.util.ArrayList<>(64);
+            try {
+                for (int i = 0; i < 64; i++) {
+                    java.nio.channels.SocketChannel sc = "unix".equals(ep.path("transport").asString(""))
+                        ? java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX)
+                        : java.nio.channels.SocketChannel.open();
+                    sc.connect(addr);
+                    idleSockets.add(sc);
+                }
+                // Wait just past the 200ms server read timeout so idle slots are forcibly reaped
+                Thread.sleep(350L);
+                DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+                Optional<JsonNode> status = client.send("status", Map.of());
+                assertThat(status).isPresent();
+                assertThat(status.orElseThrow().path("ok").asBoolean()).isTrue();
+                assertThat(status.orElseThrow().path("pong").asBoolean()).isTrue();
+            } finally {
+                for (java.nio.channels.SocketChannel sc : idleSockets) {
+                    try {
+                        sc.close();
+                    } catch (java.io.IOException ignored) {
+                        // best-effort cleanup
+                    }
+                }
+            }
+        }
+
+        // Silent/hung peer server: DaemonIpcClient must time out cleanly and return Optional.empty()
+        Path hungDir = dir.resolve("hung-peer-state");
+        fs.ensureOwnerDirectory(hungDir);
+        try (java.nio.channels.ServerSocketChannel silentServer = java.nio.channels.ServerSocketChannel.open()) {
+            silentServer.bind(new java.net.InetSocketAddress(java.net.InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0));
+            int port = ((java.net.InetSocketAddress) silentServer.getLocalAddress()).getPort();
+            fs.writeAtomicFsync(
+                hungDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":" + port + ",\"nonce\":\"deadbeef\"}\n"
+            );
+            java.util.concurrent.CompletableFuture<java.nio.channels.SocketChannel> accepted =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return silentServer.accept();
+                    } catch (java.io.IOException ex) {
+                        return null;
+                    }
+                });
+            DaemonIpcClient boundedClient = new DaemonIpcClient(hungDir, json, fs, 200L);
+            long t0 = System.nanoTime();
+            Optional<JsonNode> hungReply = boundedClient.send("status", Map.of());
+            long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            assertThat(hungReply).isEmpty();
+            assertThat(elapsedMs).isLessThan(1_500L);
+            java.nio.channels.SocketChannel peer = accepted.get(1, java.util.concurrent.TimeUnit.SECONDS);
+            if (peer != null) {
+                peer.close();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonIpcClient handles corrupt endpoint JSON, escaping AF_UNIX socket paths, and directory socket paths without throwing")
+    void ipcClientHandlesCorruptEndpointAndEscapingUnixSocketPath(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("corrupt-ep-state");
+        fs.ensureOwnerDirectory(stateDir);
+        DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+
+        // 1. Corrupt JSON -> Optional.empty() (no JacksonException propagation)
+        fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{corrupt-json");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        // 2. Non-object JSON array -> Optional.empty()
+        fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "[1,2,3]");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        // 3. AF_UNIX socket path escaping stateDir -> rejected cleanly with Optional.empty()
+        Path outsideSock = dir.resolve("outside.sock");
+        fs.writeAtomicFsync(
+            stateDir.resolve("daemon.endpoint"),
+            "{\"transport\":\"unix\",\"path\":\"" + outsideSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+        );
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        // 4. AF_UNIX socket path pointing to a directory inside stateDir -> rejected cleanly
+        Path dirSock = stateDir.resolve("dir.sock");
+        Files.createDirectories(dirSock);
+        fs.writeAtomicFsync(
+            stateDir.resolve("daemon.endpoint"),
+            "{\"transport\":\"unix\",\"path\":\"" + dirSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+        );
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        // 5. send(command, null) with null fields map and non-object JSON reply from peer -> Optional.empty()
+        assertThat(client.send("status", null)).isEmpty();
+        Path nonObjDir = dir.resolve("non-obj-reply-state");
+        fs.ensureOwnerDirectory(nonObjDir);
+        try (java.nio.channels.ServerSocketChannel rawSrv = java.nio.channels.ServerSocketChannel.open()) {
+            rawSrv.bind(new java.net.InetSocketAddress(java.net.InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0));
+            int port = ((java.net.InetSocketAddress) rawSrv.getLocalAddress()).getPort();
+            fs.writeAtomicFsync(
+                nonObjDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":" + port + ",\"nonce\":\"abc\"}\n"
+            );
+            java.util.concurrent.CompletableFuture<Void> responder = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try (java.nio.channels.SocketChannel peer = rawSrv.accept()) {
+                    DaemonIpcServer.readFrame(peer, 1_000L);
+                    DaemonIpcServer.writeFrame(peer, "[1,2,3]".getBytes(StandardCharsets.UTF_8), 1_000L);
+                } catch (java.io.IOException ignored) {
+                    // closed
+                }
+            });
+            assertThat(new DaemonIpcClient(nonObjDir, json, fs).send("status", null)).isEmpty();
+            responder.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonStateStore covers duplicate watch no-op, missing updateWatchProgress, interrupted wait, invalid fields, truncated WAL, and corrupt timestamps")
+    void storeExtraValidationTruncatedWalAndCorruptTimestamps(@TempDir Path dir) throws Exception {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-06T00:00:00Z"), ZoneOffset.UTC);
+        Path stateDir = dir.resolve("extra-store-state");
+
+        // Directory at daemon.lock fails cleanly with UncheckedIOException
+        Path lockDirState = dir.resolve("dir-lock-state");
+        fs.ensureOwnerDirectory(lockDirState);
+        Files.createDirectories(lockDirState.resolve("daemon.lock"));
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(lockDirState, json, clock, fs))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, clock, fs).orElseThrow()) {
+            // Identical duplicate registerWatch returns existing entry unchanged; blank route defaults to "default"
+            DaemonStateStore.WatchEntry w1 = store.registerWatch("  ", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
+            assertThat(w1.routeName()).isEqualTo("default");
+            DaemonStateStore.WatchEntry wDup = store.registerWatch(null, "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
+            assertThat(wDup).isEqualTo(w1);
+
+            // updateWatchProgress on unknown watchId returns null
+            assertThat(store.updateWatchProgress("missing-watch-id", OP_ID, OP_KEY, "srv-1", 1L, "ACTIVE")).isNull();
+
+            // Invalid routeName, requestId, operationKey, and ack parameters rejected
+            assertThatThrownBy(() -> store.registerWatch("bad route!", "codex", SESSION_A, OP_ID, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, "not-48-hex", null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, null, "short", null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, "bad-id", null, "srv", "COMPLETED", 0))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, null, "claim"))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, "rcpt", null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, "rcpt", " "))
+                .isInstanceOf(IllegalArgumentException.class);
+
+            // Interrupted waitForPendingAfter restores interrupt flag and returns cleanly
+            Thread.currentThread().interrupt();
+            try {
+                assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 500L)).isEmpty();
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+        }
+
+        // Snapshot with corrupt wakeLeaseUntil, null wakeLeaseUntil on DISPATCHING, and corrupt createdAt recovers safely
+        Path snapCorruptDir = dir.resolve("snap-corrupt-ts");
+        fs.ensureOwnerDirectory(snapCorruptDir);
+        fs.writeAtomicFsync(snapCorruptDir.resolve("state.1.snap"), """
+            {
+              "schemaVersion": 1,
+              "generation": 1,
+              "nextSeq": 3,
+              "watches": [],
+              "notices": [
+                {
+                  "seq": 1, "receipt": "11111111-1111-4111-8111-111111111111", "claim": "c1",
+                  "routeName": "prod", "host": "antigravity", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv",
+                  "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
+                  "createdAt": "not-an-instant", "wakeState": "DISPATCHING",
+                  "wakeLeaseUntil": null, "wakeAttempts": 1, "wakeReason": null, "ackedAt": null
+                },
+                {
+                  "seq": 2, "receipt": "22222222-2222-4222-8222-222222222222", "claim": "c2",
+                  "routeName": "prod", "host": "antigravity", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv",
+                  "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
+                  "createdAt": "not-an-instant", "wakeState": "DISPATCHING",
+                  "wakeLeaseUntil": "not-an-instant", "wakeAttempts": 1, "wakeReason": null, "ackedAt": null
+                }
+              ]
+            }
+            """.formatted(SESSION_A, OP_ID, SESSION_B, "b".repeat(48)));
+        try (DaemonStateStore recovered = DaemonStateStore.tryOpen(snapCorruptDir, json, clock, fs).orElseThrow()) {
+            // Both null and unparseable wakeLeaseUntil are treated as expired and reclaimed cleanly
+            assertThat(recovered.claimNextWake("antigravity", 1_000L, 0L)).isPresent();
+            assertThat(recovered.claimNextWake("antigravity", 1_000L, 0L)).isPresent();
+            recovered.compactNow();
+        }
+
+        // Truncated WAL header (<8 bytes) and truncated WAL body (declared len > actual bytes) are truncated cleanly
+        for (int kind = 0; kind < 2; kind++) {
+            Path truncDir = dir.resolve("trunc-wal-" + kind);
+            try (DaemonStateStore s = DaemonStateStore.tryOpen(truncDir, json, clock, fs).orElseThrow()) {
+                s.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv");
+            }
+            Path wal = truncDir.resolve("state.1.wal");
+            try (FileChannel ch = FileChannel.open(wal, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+                if (kind == 0) {
+                    ch.write(ByteBuffer.wrap(new byte[]{0, 0, 1})); // truncated 3-byte header
+                } else {
+                    ch.write(ByteBuffer.allocate(10).putInt(500).putInt(0).putShort((short) 0x7B7D).flip()); // truncated body
+                }
+                ch.force(true);
+            }
+            try (DaemonStateStore recovered = DaemonStateStore.tryOpen(truncDir, json, clock, fs).orElseThrow()) {
+                assertThat(recovered.activeWatches()).hasSize(1);
+            }
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("windows-only")
+    @DisplayName("DaemonIpcClient rejects Windows NTFS junction stateDir cleanly without following reparse point")
+    void ipcClientRejectsWindowsJunctionStateDir(@TempDir Path dir) throws Exception {
+        Path realDir = dir.resolve("real-ipc-state");
+        fs.ensureOwnerDirectory(realDir);
+        fs.writeAtomicFsync(
+            realDir.resolve("daemon.endpoint"),
+            "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":1,\"nonce\":\"abc\"}\n"
+        );
+        Path juncDir = dir.resolve("junc-ipc-state");
+        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncDir.toString(), realDir.toString())
+            .redirectErrorStream(true).start();
+        assertThat(proc.waitFor()).isZero();
+        try {
+            DaemonIpcClient client = new DaemonIpcClient(juncDir, json, fs);
+            assertThat(client.send("status", Map.of())).isEmpty();
+        } finally {
+            Files.deleteIfExists(juncDir);
+        }
+    }
 }

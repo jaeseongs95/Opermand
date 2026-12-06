@@ -99,5 +99,30 @@ class HookLauncherTest {
             }
         });
         assertThat(freshLauncher.ensureResident(freshCfg, freshWorkDir.resolve("watchers/w.pid")).pid()).isEqualTo(6001L);
+
+        // Regular file passed as workingDirectory fails cleanly with UncheckedIOException
+        Path fileAsWorkDir = tempDir.resolve("file-as-workdir");
+        Files.writeString(fileAsWorkDir, "not-a-dir", StandardCharsets.UTF_8);
+        AutostartConfig badWorkDirCfg = new AutostartConfig("opermand-watch-bad", exe, List.of("watch.mjs"), tempDir.toAbsolutePath(), fileAsWorkDir);
+        assertThatThrownBy(() -> launcher.ensureResident(badWorkDirCfg, tempDir.resolve("bad-wd.pid")))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("working directory");
+
+        // Windows NTFS junction ancestor for PID file is rejected fail-closed without writing outside boundary
+        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
+            Path outside = tempDir.resolve("outside-pid-dir");
+            Files.createDirectories(outside);
+            Path junc = tempDir.resolve("pid-junc");
+            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junc.toString(), outside.toString())
+                .redirectErrorStream(true).start();
+            assertThat(proc.waitFor()).isZero();
+            try {
+                assertThatThrownBy(() -> launcher.ensureResident(config, junc.resolve("resident.pid")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("junction");
+            } finally {
+                Files.deleteIfExists(junc);
+            }
+        }
     }
 }

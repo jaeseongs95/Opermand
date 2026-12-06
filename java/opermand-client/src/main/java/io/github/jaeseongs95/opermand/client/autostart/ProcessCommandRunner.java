@@ -108,14 +108,20 @@ public final class ProcessCommandRunner implements CommandRunner {
 
     @Override
     public long spawnDetached(List<String> command, Path workingDirectory) {
+        return spawnDetached(command, workingDirectory, Set.of());
+    }
+
+    @Override
+    public long spawnDetached(List<String> command, Path workingDirectory, Set<String> preserveEnvKeys) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(workingDirectory, "workingDirectory");
+        Objects.requireNonNull(preserveEnvKeys, "preserveEnvKeys");
         if (command.isEmpty()) {
             throw new IllegalArgumentException("command must not be empty");
         }
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
-            scrubEnvironment(pb.environment(), Set.of());
+            scrubEnvironment(pb.environment(), preserveEnvKeys);
             pb.directory(workingDirectory.toFile());
             pb.redirectInput(ProcessBuilder.Redirect.from(nullDevice()));
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
@@ -126,7 +132,7 @@ public final class ProcessCommandRunner implements CommandRunner {
         }
     }
 
-    private static void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
+    static void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
         Set<String> preservedUpper = preserveEnvKeys.stream()
             .filter(Objects::nonNull)
             .map(k -> k.toUpperCase(Locale.ROOT))

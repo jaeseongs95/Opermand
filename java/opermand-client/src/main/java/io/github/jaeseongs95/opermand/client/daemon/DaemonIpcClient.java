@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.client.daemon;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.StandardProtocolFamily;
@@ -8,12 +9,14 @@ import java.net.UnixDomainSocketAddress;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -22,25 +25,39 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class DaemonIpcClient {
 
+    static final long DEFAULT_READ_TIMEOUT_BUFFER_MS = 5_000L;
+    private static final long MAX_IPC_WAIT_HINT_MS = 60_000L;
+
     private final Path stateDir;
     private final JsonMapper jsonMapper;
     private final SafeFilesystem fs;
+    private final long readTimeoutBufferMs;
 
     public DaemonIpcClient(Path stateDir, JsonMapper jsonMapper, SafeFilesystem fs) {
+        this(stateDir, jsonMapper, fs, DEFAULT_READ_TIMEOUT_BUFFER_MS);
+    }
+
+    DaemonIpcClient(Path stateDir, JsonMapper jsonMapper, SafeFilesystem fs, long readTimeoutBufferMs) {
         this.stateDir = Objects.requireNonNull(stateDir, "stateDir").toAbsolutePath().normalize();
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.fs = Objects.requireNonNull(fs, "fs");
+        this.readTimeoutBufferMs = Math.clamp(readTimeoutBufferMs, 50L, 30_000L);
     }
 
     /** Sends an authenticated IPC command to the running daemon; returns empty if no daemon is reachable. */
     public Optional<JsonNode> send(String command, Map<String, Object> fields) {
         Objects.requireNonNull(command, "command");
-        Path endpointFile = stateDir.resolve("daemon.endpoint");
-        if (!fs.isSafeRegularFile(endpointFile)) {
-            return Optional.empty();
-        }
         try {
+            fs.rejectSymlinkChain(stateDir);
+            fs.rejectReparsePoint(stateDir, true);
+            Path endpointFile = stateDir.resolve("daemon.endpoint");
+            if (!fs.isSafeRegularFile(endpointFile)) {
+                return Optional.empty();
+            }
             JsonNode endpoint = jsonMapper.readTree(Files.readString(endpointFile, StandardCharsets.UTF_8));
+            if (endpoint == null || !endpoint.isObject()) {
+                return Optional.empty();
+            }
             String transport = endpoint.path("transport").asString("");
             String nonce = endpoint.path("nonce").asString("");
             if (nonce.isBlank()) {
@@ -53,15 +70,32 @@ public final class DaemonIpcClient {
                 request.putAll(fields);
             }
             byte[] payload = jsonMapper.writeValueAsString(request).getBytes(StandardCharsets.UTF_8);
+            long readTimeoutMs = computeReadTimeoutMs(fields);
 
             try (SocketChannel ch = openSocket(transport, endpoint)) {
-                DaemonIpcServer.writeFrame(ch, payload);
-                byte[] replyBytes = DaemonIpcServer.readFrame(ch);
-                return Optional.of(jsonMapper.readTree(new String(replyBytes, StandardCharsets.UTF_8)));
+                DaemonIpcServer.writeFrame(ch, payload, readTimeoutBufferMs);
+                byte[] replyBytes = DaemonIpcServer.readFrame(ch, readTimeoutMs);
+                JsonNode reply = jsonMapper.readTree(new String(replyBytes, StandardCharsets.UTF_8));
+                return reply != null && reply.isObject() ? Optional.of(reply) : Optional.empty();
             }
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException | IllegalArgumentException | UncheckedIOException ex) {
             return Optional.empty();
         }
+    }
+
+    private long computeReadTimeoutMs(Map<String, Object> fields) {
+        long hintMs = 0L;
+        if (fields != null) {
+            hintMs = Math.max(extractLongHint(fields.get("timeoutMs")), extractLongHint(fields.get("waitMs")));
+        }
+        return Math.clamp(hintMs, 0L, MAX_IPC_WAIT_HINT_MS) + readTimeoutBufferMs;
+    }
+
+    private static long extractLongHint(Object value) {
+        if (value instanceof Number num) {
+            return num.longValue();
+        }
+        return 0L;
     }
 
     private SocketChannel openSocket(String transport, JsonNode endpoint) throws IOException {
@@ -70,8 +104,16 @@ public final class DaemonIpcClient {
             if (pathStr.isBlank()) {
                 throw new IOException("Missing unix socket path in daemon.endpoint");
             }
+            Path sockPath = Path.of(pathStr).toAbsolutePath().normalize();
+            if (!Objects.equals(sockPath.getParent(), stateDir)) {
+                throw new IOException("Unix socket path escapes daemon state directory: " + sockPath);
+            }
+            fs.rejectSymlinkChain(stateDir);
+            if (Files.isSymbolicLink(sockPath) || Files.isDirectory(sockPath, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Refusing symlink or directory at unix socket path: " + sockPath);
+            }
             SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
-            ch.connect(UnixDomainSocketAddress.of(Path.of(pathStr)));
+            ch.connect(UnixDomainSocketAddress.of(sockPath));
             return ch;
         }
         if ("loopback".equals(transport)) {

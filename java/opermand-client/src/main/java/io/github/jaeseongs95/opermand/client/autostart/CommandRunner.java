@@ -18,6 +18,10 @@ public interface CommandRunner {
 
     long spawnDetached(List<String> command, Path workingDirectory);
 
+    default long spawnDetached(List<String> command, Path workingDirectory, Set<String> preserveEnvKeys) {
+        return spawnDetached(command, workingDirectory);
+    }
+
     record CommandResult(int exitCode, String stdout, String stderr) {
     }
 }

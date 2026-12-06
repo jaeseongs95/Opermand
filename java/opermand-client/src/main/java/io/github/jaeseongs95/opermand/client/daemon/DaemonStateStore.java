@@ -69,6 +69,7 @@ public final class DaemonStateStore implements Closeable {
     private FileChannel walChannel;
     private int walRecordsSinceSnapshot;
     private long nextSeq;
+    private boolean closed;
 
     private final Map<String, WatchEntry> watchesById = new LinkedHashMap<>();
     private final Map<String, NoticeEntry> noticesByReceipt = new LinkedHashMap<>();
@@ -142,6 +143,9 @@ public final class DaemonStateStore implements Closeable {
         }
         String normTarget = normalizeOptionalTarget(target);
         synchronized (monitor) {
+            if (closed) {
+                throw new IllegalStateException("DaemonStateStore is closed");
+            }
             WatchEntry existing = findMatchingWatchLocked(normRoute, host, sessionId, normId, normKey);
             Instant now = clock.instant();
             if (existing != null) {
@@ -190,6 +194,9 @@ public final class DaemonStateStore implements Closeable {
         String nextStatus
     ) {
         synchronized (monitor) {
+            if (closed) {
+                return null;
+            }
             WatchEntry current = watchesById.get(watchId);
             if (current == null) {
                 return null;
@@ -257,6 +264,9 @@ public final class DaemonStateStore implements Closeable {
         String naturalKey = naturalNoticeKey(host, sessionId, normRoute, normId, normOutcome);
 
         synchronized (monitor) {
+            if (closed) {
+                throw new IllegalStateException("DaemonStateStore is closed");
+            }
             String existingReceipt = naturalNoticeKeyToReceipt.get(naturalKey);
             if (existingReceipt != null) {
                 return new RecordOutcome(false, noticesByReceipt.get(existingReceipt));
@@ -322,7 +332,7 @@ public final class DaemonStateStore implements Closeable {
         synchronized (monitor) {
             while (true) {
                 List<NoticeEntry> ready = listPending(host, sessionId, afterSeq);
-                if (!ready.isEmpty()) {
+                if (!ready.isEmpty() || closed) {
                     return ready;
                 }
                 long remainingNanos = deadlineNanos - System.nanoTime();
@@ -362,6 +372,9 @@ public final class DaemonStateStore implements Closeable {
         long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(clampedWaitMs);
         synchronized (monitor) {
             while (true) {
+                if (closed) {
+                    return Optional.empty();
+                }
                 Instant now = clock.instant();
                 long nearestExpiryWaitMs = 1_000L;
                 for (NoticeEntry n : noticesByReceipt.values()) {
@@ -416,6 +429,9 @@ public final class DaemonStateStore implements Closeable {
         Objects.requireNonNull(receipt, "receipt");
         long boundedDelayMs = Math.clamp(retryAfterMs, 0L, 30_000L);
         synchronized (monitor) {
+            if (closed) {
+                return Optional.empty();
+            }
             NoticeEntry current = noticesByReceipt.get(receipt);
             if (current == null || current.ackedAt() != null || !"DISPATCHING".equals(current.wakeState())) {
                 return Optional.empty();
@@ -450,6 +466,9 @@ public final class DaemonStateStore implements Closeable {
             throw new IllegalArgumentException("Unsupported wakeState: " + wakeState);
         }
         synchronized (monitor) {
+            if (closed) {
+                return Optional.empty();
+            }
             NoticeEntry current = noticesByReceipt.get(receipt);
             if (current == null) {
                 return Optional.empty();
@@ -472,6 +491,9 @@ public final class DaemonStateStore implements Closeable {
             throw new IllegalArgumentException("receipt and claim are required for ack");
         }
         synchronized (monitor) {
+            if (closed) {
+                throw new IllegalStateException("DaemonStateStore is closed");
+            }
             NoticeEntry current = noticesByReceipt.get(receipt);
             if (current == null) {
                 throw new IllegalArgumentException("Receipt not found: " + receipt);
@@ -498,13 +520,26 @@ public final class DaemonStateStore implements Closeable {
     /** Forces compaction into a new generation snapshot {@code state.<gen+1>.snap} and prunes expired ACKed notices. */
     public void compactNow() {
         synchronized (monitor) {
+            if (closed) {
+                return;
+            }
             compactLocked();
+        }
+    }
+
+    /** Signals shutdown so any blocked long-poll callers wake immediately before IPC/lock teardown completes. */
+    void beginShutdown() {
+        synchronized (monitor) {
+            closed = true;
+            monitor.notifyAll();
         }
     }
 
     @Override
     public void close() throws IOException {
         synchronized (monitor) {
+            closed = true;
+            monitor.notifyAll();
             IOException first = null;
             if (walChannel != null) {
                 try {
@@ -649,6 +684,9 @@ public final class DaemonStateStore implements Closeable {
     }
 
     private void applyAndPersistLocked(String op, Object payload) {
+        if (closed || walChannel == null) {
+            throw new IllegalStateException("DaemonStateStore is closed");
+        }
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("op", op);
         envelope.put("payload", payload);
