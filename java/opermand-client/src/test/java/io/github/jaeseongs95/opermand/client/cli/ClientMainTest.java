@@ -780,13 +780,13 @@ class ClientMainTest {
                   "origin": "https://prod.example.test",
                   "tokenFile": "%s",
                   "cloudflared": "%s",
-                  "mcpServers": ["prod_server_mcp"]
+                  "servers": ["prod_server_mcp"]
                 },
                 {
                   "name": "missing-tok",
                   "origin": "https://missing.example.test",
                   "tokenEnv": "UNSET_ROUTE_TOKEN",
-                  "mcpServers": ["missing_mcp"]
+                  "servers": ["missing_mcp"]
                 }
               ]
             }
@@ -864,6 +864,12 @@ class ClientMainTest {
         // Start a real in-process ResidentDaemon and test doctor + daemon-only ack + PostToolUse daemon watch registration
         io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig loadedCfg =
             io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig.load(watchCfg, JSON);
+        assertThat(loadedCfg.matchTool("call_mcp_tool", "prod_server_mcp", "submit"))
+            .isPresent()
+            .get()
+            .extracting(io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig.Route::name)
+            .isEqualTo("prod");
+        assertThat(loadedCfg.matchTool("call_mcp_tool", "unknown_mcp", "submit")).isEmpty();
         io.github.jaeseongs95.opermand.client.watch.OperationObserver stubObs = new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
             @Override
             public ObservedOperation observeById(URI adminOrigin, String authorizationHeader, String requestId, long waitMs) {
@@ -907,6 +913,182 @@ class ClientMainTest {
         }
     }
 
+    @Test
+    @DisplayName("Covers hook tool_response envelope variants, token source validation, origin guards, waiter PID slots, and custom event output")
+    void hookEnvelopesTokenSourcesWaiterSlotsAndCustomEventBoundaries(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("env-state").resolve("completion-inbox.jsonl");
+        Path fakeJar = tempDir.resolve("opermand-client.jar");
+        Files.writeString(fakeJar, "jar", StandardCharsets.UTF_8);
+        Path goodTok = tempDir.resolve("good.tok");
+        Files.writeString(goodTok, "file-tok-123\n", StandardCharsets.UTF_8);
+        Path emptyTok = tempDir.resolve("empty.tok");
+        Files.writeString(emptyTok, "   \n", StandardCharsets.UTF_8);
+
+        java.util.List<java.util.List<String>> spawned = new java.util.ArrayList<>();
+        io.github.jaeseongs95.opermand.client.autostart.CommandRunner recRunner = new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+            @Override public CommandResult run(java.util.List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
+                spawned.add(command);
+                return 7000L + spawned.size();
+            }
+        };
+
+        // 1. Token resolution boundaries: --token-file (valid/empty/missing), --token-stdin (valid/empty), --token-env (valid/invalid/unset)
+        StandardEnvironment env = testEnv(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "http://127.0.0.1:8080",
+            "MY_CUSTOM_TOK", "env-tok-val"
+        ));
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-file", goodTok.toString()).out).contains("\"tokenConfigured\":true");
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-file", emptyTok.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(env, new ByteArrayInputStream("stdin-tok-1\n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-stdin").out).contains("\"tokenConfigured\":true");
+        assertThat(invoke(env, new ByteArrayInputStream("  \n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-stdin").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "MY_CUSTOM_TOK").out).contains("\"tokenConfigured\":true");
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "UNSET_VAR").out).contains("\"tokenConfigured\":false");
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name").exitCode).isEqualTo(1);
+
+        // 2. Origin boundaries: localhost, [::1], remote http rejected, https missing host rejected, fragment rejected
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://localhost:8080").exitCode).isZero();
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://[::1]:8080").exitCode).isZero();
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://remote.example.test").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https:///no-host").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test#frag").exitCode).isEqualTo(1);
+
+        // 3. Hook tool_response envelope variants: stringified JSON, structuredContent.data.request, content[].text, and ignored non-pending/invalid shapes
+        String id1 = "1".repeat(48);
+        String id2 = "2".repeat(48);
+        String id3 = "3".repeat(48);
+        StandardEnvironment watchEnv = testEnv(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok-1"
+        ));
+        String stringResp = """
+            {"session_id":"s-env","hook_event_name":"PostToolUse","tool_name":"mcp_portal:submit","tool_response":"{\\"ok\\":true,\\"data\\":{\\"id\\":\\"%s\\",\\"state\\":\\"PENDING\\",\\"targetId\\":\\"srv-1\\"}}"}
+            """.formatted(id1);
+        assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(stringResp.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+
+        String structResp = """
+            {"session_id":"s-env","hook_event_name":"PostToolUse","tool_name":"mcp:opermand/files","tool_result":{"structuredContent":{"ok":true,"data":{"request":{"id":"%s","state":"PENDING","operationKey":"struct_op_key_0001"}}}}}
+            """.formatted(id2);
+        assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(structResp.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+
+        String contentTextResp = """
+            {"session_id":"s-env","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool","tool_input":{"server_name":"portal_srv","tool_name":"opermand.submit"},"response":{"content":[{"type":"text","text":"{\\"ok\\":true,\\"data\\":{\\"id\\":\\"%s\\",\\"state\\":\\"RUNNING\\"}}"}]}}
+            """.formatted(id3);
+        assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(contentTextResp.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+        assertThat(spawned).hasSize(3);
+
+        // Ignored responses: ok:false, terminal COMPLETED, invalid state, bad id, non-object array -> no new watch spawned
+        for (String ignored : java.util.List.of(
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":false,\"data\":{\"id\":\"" + "4".repeat(48) + "\",\"state\":\"PENDING\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "4".repeat(48) + "\",\"state\":\"COMPLETED\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "4".repeat(48) + "\",\"state\":\"BOGUS_STATE\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"short\",\"state\":\"PENDING\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":[1,2,3]}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{}}"
+        )) {
+            assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(ignored.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+        }
+        assertThat(spawned).hasSize(3);
+
+        // 4. Custom non-standard hook event emits generic JSON notices payload & corrupt/live waiter slot PID handling
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-custom",
+            "--request-id", id1, "--receipt", "r-cust", "--claim", "c-cust"
+        ).exitCode).isZero();
+        InvocationResult customEvent = invoke(watchEnv,
+            new ByteArrayInputStream("{\"session_id\":\"s-custom\",\"hook_event_name\":\"Notification\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(customEvent.exitCode).isZero();
+        assertThat(customEvent.out).contains("\"host\":\"codex\"", "\"event\":\"Notification\"", "\"notices\"");
+
+        // Pre-populate waiter PID file with parent process PID (alive, != current PID) -> --wait skips cleanly; corrupt PID file is overwritten
+        String hash = new Sha256Digester().digestUtf8("claude-code|s-wait-slot").hex().substring(0, 24);
+        Path waiterPid = inboxFile.getParent().resolve("waiters").resolve("wait-" + hash + ".pid");
+        Files.createDirectories(waiterPid.getParent());
+        long parentPid = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(-1L);
+        if (parentPid > 0L) {
+            Files.writeString(waiterPid, Long.toString(parentPid), StandardCharsets.UTF_8);
+            InvocationResult skippedWait = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "--inbox", inboxFile.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "100");
+            assertThat(skippedWait.exitCode).isZero();
+            assertThat(Files.readString(waiterPid, StandardCharsets.UTF_8).trim()).isEqualTo(Long.toString(parentPid));
+        }
+        Files.writeString(waiterPid, "not-a-pid", StandardCharsets.UTF_8);
+        InvocationResult corruptPidWait = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "20");
+        assertThat(corruptPidWait.exitCode).isZero();
+        assertThat(Files.exists(waiterPid)).isFalse();
+
+        // 5. CLI/flag/subcommand error boundaries: --token forbidden, unknown flag, missing flag value,
+        // --token-stdin in hook mode, --wait without session, relay unsupported host, autostart validation,
+        // watch --route without config / unknown route, and default inbox env resolution order.
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--token", "leaked").exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--no-such-flag").exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--origin").exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "--host", "codex", "--token-stdin", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "--host", "claude-code", "--wait", "--wait-timeout-ms", "10", "--inbox", inboxFile.toString()).exitCode).isZero();
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "relay", "--host", "codex", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "badaction", "--platform", "linux", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "register", "--platform", "solaris", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", id1, "--host", "codex", "--session", "s-r", "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+
+        Path cfgFile = tempDir.resolve("routes-bound.json");
+        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"MISSING_PROD_TOK\"}]}", StandardCharsets.UTF_8);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+
+        // Origin rejections: userinfo, query string, non-http scheme
+        for (String badOrigin : java.util.List.of(
+            "https://user:pass@portal.example.test",
+            "https://portal.example.test?a=1",
+            "ftp://127.0.0.1:21"
+        )) {
+            assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", badOrigin).exitCode).isEqualTo(1);
+        }
+
+        // Default inbox path fallback order: LOCALAPPDATA -> XDG_STATE_HOME -> HOME -> error when all absent
+        assertThat(invoke(testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("lad").toString())), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").out).contains("opermand-client");
+        assertThat(invoke(testEnv(Map.of("XDG_STATE_HOME", tempDir.resolve("xdg").toString())), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").out).contains("opermand-client");
+        assertThat(invoke(testEnv(Map.of("HOME", tempDir.resolve("home").toString())), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").out).contains("opermand-client");
+        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").exitCode).isEqualTo(1);
+    }
+
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
@@ -941,6 +1123,380 @@ class ClientMainTest {
         );
         int code = cmd.run(args);
         return new InvocationResult(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("windows-only")
+    @DisplayName("selectBackgroundJavaBinary rejects Windows NTFS junction ancestors and UNC/device paths without admin privileges")
+    void selectBackgroundJavaBinaryRejectsWindowsJunctionAncestorAndUnsafePaths(@TempDir Path tempDir) throws Exception {
+        Path outsideBin = tempDir.resolve("outside-bin");
+        Files.createDirectories(outsideBin);
+        Files.writeString(outsideBin.resolve("java.exe"), "bin", StandardCharsets.UTF_8);
+        Files.writeString(outsideBin.resolve("javaw.exe"), "bin", StandardCharsets.UTF_8);
+
+        Path juncBin = tempDir.resolve("junc-bin");
+        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncBin.toString(), outsideBin.toString())
+            .redirectErrorStream(true).start();
+        assertThat(proc.waitFor()).isZero();
+        try {
+            assertThat(ClientCommand.selectBackgroundJavaBinary(juncBin.resolve("java.exe"))).isNull();
+            assertThat(ClientCommand.selectBackgroundJavaBinary(juncBin.resolve("javaw.exe"))).isNull();
+        } finally {
+            Files.deleteIfExists(juncBin);
+        }
+
+        // UNC, mixed-slash UNC, and reserved Windows device names must be rejected
+        assertThat(ClientCommand.selectBackgroundJavaBinary(Path.of("\\\\127.0.0.1\\c$\\java.exe"))).isNull();
+        assertThat(ClientCommand.selectBackgroundJavaBinary(tempDir.resolve("CON.exe"))).isNull();
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("fs-links")
+    @DisplayName("selectBackgroundJavaBinary rejects POSIX symlink ancestors and symlinked javaw")
+    void selectBackgroundJavaBinaryRejectsPosixSymlinkAncestor(@TempDir Path tempDir) throws Exception {
+        Path outsideBin = tempDir.resolve("outside-bin");
+        Files.createDirectories(outsideBin);
+        Files.writeString(outsideBin.resolve("java"), "bin", StandardCharsets.UTF_8);
+        Path linkBin = tempDir.resolve("link-bin");
+        Files.createSymbolicLink(linkBin, outsideBin);
+        assertThat(ClientCommand.selectBackgroundJavaBinary(linkBin.resolve("java"))).isNull();
+    }
+
+    @Test
+    @DisplayName("ClientCommand uses monotonic nanoClock immune to wall-clock jumps and bounds daemon --stop timeout cleanly")
+    void daemonWaitNextIsImmuneToWallClockJumpAndDaemonStopTimesOutCleanly(@TempDir Path tempDir) throws Exception {
+        Path stateDir = tempDir.resolve("mono-state");
+        Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
+        io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem fs =
+            new io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem();
+        java.util.concurrent.atomic.AtomicReference<Instant> wallNow =
+            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T00:00:00Z"));
+        Clock jumpingWallClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return wallNow.get(); }
+        };
+        java.util.concurrent.atomic.AtomicLong monoNanos = new java.util.concurrent.atomic.AtomicLong(1_000_000_000L);
+        java.util.concurrent.atomic.AtomicInteger waitCalls = new java.util.concurrent.atomic.AtomicInteger();
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec =
+            new org.springframework.core.task.SimpleAsyncTaskExecutor("mono-ipc-");
+
+        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer mockSrv =
+                 new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(stateDir, JSON, fs, exec, req -> {
+                     String cmd = req.path("command").asString("");
+                     if ("wait_next".equals(cmd)) {
+                         int call = waitCalls.incrementAndGet();
+                         if (call == 1) {
+                             // Simulate a +120s NTP wall-clock jump forward during poll #1 while monotonic clock only advances 20ms
+                             wallNow.set(wallNow.get().plusSeconds(120));
+                             monoNanos.addAndGet(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(20L));
+                             return Map.of("ok", true, "currentSeq", 0L, "pending", java.util.List.of());
+                         }
+                         monoNanos.addAndGet(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(20L));
+                         return Map.of("ok", true, "currentSeq", 1L, "pending", java.util.List.of(Map.ofEntries(
+                             Map.entry("receipt", "11111111-1111-4111-8111-111111111111"),
+                             Map.entry("claim", "22222222-2222-4222-8222-222222222222"),
+                             Map.entry("host", "claude-code"),
+                             Map.entry("sessionId", "s-mono"),
+                             Map.entry("requestId", "d".repeat(48)),
+                             Map.entry("operationKey", "mono_clock_jump_op_0001"),
+                             Map.entry("target", "srv-1"),
+                             Map.entry("outcome", "COMPLETED"),
+                             Map.entry("exitCode", 0),
+                             Map.entry("terminal", true),
+                             Map.entry("createdAt", "2026-12-06T00:00:01Z")
+                         )));
+                     }
+                     if ("shutdown".equals(cmd)) {
+                         // Deliberately stay alive without closing server to test daemon --stop timeout confirmation
+                         return Map.of("ok", true, "stopping", true, "pid", ProcessHandle.current().pid());
+                     }
+                     return Map.of("ok", true);
+                 })) {
+            java.util.Objects.requireNonNull(mockSrv);
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+            ClientCommand waitCmd = new ClientCommand(
+                testEnv(Map.of()),
+                JSON,
+                jumpingWallClock,
+                new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(),
+                new StubTransport(),
+                new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                    @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                    @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+                },
+                new Sha256Digester(),
+                new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+                ms -> {},
+                50L,
+                monoNanos::get
+            );
+            int waitExit = waitCmd.run(new String[]{
+                "--host", "claude-code", "--session", "s-mono", "--wait", "--wait-timeout-ms", "500",
+                "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()
+            });
+            assertThat(waitExit).isEqualTo(2);
+            assertThat(waitCalls.get()).isEqualTo(2);
+            assertThat(errBuf.toString(StandardCharsets.UTF_8)).contains("d".repeat(48));
+
+            // Now test daemon --stop timeout when daemon ignores shutdown and stays reachable
+            java.util.concurrent.atomic.AtomicLong fastStopNanos = new java.util.concurrent.atomic.AtomicLong(0L);
+            ByteArrayOutputStream stopOut = new ByteArrayOutputStream();
+            ByteArrayOutputStream stopErr = new ByteArrayOutputStream();
+            ClientCommand stopCmd = new ClientCommand(
+                testEnv(Map.of()),
+                JSON,
+                FIXED_CLOCK,
+                new PrintStream(stopOut, true, StandardCharsets.UTF_8),
+                new PrintStream(stopErr, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(),
+                new StubTransport(),
+                new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                    @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                    @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+                },
+                new Sha256Digester(),
+                new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+                ms -> fastStopNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)),
+                50L,
+                fastStopNanos::get
+            );
+            int stopExit = stopCmd.run(new String[]{
+                "daemon", "--stop", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()
+            });
+            assertThat(stopExit).isEqualTo(1);
+            JsonNode stopJson = JSON.readTree(stopOut.toString(StandardCharsets.UTF_8));
+            assertThat(stopJson.path("ok").asBoolean()).isFalse();
+            assertThat(stopJson.path("stopped").asBoolean()).isFalse();
+            assertThat(stopJson.path("timedOut").asBoolean()).isTrue();
+
+            // Interrupt during daemon --stop wait restores interrupt flag and returns timedOut=true
+            ByteArrayOutputStream intOut = new ByteArrayOutputStream();
+            ByteArrayOutputStream intErr = new ByteArrayOutputStream();
+            ClientCommand intStopCmd = new ClientCommand(
+                testEnv(Map.of()), JSON, FIXED_CLOCK,
+                new PrintStream(intOut, true, StandardCharsets.UTF_8),
+                new PrintStream(intErr, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(), new StubTransport(),
+                new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                    @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                    @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+                },
+                new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+                ms -> { throw new InterruptedException("cancel-stop"); }, 50L, System::nanoTime
+            );
+            try {
+                assertThat(intStopCmd.run(new String[]{
+                    "daemon", "--stop", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()
+                })).isEqualTo(1);
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+        }
+
+        // selectBackgroundJavaBinary rejects non-root directory and UNC root; daemon --stop with dead external PID & held->released lock succeeds
+        assertThat(ClientCommand.selectBackgroundJavaBinary(tempDir)).isNull();
+        Path lockStateDir = tempDir.resolve("lock-stop-state");
+        fs.ensureOwnerDirectory(lockStateDir);
+        Path lockFile = lockStateDir.resolve("daemon.lock");
+        java.nio.channels.FileChannel lockCh = java.nio.channels.FileChannel.open(
+            lockFile,
+            java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.WRITE
+        );
+        java.nio.channels.FileLock heldLock = lockCh.lock();
+        java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> srvRef =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer oneShotSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(lockStateDir, JSON, fs, exec, req -> {
+                    if ("shutdown".equals(req.path("command").asString(""))) {
+                        exec.execute(() -> {
+                            try {
+                                srvRef.get().close();
+                            } catch (java.io.IOException ignored) {
+                                // closed
+                            }
+                        });
+                        return Map.of("ok", true, "stopping", true, "pid", 999_999_999L);
+                    }
+                    return Map.of("ok", true);
+                });
+            srvRef.set(oneShotSrv);
+            java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
+            ByteArrayOutputStream lockStopOut = new ByteArrayOutputStream();
+            ClientCommand lockStopCmd = new ClientCommand(
+                testEnv(Map.of()), JSON, FIXED_CLOCK,
+                new PrintStream(lockStopOut, true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(), new StubTransport(),
+                new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                    @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                    @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+                },
+                new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+                ms -> {
+                    if (polls.incrementAndGet() >= 2 && lockCh.isOpen()) {
+                        try {
+                            heldLock.release();
+                            lockCh.close();
+                        } catch (java.io.IOException ignored) {
+                            // released
+                        }
+                    }
+                    Thread.sleep(10L);
+                }, 50L, System::nanoTime
+            );
+            assertThat(lockStopCmd.run(new String[]{
+                "daemon", "--stop", "--state-dir", lockStateDir.toString(), "--inbox", lockStateDir.resolve("inbox.jsonl").toString()
+            })).isZero();
+            assertThat(JSON.readTree(lockStopOut.toString(StandardCharsets.UTF_8)).path("stopped").asBoolean()).isTrue();
+            assertThat(polls.get()).isGreaterThanOrEqualTo(2);
+        } finally {
+            if (lockCh.isOpen()) {
+                lockCh.close();
+            }
+        }
+
+        // call_mcp_tool with non-object tool_input and daemon --stop when lock file is absent
+        Path noLockDir = tempDir.resolve("no-lock-state");
+        fs.ensureOwnerDirectory(noLockDir);
+        java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> noLockSrvRef =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer noLockSrv =
+            new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(noLockDir, JSON, fs, exec, req -> {
+                if ("shutdown".equals(req.path("command").asString(""))) {
+                    exec.execute(() -> {
+                        try {
+                            noLockSrvRef.get().close();
+                        } catch (java.io.IOException ignored) {
+                            // closed
+                        }
+                    });
+                    return Map.of("ok", true, "stopping", true, "pid", -1L);
+                }
+                return Map.of("ok", true);
+            });
+        noLockSrvRef.set(noLockSrv);
+        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+            "daemon", "--stop", "--state-dir", noLockDir.toString(), "--inbox", noLockDir.resolve("inbox.jsonl").toString()
+        ).exitCode).isZero();
+
+        String nonObjCallTool = "{\"conversationId\":\"c1\",\"hookEventName\":\"PostToolUse\",\"tool_name\":\"call_mcp_tool\",\"tool_input\":\"not-json-obj\"}";
+        assertThat(invoke(testEnv(Map.of()), new ByteArrayInputStream(nonObjCallTool.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--host", "antigravity", "--inbox", tempDir.resolve("nonobj-inbox.jsonl").toString()
+        ).exitCode).isZero();
+
+        // Additional cross-platform ClientCommand boundaries: resolveJavaExecutable(java.home), 8-arg constructor,
+        // java.class.path JAR fallback, PostToolUse explicit --origin fallback / missing token / spawn failure / blank session,
+        // daemon.lock-as-directory IOException, and call_mcp_tool with missing tool_input
+        Path fakeHomeWin = tempDir.resolve("jdk-win");
+        Files.createDirectories(fakeHomeWin.resolve("bin"));
+        Path fakeWinJava = Files.writeString(fakeHomeWin.resolve("bin").resolve("java.exe"), "bin", StandardCharsets.UTF_8);
+        Path fakeHomePosix = tempDir.resolve("jdk-posix");
+        Files.createDirectories(fakeHomePosix.resolve("bin"));
+        Path fakePosixJava = Files.writeString(fakeHomePosix.resolve("bin").resolve("java"), "bin", StandardCharsets.UTF_8);
+
+        ClientCommand winHomeCmd = new ClientCommand(
+            testEnv(Map.of("java.home", fakeHomeWin.toString())), JSON, FIXED_CLOCK,
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(), new StubTransport(), new Sha256Digester()
+        );
+        assertThat(winHomeCmd.resolveJavaExecutable("  ")).isEqualTo(fakeWinJava.toAbsolutePath().normalize());
+        ClientCommand posixHomeCmd = new ClientCommand(
+            testEnv(Map.of("java.home", fakeHomePosix.toString())), JSON, FIXED_CLOCK,
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(), new StubTransport(), new Sha256Digester()
+        );
+        assertThat(posixHomeCmd.resolveJavaExecutable(null)).isEqualTo(fakePosixJava.toAbsolutePath().normalize());
+        ClientCommand emptyHomeCmd = new ClientCommand(
+            testEnv(Map.of("java.home", "   ")), JSON, FIXED_CLOCK,
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(), new StubTransport(), new Sha256Digester()
+        );
+        assertThat(emptyHomeCmd.resolveJavaExecutable(null)).isNull();
+        assertThat(ClientCommand.selectBackgroundJavaBinary(Path.of("\\\\127.0.0.1\\share"))).isNull();
+
+        // PostToolUse with unmatched watchConfig + explicit --origin (with and without token), java.class.path .jar, and spawn failure
+        Path cpJar = Files.writeString(tempDir.resolve("classpath-client.jar"), "jar", StandardCharsets.UTF_8);
+        Path pinnedCfg = Files.writeString(tempDir.resolve("pinned-only.json"),
+            "{\"routes\":[{\"name\":\"only\",\"origin\":\"https://only.test\",\"servers\":[\"only_srv\"]}]}", StandardCharsets.UTF_8);
+        String unmatchedPending = "{\"session_id\":\"s-ov\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__other_ssh__submit\","
+            + "\"tool_response\":{\"structuredContent\":{\"ok\":true,\"data\":{\"id\":\"" + "e".repeat(48) + "\",\"state\":\"pending\"}}}}";
+        // Without token -> silently skips spawn
+        assertThat(invoke(testEnv(Map.of("java.class.path", cpJar.toString())),
+            new ByteArrayInputStream(unmatchedPending.getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+            "--host", "claude-code", "--inbox", tempDir.resolve("ov-inbox.jsonl").toString(),
+            "--watch-config", pinnedCfg.toString(), "--origin", "https://override.test"
+        ).exitCode).isZero();
+        // With token + throwing runner -> emits WATCH_LAUNCH_FAILED without failing hook
+        io.github.jaeseongs95.opermand.client.autostart.CommandRunner failingRunner = new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+            @Override public CommandResult run(java.util.List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
+                throw new IllegalStateException("spawn boom");
+            }
+        };
+        InvocationResult spawnFail = invokeWithRunner(
+            testEnv(Map.of("java.class.path", cpJar.toString(), "OPERMAND_DEVICE_TOKEN", "dev-tok")),
+            new ByteArrayInputStream(unmatchedPending.getBytes(StandardCharsets.UTF_8)), new StubTransport(), failingRunner,
+            "--host", "claude-code", "--inbox", tempDir.resolve("ov-inbox2.jsonl").toString(),
+            "--watch-config", pinnedCfg.toString(), "--origin", "https://override.test"
+        );
+        assertThat(spawnFail.exitCode).isZero();
+        assertThat(spawnFail.err).contains("WATCH_LAUNCH_FAILED");
+        // Missing tool_input on call_mcp_tool and blank session on PostToolUse
+        assertThat(invoke(testEnv(Map.of()), new ByteArrayInputStream("{\"conversationId\":\"c1\",\"hookEventName\":\"PostToolUse\",\"tool_name\":\"call_mcp_tool\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--host", "antigravity", "--inbox", tempDir.resolve("null-ti.jsonl").toString()
+        ).exitCode).isZero();
+        assertThat(invoke(testEnv(Map.of("OPERMAND_DEVICE_TOKEN", "dev-tok")),
+            new ByteArrayInputStream("{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"structuredContent\":{\"ok\":true,\"data\":{\"id\":\"ffffffffffffffffffffffffffffffffffffffffffffffff\",\"state\":\"pending\"}}}}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--host", "claude-code", "--inbox", tempDir.resolve("blank-sess.jsonl").toString(), "--origin", "https://override.test"
+        ).exitCode).isZero();
+
+        // daemon --stop when daemon.lock is a directory triggers IOException -> timedOut=true cleanly
+        Path dirLockStop = tempDir.resolve("dir-lock-stop");
+        fs.ensureOwnerDirectory(dirLockStop);
+        Files.createDirectories(dirLockStop.resolve("daemon.lock"));
+        java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> dirLockSrvRef =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer dirLockSrv =
+            new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(dirLockStop, JSON, fs, exec, req -> {
+                if ("shutdown".equals(req.path("command").asString(""))) {
+                    exec.execute(() -> {
+                        try {
+                            dirLockSrvRef.get().close();
+                        } catch (java.io.IOException ignored) {
+                            // closed
+                        }
+                    });
+                    return Map.of("ok", true, "stopping", true, "pid", -1L);
+                }
+                return Map.of("ok", true);
+            });
+        dirLockSrvRef.set(dirLockSrv);
+        java.util.concurrent.atomic.AtomicLong dirLockNanos = new java.util.concurrent.atomic.AtomicLong(0L);
+        ClientCommand dirLockCmd = new ClientCommand(
+            testEnv(Map.of()), JSON, FIXED_CLOCK,
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(), new StubTransport(),
+            new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+            },
+            new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+            ms -> dirLockNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)), 50L, dirLockNanos::get
+        );
+        assertThat(dirLockCmd.run(new String[]{
+            "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
+        })).isEqualTo(1);
     }
 
     private record InvocationResult(int exitCode, String out, String err) {

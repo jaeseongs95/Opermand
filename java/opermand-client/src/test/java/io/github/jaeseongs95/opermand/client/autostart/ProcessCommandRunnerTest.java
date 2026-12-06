@@ -37,4 +37,50 @@ class ProcessCommandRunnerTest {
         assertThatThrownBy(() -> runner.spawnDetached(List.of("nonexistent-opermand-binary-9e8d7c6b"), workDir))
             .isInstanceOf(UncheckedIOException.class);
     }
+
+    @Test
+    @DisplayName("scrubEnvironment preserves only explicitly requested client auth keys while removing other sensitive variables")
+    void scrubEnvironmentPreservesExplicitDaemonKeysAndScrubsOthers(@TempDir Path workDir) {
+        java.util.Map<String, String> defaultEnv = new java.util.LinkedHashMap<>();
+        defaultEnv.put("OPERMAND_DEVICE_TOKEN", "dev-tok");
+        defaultEnv.put("BRIDGE_DEVICE_TOKEN", "legacy-dev-tok");
+        defaultEnv.put("CF_ACCESS_CLIENT_SECRET", "cf-secret");
+        defaultEnv.put("BRIDGE_ADMIN_TOKEN", "admin-tok");
+        defaultEnv.put("BRIDGE_MCP_TOKEN", "mcp-tok");
+        defaultEnv.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-tok");
+        defaultEnv.put("NODE_OPTIONS", "--require=/tmp/x.js");
+        defaultEnv.put("JAVA_TOOL_OPTIONS", "-agentlib:jdwp");
+        defaultEnv.put("PATH", "/usr/bin");
+
+        // Default scrub removes ALL sensitive variables including device/CF secrets
+        java.util.Map<String, String> scrubbedAll = new java.util.LinkedHashMap<>(defaultEnv);
+        ProcessCommandRunner.scrubEnvironment(scrubbedAll, java.util.Set.of());
+        assertThat(scrubbedAll).containsOnlyKeys("PATH");
+
+        // Selective preserve keeps ONLY requested client auth keys (case-insensitive) while still scrubbing admin/MCP/injection vars
+        java.util.Map<String, String> preservedDaemon = new java.util.LinkedHashMap<>(defaultEnv);
+        preservedDaemon.put("opermand_device_token", "lower-dev-tok");
+        ProcessCommandRunner.scrubEnvironment(
+            preservedDaemon,
+            java.util.Set.of("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
+        );
+        assertThat(preservedDaemon).containsOnlyKeys(
+            "OPERMAND_DEVICE_TOKEN",
+            "opermand_device_token",
+            "BRIDGE_DEVICE_TOKEN",
+            "CF_ACCESS_CLIENT_SECRET",
+            "PATH"
+        );
+
+        // Real spawnDetached overload with preserveEnvKeys runs cleanly
+        ProcessCommandRunner runner = new ProcessCommandRunner();
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        long pid = runner.spawnDetached(
+            List.of(javaExe, "-version"),
+            workDir,
+            java.util.Set.of("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
+        );
+        assertThat(pid).isPositive();
+        ProcessHandle.of(pid).ifPresent(ph -> ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
+    }
 }

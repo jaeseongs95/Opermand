@@ -243,7 +243,41 @@ class SensitiveTextTest {
         "diff --exclude-from=/etc/shadow a b",
         "diff --from-file=/etc/shadow a",
         "date -r/etc/shadow",
-        "journalctl -D/etc/opermand"
+        "journalctl -D/etc/opermand",
+        "cat /var/lib/opermand/keyring/attachment.keys",
+        "cat keyring/attachment.keys",
+        "cat ~/.opermand/daemon/daemon.endpoint",
+        "cat ~/.opermand/completion-watch.json",
+        "cat ~/.aws/sso/cache/0123456789abcdef.json",
+        "cat ~/.aws/cli/cache/0123456789abcdef.json",
+        "cat ~/.config/gh/hosts.yml",
+        "cat ~/.ssh/identity",
+        "cat ~/.ssh/github_deploy",
+        "cat ~/.ssh/config",
+        "cat ~/.aws/region",
+        "cat ~/.docker/readme.txt",
+        "cat ~/.kube/cache",
+        "cat ~/.kube/prod.yaml",
+        "cat prod.tok",
+        "cat vault.keys",
+        "type C:\\Users\\operator\\.ssh\\config",
+        "type C:\\Users\\operator\\AppData\\Local\\opermand-client\\daemon.endpoint",
+        "dig -4444444444444444fshadow",
+        "file -bbbbbbbbbbbbbbbbfshadow",
+        "dig -" + "44444444444444444444444444444444444444444444444444444444444444444fshadow",
+        "cat /etc/ssl/private/server.key",
+        "cat /etc/security/opasswd",
+        "cat /etc/ssh",
+        "cat /etc",
+        "cat /proc",
+        "cat /proc/1234/environ",
+        "cat /proc/thread-self/environ",
+        "cat C:/../bar",
+        "cat /tmp/foo*",
+        "cat .env*",
+        "cat ~/*",
+        "file -f /etc/hosts:/etc/shadow",
+        "file -f :/etc/shadow:"
     })
     @DisplayName("Obfuscated, non-canonical, and wildcard references to sensitive files are detected")
     void detectsSensitivePathsAndObfuscations(String command) {
@@ -265,19 +299,22 @@ class SensitiveTextTest {
         "cat /etc/shad",
         "cat '/tmp/a\\b'",
         "cat \"/tmp/a\\b\"",
+        "cat \"escaped \\\"quote\\\" text\"",
+        "cat 'single \"quote\" text'",
+        "cat /etc/ssl/certs/ca.crt",
+        "cat /etc/security/limits.conf",
+        "cat https://example.com:8443/path",
+        "cat /tmp/foo:bar",
+        "cat ~/.config/app/settings.json",
+        "cat /proc/abc/status",
         "cat /tmp/a\\",
         "cat .",
         "cat ./.",
         "cat /",
         "cat ''",
         "cat key=",
-        "cat ~/.ssh/config",
-        "cat ~/.aws/region",
-        "cat ~/.docker/readme.txt",
-        "cat ~/.kube/cache",
         "cat ~/foo/../README.md",
         "dir C:\\tools\\secretsanta\\run",
-        "dir C:\\Users\\operator\\.ssh\\config",
         "cat monkey.txt",
         "cat keyboard.conf",
         "cat /etc/ssh/sshd_config",
@@ -449,6 +486,26 @@ class SensitiveTextTest {
         String longShortBundleSensitive = "file -" + "b".repeat(5000) + "f/etc/shadow";
         assertThat(new SensitiveText(longShortBundleSensitive).isSensitive()).isTrue();
         assertThat(classifier.classify(new CommandText(longShortBundleSensitive)).commandClass()).isEqualTo(CommandClass.SAFE);
+
+        String longShortBundleAlphaSecret = "file -" + "b".repeat(5000) + "fshadow";
+        assertThat(new SensitiveText(longShortBundleAlphaSecret).isSensitive()).isTrue();
+        String longShortBundleRelDirSecret = "file -" + "b".repeat(5000) + "fkeyring/attachment.keys";
+        assertThat(new SensitiveText(longShortBundleRelDirSecret).isSensitive()).isTrue();
+        String longShortBundleRelDirBenignLeaf = "file -" + "b".repeat(5000) + "fkeyring/notes.txt";
+        assertThat(new SensitiveText(longShortBundleRelDirBenignLeaf).isSensitive()).isTrue();
+        String longShortBundleRelEtcSecret = "file -" + "b".repeat(5000) + "fetc/shadow";
+        assertThat(new SensitiveText(longShortBundleRelEtcSecret).isSensitive()).isTrue();
+        String longShortBundleRelEtcOpermand = "file -" + "4".repeat(5000) + "fetc/opermand";
+        assertThat(new SensitiveText(longShortBundleRelEtcOpermand).isSensitive()).isTrue();
+
+        // ReaderTable dig end-of-options (--), long-flag refusal (--*), single-dash, and short value-flag parsing (-b, -4)
+        assertThat(classifier.classify(new CommandText("dig -- example.com")).commandClass()).isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("dig - example.com")).commandClass()).isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("dig example.com -b")).commandClass()).isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("dig -4 -b 127.0.0.1 example.com")).commandClass()).isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("dig -b127.0.0.1 example.com")).commandClass()).isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("dig --batch=file example.com")).commandClass()).isEqualTo(CommandClass.SAFE);
+        assertThat(classifier.classify(new CommandText("dig -b 127.0.0.1 -k tsig.key example.com")).commandClass()).isEqualTo(CommandClass.SAFE);
 
         String longShortBundleBenign = "file -" + "b".repeat(5000) + "f/tmp/list.txt";
         assertThat(new SensitiveText(longShortBundleBenign).isSensitive()).isFalse();

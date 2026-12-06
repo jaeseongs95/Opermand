@@ -316,6 +316,16 @@ class WindowsCommandLineGrammarTest {
             "git.exe -u all status",
             "git.exe diff --ext",
             "curl.exe --stderr C:\\temp\\err.txt https://example.com",
+            "curl.exe -Q 'rm /tmp/x' sftp://example.com",
+            "curl.exe -sQ 'rm /tmp/x' sftp://example.com",
+            "curl.exe --quote 'rm /tmp/x' sftp://example.com",
+            "curl.exe -J https://example.com",
+            "wget.exe https://example.com",
+            "wget.exe -O C:\\temp\\x https://example.com",
+            "rsync.exe C:\\src C:\\dst",
+            "rsync.exe -av C:\\src C:\\dst",
+            "uniq.exe C:\\temp\\in.txt C:\\temp\\out.txt",
+            "uniq.exe -c C:\\temp\\in.txt C:\\temp\\out.txt",
             "tar.exe --to-comm=cmd.exe -xf a.tar",
             "sort.exe --compress-prog=cmd.exe C:\\temp\\in.txt");
         for (String line : unsafeLines) {
@@ -333,7 +343,10 @@ class WindowsCommandLineGrammarTest {
             reads("tar.exe tf a.tar", "tar.exe"),
             reads("whoami.exe /user", "whoami.exe"),
             reads("sort.exe --reverse C:\\temp\\in.txt", "sort.exe"),
-            reads("sort.exe -- C:\\temp\\in.txt", "sort.exe")));
+            reads("sort.exe -- C:\\temp\\in.txt", "sort.exe"),
+            reads("wget.exe --spider https://example.com", "wget.exe"),
+            reads("rsync.exe --dry-run C:\\src C:\\dst", "rsync.exe"),
+            reads("uniq.exe -c C:\\temp\\in.txt", "uniq.exe")));
 
         assertIncomplete(List.of(
             "powershell.exe -FilePath C:\\temp\\run.ps1",

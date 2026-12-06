@@ -34,11 +34,22 @@ public final class AntigravitySidecarRelay {
     private final DaemonIpcClient ipcClient;
     private final CompletionWaker waker;
     private final String explicitExecutable;
+    private final long retryBackoffMs;
 
     public AntigravitySidecarRelay(DaemonIpcClient ipcClient, CompletionWaker waker, String explicitExecutable) {
+        this(ipcClient, waker, explicitExecutable, DISCONNECTED_RETRY_MS);
+    }
+
+    AntigravitySidecarRelay(
+        DaemonIpcClient ipcClient,
+        CompletionWaker waker,
+        String explicitExecutable,
+        long retryBackoffMs
+    ) {
         this.ipcClient = Objects.requireNonNull(ipcClient, "ipcClient");
         this.waker = Objects.requireNonNull(waker, "waker");
         this.explicitExecutable = explicitExecutable;
+        this.retryBackoffMs = Math.clamp(retryBackoffMs, 10L, 10_000L);
         // Eagerly resolve wake result types at startup before claiming any wake lease
         Objects.requireNonNull(CompletionWaker.WakeResult.deferred("WARMUP"));
     }
@@ -48,28 +59,35 @@ public final class AntigravitySidecarRelay {
         return pollOnce(0L).processed();
     }
 
-    private record PollOutcome(boolean daemonConnected, boolean processed) {
+    private record PollOutcome(boolean shouldBackoff, boolean processed) {
     }
 
     private PollOutcome pollOnce(long waitMs) {
         long clampedWait = Math.clamp(waitMs, 0L, 25_000L);
+        long startNanos = System.nanoTime();
         Optional<JsonNode> replyOpt = ipcClient.send(
             "claim_wake",
             Map.of("host", "antigravity", "leaseMs", DEFAULT_LEASE_MS, "waitMs", clampedWait)
         );
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
         if (replyOpt.isEmpty()) {
-            return new PollOutcome(false, false);
+            return new PollOutcome(true, false);
         }
         JsonNode reply = replyOpt.orElseThrow();
-        if (!reply.path("ok").asBoolean(false) || !reply.path("hasNotice").asBoolean(false)) {
+        if (!reply.path("ok").asBoolean(false)) {
             return new PollOutcome(true, false);
+        }
+        if (!reply.path("hasNotice").asBoolean(false)) {
+            // If long-poll returned empty abnormally quickly (e.g. daemon shutting down), back off instead of spinning.
+            boolean abnormalFastEmpty = clampedWait >= 100L && elapsedMs < Math.min(50L, clampedWait / 2L);
+            return new PollOutcome(abnormalFastEmpty, false);
         }
         String sessionId = reply.path("sessionId").asString("");
         String receipt = reply.path("receipt").asString("");
         int wakeAttempts = reply.path("wakeAttempts").asInt(1);
         if (!UUID_PATTERN.matcher(sessionId).matches() || !UUID_PATTERN.matcher(receipt).matches()) {
             ipcClient.send("report_wake", Map.of("receipt", receipt, "wakeState", "FAILED", "reason", "INVALID_WAKE_UUID"));
-            return new PollOutcome(true, true);
+            return new PollOutcome(false, true);
         }
         CompletionWaker.WakeResult result;
         try {
@@ -93,7 +111,7 @@ public final class AntigravitySidecarRelay {
                 releaseReq.put("reason", result.reasonCode());
             }
             ipcClient.send("release_wake", releaseReq);
-            return new PollOutcome(true, true);
+            return new PollOutcome(false, true);
         }
         String mapped = switch (result.state()) {
             case "requested" -> "REQUESTED";
@@ -108,7 +126,7 @@ public final class AntigravitySidecarRelay {
             report.put("reason", result.reasonCode());
         }
         ipcClient.send("report_wake", report);
-        return new PollOutcome(true, true);
+        return new PollOutcome(false, true);
     }
 
     /** Runs the long-polling relay loop until {@code stopLatch} is counted down or the thread is interrupted. */
@@ -116,9 +134,9 @@ public final class AntigravitySidecarRelay {
         long waitMs = pollIntervalMs > 0L ? Math.clamp(pollIntervalMs, 100L, 25_000L) : DEFAULT_WAIT_MS;
         while (stopLatch.getCount() > 0L) {
             PollOutcome outcome = pollOnce(waitMs);
-            if (!outcome.daemonConnected()) {
+            if (outcome.shouldBackoff()) {
                 try {
-                    if (stopLatch.await(DISCONNECTED_RETRY_MS, TimeUnit.MILLISECONDS)) {
+                    if (stopLatch.await(retryBackoffMs, TimeUnit.MILLISECONDS)) {
                         return;
                     }
                 } catch (InterruptedException ex) {

@@ -89,7 +89,8 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of(
         "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config",
-        "-D", "--dump-header", "-c", "--cookie-jar", "--trace", "--trace-ascii",
+        "-D", "--dump-header", "-c", "--cookie-jar", "-Q", "--quote", "-J", "--remote-header-name", "-a", "--append",
+        "--trace", "--trace-ascii",
         "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config"
     );
     private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
@@ -313,6 +314,15 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     throw new Unknown();
                 }
             }
+            if ("wget.exe".equals(exe) && PosixCommandLineGrammar.isUnsafeWgetArgs(argTexts(args))) {
+                throw new Unknown();
+            }
+            if ("rsync.exe".equals(exe) && PosixCommandLineGrammar.isUnsafeRsyncArgs(argTexts(args))) {
+                throw new Unknown();
+            }
+            if ("uniq.exe".equals(exe) && PosixCommandLineGrammar.isUnsafeUniqArgs(argTexts(args))) {
+                throw new Unknown();
+            }
             for (Word arg : args) {
                 String raw = arg.text();
                 String lower = raw.toLowerCase(Locale.ROOT);
@@ -368,6 +378,14 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 }
             }
             return false;
+        }
+
+        private static List<String> argTexts(List<Word> args) {
+            List<String> out = new ArrayList<>(args.size());
+            for (Word w : args) {
+                out.add(w.text());
+            }
+            return out;
         }
 
         private static String executableBasename(String key) {

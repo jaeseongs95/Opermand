@@ -205,6 +205,8 @@ class EnvironmentFileEditorTest {
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"999999999\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"http://insecure.example\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\nline\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Leak:${BRIDGE_MCP_TOKEN}\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TARGET_DISPLAY_NAME\":\"${undefined_var}\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"" + "x".repeat(8200) + "\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"not-a-number\"}}", "INVALID_OPERATION_INPUT");
         // Unacknowledged / empty changes / invalid JSON / malformed request shapes / stale revision
@@ -656,6 +658,35 @@ class EnvironmentFileEditorTest {
             "{\"expectedRevision\":\"" + afterDeleteBudget.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"4096\"}}",
             "INVALID_OPERATION_INPUT"
         );
+
+        // Step-up window & session timeout range/format validation and oversized .env read rejection
+        String curRev = afterDeleteBudget.revision();
+        for (String badChange : List.of(
+            "{\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"-1\"}",
+            "{\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"90000\"}",
+            "{\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"not-a-num\"}",
+            "{\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"10\"}",
+            "{\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"99999999\"}",
+            "{\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"not-a-num\"}",
+            "{\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"10\"}",
+            "{\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"99999999\"}",
+            "{\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"not-a-num\"}"
+        )) {
+            assertRefused(
+                editor,
+                "{\"expectedRevision\":\"" + curRev + "\",\"acknowledged\":true,\"changes\":" + badChange + "}",
+                "INVALID_OPERATION_INPUT"
+            );
+        }
+        // Oversized .env (> MAX_ENV_FILE_BYTES) fails closed when read
+        Path oversizedEnv = root.resolve("oversized.env");
+        writePrivateEnvFile(oversizedEnv, "BRIDGE_DISPLAY_NAME=" + "A".repeat(300_000) + "\n");
+        EnvironmentFileEditor oversizedEditor = new EnvironmentFileEditor(
+            oversizedEnv, root.resolve("oversized-bak"), SettingsKeys.loadDefault(), PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("oversized-data")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), CLOCK, MESSAGES
+        );
+        assertThatThrownBy(oversizedEditor::get).isInstanceOf(UncheckedIOException.class);
     }
 
     private static void writePrivateEnvFile(Path file, String text) throws IOException {

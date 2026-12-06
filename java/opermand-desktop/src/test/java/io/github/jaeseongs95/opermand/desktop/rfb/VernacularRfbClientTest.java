@@ -468,6 +468,21 @@ class VernacularRfbClientTest {
                 assertThat(f2.geometryRevision()).isEqualTo(f1.geometryRevision());
             }
         }
+
+        // 11. VNC password authentication (security type 2) exercises passwordSupplier + char[] zeroing and completes handshake cleanly
+        try (EmbeddedRfbServer vncAuthSrv = new EmbeddedRfbServer(4, 3, false, true, false, false)) {
+            vncAuthSrv.completeVncAuthHandshake = true;
+            vncAuthSrv.start();
+            RfbSessionOptions withPassword = new RfbSessionOptions(
+                false, 4_194_304, Duration.ofSeconds(5), Duration.ofSeconds(2),
+                io.github.jaeseongs95.opermand.app.remote.SecretValue.of("vncpass1")
+            );
+            try (RfbClientPort client = factory.open("127.0.0.1", vncAuthSrv.port(), withPassword, new CancelSource())) {
+                DesktopFrame frame = client.observe(Duration.ofSeconds(2));
+                assertThat(frame.width()).isEqualTo(4);
+                assertThat(frame.height()).isEqualTo(3);
+            }
+        }
     }
 
     private static final class EmbeddedRfbServer implements AutoCloseable {
@@ -480,6 +495,7 @@ class VernacularRfbClientTest {
         private final boolean suppressFrames;
         private final boolean closeEarlyAfterInit;
         boolean failSecurityResult;
+        boolean completeVncAuthHandshake;
         boolean unsupportedSecurityTypeOnly;
         boolean sendUnknownMessage;
         boolean sendUnsupportedEncoding;
@@ -559,20 +575,30 @@ class VernacularRfbClientTest {
                 out.writeByte(1);
                 out.writeByte(2); // VncAuth
                 out.flush();
-                return;
-            }
-            if (unsupportedSecurityTypeOnly) {
-                out.writeByte(1);
-                out.writeByte(16); // Tight (unsupported)
+                if (!completeVncAuthHandshake) {
+                    return;
+                }
+                int chosenAuth = in.readUnsignedByte();
+                if (chosenAuth != 2) {
+                    return;
+                }
+                out.write(new byte[16]); // 16-byte VNC auth challenge
                 out.flush();
-                return;
-            }
-            out.writeByte(1);
-            out.writeByte(1); // None
-            out.flush();
-            int chosen = in.readUnsignedByte();
-            if (chosen != 1) {
-                return;
+                in.readFully(new byte[16]); // 16-byte DES response
+            } else {
+                if (unsupportedSecurityTypeOnly) {
+                    out.writeByte(1);
+                    out.writeByte(16); // Tight (unsupported)
+                    out.flush();
+                    return;
+                }
+                out.writeByte(1);
+                out.writeByte(1); // None
+                out.flush();
+                int chosen = in.readUnsignedByte();
+                if (chosen != 1) {
+                    return;
+                }
             }
             if (failSecurityResult) {
                 out.writeInt(1);

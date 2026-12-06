@@ -359,15 +359,17 @@ public final class CompletionInbox {
     private static void validateNoSymlinkChain(Path target) {
         Path cursor = target;
         while (cursor != null) {
-            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
-                try {
-                    BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                    if (attrs.isSymbolicLink() || attrs.isOther()) {
-                        throw new IllegalArgumentException("Symbolic link or reparse point is forbidden in inbox path: " + cursor);
-                    }
-                } catch (IOException ex) {
-                    throw new UncheckedIOException("Failed inspecting inbox path attributes: " + cursor, ex);
+            try {
+                BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isSymbolicLink() || attrs.isOther()) {
+                    throw new IllegalArgumentException("Symbolic link or reparse point is forbidden in inbox path: " + cursor);
                 }
+            } catch (java.nio.file.NoSuchFileException missing) {
+                // Missing ancestor/leaf is safe; dangling symlinks are caught above before reaching here.
+                cursor = cursor.getParent();
+                continue;
+            } catch (IOException ex) {
+                throw new UncheckedIOException("Failed inspecting inbox path attributes: " + cursor, ex);
             }
             cursor = cursor.getParent();
         }

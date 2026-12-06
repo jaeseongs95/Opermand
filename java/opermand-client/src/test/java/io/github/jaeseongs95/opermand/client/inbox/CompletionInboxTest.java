@@ -190,4 +190,53 @@ class CompletionInboxTest {
         CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).get(10, TimeUnit.SECONDS);
         assertThat(inbox.listPending("claude-code", "s-conc")).hasSize(count);
     }
+
+    @Test
+    @DisplayName("Covers wildcard listPending filters, null/blank ACK validation, immediate/interrupted waitForPending, and reserved path prefixes")
+    void coversFiltersAckValidationAndWaitBoundaries(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("filters-inbox.jsonl");
+        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+        CompletionNotice n1 = new CompletionNotice(
+            "rcpt-f1", "claim-f1", "codex", "sess-1", "req-f1", "key-f1", "srv", "COMPLETED", 0, true, "2026-12-02T03:00:00Z", null
+        );
+        CompletionNotice n2 = new CompletionNotice(
+            "rcpt-f2", "claim-f2", "claude-code", "sess-2", "req-f2", "key-f2", "srv", "COMPLETED", 0, true, "2026-12-02T03:00:01Z", null
+        );
+        inbox.record(n1);
+        inbox.record(n2);
+
+        // Wildcard null/blank host & session filtering
+        assertThat(inbox.listPending(null, null)).containsExactly(n1, n2);
+        assertThat(inbox.listPending(" ", " ")).containsExactly(n1, n2);
+        assertThat(inbox.listPending("codex", null)).containsExactly(n1);
+        assertThat(inbox.listPending(null, "sess-2")).containsExactly(n2);
+
+        // Immediate waitForPending when notice already exists, and zero-timeout wait on empty session
+        assertThat(inbox.waitForPending("codex", "sess-1", 5_000L)).containsExactly(n1);
+        assertThat(inbox.waitForPending("codex", "sess-missing", 0L)).isEmpty();
+        assertThat(inbox.waitForPending("codex", "sess-missing", -10L)).isEmpty();
+
+        // Interrupted waitForPending restores interrupt flag and returns cleanly
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(inbox.waitForPending("codex", "sess-missing", 500L)).isEmpty();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+
+        // Null/blank ACK argument validation
+        assertThatThrownBy(() -> inbox.ack(null, "sess-1", "rcpt-f1", "claim-f1")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inbox.ack("codex", null, "rcpt-f1", "claim-f1")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inbox.ack("codex", "sess-1", null, "claim-f1")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inbox.ack("codex", "sess-1", " ", "claim-f1")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inbox.ack("codex", "sess-1", "rcpt-f1", null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inbox.ack("codex", "sess-1", "rcpt-f1", " ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inbox.ack("claude-code", "sess-1", "rcpt-f1", "claim-f1")).isInstanceOf(IllegalArgumentException.class);
+
+        // Mixed-slash prefix and reserved Windows device names with extensions
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("/\\server/share/inbox.jsonl")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("dir/NUL.txt"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("dir/COM1/inbox.jsonl"))).isInstanceOf(IllegalArgumentException.class);
+    }
 }

@@ -294,6 +294,68 @@ class SecurityUnitsTest {
             "", "", "", null, "", null, "", "", false
         )).isInstanceOf(IllegalArgumentException.class);
 
+        // Canonical WebSecuritySettings validation: negative stepUp, invalid agent IDs, session idle/max bounds, authenticateMcpCaller, ownerConfigFingerprint
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, Duration.ofSeconds(-1), java.util.Map.of(), null, null
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, null, java.util.Map.of(" ", SecretValue.of("agent-token-123456")), null, null
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, null, java.util.Map.of("owner", SecretValue.of("agent-token-123456")), null, null
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, null, null, Duration.ofSeconds(30), Duration.ofHours(1)
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, null, null, Duration.ofDays(31), Duration.ofDays(31)
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, null, null, Duration.ofMinutes(10), Duration.ofSeconds(30)
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, null, null, Duration.ofMinutes(10), Duration.ofDays(31)
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, null, "", "", "", null, "", null, "", "", false, false, false,
+            null, null, null, null, Duration.ofHours(2), Duration.ofHours(1)
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        WebSecuritySettings multiAgent = new WebSecuritySettings(
+            AdminAuthMode.TOKEN,
+            SecretValue.of("mcp-owner-token-1234"),
+            SecretValue.of("admin-owner-token-12"),
+            "https://admin.example", "", "", null, "", null, "", "", false, true, false,
+            SecretValue.of("viewer-token-1234567"),
+            SecretValue.of("operator-token-12345"),
+            null,
+            java.util.Map.of("ci-bot", SecretValue.of("agent-ci-token-12345")),
+            null, null
+        );
+        assertThat(multiAgent.authenticateMcpCaller(null)).isEmpty();
+        assertThat(multiAgent.authenticateMcpCaller("")).isEmpty();
+        assertThat(multiAgent.authenticateMcpCaller("unknown-token-123456")).isEmpty();
+        assertThat(multiAgent.authenticateMcpCaller("mcp-owner-token-1234")).isPresent()
+            .get().extracting(io.github.jaeseongs95.opermand.domain.id.OwnerId::value).isEqualTo("owner");
+        assertThat(multiAgent.authenticateMcpCaller("agent-ci-token-12345")).isPresent()
+            .get().extracting(io.github.jaeseongs95.opermand.domain.id.OwnerId::value).isEqualTo("mcp:ci-bot");
+        assertThat(multiAgent.matchesViewerToken("viewer-token-1234567")).isTrue();
+        assertThat(multiAgent.matchesOperatorToken("operator-token-12345")).isTrue();
+        assertThat(multiAgent.ownerConfigFingerprint()).hasSize(64);
+        assertThat(noTokens.ownerConfigFingerprint()).hasSize(64).isNotEqualTo(multiAgent.ownerConfigFingerprint());
+        WebSecuritySettings oidcFp = new WebSecuritySettings(
+            AdminAuthMode.OIDC, null, null, "https://admin.example",
+            "https://idp.example", "cid", SecretValue.of("sec"), "owner-sub", null, "", "", false
+        );
+        assertThat(oidcFp.ownerConfigFingerprint()).hasSize(64).isNotEqualTo(multiAgent.ownerConfigFingerprint());
+
         // OwnerSubjectPolicy missing issuer, missing subject, whitespace subject, and TOKEN-mode non-owner checks
         WebSecuritySettings noIssuerOidc = new WebSecuritySettings(
             AdminAuthMode.OIDC, null, null, "https://a.test", "", "cid", SecretValue.of("sec"), "sub1", null, "", "", false

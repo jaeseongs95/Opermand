@@ -359,6 +359,64 @@ class ManagedTargetStoreAndSecretTest {
         try (var files = Files.list(roots.targetSecrets())) {
             assertThat(files.map(p -> p.getFileName().toString()).toList()).noneMatch(name -> name.startsWith(".tmp-"));
         }
+
+        // 4. Fresh store before target-secrets folder exists returns Missing on resolve and no-ops on deleteIfExists
+        StorageRoots freshRoots = new StorageRoots(dir.resolve("fresh-art"), dir.resolve("fresh-out"));
+        FileTargetSecretStore freshStore = new FileTargetSecretStore(freshRoots, keyring, storages, random);
+        assertThat(freshStore.resolve("a".repeat(48), alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+        freshStore.deleteIfExists("a".repeat(48));
+
+        // 5. Regular file occupying target-secrets root is rejected fail-closed across resolve/store/deleteIfExists
+        StorageRoots fileRootStorage = new StorageRoots(dir.resolve("file-root-art"), dir.resolve("file-root-out"));
+        Files.createDirectories(fileRootStorage.targetSecrets().getParent());
+        Files.writeString(fileRootStorage.targetSecrets(), "not-a-dir");
+        FileTargetSecretStore fileRootStore = new FileTargetSecretStore(fileRootStorage, keyring, storages, random);
+        assertThat(fileRootStore.resolve("b".repeat(48), alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+        assertThatThrownBy(() -> fileRootStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+            .isInstanceOf(UncheckedIOException.class);
+        fileRootStore.deleteIfExists("b".repeat(48));
+
+        // 6. Destination path already occupied by a directory is rejected before atomic move
+        SecureRandom deterministicIdRandom = new SecureRandom() {
+            private int calls;
+            @Override
+            public void nextBytes(byte[] bytes) {
+                calls++;
+                if (calls == 1) {
+                    java.util.Arrays.fill(bytes, (byte) 0xab);
+                } else {
+                    random.nextBytes(bytes);
+                }
+            }
+        };
+        String occupiedId = "ab".repeat(24);
+        Files.createDirectories(roots.targetSecrets().resolve(occupiedId + ".enc"));
+        FileTargetSecretStore collidingStore = new FileTargetSecretStore(roots, keyring, storages, deterministicIdRandom);
+        assertThatThrownBy(() -> collidingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+            .isInstanceOf(UncheckedIOException.class);
+
+        // 7. Existing regular file at destination is safely overwritten atomically
+        Files.deleteIfExists(roots.targetSecrets().resolve(occupiedId + ".enc"));
+        Files.writeString(roots.targetSecrets().resolve(occupiedId + ".enc"), "stale-regular");
+        SecureRandom overwriteRandom = new SecureRandom() {
+            private int calls;
+            @Override
+            public void nextBytes(byte[] bytes) {
+                calls++;
+                if (calls == 1) {
+                    java.util.Arrays.fill(bytes, (byte) 0xab);
+                } else {
+                    random.nextBytes(bytes);
+                }
+            }
+        };
+        FileTargetSecretStore overwriteStore = new FileTargetSecretStore(roots, keyring, storages, overwriteRandom);
+        String overwrittenId = overwriteStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("fresh-pass"));
+        assertThat(overwrittenId).isEqualTo(occupiedId);
+        assertThat(overwriteStore.resolve(overwrittenId, alias, TargetSecretKind.PASSWORD))
+            .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("fresh-pass")));
     }
 
     @Test
@@ -389,6 +447,75 @@ class ManagedTargetStoreAndSecretTest {
         FileTargetSecretStore symlinkRootStore = new FileTargetSecretStore(symlinkRoots, keyring, storages, random);
         assertThat(symlinkRootStore.resolve(realId, alias, TargetSecretKind.PASSWORD))
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+        assertThatThrownBy(() -> symlinkRootStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+            .isInstanceOf(UncheckedIOException.class);
+
+        // Ancestor symlink above target-secrets is also rejected across resolve/store/deleteIfExists
+        Path realParent = dir.resolve("real-parent");
+        Files.createDirectories(realParent.resolve("target-secrets"));
+        Path realInside = realParent.resolve("target-secrets").resolve(realId + ".enc");
+        Files.copy(realFile, realInside);
+        Path ancestorLink = dir.resolve("ancestor-link");
+        Files.createSymbolicLink(ancestorLink, realParent);
+        StorageRoots ancestorRoots = new StorageRoots(ancestorLink.resolve("artifacts"), ancestorLink.resolve("outputs"));
+        FileTargetSecretStore ancestorStore = new FileTargetSecretStore(ancestorRoots, keyring, storages, random);
+        assertThat(ancestorStore.resolve(realId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+        assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
+            .isInstanceOf(UncheckedIOException.class);
+        ancestorStore.deleteIfExists(realId);
+        assertThat(Files.isRegularFile(realInside)).isTrue();
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("FileTargetSecretStore rejects non-privileged Windows NTFS junctions (mklink /J) on both root and ancestor directories")
+    void rejectsWindowsNtfsJunctionsWithoutElevation(@TempDir Path dir) throws Exception {
+        StorageRoots realRoots = new StorageRoots(dir.resolve("real-data").resolve("artifacts"), dir.resolve("real-data").resolve("outputs"));
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        AttachmentKeyring keyring = new AttachmentKeyring(realRoots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        FileTargetSecretStore realStore = new FileTargetSecretStore(realRoots, keyring, storages, random);
+        ProfileAlias alias = new ProfileAlias("win_rw");
+
+        String secretId = realStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("win-secret-val"));
+        Path realSecretFile = realRoots.targetSecrets().resolve(secretId + ".enc");
+        assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+
+        // 1. Direct NTFS junction on target-secrets folder (non-privileged mklink /J)
+        Path directData = dir.resolve("direct-junction-data");
+        Files.createDirectories(directData);
+        Path directJunction = directData.resolve("target-secrets");
+        createWindowsJunction(directJunction, realRoots.targetSecrets());
+        StorageRoots directRoots = new StorageRoots(directData.resolve("artifacts"), directData.resolve("outputs"));
+        FileTargetSecretStore directStore = new FileTargetSecretStore(directRoots, keyring, storages, random);
+        assertThat(directStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+        assertThatThrownBy(() -> directStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+            .isInstanceOf(UncheckedIOException.class);
+        directStore.deleteIfExists(secretId);
+        assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+
+        // 2. Ancestor NTFS junction above target-secrets folder
+        Path ancestorJunction = dir.resolve("ancestor-junction-data");
+        createWindowsJunction(ancestorJunction, dir.resolve("real-data"));
+        StorageRoots ancestorRoots = new StorageRoots(ancestorJunction.resolve("artifacts"), ancestorJunction.resolve("outputs"));
+        FileTargetSecretStore ancestorStore = new FileTargetSecretStore(ancestorRoots, keyring, storages, random);
+        assertThat(ancestorStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+        assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
+            .isInstanceOf(UncheckedIOException.class);
+        ancestorStore.deleteIfExists(secretId);
+        assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+    }
+
+    private static void createWindowsJunction(Path link, Path target) throws Exception {
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        int code = p.waitFor();
+        assertThat(code).as("mklink /J output: %s", out).isZero();
     }
 
     private static final class SimpleProvider<T> implements org.springframework.beans.factory.ObjectProvider<T> {

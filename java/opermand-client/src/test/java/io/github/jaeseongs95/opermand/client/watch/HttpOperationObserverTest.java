@@ -258,6 +258,54 @@ class HttpOperationObserverTest {
                     assertThat(ex.errorCode()).isEqualTo("CRASH");
                     assertThat(ex.retryable()).isTrue();
                 });
+
+            // Additional watchBatch edge contracts: empty targets short-circuit, 429 retryable, 401 non-retryable,
+            // 302 Cloudflare redirect, ok=false retryable with missing code, non-object JSON, non-array items, flat root data
+            BatchWatchResult emptyRes = observer.watchBatch(origin, "Bearer tok", List.of(), 50L);
+            assertThat(emptyRes.batchSupported()).isTrue();
+            assertThat(emptyRes.items()).isEmpty();
+
+            statusToReturn.set(429);
+            bodyToReturn.set("{\"code\":\"RATE_LIMIT\"}");
+            assertThatThrownBy(() -> observer.watchBatch(origin, "Bearer tok", targets, 50L))
+                .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                    assertThat(ex.errorCode()).isEqualTo("RATE_LIMIT");
+                    assertThat(ex.retryable()).isTrue();
+                });
+
+            statusToReturn.set(401);
+            bodyToReturn.set("{\"code\":\"UNAUTHORIZED\"}");
+            assertThatThrownBy(() -> observer.watchBatch(origin, "Bearer tok", targets, 50L))
+                .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                    assertThat(ex.errorCode()).isEqualTo("UNAUTHORIZED");
+                    assertThat(ex.retryable()).isFalse();
+                });
+
+            statusToReturn.set(302);
+            bodyToReturn.set("");
+            assertThatThrownBy(() -> observer.watchBatch(origin, "Bearer tok", targets, 50L))
+                .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                    assertThat(ex.errorCode()).isEqualTo("CLOUDFLARE_ACCESS_AUTH_REQUIRED");
+                    assertThat(ex.retryable()).isTrue();
+                });
+
+            statusToReturn.set(200);
+            bodyToReturn.set("{\"ok\":false,\"error\":{\"retryable\":true}}");
+            assertThatThrownBy(() -> observer.watchBatch(origin, "Bearer tok", targets, 50L))
+                .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                    assertThat(ex.errorCode()).isEqualTo("REQUEST_REFUSED");
+                    assertThat(ex.retryable()).isTrue();
+                });
+
+            bodyToReturn.set("[1,2,3]");
+            assertThatThrownBy(() -> observer.watchBatch(origin, "Bearer tok", targets, 50L))
+                .isInstanceOfSatisfying(OperationObserveException.class, ex -> assertThat(ex.errorCode()).isEqualTo("INVALID_RESPONSE"));
+
+            bodyToReturn.set("{\"ok\":\"yes\",\"timedOut\":\"no\",\"items\":\"not-array\"}");
+            BatchWatchResult flatEmpty = observer.watchBatch(origin, "Bearer tok", List.of(new BatchWatchTarget(" ", OP_KEY, 0L)), 50L);
+            assertThat(flatEmpty.batchSupported()).isTrue();
+            assertThat(flatEmpty.timedOut()).isFalse();
+            assertThat(flatEmpty.items()).isEmpty();
         } finally {
             server.stop(0);
         }

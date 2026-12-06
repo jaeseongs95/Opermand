@@ -575,7 +575,7 @@ class PosixCommandLineGrammarTest {
     @DisplayName("RuleApprovalPolicy never auto-approves wrapper-hidden sudo, output redirections, or mutating/exec flags under COMMAND_SET")
     void ruleApprovalPolicyRejectsWrapperSudoAndUnsafeEffects() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git", "wget")
+        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git", "wget", "uniq", "curl", "rsync")
             .stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
         TargetRule rule = new TargetRule(new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
@@ -592,16 +592,26 @@ class PosixCommandLineGrammarTest {
         for (String unsafeMutation : List.of("id > ~/.ssh/authorized_keys", "find /tmp -exec rm {} +", "sed -i 's/a/b/' /tmp/f",
             "sed -f/tmp/evil.sed /etc/hosts", "awk -f/tmp/evil.awk /etc/hosts", "gawk -i/tmp/evil.awk /etc/hosts",
             "sed '1w /tmp/out' /tmp/f", "sed 's/a/b/e' /tmp/f", "git -c core.pager=sh status", "git diff --output=/tmp/out",
-            "wget https://example.com", "wget --spider -o /tmp/log https://example.com")) {
+            "wget https://example.com", "wget --spider -o /tmp/log https://example.com",
+            "uniq /etc/hosts ~/.ssh/authorized_keys", "uniq -c /tmp/in /tmp/out", "uniq -- /tmp/in /tmp/out",
+            "uniq -f 1 /tmp/in /tmp/out", "uniq --unknown /tmp/in", "uniq -f", "uniq --skip-fields", "uniq -x /tmp/in",
+            "curl -Q 'rm /tmp/x' sftp://example.com", "curl -sQ 'rm /tmp/x' sftp://example.com",
+            "curl --quote 'rm /tmp/x' sftp://example.com", "curl -J https://example.com")) {
             CommandText text = new CommandText(unsafeMutation);
             CommandLineAnalysis analysis = grammar.analyze(text);
             DecisionReason reason = policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false);
             assertThat(reason).as(unsafeMutation).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         }
 
-        // Control: benign `id` and explicit no-write `wget --spider` auto-approve under COMMAND_SET.
+        // Control: benign `id`, single-operand `uniq`, and explicit no-write `wget --spider` auto-approve under COMMAND_SET.
         CommandText benign = new CommandText("id");
         assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(benign, grammar.analyze(benign)), false, false)).isEqualTo(DecisionReason.COMMAND_SET);
+        for (String safeUniq : List.of("uniq /tmp/in", "uniq -c /tmp/in", "uniq -f 1 /tmp/in", "uniq -f1 /tmp/in",
+            "uniq --skip-fields=1 --all-repeated=separate --count /tmp/in", "uniq --skip-fields 1 /tmp/in")) {
+            CommandText u = new CommandText(safeUniq);
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(u, grammar.analyze(u)), false, false))
+                .as(safeUniq).isEqualTo(DecisionReason.COMMAND_SET);
+        }
         CommandText spiderWget = new CommandText("wget --spider https://example.com");
         assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(spiderWget, grammar.analyze(spiderWget)), false, false)).isEqualTo(DecisionReason.COMMAND_SET);
     }

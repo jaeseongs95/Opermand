@@ -22,10 +22,13 @@ final class ReaderTable {
      * Entries whose arguments are never inspected: no option of these programs writes a file, runs a program, or dumps process environment secrets.
      * Their glob words are allowed too (CL-G03). Excludes {@code docker inspect} and {@code printenv} because both expose process environment secrets.
      */
-    private static final List<String> ANY_ARGUMENT_READERS = List.of("basename", "cat", "comm", "cut", "df", "dig", "dirname", "docker images",
+    private static final List<String> ANY_ARGUMENT_READERS = List.of("basename", "cat", "comm", "cut", "df", "dirname", "docker images",
         "docker logs", "docker ps", "docker stats", "du", "echo", "false", "free", "git status", "head", "host", "htop", "id", "iostat", "ls", "nslookup",
         "ping", "printf", "pwd", "readlink", "realpath", "seq", "stat", "tail", "test", "top", "tr", "traceroute", "true", "uname", "uptime",
         "vmstat", "wc", "whereis", "which", "who", "whoami");
+
+    private static final Set<String> DIG_SHORT_VALUE_FLAGS = Set.of("b", "c", "p", "q", "t", "x");
+    private static final Pattern GIT_DIFF_SAFE_SINGLE_REF = Pattern.compile("^(?![/~.\\\\])[^\\\\]+\\z");
 
     private static final Set<String> GREP_LONG_VALUE_FLAGS = Set.of(
         "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
@@ -61,6 +64,8 @@ final class ReaderTable {
         readers.put("ps", ReaderGrammar.any().withOperands(OperandRules.allMatching(ReaderTable::isSafePsWord)));
         // Recursive grep walks subtrees (such as ~ or /) and file-reading flags (-f/--file/--exclude-from) can read secrets.
         readers.put("grep", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findUnsafeGrepFlag)));
+        // ISC BIND dig -f reads batch query files, -k reads TSIG key files, and -y accepts literal TSIG keys.
+        readers.put("dig", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findUnsafeDigFlag)));
         readers.put("arp", ReaderGrammar.getopt(List.of("-a", "-e", "-n", "-v"))
             .withValueFlags(List.of("-H", "-t", "-i"))
             .withOperands(OperandRules.matching(NOT_ONE_LEVEL_BELOW_ROOT, 1)));
@@ -99,7 +104,8 @@ final class ReaderTable {
                 "--quiet", "-R", "--no-color", "--first-parent"))
             .withValueFlags(List.of("--diff-filter", "-S", "-G", "-O"))
             .withOptionalValueFlags(List.of("-M", "--find-renames", "-C", "--find-copies", "-U", "--unified", "--color",
-                "--word-diff", "--stat")));
+                "--word-diff", "--stat"))
+            .withOperands(OperandRules.matching(GIT_DIFF_SAFE_SINGLE_REF, 1)));
         readers.put("git log", ReaderGrammar.getopt(List.of("--oneline", "--graph", "--all", "-p", "-u", "--patch", "--name-only", "--name-status",
                 "--abbrev-commit", "--relative-date", "--reverse", "--topo-order", "--date-order", "--parents",
                 "--merges", "--no-merges"))
@@ -163,6 +169,34 @@ final class ReaderTable {
         }
         // BSD option clusters without leading `-` treat `e` as "print environment after command"; `-e` selects all processes.
         return word.startsWith("-") || word.indexOf('e') < 0;
+    }
+
+    private static Optional<String> findUnsafeDigFlag(List<String> words) {
+        for (int i = 0; i < words.size(); i++) {
+            String word = words.get(i);
+            if ("--".equals(word)) {
+                return Optional.empty();
+            }
+            if (!word.startsWith("-") || word.length() < 2) {
+                continue;
+            }
+            if (word.startsWith("--")) {
+                return Optional.of(word);
+            }
+            for (int k = 1; k < word.length(); k++) {
+                char ch = word.charAt(k);
+                if (ch == 'f' || ch == 'k' || ch == 'y') {
+                    return Optional.of(word);
+                }
+                if (DIG_SHORT_VALUE_FLAGS.contains(String.valueOf(ch))) {
+                    if (k + 1 == word.length() && i + 1 < words.size()) {
+                        i++;
+                    }
+                    break;
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     private static Optional<String> findUnsafeGrepFlag(List<String> words) {
