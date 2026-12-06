@@ -13,7 +13,6 @@ import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -85,7 +84,7 @@ public class OperationAdminController {
     private final OperationViewPresenter presenter;
     private final AdminRequestHelper helper;
     private final CommandClassifier commandClassifier;
-    private final ConcurrentHashMap<String, AtomicInteger> activeWatchBatches = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> activeWatchBatches = new ConcurrentHashMap<>();
 
     public OperationAdminController(
         OperationQueueView queueView,
@@ -489,24 +488,29 @@ public class OperationAdminController {
         return authentication != null && authentication.getName() != null ? "owner:" + authentication.getName() : "owner:anonymous";
     }
 
-    private boolean tryAcquirePrincipalSlot(String principalKey) {
-        AtomicInteger counter = activeWatchBatches.computeIfAbsent(principalKey, ignored -> new AtomicInteger());
-        while (true) {
-            int current = counter.get();
-            if (current >= MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL) {
-                return false;
+    boolean tryAcquirePrincipalSlot(String principalKey) {
+        boolean[] acquired = {false};
+        activeWatchBatches.compute(principalKey, (ignored, current) -> {
+            int count = current == null ? 0 : current;
+            if (count >= MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL) {
+                return current;
             }
-            if (counter.compareAndSet(current, current + 1)) {
-                return true;
-            }
-        }
+            acquired[0] = true;
+            return count + 1;
+        });
+        return acquired[0];
     }
 
-    private void releasePrincipalSlot(String principalKey) {
-        AtomicInteger counter = activeWatchBatches.get(principalKey);
-        if (counter != null && counter.decrementAndGet() <= 0) {
-            activeWatchBatches.remove(principalKey, counter);
-        }
+    void releasePrincipalSlot(String principalKey) {
+        activeWatchBatches.computeIfPresent(principalKey, (ignored, current) -> current <= 1 ? null : current - 1);
+    }
+
+    int activePrincipalWatchCount(String principalKey) {
+        return activeWatchBatches.getOrDefault(principalKey, 0);
+    }
+
+    int trackedWatchPrincipalCount() {
+        return activeWatchBatches.size();
     }
 
     private TargetFilter parseTargetFilter(HttpServletRequest request) {

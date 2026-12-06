@@ -1063,6 +1063,220 @@ class ResidentDaemonAndRelayTest {
         assertThat(offlineWait.exitCode()).isZero();
     }
 
+    @Test
+    @DisplayName("ResidentDaemon polls all active watches beyond 64 without starving watch #65+ when the first 64 stay pending")
+    void pollRouteDoesNotStarveWatchesBeyondSixtyFour(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("starvation-state");
+        Path tokenFile = dir.resolve("route.tok");
+        Files.writeString(tokenFile, "starvation-token-01\n", StandardCharsets.UTF_8);
+        WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", tokenFile.toString(), null, null, List.of("prod_mcp"), List.of())
+        ), null);
+
+        List<String> allIds = new ArrayList<>();
+        for (int i = 0; i < 70; i++) {
+            allIds.add(String.format("%048x", i + 1));
+        }
+        String watch65Id = allIds.get(64);
+        String watch70Id = allIds.get(69);
+        java.util.Set<String> observedIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        java.util.concurrent.atomic.AtomicInteger batchCalls = new java.util.concurrent.atomic.AtomicInteger();
+        OperationObserver chunkObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI adminOrigin, String authorizationHeader, String requestId, long waitMs) {
+                throw new AssertionError("Should use watchBatch");
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI adminOrigin, String authorizationHeader, String operationKey, long waitMs) {
+                throw new AssertionError("Should use watchBatch");
+            }
+
+            @Override
+            public BatchWatchResult watchBatch(URI adminOrigin, String authorizationHeader, List<BatchWatchTarget> targets, long waitMs) {
+                batchCalls.incrementAndGet();
+                assertThat(targets.size()).isLessThanOrEqualTo(64);
+                List<BatchWatchItemResult> items = new ArrayList<>(targets.size());
+                for (BatchWatchTarget target : targets) {
+                    observedIds.add(target.id());
+                    if (watch65Id.equals(target.id()) || watch70Id.equals(target.id())) {
+                        items.add(new BatchWatchItemResult(
+                            target.id(), null, "CHANGED", 2L,
+                            new ObservedOperation(target.id(), null, "srv-1", "COMPLETED", false, null, 0, false)
+                        ));
+                    } else {
+                        items.add(new BatchWatchItemResult(target.id(), null, "UNCHANGED", 1L, null));
+                    }
+                }
+                return new BatchWatchResult(true, items, false);
+            }
+        };
+
+        CommandRunner noopRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 1L; }
+        };
+        StandardEnvironment env = new StandardEnvironment();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("starve-test-");
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, routeConfig, chunkObserver,
+            new CompletionWaker(env, JSON, noopRunner),
+            null, env, Clock.systemUTC(), new SafeFilesystem(), exec, JSON
+        ).orElseThrow()) {
+            for (int i = 0; i < 70; i++) {
+                daemon.store().registerWatch("prod", "antigravity", "sess-starve", allIds.get(i), null, "srv-1");
+            }
+            daemon.pollOnce(50L);
+            assertThat(batchCalls.get()).isGreaterThanOrEqualTo(2);
+            assertThat(observedIds).containsAll(allIds);
+
+            List<DaemonStateStore.NoticeEntry> notices = daemon.store().listPending("antigravity", "sess-starve", 0L);
+            assertThat(notices).extracting(DaemonStateStore.NoticeEntry::requestId)
+                .containsExactlyInAnyOrder(watch65Id, watch70Id);
+            assertThat(daemon.store().activeWatches()).hasSize(68);
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon covers legacy observe fallback, non-retryable abandonment, IPC command validation, expired watch pruning, and Codex wake state mappings")
+    void daemonLegacyFallbackIpcGuardsAndWakeMappings(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("daemon-boundaries");
+        WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("global-fallback", "https://legacy.example.test", null, null, null, List.of("legacy_mcp"), List.of()),
+            new WatchRouteConfig.Route("global-fallback-2", "https://legacy2.example.test", null, null, null, List.of("legacy2_mcp"), List.of()),
+            new WatchRouteConfig.Route("second", "https://second.example.test", null, "SECOND_TOK", null, List.of("second_mcp"), List.of())
+        ), null);
+
+        String idDone = "1".repeat(48);
+        String idForbidden = "2".repeat(48);
+        String idRunning = "3".repeat(48);
+        String opKeyLegacy = "legacy_op_key_000001";
+
+        OperationObserver legacyObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI adminOrigin, String authorizationHeader, String requestId, long waitMs) {
+                if (idForbidden.equals(requestId)) {
+                    throw new OperationObserveException(401, "UNAUTHORIZED", false, "bad token");
+                }
+                if (idRunning.equals(requestId)) {
+                    return new ObservedOperation(requestId, null, "srv-1", "RUNNING", null, null, null, true);
+                }
+                return new ObservedOperation(requestId, null, "srv-1", "FAILED", true, "NONZERO", null, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI adminOrigin, String authorizationHeader, String operationKey, long waitMs) {
+                return new ObservedOperation("4".repeat(48), operationKey, "srv-2", "COMPLETED", false, null, null, false);
+            }
+
+            @Override
+            public BatchWatchResult watchBatch(URI adminOrigin, String authorizationHeader, List<BatchWatchTarget> targets, long waitMs) {
+                return new BatchWatchResult(false, List.of(), false);
+            }
+        };
+
+        // Runner simulating Codex returning non-zero (unavailable/failed wake) vs success
+        java.util.concurrent.atomic.AtomicInteger wakeMode = new java.util.concurrent.atomic.AtomicInteger(0);
+        Path fakeCodex = dir.resolve("codex.exe");
+        Files.writeString(fakeCodex, "bin", StandardCharsets.UTF_8);
+        CommandRunner wakeRunner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                int mode = wakeMode.getAndIncrement();
+                if (mode == 0) {
+                    return new CommandResult(1, "", "codex queue busy");
+                }
+                return new CommandResult(0, "queued", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workingDirectory) {
+                return 1L;
+            }
+        };
+
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("test-global-tok", Map.of(
+            "BRIDGE_DEVICE_TOKEN", "legacy-global-dev-tok",
+            "OPERMAND_CODEX_BIN", fakeCodex.toString()
+        )));
+        java.util.concurrent.atomic.AtomicReference<Instant> clockRef =
+            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T01:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return clockRef.get(); }
+        };
+
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("legacy-daemon-");
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, routeConfig, legacyObserver,
+            new CompletionWaker(env, JSON, wakeRunner),
+            null, env, mutableClock, new SafeFilesystem(), exec, JSON
+        ).orElseThrow()) {
+            DaemonIpcClient ipc = new DaemonIpcClient(stateDir, JSON, new SafeFilesystem());
+
+            // Dynamic override rejection over IPC (static-trust boundary)
+            for (String forbiddenKey : List.of("origin", "tokenFile", "tokenEnv", "cloudflared", "wakeExecutable")) {
+                JsonNode bad = ipc.send("status", Map.of(forbiddenKey, "evil")).orElseThrow();
+                assertThat(bad.path("ok").asBoolean()).isFalse();
+                assertThat(bad.path("error").asString()).isEqualTo("INVALID_REQUEST");
+            }
+
+            // Unknown IPC command and unknown static route rejected
+            assertThat(ipc.send("no_such_cmd", Map.of()).orElseThrow().path("error").asString()).isEqualTo("INVALID_REQUEST");
+            assertThat(ipc.send("register_watch", Map.of("routeName", "unknown-route", "host", "codex", "sessionId", "s1", "requestId", idDone))
+                .orElseThrow().path("error").asString()).isEqualTo("INVALID_REQUEST");
+
+            // sidecar_heartbeat and has_active_watches
+            assertThat(ipc.send("sidecar_heartbeat", Map.of()).orElseThrow().path("sidecarRelayConnected").asBoolean()).isTrue();
+            assertThat(ipc.send("has_active_watches", Map.of("host", "codex", "sessionId", "s-leg")).orElseThrow().path("active").asBoolean()).isFalse();
+
+            // Register watches exercising observeById (terminal FAILED, 401 ABANDONED, RUNNING) and observeByKey (COMPLETED)
+            daemon.store().registerWatch("global-fallback", "codex", "s-leg", idDone, null, "srv-1");
+            daemon.store().registerWatch("global-fallback", "codex", "s-leg", idForbidden, null, "srv-1");
+            daemon.store().registerWatch("global-fallback", "codex", "s-leg", idRunning, null, "srv-1");
+            daemon.store().registerWatch("global-fallback", "codex", "s-leg", null, opKeyLegacy, "srv-2");
+            assertThat(ipc.send("has_active_watches", Map.of("host", "codex", "sessionId", "s-leg")).orElseThrow().path("active").asBoolean()).isTrue();
+
+            daemon.pollOnce(50L);
+
+            // idDone (FAILED -> exitCode -1) and opKeyLegacy (COMPLETED -> exitCode 0) recorded; idForbidden abandoned; idRunning still active
+            List<DaemonStateStore.NoticeEntry> notices = daemon.store().listPending("codex", "s-leg", 0L);
+            assertThat(notices).hasSize(2);
+            assertThat(notices).anySatisfy(n -> {
+                assertThat(n.requestId()).isEqualTo(idDone);
+                assertThat(n.exitCode()).isEqualTo(-1);
+            });
+            assertThat(notices).anySatisfy(n -> {
+                assertThat(n.operationKey()).isEqualTo(opKeyLegacy);
+                assertThat(n.exitCode()).isZero();
+            });
+            assertThat(daemon.store().activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId).containsExactly(idRunning);
+
+            // Advance clock 25h so idRunning expires and is pruned in pollOnce
+            clockRef.set(clockRef.get().plusSeconds(25L * 3600L));
+            daemon.pollOnce(50L);
+            assertThat(daemon.store().activeWatches()).isEmpty();
+            assertThat(daemon.isSidecarRelayConnected()).isFalse();
+
+            // Multi-chunk (>64 watches) fallback on a fresh route when server returns batchSupported=false transitions cleanly to legacy single-op polling
+            for (int i = 0; i < 66; i++) {
+                String hid = String.format("%048x", 10_000 + i);
+                daemon.store().registerWatch("global-fallback-2", "codex", "s-big-leg", hid, null, "srv-1");
+            }
+            daemon.pollOnce(50L);
+            assertThat(daemon.store().listPending("codex", "s-big-leg", 0L)).hasSize(66);
+
+            // Idempotent IPC no-op boundaries for empty claim_wake and unknown-receipt report_wake / release_wake
+            JsonNode emptyClaim = ipc.send("claim_wake", Map.of("host", "antigravity", "waitMs", 0)).orElseThrow();
+            assertThat(emptyClaim.path("ok").asBoolean()).isTrue();
+            assertThat(emptyClaim.path("hasNotice").asBoolean()).isFalse();
+            assertThat(ipc.send("report_wake", Map.of("receipt", "missing-rcpt", "wakeState", "REQUESTED")).orElseThrow().path("ok").asBoolean()).isTrue();
+            assertThat(ipc.send("release_wake", Map.of("receipt", "missing-rcpt", "retryAfterMs", 500)).orElseThrow().path("ok").asBoolean()).isTrue();
+        }
+    }
+
     private record CliOutput(int exitCode, String stdout, String stderr) {
     }
 

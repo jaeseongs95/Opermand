@@ -821,6 +821,7 @@ class AdminControllersCoverageTest {
         sourcePlans.register(opSrcId, new SourceText("print(42)"));
 
         AtomicReference<Throwable> nextObserveFail = new AtomicReference<>();
+        AtomicReference<java.util.function.Supplier<CompletionStage<io.github.jaeseongs95.opermand.app.event.WaitResult>>> nextAwaitAny = new AtomicReference<>();
         SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
         OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
             @Override
@@ -838,6 +839,19 @@ class AdminControllersCoverageTest {
                     return CompletableFuture.failedFuture(fail);
                 }
                 return CompletableFuture.completedFuture(new Observation(journal.find(id).orElseThrow(), false));
+            }
+
+            @Override
+            public CompletionStage<io.github.jaeseongs95.opermand.app.event.WaitResult> awaitAny(
+                Map<OperationId, Long> waitVersions,
+                Duration wait,
+                CancelToken cancel
+            ) {
+                var custom = nextAwaitAny.getAndSet(null);
+                if (custom != null) {
+                    return custom.get();
+                }
+                return super.awaitAny(waitVersions, wait, cancel);
             }
         };
 
@@ -903,8 +917,9 @@ class AdminControllersCoverageTest {
         OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(), outputManifests, outputPayloads, journal, CLOCK, emptyProvider(), emptyProvider());
         AdminRequestHelper helper = new AdminRequestHelper(JSON, deviceService, new BrowserSessionAdapter(CLOCK), sec, ct, source);
 
+        OperationAdminController opController = new OperationAdminController(queueView, journal, opsService, intake, sourcePlans, presenter, helper);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                new OperationAdminController(queueView, journal, opsService, intake, sourcePlans, presenter, helper),
+                opController,
                 new ReconciliationAdminController(reconciliation, presenter, helper, CLOCK),
                 new OutputAdminController(presenter, helper),
                 new DeviceTokenAdminController(deviceService, helper),
@@ -912,6 +927,50 @@ class AdminControllersCoverageTest {
             )
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
             .build();
+
+        // Multi-threaded principal watch slot contention: never exceeds MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL (8) and leaves map empty when idle.
+        String contendedPrincipal = "owner:contended-watch";
+        int threads = 24;
+        int iterations = 400;
+        java.util.concurrent.CyclicBarrier startBarrier = new java.util.concurrent.CyclicBarrier(threads);
+        AtomicInteger liveSlots = new AtomicInteger();
+        AtomicInteger peakSlots = new AtomicInteger();
+        AtomicInteger successfulAcquires = new AtomicInteger();
+        List<Thread> workers = new ArrayList<>(threads);
+        for (int t = 0; t < threads; t++) {
+            Thread worker = new Thread(() -> {
+                try {
+                    startBarrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    for (int iter = 0; iter < iterations; iter++) {
+                        if (opController.tryAcquirePrincipalSlot(contendedPrincipal)) {
+                            int now = liveSlots.incrementAndGet();
+                            peakSlots.accumulateAndGet(now, Math::max);
+                            successfulAcquires.incrementAndGet();
+                            Thread.yield();
+                            liveSlots.decrementAndGet();
+                            opController.releasePrincipalSlot(contendedPrincipal);
+                        }
+                    }
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            });
+            workers.add(worker);
+            worker.start();
+        }
+        for (Thread w : workers) {
+            w.join(15_000L);
+            assertThat(w.isAlive()).isFalse();
+        }
+        assertThat(successfulAcquires.get()).isGreaterThan(0);
+        assertThat(peakSlots.get()).isLessThanOrEqualTo(OperationAdminController.MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL);
+        assertThat(liveSlots.get()).isZero();
+        assertThat(opController.activePrincipalWatchCount(contendedPrincipal)).isZero();
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
+        // Extra release on idle principal is a safe no-op and never produces negative counts.
+        opController.releasePrincipalSlot(contendedPrincipal);
+        assertThat(opController.activePrincipalWatchCount(contendedPrincipal)).isZero();
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
 
         TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
         ownerAuth.setAuthenticated(true);
@@ -928,6 +987,107 @@ class AdminControllersCoverageTest {
         performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isNotFound());
         nextObserveFail.set(new IllegalStateException("non-portal"));
         performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isConflict());
+        nextObserveFail.set(null);
+
+        // OperationAdminController POST /api/operations/watch validation, capacity, and immediate response contracts
+        mvc.perform(post("/api/operations/watch?extra=1").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+        for (String badWatchBody : List.of(
+            "{\"items\":[],\"waitMs\":0}",
+            "{\"items\":[null],\"waitMs\":0}",
+            "{\"items\":[{}],\"waitMs\":0}",
+            "{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"operationKey\":\"op_cmd_key_000000001\"}],\"waitMs\":0}",
+            "{\"items\":[{\"id\":\"not-48-hex\"}],\"waitMs\":0}",
+            "{\"items\":[{\"operationKey\":\"short\"}],\"waitMs\":0}",
+            "{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":-1}],\"waitMs\":0}",
+            "{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":-1}",
+            "{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":999999}"
+        )) {
+            mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(badWatchBody))
+                .andExpect(status().isBadRequest());
+        }
+        // Immediate watch batch with NOT_FOUND and CHANGED items returns Cache-Control: no-store
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":0},{\"id\":\"" + "9".repeat(48) + "\",\"afterVersion\":0},{\"operationKey\":\"op_missing_key_000001\",\"afterVersion\":0}],\"waitMs\":0}"))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+            .andExpect(jsonPath("$.data.items[0].status").value("CHANGED"))
+            .andExpect(jsonPath("$.data.items[1].status").value("NOT_FOUND"))
+            .andExpect(jsonPath("$.data.items[2].status").value("NOT_FOUND"));
+
+        // Async long-poll watchBatch: TimedOut, Changed, PortalException error, non-portal error, and device isolation
+        long cmdVer = opCmd.version();
+        nextAwaitAny.set(() -> CompletableFuture.completedFuture(new io.github.jaeseongs95.opermand.app.event.WaitResult.TimedOut()));
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.timedOut").value(true))
+            .andExpect(jsonPath("$.data.items[0].status").value("UNCHANGED"));
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
+
+        nextAwaitAny.set(() -> CompletableFuture.completedFuture(new io.github.jaeseongs95.opermand.app.event.WaitResult.Changed(cmdVer + 1L)));
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.timedOut").value(false));
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
+
+        nextAwaitAny.set(() -> CompletableFuture.failedFuture(new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND)));
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
+            .andExpect(status().isNotFound());
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
+
+        nextAwaitAny.set(() -> CompletableFuture.failedFuture(new IllegalStateException("unexpected-watch-failure")));
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
+            .andExpect(status().isConflict());
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
+
+        // Device token principal cannot observe another device's private operation (returns NOT_FOUND)
+        Operation otherDeviceOp = Operation.restore(new OperationSnapshot(
+            new OperationId("5".repeat(48)), new RequestKey("op_other_dev_key_001"), new OwnerId("device:other-dev-id"),
+            defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo private"), new Utf8Text(""), new Utf8Text("")),
+            SHA, NOW, new Deadline.None(), new ConflictKey.None(), OperationState.PENDING, 1L, NOW,
+            ApprovalMode.NOT_DECIDED, new DecisionRecord.NoDecision(), new Settlement.Unsettled(),
+            RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(),
+            AuditState.NONE, null
+        ));
+        journal.put(otherDeviceOp);
+        TestingAuthenticationToken deviceAuth = new TestingAuthenticationToken(
+            new AdminPrincipal.Device(new DeviceTokenId("a".repeat(22)), "My Laptop"), null, "ROLE_DEVICE"
+        );
+        deviceAuth.setAuthenticated(true);
+        performAsync(mvc, post("/api/operations/watch").principal(deviceAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + otherDeviceOp.id().value() + "\",\"afterVersion\":0},{\"operationKey\":\"op_other_dev_key_001\",\"afterVersion\":0}],\"waitMs\":0}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items[0].status").value("NOT_FOUND"))
+            .andExpect(jsonPath("$.data.items[1].status").value("NOT_FOUND"));
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
+
+        // Capacity exhaustion (8 held slots) refuses 9th concurrent watch with 503 OPERATION_OBSERVER_CAPACITY
+        for (int s = 0; s < OperationAdminController.MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL; s++) {
+            assertThat(opController.tryAcquirePrincipalSlot("owner:" + ownerAuth.getName())).isTrue();
+        }
+        try {
+            mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":0}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("OPERATION_OBSERVER_CAPACITY"));
+        } finally {
+            for (int s = 0; s < OperationAdminController.MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL; s++) {
+                opController.releasePrincipalSlot("owner:" + ownerAuth.getName());
+            }
+        }
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
+
+        // /api/{id}/source on missing ID returns 404
+        mvc.perform(get("/api/" + "9".repeat(48) + "/source").principal(ownerAuth)).andExpect(status().isNotFound());
 
         mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true));
         sourcePlans.remove(opSrcId);

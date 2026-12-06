@@ -70,6 +70,7 @@ public final class ResidentDaemon implements Closeable {
     private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private final Object pollSignal = new Object();
     private final ConcurrentHashMap<String, Boolean> routeBatchSupported = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> routeBatchOffset = new ConcurrentHashMap<>();
     private final AtomicReference<Instant> lastSidecarHeartbeat = new AtomicReference<>();
 
     private ResidentDaemon(
@@ -184,15 +185,32 @@ public final class ResidentDaemon implements Closeable {
         URI origin = URI.create(route.origin().trim());
         boolean useBatch = routeBatchSupported.getOrDefault(routeName, Boolean.TRUE);
         if (useBatch) {
-            List<DaemonStateStore.WatchEntry> batch = watches.size() > MAX_BATCH_SIZE ? watches.subList(0, MAX_BATCH_SIZE) : watches;
-            List<OperationObserver.BatchWatchTarget> targets = new ArrayList<>(batch.size());
-            for (DaemonStateStore.WatchEntry w : batch) {
-                targets.add(new OperationObserver.BatchWatchTarget(w.requestId(), w.operationKey(), w.lastSeenVersion()));
-            }
-            OperationObserver.BatchWatchResult result = observer.watchBatch(origin, authHeader, targets, waitMs);
-            if (result.batchSupported()) {
-                applyBatchResults(routeName, batch, result.items());
-                return;
+            if (watches.size() <= MAX_BATCH_SIZE) {
+                if (pollBatchChunk(routeName, origin, authHeader, watches, waitMs)) {
+                    return;
+                }
+            } else {
+                int total = watches.size();
+                int startOffset = Math.floorMod(routeBatchOffset.getOrDefault(routeName, 0), total);
+                int chunks = (total + MAX_BATCH_SIZE - 1) / MAX_BATCH_SIZE;
+                long chunkWaitMs = Math.min(waitMs, Math.max(250L, waitMs / chunks));
+                boolean batchOk = true;
+                for (int offset = 0; offset < total; offset += MAX_BATCH_SIZE) {
+                    int end = Math.min(offset + MAX_BATCH_SIZE, total);
+                    List<DaemonStateStore.WatchEntry> chunk = new ArrayList<>(end - offset);
+                    for (int i = offset; i < end; i++) {
+                        chunk.add(watches.get((startOffset + i) % total));
+                    }
+                    long thisWait = (offset + MAX_BATCH_SIZE >= total) ? chunkWaitMs : 0L;
+                    if (!pollBatchChunk(routeName, origin, authHeader, chunk, thisWait)) {
+                        batchOk = false;
+                        break;
+                    }
+                }
+                routeBatchOffset.put(routeName, (startOffset + MAX_BATCH_SIZE) % total);
+                if (batchOk) {
+                    return;
+                }
             }
             routeBatchSupported.put(routeName, Boolean.FALSE);
         }
@@ -201,6 +219,25 @@ public final class ResidentDaemon implements Closeable {
         for (DaemonStateStore.WatchEntry w : watches) {
             pollSingleLegacy(routeName, origin, authHeader, w, perOpWait);
         }
+    }
+
+    private boolean pollBatchChunk(
+        String routeName,
+        URI origin,
+        String authHeader,
+        List<DaemonStateStore.WatchEntry> batch,
+        long waitMs
+    ) {
+        List<OperationObserver.BatchWatchTarget> targets = new ArrayList<>(batch.size());
+        for (DaemonStateStore.WatchEntry w : batch) {
+            targets.add(new OperationObserver.BatchWatchTarget(w.requestId(), w.operationKey(), w.lastSeenVersion()));
+        }
+        OperationObserver.BatchWatchResult result = observer.watchBatch(origin, authHeader, targets, waitMs);
+        if (!result.batchSupported()) {
+            return false;
+        }
+        applyBatchResults(routeName, batch, result.items());
+        return true;
     }
 
     private void applyBatchResults(
