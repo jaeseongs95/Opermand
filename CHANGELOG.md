@@ -8,6 +8,18 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.3.2] - 2026-12-06
+
+> Detailed EN/KO release notes for `v4.3.2` are available in [docs/releases/v4.3.2.md](docs/releases/v4.3.2.md) ([한국어](docs/releases/v4.3.2.ko.md)).
+
+### Security
+- **Command Policy, Secret Storage & Environment Hardening**: Narrowed automatic read-only classification for multi-operand commands, expanded fail-closed credential and state directory coverage with unbounded attached short-option inspection, extended POSIX and Windows command-grammar write guards, rejected placeholder syntax in runtime environment overrides, and enforced ancestor-chain symbolic link and Windows NTFS junction checks across secret storage and client path resolution.
+- **Bounded Daemon IPC & Strict Route Isolation (`opermand-client`)**: Added non-blocking I/O timeouts to local daemon IPC sockets, enforced fail-closed normalized route matching with host server-metadata precedence over tool arguments, and blocked unconfigured MCP calls from falling back to pinned single routes.
+
+### Fixed
+- **Watch Concurrency & Large-Queue Polling Fairness**: Made per-principal watch slot accounting atomic and replaced fixed-prefix route watch slicing with rotating bounded-chunk polling across all active watches.
+- **Daemon Lifecycle, Sidecar Backoff & Host Wake Recovery (`opermand-client`)**: Woke blocked long-poll store waiters cleanly on shutdown, confirmed IPC/lock/process release in `daemon --stop`, added error and fast-empty backoff in the Antigravity sidecar relay, removed stale PID-file autostart gates while preserving scoped daemon auth variables and CLI options, isolated per-route polling errors, added bounded Codex wake retry/lease recovery, and switched Claude Code waits to monotonic timing with sequence-reset cursor recovery.
+
 ## [4.3.1] - 2026-12-06
 
 > Detailed EN/KO release notes for `v4.3.1` are available in [docs/releases/v4.3.1.md](docs/releases/v4.3.1.md) ([한국어](docs/releases/v4.3.1.ko.md)).
@@ -395,7 +407,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...develop
+[4.3.2]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...v4.3.2
 [4.3.1]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0
 [4.2.2]: https://github.com/jaeseongs95/Opermand/compare/v4.2.1...v4.2.2

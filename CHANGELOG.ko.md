@@ -8,6 +8,18 @@
 
 ## [미발행]
 
+## [4.3.2] - 2026-12-06
+
+> `v4.3.2` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.2.ko.md](docs/releases/v4.3.2.ko.md)([English](docs/releases/v4.3.2.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **명령 정책·비밀 저장소·환경설정 보안 강화**: 다중 인자 명령의 자동 읽기 전용 분류를 축소하고, 자격증명·상태 디렉터리 fail-closed 탐지 및 무제한 붙여쓰기 단축옵션 검사와 POSIX·Windows 명령 문법 쓰기 차단을 확장했으며, 런타임 환경변수 오버라이드 플레이스홀더 구문을 거부하고 비밀 저장소와 클라이언트 경로 해석 전반에 조상 포함 심볼릭 링크·Windows NTFS 정션 차단을 적용했습니다.
+- **유한 타임아웃 데몬 IPC 및 엄격한 라우트 격리 (`opermand-client`)**: 로컬 데몬 IPC 소켓에 논블로킹 I/O 타임아웃을 적용하고, 정규화 충돌 라우트 fail-closed 거부·호스트 서버 메타데이터 우선·단일 고정 라우트 기본 폴백 차단을 적용했습니다.
+
+### 버그 수정
+- **감시 동시성 원자화 및 대규모 감시열 공정 폴링**: 주체별 감시 슬롯 회계를 원자화하고, 상주 데몬 라우트 폴링을 회전 다중 청크 방식으로 개선해 64건 초과 감시열의 기아를 해소했습니다.
+- **데몬 수명주기·사이드카 백오프·호스트 깨우기 안정화 (`opermand-client`)**: 저장소 종료 시 long-poll 대기 스레드 기상과 `daemon --stop` IPC/잠금/프로세스 종료 확인을 추가하고, Antigravity 사이드카 오류·즉시 빈 응답 백오프, 구식 PID 게이트 제거·필수 인증 키 선택 보존, 라우트별 폴링 예외 격리, Codex 깨우기 재시도·만료 리스 회수, Claude Code 단조 시계 대기 및 시퀀스 역전 커서 복구를 반영했습니다.
+
 ## [4.3.1] - 2026-12-06
 
 > `v4.3.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.1.ko.md](docs/releases/v4.3.1.ko.md)([English](docs/releases/v4.3.1.md))에서 확인할 수 있습니다.
@@ -395,7 +407,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...develop
+[4.3.2]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...v4.3.2
 [4.3.1]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0
 [4.2.2]: https://github.com/jaeseongs95/Opermand/compare/v4.2.1...v4.2.2
