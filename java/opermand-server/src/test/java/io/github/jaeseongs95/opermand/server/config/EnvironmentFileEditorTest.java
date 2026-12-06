@@ -520,6 +520,144 @@ class EnvironmentFileEditorTest {
         assertThat(disk).doesNotContain("BRIDGE_ADMIN_TOKEN");
     }
 
+    @Test
+    @DisplayName("POSIX single-quote escaping roundtrips cleanly across repeated save/load cycles without exponential corruption")
+    void singleQuoteValuesRoundtripWithoutCorruption(@TempDir Path root) throws IOException {
+        List<String> trickyValues = List.of(
+            "Ops' Portal",
+            "'",
+            "'''",
+            "'leading and trailing'",
+            "a'\\''b",
+            "  spaces 'and' \"quotes\" #hash \\slash  "
+        );
+        for (String original : trickyValues) {
+            Map<String, String> encoded = Map.of("BRIDGE_DISPLAY_NAME", original);
+            String formatted = EnvironmentFileEditor.formatEnv(encoded);
+            for (int round = 0; round < 5; round++) {
+                Map<String, String> parsed = EnvironmentFileEditor.parseEnv(formatted);
+                assertThat(parsed.get("BRIDGE_DISPLAY_NAME")).as("round %d for [%s]", round, original).isEqualTo(original);
+                formatted = EnvironmentFileEditor.formatEnv(parsed);
+            }
+        }
+
+        Path envFile = root.resolve("quotes.env");
+        Path backupDir = root.resolve("backups");
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            envFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-quotes")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK, MESSAGES
+        );
+
+        String rev = editor.get().revision();
+        for (int round = 0; round < 3; round++) {
+            var saved = editor.save(
+                "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Ops' Portal\",\"BRIDGE_TARGET_DISPLAY_NAME\":\"It's 'OK'\"}}"
+            );
+            assertThat(saved.saved()).isTrue();
+            var reloaded = editor.get();
+            assertThat(reloaded.entries()).anySatisfy(e -> {
+                assertThat(e.key()).isEqualTo("BRIDGE_DISPLAY_NAME");
+                assertThat(e.value()).isEqualTo("Ops' Portal");
+            });
+            assertThat(reloaded.entries()).anySatisfy(e -> {
+                assertThat(e.key()).isEqualTo("BRIDGE_TARGET_DISPLAY_NAME");
+                assertThat(e.value()).isEqualTo("It's 'OK'");
+            });
+            rev = reloaded.revision();
+        }
+        String disk = Files.readString(envFile, StandardCharsets.UTF_8);
+        assertThat(disk).contains("BRIDGE_DISPLAY_NAME='Ops'\\'' Portal'");
+    }
+
+    @Test
+    @DisplayName("Managed override mode excludes startup opermandRuntimeOverrides source when a key is deleted so get() and cross-field validation reflect base environment immediately")
+    void managedOverrideModeIgnoresStartupOverrideSourceForDeletedKeys(@TempDir Path root) throws IOException {
+        Path overrideFile = root.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME);
+        writePrivateEnvFile(overrideFile, """
+            BRIDGE_DISPLAY_NAME='Override Display'
+            BRIDGE_TRANSFER_BUDGET_BYTES=10000000
+            BRIDGE_ADMIN_SESSION_MAX_SECONDS=86400
+            """);
+
+        StandardEnvironment runtimeEnv = new StandardEnvironment();
+        runtimeEnv.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        runtimeEnv.getPropertySources().addLast(new org.springframework.core.env.SystemEnvironmentPropertySource(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            Map.of(
+                "BRIDGE_DATA_DIR", root.toString(),
+                "BRIDGE_TRANSFER_MAX_BYTES", "1024",
+                "BRIDGE_TRANSFER_BUDGET_BYTES", "2048",
+                "BRIDGE_ADMIN_SESSION_MAX_SECONDS", "1800"
+            )
+        ));
+
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(PRIVATE_STORAGES);
+        loader.postProcessEnvironment(runtimeEnv, new org.springframework.boot.SpringApplication());
+        assertThat(runtimeEnv.getPropertySources().contains(RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME)).isTrue();
+        assertThat(runtimeEnv.getProperty("BRIDGE_DISPLAY_NAME")).isEqualTo("Override Display");
+        assertThat(runtimeEnv.getProperty("BRIDGE_TRANSFER_BUDGET_BYTES")).isEqualTo("10000000");
+
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            overrideFile, root.resolve("env-backups"), SettingsKeys.loadDefault(), PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("guard")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK, MESSAGES, runtimeEnv, true
+        );
+
+        // Before deletion: override file values are reflected.
+        var before = editor.get();
+        assertThat(before.entries()).anySatisfy(e -> {
+            assertThat(e.key()).isEqualTo("BRIDGE_DISPLAY_NAME");
+            assertThat(e.value()).isEqualTo("Override Display");
+            assertThat(e.configured()).isTrue();
+        });
+
+        // Deleting BRIDGE_DISPLAY_NAME immediately reports unconfigured (not stale startup override).
+        var afterDeleteDisplay = editor.save(
+            "{\"expectedRevision\":\"" + before.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":null}}"
+        );
+        var stateAfterDeleteDisplay = editor.get();
+        assertThat(stateAfterDeleteDisplay.entries()).anySatisfy(e -> {
+            assertThat(e.key()).isEqualTo("BRIDGE_DISPLAY_NAME");
+            assertThat(e.value()).isEmpty();
+            assertThat(e.configured()).isFalse();
+        });
+
+        // Deleting BRIDGE_TRANSFER_BUDGET_BYTES while setting MAX=4096 must fail against base env budget=2048 (not stale startup 10000000).
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + afterDeleteDisplay.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_BUDGET_BYTES\":null,\"BRIDGE_TRANSFER_MAX_BYTES\":\"4096\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+
+        // Deleting BRIDGE_ADMIN_SESSION_MAX_SECONDS while setting IDLE=3600 must fail against base env max=1800 (not stale startup 86400).
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + afterDeleteDisplay.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":null,\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"3600\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+
+        // Deleting BRIDGE_TRANSFER_BUDGET_BYTES alone succeeds and get() immediately shows base env value 2048.
+        var afterDeleteBudget = editor.save(
+            "{\"expectedRevision\":\"" + afterDeleteDisplay.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_BUDGET_BYTES\":null}}"
+        );
+        var stateAfterDeleteBudget = editor.get();
+        assertThat(stateAfterDeleteBudget.entries()).anySatisfy(e -> {
+            assertThat(e.key()).isEqualTo("BRIDGE_TRANSFER_BUDGET_BYTES");
+            assertThat(e.value()).isEqualTo("2048");
+            assertThat(e.configured()).isTrue();
+        });
+
+        // Subsequent save setting MAX=4096 still fails against base env budget=2048.
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + afterDeleteBudget.revision() + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"4096\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+    }
+
     private static void writePrivateEnvFile(Path file, String text) throws IOException {
         Path parent = file.getParent();
         if (parent != null) {

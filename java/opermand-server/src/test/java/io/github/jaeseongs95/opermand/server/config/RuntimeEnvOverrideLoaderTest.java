@@ -87,6 +87,25 @@ class RuntimeEnvOverrideLoaderTest {
     }
 
     @Test
+    @DisplayName("RuntimeEnvOverrideLoader decodes POSIX single-quote escapes written by EnvironmentFileEditor")
+    void decodesPosixSingleQuoteEscapesOnLoad(@TempDir Path dataDir) throws IOException {
+        String formatted = EnvironmentFileEditor.formatEnv(Map.of(
+            "BRIDGE_DISPLAY_NAME", "Ops' Portal",
+            "BRIDGE_TARGET_DISPLAY_NAME", "It's 'quoted' & ''done''"
+        ));
+        writeOwnerOnlyOverride(dataDir, formatted);
+
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", dataDir.toString())));
+
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        loader.postProcessEnvironment(env, new SpringApplication());
+
+        assertThat(env.getProperty("BRIDGE_DISPLAY_NAME")).isEqualTo("Ops' Portal");
+        assertThat(env.getProperty("BRIDGE_TARGET_DISPLAY_NAME")).isEqualTo("It's 'quoted' & ''done''");
+    }
+
+    @Test
     @DisplayName("RuntimeEnvOverrideLoader skips when disabled, when explicit opermand.env.file is set, or when override file is absent")
     void skipsWhenDisabledExplicitOrAbsent(@TempDir Path dataDir) throws IOException {
         RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
