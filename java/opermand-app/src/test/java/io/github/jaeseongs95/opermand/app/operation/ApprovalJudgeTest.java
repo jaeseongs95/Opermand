@@ -175,7 +175,27 @@ class ApprovalJudgeTest {
             "cat /proc/1234/status",
             "cat /home/ops/.ssh/id_ed25519",
             "cat /srv/app/.env",
-            "cat /etc/secrets/token"
+            "cat /etc/secrets/token",
+            "diff -uN /mnt ~/.ssh",
+            "diff --new-file /mnt /tmp",
+            "diff --unidirectional-new-file /mnt /tmp",
+            "diff -u /mnt ~/.ssh",
+            "diff -u /mnt /etc",
+            "file -f/etc/shadow",
+            "file -f/etc/sudoers",
+            "file -f/proc/self/environ",
+            "file -bf/etc/shadow",
+            "file -m/dev/null:/proc/self/environ /bin/ls",
+            "grep -f/etc/shadow /etc/hosts",
+            "grep -f/proc/self/environ /etc/hosts",
+            "diff -X/etc/shadow a b",
+            "cat /etc/ssh/ssh_host_ed25519_key",
+            "cat target-secrets/abc.enc",
+            "cat ~/.pgpass",
+            "cat ~/.my.cnf",
+            "cat shadow",
+            "cat sudoers",
+            "cat gshadow"
         )) {
             Admission admission = judge.judge(command(READ, sensitive), target);
             assertThat(admission).as(sensitive).isInstanceOf(Admission.Review.class);

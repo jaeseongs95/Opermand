@@ -159,7 +159,91 @@ class SensitiveTextTest {
         "type C:\\Users\\operator\\.ssh\\id_ed25519",
         "type C:\\Users\\operator\\foo\\..\\.ssh\\id_ed25519",
         "type C:\\..\\Users\\operator\\.ssh\\id_ed25519",
-        "type D:\\work\\.env\\local"
+        "type D:\\work\\.env\\local",
+        "cat /etc/ssh/ssh_host_ed25519_key",
+        "cat /etc/ssh/ssh_host_rsa_key",
+        "cat /etc/ssh/ssh_host_ecdsa_key",
+        "cat /etc/ssh/ssh_host_dsa_key",
+        "cat ssh_host_ed25519_key",
+        "cat target-secrets/abc.enc",
+        "cat /var/lib/opermand/target-secrets/abc.enc",
+        "cat ./target-secrets/abc.enc",
+        "cat target-secrets",
+        "cat ~/.pgpass",
+        "cat .pgpass",
+        "cat ~/.my.cnf",
+        "cat .my.cnf",
+        "cat .htpasswd",
+        "cat shadow",
+        "cat shadow-",
+        "cat sudoers",
+        "cat gshadow",
+        "cat gshadow-",
+        "cat /etc/master.passwd",
+        "cat /etc/security/opasswd",
+        "cat /etc/krb5.keytab",
+        "cat /etc/ssl/private/server",
+        "cat cert.p12",
+        "cat cert.pfx",
+        "cat store.jks",
+        "cat vault.kdbx",
+        "ls ~/.ssh",
+        "ls ~/.ssh/",
+        "ls .ssh",
+        "ls ~/.aws",
+        "ls ~/.aws/",
+        "ls ~/.docker",
+        "ls ~/.kube",
+        "ls ~/.gnupg",
+        "ls ~/.azure",
+        "ls ~/.config/gcloud",
+        "ls /etc",
+        "ls /etc/",
+        "ls ./etc",
+        "ls /etc/ssh",
+        "ls /etc/ssl/private",
+        "ls /proc",
+        "ls /proc/",
+        "ls /proc/self",
+        "ls /proc/thread-self",
+        "ls /proc/1234",
+        "type C:\\Users\\operator\\.ssh",
+        "type C:\\Users\\operator\\.aws",
+        "file -f/etc/shadow",
+        "file -f/etc/sudoers",
+        "file -f/proc/self/environ",
+        "file -bf/etc/shadow",
+        "file -0f/etc/shadow",
+        "file -f~/.ssh/id_rsa",
+        "file -f~/.ssh",
+        "file -f../etc/shadow",
+        "file -f.env",
+        "file -fshadow",
+        "file -ftarget-secrets/abc.enc",
+        "file -m/etc/shadow /bin/ls",
+        "file -M/proc/self/environ /bin/ls",
+        "file -m /dev/null:/proc/self/environ /bin/ls",
+        "file -m/dev/null:/etc/shadow /bin/ls",
+        "file --files-from=/etc/shadow",
+        "file -f'/etc/shadow'",
+        "file -f\"/etc/shadow\"",
+        "file -f/etc/\\s\\h\\a\\d\\o\\w",
+        "grep -f/etc/shadow /etc/hosts",
+        "grep -f/proc/self/environ /etc/hosts",
+        "grep -if/proc/self/environ /etc/hosts",
+        "grep --file=/etc/shadow /etc/hosts",
+        "grep --file=/proc/self/environ /etc/hosts",
+        "file --files-from=/proc/self/environ",
+        "cat ~/.azure/msal_token_cache.json",
+        "cat ~/.azure/accessTokens.json",
+        "cat ~/.ssh/deploy_key",
+        "grep --exclude-from=/etc/shadow foo /etc/hosts",
+        "diff -X/etc/shadow a b",
+        "diff -uX/proc/self/environ a b",
+        "diff --exclude-from=/etc/shadow a b",
+        "diff --from-file=/etc/shadow a",
+        "date -r/etc/shadow",
+        "journalctl -D/etc/opermand"
     })
     @DisplayName("Obfuscated, non-canonical, and wildcard references to sensitive files are detected")
     void detectsSensitivePathsAndObfuscations(String command) {
@@ -195,7 +279,17 @@ class SensitiveTextTest {
         "dir C:\\tools\\secretsanta\\run",
         "dir C:\\Users\\operator\\.ssh\\config",
         "cat monkey.txt",
-        "cat keyboard.conf"
+        "cat keyboard.conf",
+        "cat /etc/ssh/sshd_config",
+        "cat /etc/ssh/ssh_host_ed25519_key.pub",
+        "grep etc app.log",
+        "grep proc app.log",
+        "file -b /bin/ls",
+        "file -f list.txt",
+        "file -flist.txt",
+        "diff -u a.txt b.txt",
+        "diff -X ignore.txt a.txt b.txt",
+        "find . -name '*.conf'"
     })
     @DisplayName("Safe read-only commands are not falsely flagged as sensitive")
     void allowsSafeReadOnlyCommands(String command) {
@@ -244,6 +338,7 @@ class SensitiveTextTest {
             "grep --directories skip foo app.log",
             "grep --directories=skip foo app.log",
             "grep --file",
+            "grep -f",
             "grep -A 1 foo app.log",
             "grep -A1 foo app.log",
             "grep -B 1 foo app.log",
@@ -257,7 +352,8 @@ class SensitiveTextTest {
             assertThat(classifier.classify(new CommandText(safeGrep)).commandClass()).as(safeGrep).isEqualTo(CommandClass.READ_ONLY);
             assertThat(new SensitiveText(safeGrep).isSensitive()).as(safeGrep).isFalse();
         }
-        assertThat(new SensitiveText("cat /proc/ /etc/hosts").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat /proc/ /etc/hosts").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat /proc/cpuinfo /etc/hosts").isSensitive()).isFalse();
         assertThat(new SensitiveText("cat /proc/self/root/etc/shadow").isSensitive()).isTrue();
         assertThat(new SensitiveText("cat /proc/thread-self/environ").isSensitive()).isTrue();
         assertThat(new SensitiveText("cat /proc/1-2/status").isSensitive()).isFalse();
@@ -276,27 +372,68 @@ class SensitiveTextTest {
         assertThat(new SensitiveText("cat \"\\*unclosed").isSensitive()).isTrue();
         assertThat(new SensitiveText("cat \"unclosed").isSensitive()).isFalse();
 
-        for (String recursiveDiffOrGrep : new String[] {
+        for (String unsafeDiffOrOptionRead : new String[] {
             "diff -ruN /dev/null ~",
             "diff -r /tmp/empty /etc",
             "diff --recursive /tmp/a /tmp/b",
+            "diff -uN /mnt ~/.ssh",
+            "diff -N /mnt /tmp",
+            "diff --new-file /mnt /tmp",
+            "diff --unidirectional-new-file /mnt /tmp",
             "grep --rec \"\" ~",
             "grep --deref \"\" ~",
             "grep --dir=recurse \"\" ~",
             "grep --dir=rec \"\" ~",
             "grep --dir recurse \"\" ~",
-            "grep -d rec \"\" ~"
+            "grep -d rec \"\" ~",
+            "grep -f/etc/shadow /etc/hosts",
+            "grep -f /etc/shadow /etc/hosts",
+            "grep -if/proc/self/environ /etc/hosts",
+            "grep --file=/etc/shadow /etc/hosts",
+            "grep --file /etc/shadow /etc/hosts",
+            "grep --fi=/etc/shadow /etc/hosts",
+            "grep --exclude-from=/etc/shadow foo /etc/hosts",
+            "grep --exclude-from /etc/shadow foo /etc/hosts",
+            "file -f/etc/shadow",
+            "file -f /etc/shadow",
+            "file -f/etc/sudoers",
+            "file -f/proc/self/environ",
+            "file -bf/etc/shadow",
+            "file -m/etc/shadow /bin/ls",
+            "file -m /dev/null:/proc/self/environ /bin/ls",
+            "file --files-from=/etc/shadow",
+            "file --files-from /etc/shadow",
+            "diff -X/etc/shadow a b",
+            "diff -X /etc/shadow a b",
+            "diff --exclude-from=/etc/shadow a b",
+            "diff --from-file=/etc/shadow a",
+            "diff --to-file=/etc/shadow a",
+            "diff --unified=/proc/self/environ a b",
+            "netstat -f/proc/self/environ",
+            "date -r/etc/shadow",
+            "journalctl -D/etc/opermand",
+            "journalctl --directory=/etc/opermand"
         }) {
-            assertThat(classifier.classify(new CommandText(recursiveDiffOrGrep)).commandClass())
-                .as(recursiveDiffOrGrep).isEqualTo(CommandClass.SAFE);
+            assertThat(classifier.classify(new CommandText(unsafeDiffOrOptionRead)).commandClass())
+                .as(unsafeDiffOrOptionRead).isEqualTo(CommandClass.SAFE);
         }
         assertThat(classifier.classify(new CommandText("diff -u a.txt b.txt")).commandClass())
             .isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("file -f list.txt")).commandClass())
+            .isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("file -flist.txt")).commandClass())
+            .isEqualTo(CommandClass.READ_ONLY);
+        assertThat(SensitiveText.isSensitiveOptionValue(null)).isFalse();
+        assertThat(SensitiveText.isSensitiveOptionValue("")).isFalse();
+        assertThat(SensitiveText.isSensitiveOptionValue("password=secret")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/\\s\\h\\a\\d\\o\\w")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("*.conf")).isFalse();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow")).isTrue();
     }
 
     @Test
     @Timeout(5)
-    @DisplayName("Glob path checks and non-path wildcard scanning complete in linear time without backtracking")
+    @DisplayName("Glob path checks, non-path wildcard scanning, and long short-option bundles complete in linear time without backtracking")
     void adversarialGlobsStayLinearTime() {
         String manyParts = "cat \"/opt/logs/" + "*a".repeat(2000) + "!\"";
         long start = System.nanoTime();
@@ -308,5 +445,12 @@ class SensitiveTextTest {
 
         String manyStars = "cat /etc/" + "*".repeat(5000) + "shadow";
         assertThat(new SensitiveText(manyStars).isSensitive()).isTrue();
+
+        String longShortBundleSensitive = "file -" + "b".repeat(5000) + "f/etc/shadow";
+        assertThat(new SensitiveText(longShortBundleSensitive).isSensitive()).isTrue();
+        assertThat(classifier.classify(new CommandText(longShortBundleSensitive)).commandClass()).isEqualTo(CommandClass.SAFE);
+
+        String longShortBundleBenign = "file -" + "b".repeat(5000) + "f/tmp/list.txt";
+        assertThat(new SensitiveText(longShortBundleBenign).isSensitive()).isFalse();
     }
 }
