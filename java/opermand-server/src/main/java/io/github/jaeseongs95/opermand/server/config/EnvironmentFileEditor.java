@@ -359,6 +359,9 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
             }
         }
+        if (containsDisallowedPlaceholder(value)) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
         switch (key) {
             case "BRIDGE_UI_ENABLED" -> {
                 if (!"true".equals(value) && !"false".equals(value)) {
@@ -402,6 +405,10 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             default -> {
             }
         }
+    }
+
+    static boolean containsDisallowedPlaceholder(String value) {
+        return value != null && value.contains("${");
     }
 
     private void validateEffectiveCombination(Map<String, String> env) {

@@ -205,6 +205,8 @@ class EnvironmentFileEditorTest {
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"999999999\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"http://insecure.example\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\nline\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Leak:${BRIDGE_MCP_TOKEN}\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TARGET_DISPLAY_NAME\":\"${undefined_var}\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"" + "x".repeat(8200) + "\"}}", "INVALID_OPERATION_INPUT");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"not-a-number\"}}", "INVALID_OPERATION_INPUT");
         // Unacknowledged / empty changes / invalid JSON / malformed request shapes / stale revision

@@ -106,6 +106,31 @@ class RuntimeEnvOverrideLoaderTest {
     }
 
     @Test
+    @DisplayName("RuntimeEnvOverrideLoader drops editable values containing Spring ${...} placeholders to prevent secret expansion and startup crashes")
+    void ignoresDisallowedSpringPlaceholderValues(@TempDir Path dataDir) throws IOException {
+        writeOwnerOnlyOverride(dataDir, """
+            BRIDGE_DISPLAY_NAME=Leak:${BRIDGE_MCP_TOKEN}
+            BRIDGE_TARGET_DISPLAY_NAME=Broken:${UNDEFINED_KEY}
+            BRIDGE_UI_ENABLED=true
+            """);
+
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("secrets", Map.of(
+            "BRIDGE_DATA_DIR", dataDir.toString(),
+            "BRIDGE_MCP_TOKEN", "top-secret-mcp-token-value",
+            "BRIDGE_DISPLAY_NAME", "Safe Default"
+        )));
+
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        loader.postProcessEnvironment(env, new SpringApplication());
+
+        assertThat(env.getProperty("BRIDGE_DISPLAY_NAME")).isEqualTo("Safe Default");
+        assertThat(env.getProperty("BRIDGE_DISPLAY_NAME")).doesNotContain("top-secret-mcp-token-value");
+        assertThat(env.getProperty("BRIDGE_TARGET_DISPLAY_NAME")).isNull();
+        assertThat(env.getProperty("BRIDGE_UI_ENABLED")).isEqualTo("true");
+    }
+
+    @Test
     @DisplayName("RuntimeEnvOverrideLoader skips when disabled, when explicit opermand.env.file is set, or when override file is absent")
     void skipsWhenDisabledExplicitOrAbsent(@TempDir Path dataDir) throws IOException {
         RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());

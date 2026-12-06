@@ -11,9 +11,11 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -132,14 +134,12 @@ public class FileTargetSecretStore implements TargetSecretStore {
             return new SecretResolution.Missing();
         }
         Path file = rootFolder.resolve(secretId + ".enc");
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-            return new SecretResolution.Missing();
-        }
         try {
-            if (Files.isSymbolicLink(rootFolder) || !Files.isDirectory(rootFolder, LinkOption.NOFOLLOW_LINKS)) {
+            Path realRoot = verifySafeExistingRoot(rootFolder);
+            if (realRoot == null) {
                 return new SecretResolution.Missing();
             }
-            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            if (!isSafeRegularSecretFile(realRoot, file)) {
                 return new SecretResolution.Missing();
             }
             storages.requireOwnerOnlyFile(file);
@@ -166,9 +166,8 @@ public class FileTargetSecretStore implements TargetSecretStore {
         }
         Path file = rootFolder.resolve(secretId + ".enc");
         try {
-            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)
-                && !Files.isSymbolicLink(file)
-                && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            Path realRoot = verifySafeExistingRoot(rootFolder);
+            if (realRoot != null && isSafeRegularSecretFile(realRoot, file)) {
                 Files.deleteIfExists(file);
             }
         } catch (IOException ex) {
@@ -248,8 +247,10 @@ public class FileTargetSecretStore implements TargetSecretStore {
     private void writeEnvelope(String secretId, byte[] envelope) {
         Path tmp = null;
         try {
+            rejectReparsePointChain(rootFolder);
             storages.createFolder(rootFolder);
-            if (Files.isSymbolicLink(rootFolder) || !Files.isDirectory(rootFolder, LinkOption.NOFOLLOW_LINKS)) {
+            Path realRoot = verifySafeExistingRoot(rootFolder);
+            if (realRoot == null) {
                 throw new IOException("Target secrets folder is not a regular directory");
             }
             byte[] suffix = new byte[8];
@@ -263,6 +264,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
                 ch.force(true);
             }
             Path dest = rootFolder.resolve(secretId + ".enc");
+            rejectReparsePointIfPresent(dest);
             moveReplacingAtomically(tmp, dest);
             tmp = null;
         } catch (IOException ex) {
@@ -275,6 +277,76 @@ public class FileTargetSecretStore implements TargetSecretStore {
                     LOG.debug("Best-effort temp secret cleanup failed ({})", ex.getClass().getSimpleName());
                 }
             }
+        }
+    }
+
+    /**
+     * Walks every existing path segment from the filesystem root to {@code target}, rejecting any symbolic link or
+     * Windows NTFS reparse point/junction ({@link BasicFileAttributes#isOther()}).
+     */
+    private static void rejectReparsePointChain(Path target) throws IOException {
+        Path normalized = target.toAbsolutePath().normalize();
+        Path cursor = normalized.getRoot();
+        for (Path segment : normalized) {
+            cursor = cursor == null ? segment : cursor.resolve(segment);
+            BasicFileAttributes attrs;
+            try {
+                attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            } catch (NoSuchFileException missing) {
+                break;
+            }
+            if (attrs.isSymbolicLink() || attrs.isOther()) {
+                throw new IOException("Symlink or reparse point rejected in path chain: " + cursor);
+            }
+        }
+    }
+
+    /**
+     * Verifies {@code root} exists as a real non-reparse directory with no symlink or NTFS junction anywhere in its
+     * ancestor hierarchy, returning its canonical real path or {@code null} when missing.
+     */
+    private static Path verifySafeExistingRoot(Path root) throws IOException {
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(root, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return null;
+        }
+        if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isDirectory()) {
+            throw new IOException("Target secrets root is not a regular non-reparse directory: " + root);
+        }
+        rejectReparsePointChain(root);
+        Path noFollowReal = root.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        Path followedReal = root.toRealPath();
+        if (!noFollowReal.equals(followedReal)) {
+            throw new IOException("Target secrets root contains redirected ancestor link or junction: " + root);
+        }
+        return followedReal;
+    }
+
+    private static boolean isSafeRegularSecretFile(Path realRoot, Path file) throws IOException {
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return false;
+        }
+        if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
+            return false;
+        }
+        Path realFile = file.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        return realRoot.equals(realFile.getParent()) && realFile.equals(file.toRealPath());
+    }
+
+    private static void rejectReparsePointIfPresent(Path file) throws IOException {
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return;
+        }
+        if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
+            throw new IOException("Refusing to overwrite symlink, reparse point, or non-regular file: " + file);
         }
     }
 
