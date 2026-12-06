@@ -1715,12 +1715,13 @@ class ResidentDaemonAndRelayTest {
             // 3. Advance clock past 1500ms transient backoff -> pollOnce reclaims & runs Codex attempt #3 -> REQUESTED!
             nowRef.set(nowRef.get().plusMillis(1_600L));
             daemon.pollOnce(20L);
+            Path lastWakeFile = stateDir.resolve("watchers").resolve("last-wake.json");
             awaitCondition(() -> {
                 List<DaemonStateStore.NoticeEntry> p = daemon.store().listPending("codex", CODEX_SESSION, 0L);
-                return p.size() == 1 && "REQUESTED".equals(p.getFirst().wakeState());
+                return p.size() == 1 && "REQUESTED".equals(p.getFirst().wakeState()) && Files.isRegularFile(lastWakeFile);
             });
             assertThat(codexAttempts.get()).isEqualTo(3);
-            JsonNode lastWake = JSON.readTree(Files.readString(stateDir.resolve("watchers").resolve("last-wake.json"), StandardCharsets.UTF_8));
+            JsonNode lastWake = JSON.readTree(Files.readString(lastWakeFile, StandardCharsets.UTF_8));
             assertThat(lastWake.path("state").asString()).isEqualTo("requested");
 
             // 4. daemon --stop waits until IPC is unreachable AND daemon.lock is immediately re-acquirable!
@@ -1773,9 +1774,10 @@ class ResidentDaemonAndRelayTest {
                 nowRef.set(nowRef.get().plusMillis(1_600L));
                 soloDaemon.pollOnce(20L);
             }
+            Path soloLastWake = catchAllDir.resolve("watchers").resolve("last-wake.json");
             awaitCondition(() -> {
                 List<DaemonStateStore.NoticeEntry> p = soloDaemon.store().listPending("codex", CODEX_SESSION, 0L);
-                return p.size() == 1 && "FAILED".equals(p.getFirst().wakeState());
+                return p.size() == 1 && "FAILED".equals(p.getFirst().wakeState()) && Files.isRegularFile(soloLastWake);
             });
             // Repeated shutdown IPC is idempotent (try-with-resources close() afterwards is also idempotent)
             assertThat(soloIpc.send("shutdown", Map.of())).isPresent();
