@@ -8,6 +8,23 @@
 
 ## [미발행]
 
+## [4.3.0] - 2026-12-06
+
+> `v4.3.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.0.ko.md](docs/releases/v4.3.0.ko.md)([English](docs/releases/v4.3.0.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **명령 정책·비밀 저장소·세션 재인증 보안 강화**: 읽기 전용 명령 분류, 경로 경계 검증, 명령 이름 기반 자동 승인 완전성 검사를 강화하고, 로컬 암호화 대상 비밀 파일의 읽기 심볼릭 링크 차단·크기 상한 검증·원자적 쓰기 교체를 적용했으며, 재인증 시 영속 세션 단계적 승격 검증 후에만 세션 상태가 갱신·유지되도록 보강하고, 상주 데몬 로컬 IPC 인증과 클라이언트 서브프로세스 스트림·환경변수 위생을 강화했습니다.
+
+### 신규 기능
+- **비동기 다중 작업 일괄 감시 (`POST /api/operations/watch`)**: 장기 폴링 관찰을 논블로킹 `DeferredResult`로 전환하고, 단일 대기 슬롯에서 최대 64개 작업을 감시하는 권한 범위 제한형 일괄 감시 API(`Cache-Control: no-store`, 주체별 동시성 상한, 지연 응답 전 주체 재검증, 대상 리비전 변경 이후 종료 스냅샷 전달 포함)를 추가했습니다.
+- **상주 완료 감시 데몬 및 Antigravity 사이드카 릴레이 (`opermand-client`)**: 선택형 `opermand-client daemon`(OS `FileLock`, CRC32C WAL, `fsync` 스냅샷, 인증된 로컬 IPC, `v4.2.2` 이하 서버 자동 폴백), 무자격증명 `opermand-client relay --host antigravity` 및 `hooks/antigravity-sidecar.json`, Claude Code 단조 증가 `afterSeq` 대기 커서, Codex `--resume` 정렬, `files copy`/`files move` 훅 추출을 추가했습니다.
+
+### 변경사항
+- **도구별 MCP 아키텍처 및 SHA-256 설명 게이트**: 전체 24개 MCP 도구를 도구별 전용 클래스로 분리하고 와이어 응답에서 제외되는 `descriptionSha256` 무결성 게이트, 아키텍처 강제 규칙, `:opermand-web:inspectMcpToolDescription`, 전체 24개 도구 1:1 계약 점검(`artifact-chunk`, `ui-read-command-output` 기본 `maxBytes`) 및 영·한 클라이언트 문서 동기화를 완료했습니다.
+
+### 버그 수정
+- **환경설정 파일 작은따옴표 복원 및 삭제된 오버라이드 격리**: 환경설정 파일 파싱 시 POSIX 작은따옴표 이스케이프를 무손실로 복원하고, 관리형 오버라이드 모드에서 삭제된 키 조회 시 기동 시점 런타임 오버라이드 소스를 제외하도록 수정했습니다.
+
 ## [4.2.2] - 2026-12-04
 
 > `v4.2.2` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.2.2.ko.md](docs/releases/v4.2.2.ko.md)([English](docs/releases/v4.2.2.md))에서 확인할 수 있습니다.
@@ -362,7 +379,20 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v3.2.2...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...develop
+[4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0
+[4.2.2]: https://github.com/jaeseongs95/Opermand/compare/v4.2.1...v4.2.2
+[4.2.1]: https://github.com/jaeseongs95/Opermand/compare/v4.2.0...v4.2.1
+[4.2.0]: https://github.com/jaeseongs95/Opermand/compare/v4.1.0...v4.2.0
+[4.1.0]: https://github.com/jaeseongs95/Opermand/compare/v4.0.1...v4.1.0
+[4.0.1]: https://github.com/jaeseongs95/Opermand/compare/v4.0.0...v4.0.1
+[4.0.0]: https://github.com/jaeseongs95/Opermand/compare/v3.5.0...v4.0.0
+[3.5.0]: https://github.com/jaeseongs95/Opermand/compare/v3.4.3...v3.5.0
+[3.4.3]: https://github.com/jaeseongs95/Opermand/compare/v3.4.2...v3.4.3
+[3.4.2]: https://github.com/jaeseongs95/Opermand/compare/v3.4.1...v3.4.2
+[3.4.1]: https://github.com/jaeseongs95/Opermand/compare/v3.4.0...v3.4.1
+[3.4.0]: https://github.com/jaeseongs95/Opermand/compare/v3.3.0...v3.4.0
+[3.3.0]: https://github.com/jaeseongs95/Opermand/compare/v3.2.2...v3.3.0
 [3.2.2]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...v3.2.0

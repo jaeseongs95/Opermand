@@ -8,6 +8,23 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-06
+
+> Detailed EN/KO release notes for `v4.3.0` are available in [docs/releases/v4.3.0.md](docs/releases/v4.3.0.md) ([한국어](docs/releases/v4.3.0.ko.md)).
+
+### Security
+- **Command-Policy, Secret Storage & Session Re-Authentication Hardening**: Tightened read-only command classification, path boundary validation, and command-name automation completeness checks; hardened encrypted local target secret file I/O (blocking symbolic links on read, enforcing size limits, and preferring atomic write replacement); enforced persistent session step-up verification before updating or retaining elevated session state during re-authentication; and hardened resident daemon local IPC authentication and client subprocess stream/environment hygiene.
+
+### Added
+- **Async Multiplexed Batch Watch (`POST /api/operations/watch`)**: Converted long-poll observation to non-blocking `DeferredResult` and added capability-scoped batch watching for up to 64 operations per waiter slot with per-principal concurrency limits, `Cache-Control: no-store`, deferred principal re-verification, and terminal snapshot delivery across target revisions.
+- **Resident Completion Daemon & Antigravity Sidecar Relay (`opermand-client`)**: Added opt-in `opermand-client daemon` (OS `FileLock`, CRC32C WAL, `fsync` snapshots, authenticated local IPC, automatic fallback for `v4.2.2` and earlier servers), credential-free `opermand-client relay --host antigravity` with `hooks/antigravity-sidecar.json`, monotonic `afterSeq` wait cursors for Claude Code, Codex `--resume` alignment, and `files copy`/`files move` hook extraction.
+
+### Changed
+- **Per-Tool MCP Architecture & SHA-256 Description Gate**: Split all 24 MCP tools into dedicated per-tool classes with a per-tool `descriptionSha256` integrity gate (excluded from wire responses), architectural enforcement, `:opermand-web:inspectMcpToolDescription`, a full 24-tool 1:1 contract audit (`artifact-chunk`, `ui-read-command-output` default `maxBytes`), and synchronized English/Korean client documentation.
+
+### Fixed
+- **Environment File Single-Quote Decoding & Deleted-Override Isolation**: Decoded POSIX single-quote escapes losslessly when parsing environment files and excluded startup runtime-override entries when resolving deleted keys in managed override mode.
+
 ## [4.2.2] - 2026-12-04
 
 > Detailed EN/KO release notes for `v4.2.2` are available in [docs/releases/v4.2.2.md](docs/releases/v4.2.2.md) ([한국어](docs/releases/v4.2.2.ko.md)).
@@ -362,7 +379,20 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v3.2.2...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...develop
+[4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0
+[4.2.2]: https://github.com/jaeseongs95/Opermand/compare/v4.2.1...v4.2.2
+[4.2.1]: https://github.com/jaeseongs95/Opermand/compare/v4.2.0...v4.2.1
+[4.2.0]: https://github.com/jaeseongs95/Opermand/compare/v4.1.0...v4.2.0
+[4.1.0]: https://github.com/jaeseongs95/Opermand/compare/v4.0.1...v4.1.0
+[4.0.1]: https://github.com/jaeseongs95/Opermand/compare/v4.0.0...v4.0.1
+[4.0.0]: https://github.com/jaeseongs95/Opermand/compare/v3.5.0...v4.0.0
+[3.5.0]: https://github.com/jaeseongs95/Opermand/compare/v3.4.3...v3.5.0
+[3.4.3]: https://github.com/jaeseongs95/Opermand/compare/v3.4.2...v3.4.3
+[3.4.2]: https://github.com/jaeseongs95/Opermand/compare/v3.4.1...v3.4.2
+[3.4.1]: https://github.com/jaeseongs95/Opermand/compare/v3.4.0...v3.4.1
+[3.4.0]: https://github.com/jaeseongs95/Opermand/compare/v3.3.0...v3.4.0
+[3.3.0]: https://github.com/jaeseongs95/Opermand/compare/v3.2.2...v3.3.0
 [3.2.2]: https://github.com/jaeseongs95/Opermand/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/jaeseongs95/Opermand/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/jaeseongs95/Opermand/compare/v3.1.0...v3.2.0
