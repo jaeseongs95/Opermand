@@ -284,6 +284,133 @@ class OperationWatcherTest {
         assertThat(timedOut.lastState()).isEqualTo("pending");
     }
 
+    @Test
+    @DisplayName("OperationWatcher validates WatchRequest bounds, runs post-deadline final probe, preserves interrupt flag, and computes notice fallbacks")
+    void watcherHandlesPostDeadlineProbeInterruptsAndFallbacks(@TempDir Path tempDir) {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
+        CompletionInbox inbox = new CompletionInbox(tempDir.resolve("edge-inbox.jsonl"), JSON, clock);
+        URI origin = URI.create("https://approve.example.test");
+
+        // 1. WatchRequest rejects missing id & key, and clamps negative maxWaitMs to 0
+        assertThatThrownBy(() -> new OperationWatcher.WatchRequest(
+            origin, "Bearer tok", "codex", "s1", "  ", null, null, null, null, 0L, 1_000L
+        )).isInstanceOf(IllegalArgumentException.class);
+        OperationWatcher.WatchRequest clamped = new OperationWatcher.WatchRequest(
+            origin, "Bearer tok", "codex", "s1", OP_ID, null, "fallback-tgt", "rcpt-x", "claim-x", 0L, -50L
+        );
+        assertThat(clamped.pollWaitMs()).isEqualTo(OperationWatcher.DEFAULT_POLL_WAIT_MS);
+        assertThat(clamped.maxWaitMs()).isZero();
+
+        // 2. Default 2-arg constructor + post-deadline single probe when clock jumped past deadline before probe
+        OperationObserver completedWithNullFields = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                return new ObservedOperation(id, "", "", "completed", true, null, null, false);
+            }
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long waitMs) {
+                return new ObservedOperation("", null, null, "completed", false, null, null, false);
+            }
+        };
+        OperationWatcher.WatchOutcome failedCompleted = new OperationWatcher(completedWithNullFields, clock)
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(
+                    origin, "Bearer tok", "codex", "s-fb", OP_ID, OP_KEY, "fallback-tgt", " ", " ", 100L, 0L
+                ),
+                inbox
+            );
+        assertThat(failedCompleted.reachedTerminal()).isTrue();
+        assertThat(failedCompleted.notice().exitCode()).isEqualTo(-1);
+        assertThat(failedCompleted.notice().operationKey()).isEqualTo(OP_KEY);
+        assertThat(failedCompleted.notice().target()).isEqualTo("fallback-tgt");
+
+        // 3. Post-deadline probe after retryable error jumps clock past deadline -> single final probe -> TIMEOUT
+        AtomicInteger probeCalls = new AtomicInteger();
+        OperationObserver postDeadlineStillPending = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                int c = probeCalls.incrementAndGet();
+                if (c == 1) {
+                    clock.advanceMillis(2_000L);
+                    return new ObservedOperation("", null, null, "running", null, null, null, true);
+                }
+                return new ObservedOperation(id, null, null, "running", null, null, null, true);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
+        };
+        OperationWatcher.WatchOutcome afterJump = new OperationWatcher(postDeadlineStillPending, clock, clock::advanceMillis)
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-jump", OP_ID, null, null, null, null, 200L, 500L),
+                inbox
+            );
+        assertThat(afterJump.reachedTerminal()).isFalse();
+        assertThat(afterJump.stopReason()).isEqualTo("TIMEOUT");
+
+        // 4. Retryable error at/past deadline returns TIMEOUT without sleeping
+        OperationObserver retryAtDeadline = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                clock.advanceMillis(500L);
+                throw new OperationObserveException(503, "HTTP_503", true, "busy");
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
+        };
+        OperationWatcher.WatchOutcome retryTimeout = new OperationWatcher(retryAtDeadline, clock, ms -> {
+            throw new AssertionError("Should not sleep once deadline reached");
+        }).watchUntilTerminal(
+            new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-rto", OP_ID, null, null, null, null, 200L, 200L),
+            inbox
+        );
+        assertThat(retryTimeout.stopReason()).isEqualTo("TIMEOUT");
+
+        // 5. InterruptedException during retry backoff sleep and during poll interval sleep both restore interrupt flag & return INTERRUPTED
+        OperationWatcher.Sleeper interruptingSleeper = ms -> { throw new InterruptedException("stop"); };
+        OperationObserver transientErr = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
+                throw new OperationObserveException(503, "HTTP_503", true, "busy");
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
+        };
+        OperationWatcher.WatchOutcome intOnBackoff = new OperationWatcher(transientErr, clock, interruptingSleeper)
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-ib", OP_ID, null, null, null, null, 200L, 5_000L),
+                inbox
+            );
+        assertThat(intOnBackoff.stopReason()).isEqualTo("INTERRUPTED");
+        assertThat(Thread.interrupted()).isTrue();
+
+        OperationObserver fastPending = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
+                return new ObservedOperation(id, OP_KEY, "default", "pending", null, null, null, false);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
+        };
+        OperationWatcher.WatchOutcome intOnPause = new OperationWatcher(fastPending, clock, interruptingSleeper)
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-ip", OP_ID, null, null, null, null, 200L, 5_000L),
+                inbox
+            );
+        assertThat(intOnPause.stopReason()).isEqualTo("INTERRUPTED");
+        assertThat(Thread.interrupted()).isTrue();
+
+        // 6. Clock jumps backwards past deadline via retry loop -> post-deadline final probe triggers and then exits TIMEOUT
+        AtomicInteger preDeadlineProbes = new AtomicInteger();
+        OperationObserver twoProbes = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
+                preDeadlineProbes.incrementAndGet();
+                return new ObservedOperation(id, OP_KEY, "default", "pending", null, null, null, true);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
+        };
+        OperationWatcher.WatchOutcome postProbeDone = new OperationWatcher(twoProbes, clock, ms -> clock.advanceMillis(10_000L))
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-pp", OP_ID, null, null, null, null, 100L, 1_000L),
+                inbox
+            );
+        assertThat(postProbeDone.stopReason()).isEqualTo("TIMEOUT");
+        assertThat(preDeadlineProbes.get()).isEqualTo(2);
+    }
+
     private static final class MutableClock extends Clock {
         private Instant current;
 

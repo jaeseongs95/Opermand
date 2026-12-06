@@ -448,6 +448,7 @@ class AdminControllersCoverageTest {
             mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).content(badSet))
                 .andExpect(status().isBadRequest());
         }
+        // Invalid policy payloads covering all parse errors (including overlapping commands/deniedCommands -> TargetRule IAE)
         for (String badReview : List.of(
             "{\"policy\":\"not-obj\",\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":{}},\"expectedRevision\":1}",
@@ -455,6 +456,7 @@ class AdminControllersCoverageTest {
             "{\"policy\":{\"targets\":[{\"targetId\":123}]},\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":[{\"targetId\":\"BAD!\"}]},\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"macos\"}]},\"expectedRevision\":1}",
+            "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"not-hex\",\"profile\":\"rw\",\"os\":\"linux\"}]},\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":{}}]},\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[123]}]},\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[\"\"]}]},\"expectedRevision\":1}",
@@ -675,15 +677,18 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/files/uploads/" + transferId).principal(ownerAuth)).andExpect(status().isOk())
             .andExpect(jsonPath("$.transfer.state").value("expired"));
 
-        // Upload chunks: invalid sequence, bad base64 (empty, non-mod4, invalid chars, non-canonical), valid chunk, finish
+        // Upload chunks: invalid sequence, bad base64 (empty, non-mod4, invalid chars, non-canonical, oversized >MAX_CHUNK_BYTES), valid chunk, finish
+        String oversizedB64 = Base64.getEncoder().encodeToString(new byte[ChunkDigest.MAX_CHUNK_BYTES + 1]);
         for (String badChunk : List.of(
+            "{\"data\":\"" + b64 + "\"}",
             "{\"sequence\":\"bad\",\"data\":\"" + b64 + "\"}",
             "{\"sequence\":-1,\"data\":\"" + b64 + "\"}",
             "{\"sequence\":999999999999,\"data\":\"" + b64 + "\"}",
             "{\"sequence\":0,\"data\":\"\"}",
             "{\"sequence\":0,\"data\":\"abc\"}",
             "{\"sequence\":0,\"data\":\"!!!!\"}",
-            "{\"sequence\":0,\"data\":\"AB==\"}"
+            "{\"sequence\":0,\"data\":\"AB==\"}",
+            "{\"sequence\":0,\"data\":\"" + oversizedB64 + "\"}"
         )) {
             mvc.perform(post("/api/files/uploads/" + transferId + "/chunks").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).content(badChunk))
@@ -993,6 +998,7 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/operations/watch?extra=1").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
         for (String badWatchBody : List.of(
+            "{}",
             "{\"items\":[],\"waitMs\":0}",
             "{\"items\":[null],\"waitMs\":0}",
             "{\"items\":[{}],\"waitMs\":0}",
@@ -1006,6 +1012,44 @@ class AdminControllersCoverageTest {
             mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(badWatchBody))
                 .andExpect(status().isBadRequest());
         }
+        // Batch exceeding MAX_WATCH_BATCH_ITEMS (64) rejected with 400; omitted waitMs defaults to 0
+        StringBuilder tooManyItems = new StringBuilder("{\"items\":[");
+        for (int i = 0; i < 65; i++) {
+            if (i > 0) {
+                tooManyItems.append(',');
+            }
+            tooManyItems.append("{\"id\":\"").append(String.format("%048x", i + 1)).append("\"}");
+        }
+        tooManyItems.append("],\"waitMs\":0}");
+        mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(tooManyItems.toString()))
+            .andExpect(status().isBadRequest());
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.timedOut").value(false));
+
+        // Watch batch where operation updates between initial read and awaitAny registration completes immediately via recheck!
+        long beforeRecheckVer = opCmd.version();
+        nextAwaitAny.set(() -> {
+            journal.put(Operation.restore(new OperationSnapshot(
+                opCmdId, new RequestKey("op_cmd_key_000000001"), new OwnerId("owner"), defTarget.target().id(), defTarget.revision(),
+                OperationKind.COMMAND, new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text("")),
+                SHA, NOW, new Deadline.None(), new ConflictKey.None(), OperationState.RUNNING, beforeRecheckVer + 1L, NOW,
+                ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Settlement.Unsettled(),
+                RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(),
+                AuditState.NONE, null
+            )));
+            return new CompletableFuture<>();
+        });
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+            .header("Authorization", "Bearer " + ADMIN_TOKEN)
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + beforeRecheckVer + "}],\"waitMs\":500}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.timedOut").value(false))
+            .andExpect(jsonPath("$.data.items[0].status").value("CHANGED"));
+        // Restore original opCmd in journal for subsequent tests
+        journal.put(opCmd);
+        assertThat(opController.trackedWatchPrincipalCount()).isZero();
         // Immediate watch batch with NOT_FOUND and CHANGED items returns Cache-Control: no-store
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":0},{\"id\":\"" + "9".repeat(48) + "\",\"afterVersion\":0},{\"operationKey\":\"op_missing_key_000001\",\"afterVersion\":0}],\"waitMs\":0}"))

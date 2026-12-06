@@ -863,6 +863,50 @@ class TargetManagementServiceTest {
         assertThatThrownBy(() -> lazySvc.detach(new TargetId("dirauto"), 0L, "o"))
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.REVISION_CONFLICT);
 
+        // Self-jump rejection, EXISTING-mode missing/duplicate profile validation, direct-to-existing profile cleanup, and no-op direct update
+        assertThatThrownBy(() -> lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Dir", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "dir.internal", 22, "ops", PIN, "dirauto_ro", AuthMethod.KEY,
+            null, null, false, null, false,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Dir", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ex_ro", "ex_ro", null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Dir", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ex_ro", "no_such_rw", null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // No-op direct update preserves credentialRevision, then switching direct -> existing cleans up previously owned profiles
+        var noOpDir = lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Dir Renamed", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "dir.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, false, null, false,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null), "o");
+        assertThat(noOpDir.version()).isEqualTo(5L);
+        var switchedToExisting = lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            5L, "Dir Existing", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ex_ro", "ex_rw", null, null, null, null, null, null), "o");
+        assertThat(switchedToExisting.version()).isEqualTo(6L);
+        assertThat(switchedToExisting.target().profileMode()).isEqualTo("existing");
+        // Existing-mode update keeping identical profiles preserves credentialRevision
+        var keepExisting = lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            6L, "Dir Existing 2", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ex_ro", "ex_rw", null, null, null, null, null, null), "o");
+        assertThat(keepExisting.version()).isEqualTo(7L);
+
         // Concurrent attach race: target appears inside DB transaction after pre-check -> ALREADY_EXISTS
         AtomicInteger loadCount = new AtomicInteger();
         ManagedTargetStore racingDupStore = new ManagedTargetStore() {
@@ -902,7 +946,7 @@ class TargetManagementServiceTest {
         );
         dupSvc.afterSingletonsInstantiated();
         loadCount.set(0);
-        assertThatThrownBy(() -> dupSvc.attach(directAttach(4L, "racedup", "h.internal", null, null), "o"))
+        assertThatThrownBy(() -> dupSvc.attach(directAttach(7L, "racedup", "h.internal", null, null), "o"))
             .extracting(e -> ((TargetManagementException) e).error())
             .isEqualTo(TargetManagementError.ALREADY_EXISTS);
     }

@@ -198,6 +198,45 @@ class AdminRequestHelperTest {
         persistentReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, issuedFamily);
         assertThat(helperWithPersistent.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
             .isInstanceOf(AdminPrincipal.OwnerSession.class);
+        // Step-up check against persistent AdminSessionFamily: fresh passes, stale throws OWNER_REAUTH_REQUIRED
+        helperWithPersistent.requireStepUp(persistentReq, sessAuth);
+        var staleFamily = persistentService.issueSession(
+            new MockHttpServletRequest("POST", "/login/token"),
+            new MockHttpServletResponse(),
+            "token-owner",
+            AdminAuthMode.TOKEN,
+            NOW.minusSeconds(3600)
+        );
+        MockHttpServletRequest staleFamReq = new MockHttpServletRequest("POST", "/api/rules");
+        staleFamReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, staleFamily);
+        assertThatThrownBy(() -> helperWithPersistent.requireStepUp(staleFamReq, sessAuth))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
+
+        // OperatorToken and ViewerToken reverifyPrincipal match & mismatch boundaries
+        WebSecuritySettings tieredSec = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test", "", "", null, "",
+            null, "", "", false, true, false,
+            SecretValue.of("viewer-token-1234567"), SecretValue.of("operator-token-12345"),
+            java.time.Duration.ofMinutes(15), java.util.Map.of(), java.time.Duration.ofMinutes(30), java.time.Duration.ofHours(24)
+        );
+        AdminRequestHelper tieredHelper = new AdminRequestHelper(
+            mapper, deviceService, sessionAdapter, tieredSec, () -> List.of(), id -> new TargetLookup.NotRegistered(id)
+        );
+        TestingAuthenticationToken opAuth = new TestingAuthenticationToken(new AdminPrincipal.OperatorToken(), null, List.of(new SimpleGrantedAuthority("ROLE_OPERATOR")));
+        opAuth.setAuthenticated(true);
+        MockHttpServletRequest opReqOk = new MockHttpServletRequest();
+        opReqOk.addHeader(HttpHeaders.AUTHORIZATION, "Bearer operator-token-12345");
+        assertThat(tieredHelper.reverifyPrincipal(opReqOk, opAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.OperatorToken.class);
+        assertThatThrownBy(() -> tieredHelper.reverifyPrincipal(new MockHttpServletRequest(), opAuth, "UNAUTHENTICATED"))
+            .isInstanceOf(AdminApiException.class);
+        TestingAuthenticationToken viewAuth = new TestingAuthenticationToken(new AdminPrincipal.ViewerToken(), null, List.of(new SimpleGrantedAuthority("ROLE_VIEWER")));
+        viewAuth.setAuthenticated(true);
+        MockHttpServletRequest viewReqOk = new MockHttpServletRequest();
+        viewReqOk.addHeader(HttpHeaders.AUTHORIZATION, "Bearer viewer-token-1234567");
+        assertThat(tieredHelper.reverifyPrincipal(viewReqOk, viewAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.ViewerToken.class);
+        assertThatThrownBy(() -> tieredHelper.reverifyPrincipal(new MockHttpServletRequest(), viewAuth, "UNAUTHENTICATED"))
+            .isInstanceOf(AdminApiException.class);
 
         persistentService.revokeFamily(issuedFamily.familyId(), null);
         assertThatThrownBy(() -> helperWithPersistent.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))

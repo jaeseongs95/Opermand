@@ -236,6 +236,51 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", tempDir.toString() + "/../escape")), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+
+        // Additional cross-platform boundaries: null/blank inputs, partial Antigravity LS env, directory-as-exe, colon PATH, managed root without node/codex.js, null error message/stderr
+        CompletionWaker emptyWaker = new CompletionWaker(envOf(Map.of()), JSON, fixedRun(new CommandRunner.CommandResult(0, "", "")));
+        assertThat(emptyWaker.wake(null, SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("HOST_WAKE_UNSUPPORTED"));
+        assertThat(emptyWaker.wake("codex", null, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("INVALID_WAKE_TARGET"));
+        assertThat(emptyWaker.wake("codex", SESSION_UUID, null, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("INVALID_WAKE_TARGET"));
+        assertThat(emptyWaker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, tempDir.toString()))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_AGENTAPI_UNAVAILABLE"));
+        assertThat(emptyWaker.wake("codex", SESSION_UUID, RECEIPT_UUID, tempDir.resolve("missing.exe").toString()))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "ANTIGRAVITY_AGENTAPI_EXE", fakeExe.toString(),
+            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING"));
+
+        // Managed root exists with codex.js but no node in PATH -> falls back to PATH lookup and fails closed when absent
+        Path managedNoNode = tempDir.resolve("managed-no-node");
+        Files.createDirectories(managedNoNode.resolve("bin"));
+        Files.writeString(managedNoNode.resolve("bin").resolve("codex.js"), "ok", StandardCharsets.UTF_8);
+        assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", managedNoNode.toString())), JSON,
+            fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        // Managed root without bin/codex.js -> falls back cleanly
+        Path managedEmpty = tempDir.resolve("managed-empty");
+        Files.createDirectories(managedEmpty);
+        assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", managedEmpty.toString(), "PATH", "  ")), JSON,
+            fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+
+        // Colon-separated PATH with blank/nonexistent segments and null-message runtime failure / null stderr
+        Path posixBin = tempDir.resolve("posix-bin");
+        Files.createDirectories(posixBin);
+        Files.writeString(posixBin.resolve("codex"), "bin", StandardCharsets.UTF_8);
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "PATH", " : /no/such/opermand/dir : " + posixBin.toString(),
+            "path.separator", ":"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(1, "", null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXIT_NONZERO"));
+        assertThat(new CompletionWaker(envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString())), JSON,
+            throwingRun(new IllegalStateException((String) null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXEC_FAILED"));
     }
 
     private static CommandRunner fixedRun(CommandRunner.CommandResult result) {

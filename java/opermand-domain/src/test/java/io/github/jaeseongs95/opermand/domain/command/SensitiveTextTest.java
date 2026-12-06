@@ -264,7 +264,20 @@ class SensitiveTextTest {
         "type C:\\Users\\operator\\AppData\\Local\\opermand-client\\daemon.endpoint",
         "dig -4444444444444444fshadow",
         "file -bbbbbbbbbbbbbbbbfshadow",
-        "dig -" + "44444444444444444444444444444444444444444444444444444444444444444fshadow"
+        "dig -" + "44444444444444444444444444444444444444444444444444444444444444444fshadow",
+        "cat /etc/ssl/private/server.key",
+        "cat /etc/security/opasswd",
+        "cat /etc/ssh",
+        "cat /etc",
+        "cat /proc",
+        "cat /proc/1234/environ",
+        "cat /proc/thread-self/environ",
+        "cat C:/../bar",
+        "cat /tmp/foo*",
+        "cat .env*",
+        "cat ~/*",
+        "file -f /etc/hosts:/etc/shadow",
+        "file -f :/etc/shadow:"
     })
     @DisplayName("Obfuscated, non-canonical, and wildcard references to sensitive files are detected")
     void detectsSensitivePathsAndObfuscations(String command) {
@@ -286,6 +299,14 @@ class SensitiveTextTest {
         "cat /etc/shad",
         "cat '/tmp/a\\b'",
         "cat \"/tmp/a\\b\"",
+        "cat \"escaped \\\"quote\\\" text\"",
+        "cat 'single \"quote\" text'",
+        "cat /etc/ssl/certs/ca.crt",
+        "cat /etc/security/limits.conf",
+        "cat https://example.com:8443/path",
+        "cat /tmp/foo:bar",
+        "cat ~/.config/app/settings.json",
+        "cat /proc/abc/status",
         "cat /tmp/a\\",
         "cat .",
         "cat ./.",

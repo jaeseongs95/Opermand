@@ -541,7 +541,12 @@ class SessionProbeControllerTest {
             "{broken",
             "{\"familyId\":\"" + sampleUuid + "\"} extra",
             "{\"familyId\":\"" + sampleUuid + "\",\"familyId\":\"" + sampleUuid + "\"}",
-            "{}"
+            "{}",
+            "[]",
+            "{\"familyId\":\"not-a-uuid\"}",
+            "{\"familyId\":\"   \"}",
+            "{\"familyId\":123}",
+            "{\"other\":\"x\"}"
         )) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/revoke");
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
@@ -549,6 +554,51 @@ class SessionProbeControllerTest {
             req.setContent(badRev.getBytes(StandardCharsets.UTF_8));
             assertThat(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }
+        // Oversized and empty bodies for policy, revoke, and reauth endpoints
+        byte[] huge = ("{\"ttlMinutes\":60,\"pad\":\"" + "x".repeat(9_000) + "\"}").getBytes(StandardCharsets.UTF_8);
+        MockHttpServletRequest hugePol = new MockHttpServletRequest("POST", "/api/session/policy");
+        hugePol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        hugePol.setContentType("application/json");
+        hugePol.setContent(huge);
+        assertThat(controller.updatePolicy(hugePol, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.CONTENT_TOO_LARGE);
+
+        MockHttpServletRequest emptyPol = new MockHttpServletRequest("POST", "/api/session/policy");
+        emptyPol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        emptyPol.setContentType("application/json");
+        emptyPol.setContent(new byte[0]);
+        assertThat(controller.updatePolicy(emptyPol, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        MockHttpServletRequest arrPol = new MockHttpServletRequest("POST", "/api/session/policy");
+        arrPol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        arrPol.setContentType("application/json");
+        arrPol.setContent("[]".getBytes(StandardCharsets.UTF_8));
+        assertThat(controller.updatePolicy(arrPol, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        MockHttpServletRequest hugeRev = new MockHttpServletRequest("POST", "/api/session/revoke");
+        hugeRev.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        hugeRev.setContentType("application/json");
+        hugeRev.setContent(huge);
+        assertThat(controller.revokeSession(hugeRev, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.CONTENT_TOO_LARGE);
+
+        MockHttpServletRequest emptyRev = new MockHttpServletRequest("POST", "/api/session/revoke");
+        emptyRev.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        emptyRev.setContentType("application/json");
+        emptyRev.setContent(new byte[0]);
+        assertThat(controller.revokeSession(emptyRev, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Reauth JSON body edge boundaries: oversized, non-object, trailing token, non-string token, unknown key, broken JSON
+        for (String badReauth : List.of("[]", "{\"token\":\"x\"} trailing", "{\"token\":123}", "{\"unknown\":\"x\"}", "{broken")) {
+            MockHttpServletRequest reauthReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+            reauthReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+            reauthReq.setContentType("application/json");
+            reauthReq.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
+            assertThat(controller.reauth(reauthReq, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        MockHttpServletRequest oversizedReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
+        oversizedReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        oversizedReauth.setContentType("application/json");
+        oversizedReauth.setContent(huge);
+        assertThat(controller.reauth(oversizedReauth, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
         // SessionProbeResponse overload constructors preserve contract fields
         var r8 = new SessionProbeController.SessionProbeResponse("token", true, "Bridge", "prod", true, "csrf", true, 900L);
