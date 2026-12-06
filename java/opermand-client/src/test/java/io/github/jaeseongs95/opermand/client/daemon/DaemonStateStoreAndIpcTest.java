@@ -252,4 +252,99 @@ class DaemonStateStoreAndIpcTest {
             assertThat(wasInterrupted.get()).isTrue();
         }
     }
+
+    @Test
+    @DisplayName("DaemonStateStore validates inputs, replays watch WAL, truncates CRC/length/JSON corruption, and prunes expired ACKed records on compaction")
+    void storeValidationCorruptionAndRetentionPruning(@TempDir Path dir) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Instant> nowRef =
+            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T00:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return nowRef.get(); }
+        };
+        Path stateDir = dir.resolve("prune-state");
+
+        // Pre-seed blank state.1.snap and valid state.2.snap so multi-generation max selection & blank snapshot handling work cleanly
+        fs.ensureOwnerDirectory(stateDir);
+        fs.writeAtomicFsync(stateDir.resolve("state.1.snap"), "   \n");
+
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, mutableClock, fs).orElseThrow()) {
+            // Input validation guards
+            assertThatThrownBy(() -> store.registerWatch("prod", "unknown-host", SESSION_A, OP_ID, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", " ", OP_ID, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.reportWakeResult("any-rcpt", "BOGUS_STATE", null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThat(store.reportWakeResult("missing-rcpt", "REQUESTED", "OK")).isEmpty();
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, "", "claim"))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, "missing-rcpt", "claim"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+            // Register across different routes/hosts/sessions and coalesce by requestId
+            DaemonStateStore.WatchEntry wProd = store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1");
+            DaemonStateStore.WatchEntry wProdSame = store.registerWatch("prod", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
+            assertThat(wProdSame.watchId()).isEqualTo(wProd.watchId());
+            DaemonStateStore.WatchEntry wOtherRoute = store.registerWatch("test", "codex", SESSION_A, OP_ID, null, "srv-2");
+            assertThat(wOtherRoute.watchId()).isNotEqualTo(wProd.watchId());
+
+            DaemonStateStore.RecordOutcome rec = store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0);
+            String rcpt = rec.notice().receipt();
+            String claim = rec.notice().claim();
+
+            // Wrong host and wrong claim rejected; valid ack succeeds and repeat ack is idempotent
+            assertThatThrownBy(() -> store.ack("antigravity", SESSION_A, rcpt, claim))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, rcpt, "wrong-claim"))
+                .isInstanceOf(IllegalArgumentException.class);
+            DaemonStateStore.NoticeEntry ack1 = store.ack("codex", SESSION_A, rcpt, claim);
+            DaemonStateStore.NoticeEntry ack2 = store.ack("codex", SESSION_A, rcpt, claim);
+            assertThat(ack2.ackedAt()).isEqualTo(ack1.ackedAt());
+
+            // Mark wProd terminal and advance clock past 7-day retention so compactNow prunes both old ACKed notice & old terminal watch
+            store.updateWatchProgress(wProd.watchId(), OP_ID, OP_KEY, "srv-1", 3L, "TERMINAL_RECORDED");
+            nowRef.set(nowRef.get().plusSeconds(8L * 24L * 3600L));
+            store.compactNow();
+            // wOtherRoute is still ACTIVE so it survives; wProd was TERMINAL_RECORDED past retention so pruned
+            assertThat(store.activeWatches()).extracting(DaemonStateStore.WatchEntry::watchId)
+                .containsExactly(wOtherRoute.watchId());
+        }
+
+        // Test 3 WAL corruption shapes: CRC mismatch, bad length (0), and invalid JSON with valid CRC
+        for (int shape = 0; shape < 3; shape++) {
+            Path corruptDir = dir.resolve("corrupt-" + shape);
+            try (DaemonStateStore s = DaemonStateStore.tryOpen(corruptDir, json, mutableClock, fs).orElseThrow()) {
+                s.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1");
+            }
+            Path wal = corruptDir.resolve("state.1.wal");
+            try (FileChannel ch = FileChannel.open(wal, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+                if (shape == 0) {
+                    // Valid length, wrong CRC32C
+                    byte[] body = "{\"op\":\"UPSERT_WATCH\"}".getBytes(StandardCharsets.UTF_8);
+                    ByteBuffer buf = ByteBuffer.allocate(8 + body.length).putInt(body.length).putInt(0xDEADBEEF).put(body).flip();
+                    ch.write(buf);
+                } else if (shape == 1) {
+                    // Invalid zero length
+                    ByteBuffer buf = ByteBuffer.allocate(8).putInt(0).putInt(0).flip();
+                    ch.write(buf);
+                } else {
+                    // Valid CRC32C over invalid JSON bytes
+                    byte[] badJson = "{not-valid-json".getBytes(StandardCharsets.UTF_8);
+                    java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+                    crc.update(badJson);
+                    ByteBuffer buf = ByteBuffer.allocate(8 + badJson.length).putInt(badJson.length).putInt((int) crc.getValue()).put(badJson).flip();
+                    ch.write(buf);
+                }
+                ch.force(true);
+            }
+            try (DaemonStateStore recovered = DaemonStateStore.tryOpen(corruptDir, json, mutableClock, fs).orElseThrow()) {
+                assertThat(recovered.activeWatches()).hasSize(1);
+                assertThat(recovered.activeWatches().getFirst().requestId()).isEqualTo(OP_ID);
+            }
+        }
+    }
 }

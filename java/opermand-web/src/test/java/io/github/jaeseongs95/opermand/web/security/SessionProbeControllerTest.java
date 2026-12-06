@@ -483,6 +483,78 @@ class SessionProbeControllerTest {
         okPolicyReq.setContentType("application/json");
         okPolicyReq.setContent("{\"ttlMinutes\":120}".getBytes(StandardCharsets.UTF_8));
         assertThat(controller.updatePolicy(okPolicyReq, principalAuth).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // Additional real protocol boundaries: pre-throttled reauth IP, OIDC persistent family stale/fresh,
+        // revoke Content-Type & null response checks, malformed trailing/overflow/duplicate JSON, and convenience DTO constructors.
+        LoginThrottle reauthThrottle = new LoginThrottle(fixedClock);
+        SessionProbeController throttledCtrl = new SessionProbeController(
+            tokenCfg, tokenAdapter, providerOf(persistent), providerOf(reauthThrottle), null
+        );
+        SourceAddressKey throttledKey = SourceAddressKey.fromRemoteAddr("203.0.113.77").scoped("reauth");
+        for (int i = 0; i < LoginThrottle.FAILURE_THRESHOLD; i++) {
+            reauthThrottle.recordFailure(throttledKey);
+        }
+        MockHttpServletRequest preThrottledReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+        preThrottledReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        preThrottledReq.setRemoteAddr("203.0.113.77");
+        preThrottledReq.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
+        assertProblem(throttledCtrl.reauth(preThrottledReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.TOO_MANY_REQUESTS, "LOGIN_THROTTLED", true);
+
+        // OIDC mode with persistent session family (stale -> 403, fresh -> 200)
+        var oidcStore = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
+        AdminPersistentSessionService oidcPersistent = new AdminPersistentSessionService(oidcCfg, oidcStore, fixedClock);
+        SessionProbeController oidcPersistCtrl = new SessionProbeController(oidcCfg, oidcAdapter, providerOf(oidcPersistent));
+        var staleOidcFam = oidcPersistent.issueSession(new MockHttpServletRequest("POST", "/login/oidc"), new MockHttpServletResponse(), "owner-sub", AdminAuthMode.OIDC, BASE_TIME.minus(Duration.ofHours(1)));
+        var freshOidcFam = oidcPersistent.issueSession(new MockHttpServletRequest("POST", "/login/oidc"), new MockHttpServletResponse(), "owner-sub", AdminAuthMode.OIDC, BASE_TIME);
+        MockHttpServletRequest oidcPersistReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+        oidcPersistReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, staleOidcFam);
+        assertProblem(oidcPersistCtrl.reauth(oidcPersistReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+        oidcPersistReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, freshOidcFam);
+        assertThat(oidcPersistCtrl.reauth(oidcPersistReq, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // Revoke non-JSON Content-Type -> 415, null Content-Type -> 415, null response on revoke-all -> 503
+        MockHttpServletRequest badCtRevoke = new MockHttpServletRequest("POST", "/api/session/revoke");
+        badCtRevoke.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        badCtRevoke.setContentType("text/plain");
+        assertProblem(controller.revokeSession(badCtRevoke, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        MockHttpServletRequest nullCtPolicy = new MockHttpServletRequest("POST", "/api/session/policy");
+        nullCtPolicy.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        assertProblem(controller.updatePolicy(nullCtPolicy, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        assertProblem(controller.revokeAllSessions(okPolicyReq, null, ownerAuth()), HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
+
+        // Malformed JSON: syntax error, trailing tokens, duplicate keys, int32 overflow in policy & revoke bodies
+        for (String badPol : List.of(
+            "{broken",
+            "{\"ttlMinutes\":60} extra",
+            "{\"ttlMinutes\":60,\"ttlMinutes\":120}",
+            "{\"ttlMinutes\":9999999999999}",
+            "{}"
+        )) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/policy");
+            req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+            req.setContentType("application/json; charset=utf-8");
+            req.setContent(badPol.getBytes(StandardCharsets.UTF_8));
+            assertThat(controller.updatePolicy(req, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        String sampleUuid = java.util.UUID.randomUUID().toString();
+        for (String badRev : List.of(
+            "{broken",
+            "{\"familyId\":\"" + sampleUuid + "\"} extra",
+            "{\"familyId\":\"" + sampleUuid + "\",\"familyId\":\"" + sampleUuid + "\"}",
+            "{}"
+        )) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/revoke");
+            req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+            req.setContentType("application/json");
+            req.setContent(badRev.getBytes(StandardCharsets.UTF_8));
+            assertThat(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+
+        // SessionProbeResponse overload constructors preserve contract fields
+        var r8 = new SessionProbeController.SessionProbeResponse("token", true, "Bridge", "prod", true, "csrf", true, 900L);
+        assertThat(r8.stepUpFresh()).isTrue();
+        var r12 = new SessionProbeController.SessionProbeResponse("token", true, "Bridge", "prod", true, "csrf", true, 900L, 1800L, 86400L, "2026-12-02T04:00:00Z", "2026-12-03T04:00:00Z");
+        assertThat(r12.maxLifetimeSeconds()).isEqualTo(86400L);
     }
 
     private static <T> org.springframework.beans.factory.ObjectProvider<T> providerOf(T instance) {

@@ -907,6 +907,182 @@ class ClientMainTest {
         }
     }
 
+    @Test
+    @DisplayName("Covers hook tool_response envelope variants, token source validation, origin guards, waiter PID slots, and custom event output")
+    void hookEnvelopesTokenSourcesWaiterSlotsAndCustomEventBoundaries(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("env-state").resolve("completion-inbox.jsonl");
+        Path fakeJar = tempDir.resolve("opermand-client.jar");
+        Files.writeString(fakeJar, "jar", StandardCharsets.UTF_8);
+        Path goodTok = tempDir.resolve("good.tok");
+        Files.writeString(goodTok, "file-tok-123\n", StandardCharsets.UTF_8);
+        Path emptyTok = tempDir.resolve("empty.tok");
+        Files.writeString(emptyTok, "   \n", StandardCharsets.UTF_8);
+
+        java.util.List<java.util.List<String>> spawned = new java.util.ArrayList<>();
+        io.github.jaeseongs95.opermand.client.autostart.CommandRunner recRunner = new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+            @Override public CommandResult run(java.util.List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
+                spawned.add(command);
+                return 7000L + spawned.size();
+            }
+        };
+
+        // 1. Token resolution boundaries: --token-file (valid/empty/missing), --token-stdin (valid/empty), --token-env (valid/invalid/unset)
+        StandardEnvironment env = testEnv(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "http://127.0.0.1:8080",
+            "MY_CUSTOM_TOK", "env-tok-val"
+        ));
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-file", goodTok.toString()).out).contains("\"tokenConfigured\":true");
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-file", emptyTok.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(env, new ByteArrayInputStream("stdin-tok-1\n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-stdin").out).contains("\"tokenConfigured\":true");
+        assertThat(invoke(env, new ByteArrayInputStream("  \n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-stdin").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "MY_CUSTOM_TOK").out).contains("\"tokenConfigured\":true");
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "UNSET_VAR").out).contains("\"tokenConfigured\":false");
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name").exitCode).isEqualTo(1);
+
+        // 2. Origin boundaries: localhost, [::1], remote http rejected, https missing host rejected, fragment rejected
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://localhost:8080").exitCode).isZero();
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://[::1]:8080").exitCode).isZero();
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://remote.example.test").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https:///no-host").exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test#frag").exitCode).isEqualTo(1);
+
+        // 3. Hook tool_response envelope variants: stringified JSON, structuredContent.data.request, content[].text, and ignored non-pending/invalid shapes
+        String id1 = "1".repeat(48);
+        String id2 = "2".repeat(48);
+        String id3 = "3".repeat(48);
+        StandardEnvironment watchEnv = testEnv(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok-1"
+        ));
+        String stringResp = """
+            {"session_id":"s-env","hook_event_name":"PostToolUse","tool_name":"mcp_portal:submit","tool_response":"{\\"ok\\":true,\\"data\\":{\\"id\\":\\"%s\\",\\"state\\":\\"PENDING\\",\\"targetId\\":\\"srv-1\\"}}"}
+            """.formatted(id1);
+        assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(stringResp.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+
+        String structResp = """
+            {"session_id":"s-env","hook_event_name":"PostToolUse","tool_name":"mcp:opermand/files","tool_result":{"structuredContent":{"ok":true,"data":{"request":{"id":"%s","state":"PENDING","operationKey":"struct_op_key_0001"}}}}}
+            """.formatted(id2);
+        assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(structResp.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+
+        String contentTextResp = """
+            {"session_id":"s-env","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool","tool_input":{"server_name":"portal_srv","tool_name":"opermand.submit"},"response":{"content":[{"type":"text","text":"{\\"ok\\":true,\\"data\\":{\\"id\\":\\"%s\\",\\"state\\":\\"RUNNING\\"}}"}]}}
+            """.formatted(id3);
+        assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(contentTextResp.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+        assertThat(spawned).hasSize(3);
+
+        // Ignored responses: ok:false, terminal COMPLETED, invalid state, bad id, non-object array -> no new watch spawned
+        for (String ignored : java.util.List.of(
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":false,\"data\":{\"id\":\"" + "4".repeat(48) + "\",\"state\":\"PENDING\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "4".repeat(48) + "\",\"state\":\"COMPLETED\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "4".repeat(48) + "\",\"state\":\"BOGUS_STATE\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"short\",\"state\":\"PENDING\"}}}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":[1,2,3]}",
+            "{\"session_id\":\"s-env\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{}}"
+        )) {
+            assertThat(invokeWithRunner(watchEnv, new ByteArrayInputStream(ignored.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recRunner, "--inbox", inboxFile.toString(), "--host", "codex").exitCode).isZero();
+        }
+        assertThat(spawned).hasSize(3);
+
+        // 4. Custom non-standard hook event emits generic JSON notices payload & corrupt/live waiter slot PID handling
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-custom",
+            "--request-id", id1, "--receipt", "r-cust", "--claim", "c-cust"
+        ).exitCode).isZero();
+        InvocationResult customEvent = invoke(watchEnv,
+            new ByteArrayInputStream("{\"session_id\":\"s-custom\",\"hook_event_name\":\"Notification\"}".getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(customEvent.exitCode).isZero();
+        assertThat(customEvent.out).contains("\"host\":\"codex\"", "\"event\":\"Notification\"", "\"notices\"");
+
+        // Pre-populate waiter PID file with parent process PID (alive, != current PID) -> --wait skips cleanly; corrupt PID file is overwritten
+        String hash = new Sha256Digester().digestUtf8("claude-code|s-wait-slot").hex().substring(0, 24);
+        Path waiterPid = inboxFile.getParent().resolve("waiters").resolve("wait-" + hash + ".pid");
+        Files.createDirectories(waiterPid.getParent());
+        long parentPid = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(-1L);
+        if (parentPid > 0L) {
+            Files.writeString(waiterPid, Long.toString(parentPid), StandardCharsets.UTF_8);
+            InvocationResult skippedWait = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "--inbox", inboxFile.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "100");
+            assertThat(skippedWait.exitCode).isZero();
+            assertThat(Files.readString(waiterPid, StandardCharsets.UTF_8).trim()).isEqualTo(Long.toString(parentPid));
+        }
+        Files.writeString(waiterPid, "not-a-pid", StandardCharsets.UTF_8);
+        InvocationResult corruptPidWait = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "20");
+        assertThat(corruptPidWait.exitCode).isZero();
+        assertThat(Files.exists(waiterPid)).isFalse();
+
+        // 5. CLI/flag/subcommand error boundaries: --token forbidden, unknown flag, missing flag value,
+        // --token-stdin in hook mode, --wait without session, relay unsupported host, autostart validation,
+        // watch --route without config / unknown route, and default inbox env resolution order.
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--token", "leaked").exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--no-such-flag").exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--origin").exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "--host", "codex", "--token-stdin", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "--host", "claude-code", "--wait", "--wait-timeout-ms", "10", "--inbox", inboxFile.toString()).exitCode).isZero();
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "relay", "--host", "codex", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "badaction", "--platform", "linux", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "register", "--platform", "solaris", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", id1, "--host", "codex", "--session", "s-r", "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+
+        Path cfgFile = tempDir.resolve("routes-bound.json");
+        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"MISSING_PROD_TOK\"}]}", StandardCharsets.UTF_8);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+
+        // Origin rejections: userinfo, query string, non-http scheme
+        for (String badOrigin : java.util.List.of(
+            "https://user:pass@portal.example.test",
+            "https://portal.example.test?a=1",
+            "ftp://127.0.0.1:21"
+        )) {
+            assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", badOrigin).exitCode).isEqualTo(1);
+        }
+
+        // Default inbox path fallback order: LOCALAPPDATA -> XDG_STATE_HOME -> HOME -> error when all absent
+        assertThat(invoke(testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("lad").toString())), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").out).contains("opermand-client");
+        assertThat(invoke(testEnv(Map.of("XDG_STATE_HOME", tempDir.resolve("xdg").toString())), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").out).contains("opermand-client");
+        assertThat(invoke(testEnv(Map.of("HOME", tempDir.resolve("home").toString())), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").out).contains("opermand-client");
+        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+            "doctor").exitCode).isEqualTo(1);
+    }
+
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);

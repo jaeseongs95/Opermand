@@ -783,5 +783,127 @@ class TargetManagementServiceTest {
         assertThatThrownBy(() -> casSvc.attach(directAttach(3L, "race1", "h.internal", null, null), "owner"))
             .extracting(e -> ((TargetManagementException) e).error())
             .isEqualTo(TargetManagementError.REVISION_CONFLICT);
+
+        // Lazy init via testConnection(), inferred profileMode on update (DIRECT & EXISTING_PROFILES),
+        // default profileMode=null & auth=null on attach, secret REPLACE over existing & CLEAR over absent,
+        // and concurrent ALREADY_EXISTS inside transaction.
+        InMemoryTargetStore lazyStore = new InMemoryTargetStore();
+        LiveTargetRegistry lazyRegistry = new LiveTargetRegistry(seed, new Sha256Digester());
+        MemorySecretStore lazySecrets = new MemorySecretStore();
+        TargetManagementService lazySvc = new TargetManagementService(
+            lazyRegistry, lazyStore, lazySecrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(3L),
+            ev -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        assertThat(lazySvc.testConnection(new TargetId("desknode"), "owner").reachable()).isTrue();
+
+        // Attach with null profileMode (defaults to DIRECT), null auth (defaults to KEY), tty=true on Linux, and stored privateKey
+        var inferredDirect = lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+            1L, "dirauto", null, TargetOs.LINUX, true, null,
+            "dir.internal", 22, "ops", PIN, null, null,
+            "~/.ssh/id", "/srv", false, null, true,
+            SecretValue.of("pem-v1"), null, null, null, null,
+            "/srv", "/usr/bin/python3", null, null, 4, 2
+        ), "owner");
+        assertThat(inferredDirect.version()).isEqualTo(2L);
+        assertThat(lazySecrets.stored).hasSize(2);
+
+        // Update with null profileMode infers DIRECT, replaces existing privateKey (pruning old secret IDs),
+        // clears absent password (no-op), toggles cert & keychainEntry
+        var directUpdated = lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            2L, "Dir Auto", TargetOs.LINUX, true, null,
+            "dir.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            "~/.ssh/id", "/srv", true, "kc/entry", false,
+            SecretUpdateAction.REPLACE, SecretValue.of("pem-v2"), SecretUpdateAction.CLEAR, null, SecretUpdateAction.KEEP, null,
+            null, null, "/srv", "/usr/bin/python3", null, null, 4, 2
+        ), "owner");
+        assertThat(directUpdated.version()).isEqualTo(3L);
+        assertThat(directUpdated.target().profileMode()).isEqualTo("direct");
+        assertThat(directUpdated.target().hasStoredKey()).isTrue();
+        assertThat(lazySecrets.stored).hasSize(2);
+
+        // Update desknode with null profileMode infers EXISTING_PROFILES and switches only readProfile
+        var inferredExisting = lazySvc.update(new TargetId("desknode"), new TargetManagementPort.UpdateTargetCommand(
+            3L, "Desk", TargetOs.LINUX, true, null,
+            null, 22, null, null, null, null,
+            null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ex2_ro", "ex_rw", null, null, null, null, null, null
+        ), "owner");
+        assertThat(inferredExisting.version()).isEqualTo(4L);
+        assertThat(inferredExisting.target().profileMode()).isEqualTo("existing");
+
+        // Boundary validation rejections: port 0, blank host, Linux with windowsPython, maxConcurrency 0,
+        // REPLACE with empty SecretValue, and version < 1
+        assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+            4L, "p0", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "h.internal", 0, "ops", PIN, null, AuthMethod.KEY,
+            null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> lazySvc.attach(directAttach(4L, "blankh", "   ", null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+            4L, "winpy", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, false, null, false, null, null, null, null, null, null, null, null, "C:\\Python\\python.exe", null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+            4L, "zeroC", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, 0), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> lazySvc.update(new TargetId("dirauto"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Dir", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "dir.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, false, null, false,
+            SecretUpdateAction.REPLACE, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> lazySvc.detach(new TargetId("dirauto"), 0L, "o"))
+            .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.REVISION_CONFLICT);
+
+        // Concurrent attach race: target appears inside DB transaction after pre-check -> ALREADY_EXISTS
+        AtomicInteger loadCount = new AtomicInteger();
+        ManagedTargetStore racingDupStore = new ManagedTargetStore() {
+            @Override public boolean isInitialized() { return lazyStore.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot base = lazyStore.loadAll();
+                if (loadCount.incrementAndGet() >= 2) {
+                    var extra = new ArrayList<>(base.targets());
+                    extra.add(new ManagedTargetRecord(
+                        new io.github.jaeseongs95.opermand.domain.target.Target(
+                            new TargetId("racedup"),
+                            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Race"),
+                            new ProfileAlias("ex_ro"), new ProfileAlias("ex_rw"), new ProfileAlias("v1"),
+                            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+                            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+                            Setting.unset(), new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+                            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+                            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.NoDesktop(),
+                            Setting.unset()
+                        ), TargetOrigin.MANAGED, NOW));
+                    return new ManagedTargetSnapshot(base.version(), base.updatedAt(), base.profiles(), extra);
+                }
+                return base;
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { lazyStore.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return true; }
+            @Override public void upsertProfile(ManagedProfileRecord profile) {}
+            @Override public void upsertTarget(ManagedTargetRecord target) {}
+            @Override public void deleteTarget(TargetId id) {}
+            @Override public void deleteProfile(ProfileAlias alias) {}
+        };
+        TargetManagementService dupSvc = new TargetManagementService(
+            lazyRegistry, racingDupStore, lazySecrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        dupSvc.afterSingletonsInstantiated();
+        loadCount.set(0);
+        assertThatThrownBy(() -> dupSvc.attach(directAttach(4L, "racedup", "h.internal", null, null), "o"))
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.ALREADY_EXISTS);
     }
 }
