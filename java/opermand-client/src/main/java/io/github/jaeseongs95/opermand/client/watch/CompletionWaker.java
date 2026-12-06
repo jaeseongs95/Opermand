@@ -7,11 +7,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.springframework.core.env.Environment;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
@@ -30,15 +29,23 @@ public final class CompletionWaker {
     private static final Pattern UUID_PATTERN = Pattern.compile(
         "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
     );
-    private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(".*\\.(?:cmd|bat|ps1)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(
+        ".*\\.(?:cmd|bat|ps1|vbs|js|wsf|hta|com|scr)$",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Set<String> ANTIGRAVITY_ENV_ALLOWLIST = Set.of(
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_PROJECT_ID",
+        "ANTIGRAVITY_AGENTAPI_EXE"
+    );
 
     private final Environment environment;
-    private final JsonMapper jsonMapper;
     private final CommandRunner commandRunner;
 
     public CompletionWaker(Environment environment, JsonMapper jsonMapper, CommandRunner commandRunner) {
         this.environment = Objects.requireNonNull(environment, "environment");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
     }
 
@@ -61,10 +68,6 @@ public final class CompletionWaker {
     }
 
     private WakeResult wakeAntigravity(String sessionId, String marker, String explicitExecutable) {
-        String projectId = trimToNull(environment.getProperty("ANTIGRAVITY_PROJECT_ID"));
-        if (projectId == null) {
-            return WakeResult.unavailable("ANTIGRAVITY_PROJECT_ID_MISSING");
-        }
         String rawExe = trimToNull(explicitExecutable);
         if (rawExe == null) {
             rawExe = trimToNull(environment.getProperty("ANTIGRAVITY_AGENTAPI_EXE"));
@@ -79,26 +82,12 @@ public final class CompletionWaker {
             return WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING");
         }
 
-        CommandRunner.CommandResult metaResult;
-        try {
-            metaResult = commandRunner.run(List.of(exe.toString(), "agentapi", "get-conversation-metadata", sessionId));
-        } catch (RuntimeException ex) {
-            return classifyRuntimeFailure(ex, "ANTIGRAVITY_METADATA");
-        }
-        if (metaResult.exitCode() != 0) {
-            return WakeResult.unknown("ANTIGRAVITY_METADATA_EXIT_NONZERO");
-        }
-        String targetProject = parseAntigravityProjectId(metaResult.stdout());
-        if (targetProject == null) {
-            return WakeResult.unavailable("ANTIGRAVITY_METADATA_PROJECT_MISSING");
-        }
-        if (!projectId.equals(targetProject)) {
-            return WakeResult.unavailable("ANTIGRAVITY_PROJECT_MISMATCH");
-        }
-
         CommandRunner.CommandResult sendResult;
         try {
-            sendResult = commandRunner.run(List.of(exe.toString(), "agentapi", "send-message", sessionId, marker));
+            sendResult = commandRunner.run(
+                List.of(exe.toString(), "agentapi", "send-message", sessionId, marker),
+                ANTIGRAVITY_ENV_ALLOWLIST
+            );
         } catch (RuntimeException ex) {
             return classifyRuntimeFailure(ex, "ANTIGRAVITY_SEND");
         }
@@ -113,13 +102,14 @@ public final class CompletionWaker {
         if (prefix == null) {
             return WakeResult.unavailable("CODEX_EXECUTABLE_MISSING");
         }
-        List<String> cmd = new ArrayList<>(prefix.size() + 5);
+        List<String> cmd = new ArrayList<>(prefix.size() + 6);
         cmd.addAll(prefix);
         cmd.add("queue");
         cmd.add("--thread");
         cmd.add(sessionId);
         cmd.add("--message");
         cmd.add(marker);
+        cmd.add("--resume");
 
         CommandRunner.CommandResult result;
         try {
@@ -217,25 +207,6 @@ public final class CompletionWaker {
             }
             return validateExecutableFile(candidate.toString());
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            return null;
-        }
-    }
-
-    private String parseAntigravityProjectId(String stdout) {
-        if (stdout == null || stdout.isBlank()) {
-            return null;
-        }
-        try {
-            JsonNode root = jsonMapper.readTree(stdout);
-            JsonNode projectNode = root.path("response")
-                .path("conversationMetadata")
-                .path("metadata")
-                .path("projectId");
-            if (projectNode.isString() && !projectNode.stringValue().isBlank()) {
-                return projectNode.stringValue().trim();
-            }
-            return null;
-        } catch (JacksonException ex) {
             return null;
         }
     }

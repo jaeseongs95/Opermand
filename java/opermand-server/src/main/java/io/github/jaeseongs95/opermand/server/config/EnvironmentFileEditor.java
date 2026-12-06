@@ -30,7 +30,12 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertyResolver;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.PropertySourcesPropertyResolver;
 import org.springframework.http.HttpStatus;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -222,13 +227,14 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             byte[] raw = readCurrentBytes();
             String revision = revisionMacHex(raw);
             Map<String, String> values = parseEnv(new String(raw, StandardCharsets.UTF_8));
+            PropertyResolver baseEnvironment = runtimeBaseResolver();
             List<EnvironmentEntryView> entries = new ArrayList<>();
             for (String key : settingsKeys.allowedKeys()) {
                 boolean secret = SECRET_KEYS.contains(key);
                 boolean editable = EDITABLE_KEYS.contains(key);
                 String fileValue = values.get(key);
-                String runtimeValue = (fileValue == null && springEnvironment != null)
-                    ? springEnvironment.getProperty(key)
+                String runtimeValue = (fileValue == null && baseEnvironment != null)
+                    ? baseEnvironment.getProperty(key)
                     : null;
                 String effective = fileValue != null ? fileValue : runtimeValue;
                 boolean configured = effective != null && !effective.isEmpty();
@@ -399,15 +405,16 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     }
 
     private void validateEffectiveCombination(Map<String, String> env) {
-        String maxRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_MAX_BYTES");
-        String budgetRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_BUDGET_BYTES");
+        PropertyResolver baseEnvironment = managedOverrideMode ? runtimeBaseResolver() : null;
+        String maxRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_MAX_BYTES", baseEnvironment);
+        String budgetRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_BUDGET_BYTES", baseEnvironment);
         long max = parsePositiveLong(maxRaw);
         long budget = parsePositiveLong(budgetRaw);
         if (max > budget) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
-        String idleRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_IDLE_SECONDS");
-        String sessionMaxRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_MAX_SECONDS");
+        String idleRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_IDLE_SECONDS", baseEnvironment);
+        String sessionMaxRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_MAX_SECONDS", baseEnvironment);
         if (!idleRaw.isEmpty() && !sessionMaxRaw.isEmpty()) {
             long idleSeconds = parseBoundedLong(idleRaw, 900L, 2_592_000L);
             long maxSeconds = parseBoundedLong(sessionMaxRaw, 900L, 2_592_000L);
@@ -417,17 +424,32 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         }
     }
 
-    private String effectiveCombinationValue(Map<String, String> env, String key) {
+    private String effectiveCombinationValue(Map<String, String> env, String key, PropertyResolver baseEnvironment) {
         if (env.containsKey(key)) {
             return env.get(key);
         }
-        if (managedOverrideMode && springEnvironment != null) {
-            String runtime = springEnvironment.getProperty(key);
+        if (baseEnvironment != null) {
+            String runtime = baseEnvironment.getProperty(key);
             if (runtime != null) {
                 return runtime;
             }
         }
         return settingsKeys.defaults().get(key);
+    }
+
+    private PropertyResolver runtimeBaseResolver() {
+        if (!managedOverrideMode || !(springEnvironment instanceof ConfigurableEnvironment configurable)) {
+            return springEnvironment;
+        }
+        MutablePropertySources filtered = new MutablePropertySources();
+        for (PropertySource<?> source : configurable.getPropertySources()) {
+            if (!RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME.equals(source.getName())) {
+                filtered.addLast(source);
+            }
+        }
+        PropertySourcesPropertyResolver resolver = new PropertySourcesPropertyResolver(filtered);
+        resolver.setIgnoreUnresolvableNestedPlaceholders(true);
+        return resolver;
     }
 
     private static long parseBoundedLong(String raw, long min, long max) {
@@ -588,7 +610,10 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         if (raw.length() >= 2) {
             char first = raw.charAt(0);
             char last = raw.charAt(raw.length() - 1);
-            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+            if (first == '\'' && last == '\'') {
+                return raw.substring(1, raw.length() - 1).replace("'\\''", "'");
+            }
+            if (first == '"' && last == '"') {
                 return raw.substring(1, raw.length() - 1);
             }
         }

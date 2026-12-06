@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.2.2}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.3.0}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Sun Dec 06 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.0-1
+- Add async multiplexed POST /api/operations/watch, opt-in resident completion daemon and credential-free Antigravity sidecar relay, per-tool 24-tool MCP SHA-256 description integrity gate, and security/reliability hardening across command policy, secret storage, session re-authentication, and environment overrides.
+
 * Fri Dec 04 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.2.2-1
 - Align native Claude Code, Codex, and Antigravity hook contracts, add CompletionWaker idle session wake, and fix fresh-install watcher directory creation.
 

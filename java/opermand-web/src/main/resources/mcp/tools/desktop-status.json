@@ -1,6 +1,7 @@
 {
   "name": "desktop-status",
-  "description": "Read readiness, capabilities, nextInputSequence and lastInputReceipt without pixels, using the same sessionId/epoch. Distinguish transport_ready, auth_required and desktop_ready. Inspect status then a fresh frame after reconnecting; never replay uncertain input with a new key.",
+  "description": "Read readiness, capabilities, nextInputSequence and lastInputReceipt without pixels, using the same sessionId/epoch. Distinguish transport_ready, auth_required, capture_unavailable and desktop_ready. Inspect status then a fresh frame after reconnecting; never replay uncertain input with a new key.",
+  "descriptionSha256": "317074079f478a7b04a6dc81af374494001d25661dffb498172af71d283e5fe7",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

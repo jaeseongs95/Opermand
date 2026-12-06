@@ -1,6 +1,7 @@
 {
   "name": "desktop-open",
   "description": "Open an agent GUI using target, expectedTargetRevision and a stable operationKey you choose. Reuse the same operationKey after uncertainty to recover the same lease; never replay with a new key. Retain sessionId/epoch; inspect readiness, observe a frame, send actions, then observe the result. transport_ready is not desktop_ready. A closed/expired lease cannot reopen with the same key. No user RDP client is required.",
+  "descriptionSha256": "71ea19a7ec2c00946aa12531f3018f1640085fbf02186599eb61273d8938bd10",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

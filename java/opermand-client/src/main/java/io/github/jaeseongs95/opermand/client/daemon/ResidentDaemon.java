@@ -1,0 +1,520 @@
+package io.github.jaeseongs95.opermand.client.daemon;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.springframework.core.env.Environment;
+import org.springframework.core.task.TaskExecutor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
+import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
+import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
+import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
+import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
+import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
+
+/**
+ * Single OS-resident PC daemon ({@code opermand-client daemon}) managing:
+ * <ul>
+ *   <li>Single-writer durable {@link DaemonStateStore} under an OS-held {@code daemon.lock}</li>
+ *   <li>Authenticated static-trust local IPC ({@link DaemonIpcServer}) rejecting dynamic origins/tokens/executables</li>
+ *   <li>One multiplexed server subscriber per route ({@code POST /api/operations/watch} with automatic fallback to
+ *       {@code v4.2.2} per-operation endpoints)</li>
+ *   <li>Host-adaptive delivery (Claude {@code wait_next(afterSeq)}, Codex {@code codex queue --resume},
+ *       and Antigravity Pattern S1 Sidecar atomic wake leases)</li>
+ * </ul>
+ */
+public final class ResidentDaemon implements Closeable {
+
+    private static final long DEFAULT_BATCH_WAIT_MS = 25_000L;
+    private static final long IDLE_POLL_SLEEP_MS = 500L;
+    private static final long SIDECAR_HEARTBEAT_TTL_MS = 30_000L;
+    private static final int MAX_BATCH_SIZE = 64;
+
+    private final Path stateDir;
+    private final WatchRouteConfig routeConfig;
+    private final OperationObserver observer;
+    private final CompletionWaker waker;
+    private final CompletionInbox legacyInboxMirror;
+    private final Environment environment;
+    private final Clock clock;
+    private final SafeFilesystem fs;
+    private final TaskExecutor executor;
+    private final TerminalOperationStates terminalStates = new TerminalOperationStates();
+
+    private final DaemonStateStore store;
+    private final DaemonIpcServer ipcServer;
+    private final AtomicBoolean running = new AtomicBoolean(true);
+    private final Object pollSignal = new Object();
+    private final ConcurrentHashMap<String, Boolean> routeBatchSupported = new ConcurrentHashMap<>();
+    private final AtomicReference<Instant> lastSidecarHeartbeat = new AtomicReference<>();
+
+    private ResidentDaemon(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        JsonMapper jsonMapper,
+        DaemonStateStore store
+    ) {
+        this.stateDir = stateDir;
+        this.routeConfig = routeConfig;
+        this.observer = observer;
+        this.waker = waker;
+        this.legacyInboxMirror = legacyInboxMirror;
+        this.environment = environment;
+        this.clock = clock;
+        this.fs = fs;
+        this.executor = executor;
+        this.store = store;
+        this.ipcServer = new DaemonIpcServer(stateDir, jsonMapper, fs, executor, this::handleIpc);
+        this.executor.execute(this::watchLoop);
+    }
+
+    public static Optional<ResidentDaemon> tryStart(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        JsonMapper jsonMapper
+    ) {
+        Optional<DaemonStateStore> opened = DaemonStateStore.tryOpen(stateDir, jsonMapper, clock, fs);
+        if (opened.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new ResidentDaemon(
+            stateDir, routeConfig, observer, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, opened.orElseThrow()
+        ));
+    }
+
+    public String transport() {
+        return ipcServer.transport();
+    }
+
+    public boolean isSidecarRelayConnected() {
+        Instant last = lastSidecarHeartbeat.get();
+        return last != null && last.plusMillis(SIDECAR_HEARTBEAT_TTL_MS).isAfter(clock.instant());
+    }
+
+    public DaemonStateStore store() {
+        return store;
+    }
+
+    /** Executes one poll cycle synchronously (also useful for deterministic tests). */
+    public void pollOnce(long waitMs) {
+        List<DaemonStateStore.WatchEntry> active = store.activeWatches();
+        if (active.isEmpty()) {
+            return;
+        }
+        Map<String, List<DaemonStateStore.WatchEntry>> byRoute = new LinkedHashMap<>();
+        for (DaemonStateStore.WatchEntry w : active) {
+            if (isExpired(w)) {
+                store.updateWatchProgress(w.watchId(), w.requestId(), w.operationKey(), w.target(), w.lastSeenVersion(), "EXPIRED");
+                continue;
+            }
+            byRoute.computeIfAbsent(w.routeName(), ignored -> new ArrayList<>()).add(w);
+        }
+        for (Map.Entry<String, List<DaemonStateStore.WatchEntry>> entry : byRoute.entrySet()) {
+            pollRoute(entry.getKey(), entry.getValue(), waitMs);
+        }
+    }
+
+    private void watchLoop() {
+        long backoffMs = 1_000L;
+        while (running.get()) {
+            try {
+                List<DaemonStateStore.WatchEntry> active = store.activeWatches();
+                if (active.isEmpty()) {
+                    awaitSignal(IDLE_POLL_SLEEP_MS);
+                    continue;
+                }
+                pollOnce(DEFAULT_BATCH_WAIT_MS);
+                backoffMs = 1_000L;
+            } catch (RuntimeException ex) {
+                awaitSignal(backoffMs);
+                backoffMs = Math.min(backoffMs * 2L, 30_000L);
+            }
+        }
+    }
+
+    private void pollRoute(String routeName, List<DaemonStateStore.WatchEntry> watches, long waitMs) {
+        WatchRouteConfig.Route route = resolveStaticRoute(routeName);
+        if (route == null) {
+            return;
+        }
+        String token = resolveRouteToken(route);
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        String authHeader = "Bearer " + token;
+        URI origin = URI.create(route.origin().trim());
+        boolean useBatch = routeBatchSupported.getOrDefault(routeName, Boolean.TRUE);
+        if (useBatch) {
+            List<DaemonStateStore.WatchEntry> batch = watches.size() > MAX_BATCH_SIZE ? watches.subList(0, MAX_BATCH_SIZE) : watches;
+            List<OperationObserver.BatchWatchTarget> targets = new ArrayList<>(batch.size());
+            for (DaemonStateStore.WatchEntry w : batch) {
+                targets.add(new OperationObserver.BatchWatchTarget(w.requestId(), w.operationKey(), w.lastSeenVersion()));
+            }
+            OperationObserver.BatchWatchResult result = observer.watchBatch(origin, authHeader, targets, waitMs);
+            if (result.batchSupported()) {
+                applyBatchResults(routeName, batch, result.items());
+                return;
+            }
+            routeBatchSupported.put(routeName, Boolean.FALSE);
+        }
+        // Graceful fallback for <= v4.2.2 servers without POST /api/operations/watch.
+        long perOpWait = watches.size() == 1 ? waitMs : Math.min(waitMs, 2_000L);
+        for (DaemonStateStore.WatchEntry w : watches) {
+            pollSingleLegacy(routeName, origin, authHeader, w, perOpWait);
+        }
+    }
+
+    private void applyBatchResults(
+        String routeName,
+        List<DaemonStateStore.WatchEntry> requested,
+        List<OperationObserver.BatchWatchItemResult> items
+    ) {
+        int count = Math.min(requested.size(), items.size());
+        for (int i = 0; i < count; i++) {
+            DaemonStateStore.WatchEntry watch = requested.get(i);
+            OperationObserver.BatchWatchItemResult item = items.get(i);
+            long version = item.version() != null ? item.version() : watch.lastSeenVersion();
+            if ("CHANGED".equals(item.status()) && item.operation() != null) {
+                handleObservedOperation(routeName, watch, item.operation(), version);
+            } else if ("UNCHANGED".equals(item.status())) {
+                store.updateWatchProgress(watch.watchId(), item.id(), item.operationKey(), watch.target(), version, "ACTIVE");
+            }
+        }
+    }
+
+    private void pollSingleLegacy(
+        String routeName,
+        URI origin,
+        String authHeader,
+        DaemonStateStore.WatchEntry watch,
+        long waitMs
+    ) {
+        try {
+            OperationObserver.ObservedOperation obs = watch.requestId() != null && !watch.requestId().isBlank()
+                ? observer.observeById(origin, authHeader, watch.requestId(), waitMs)
+                : observer.observeByKey(origin, authHeader, watch.operationKey(), waitMs);
+            handleObservedOperation(routeName, watch, obs, watch.lastSeenVersion() + 1L);
+        } catch (OperationObserver.OperationObserveException ex) {
+            if (!ex.retryable() && ex.statusCode() != 404 && ex.statusCode() != 409) {
+                store.updateWatchProgress(watch.watchId(), watch.requestId(), watch.operationKey(), watch.target(), watch.lastSeenVersion(), "ABANDONED");
+            }
+        }
+    }
+
+    private void handleObservedOperation(
+        String routeName,
+        DaemonStateStore.WatchEntry watch,
+        OperationObserver.ObservedOperation obs,
+        long version
+    ) {
+        boolean isTerminal = terminalStates.isTerminalWire(obs.state());
+        String nextStatus = isTerminal && !"UNKNOWN".equalsIgnoreCase(obs.state()) ? "TERMINAL_RECORDED" : "ACTIVE";
+        DaemonStateStore.WatchEntry updated = store.updateWatchProgress(
+            watch.watchId(), obs.id(), obs.operationKey(), obs.targetId(), version, nextStatus
+        );
+        if (!isTerminal) {
+            return;
+        }
+        String outcome = obs.state().trim().toUpperCase(Locale.ROOT);
+        int exitCode = obs.exitCode() != null
+            ? obs.exitCode()
+            : ("COMPLETED".equals(outcome) && !Boolean.TRUE.equals(obs.failed()) ? 0 : -1);
+        DaemonStateStore.RecordOutcome recorded = store.recordTerminalNotice(
+            routeName,
+            watch.host(),
+            watch.sessionId(),
+            obs.id(),
+            obs.operationKey() != null ? obs.operationKey() : (updated != null ? updated.operationKey() : watch.operationKey()),
+            obs.targetId() != null ? obs.targetId() : watch.target(),
+            outcome,
+            exitCode
+        );
+        if (recorded.inserted()) {
+            mirrorToLegacyInbox(recorded.notice());
+            dispatchHostWakeIfDaemonOwned(recorded.notice());
+        }
+    }
+
+    private void mirrorToLegacyInbox(DaemonStateStore.NoticeEntry entry) {
+        if (legacyInboxMirror == null) {
+            return;
+        }
+        try {
+            legacyInboxMirror.record(new CompletionNotice(
+                entry.receipt(),
+                entry.claim(),
+                entry.host(),
+                entry.sessionId(),
+                entry.requestId(),
+                entry.operationKey(),
+                entry.target(),
+                entry.outcome(),
+                entry.exitCode(),
+                entry.terminal(),
+                entry.createdAt(),
+                entry.ackedAt()
+            ));
+        } catch (RuntimeException ex) {
+            // Best-effort mirror for backward compatibility with older hooks.
+            Objects.requireNonNull(ex);
+        }
+    }
+
+    private void dispatchHostWakeIfDaemonOwned(DaemonStateStore.NoticeEntry notice) {
+        if ("claude-code".equals(notice.host())) {
+            store.reportWakeResult(notice.receipt(), "DEFERRED", "CLAUDE_NATIVE_HOOK_WAITING");
+            return;
+        }
+        if ("codex".equals(notice.host())) {
+            executor.execute(() -> {
+                Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake("codex", 30_000L);
+                if (claimed.isEmpty()) {
+                    return;
+                }
+                DaemonStateStore.NoticeEntry target = claimed.orElseThrow();
+                CompletionWaker.WakeResult res = waker.wake("codex", target.sessionId(), target.receipt(), null);
+                String mapped = switch (res.state()) {
+                    case "requested" -> "REQUESTED";
+                    case "deferred" -> "DEFERRED";
+                    case "unavailable" -> "UNAVAILABLE";
+                    default -> "FAILED";
+                };
+                store.reportWakeResult(target.receipt(), mapped, res.reasonCode());
+            });
+        }
+        // For "antigravity", Pattern S1 Sidecar relay claims wakes over local IPC via claim_wake.
+    }
+
+    private Map<String, Object> handleIpc(JsonNode req) {
+        String command = req.path("command").asString("");
+        // Static-trust enforcement: reject dynamic origin, token, or executable overrides over local IPC.
+        if (req.has("origin") || req.has("tokenFile") || req.has("tokenEnv") || req.has("cloudflared") || req.has("wakeExecutable")) {
+            throw new IllegalArgumentException("Dynamic origin, token, or executable parameters are forbidden over local IPC");
+        }
+        return switch (command) {
+            case "status" -> {
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("ok", true);
+                out.put("pid", ProcessHandle.current().pid());
+                out.put("transport", ipcServer.transport());
+                out.put("activeWatches", store.activeWatches().size());
+                out.put("currentSeq", store.currentSeq());
+                out.put("sidecarRelayConnected", isSidecarRelayConnected());
+                yield out;
+            }
+            case "register_watch" -> {
+                String routeName = req.path("routeName").asString("default");
+                if (resolveStaticRoute(routeName) == null) {
+                    throw new IllegalArgumentException("Unknown static watch route: " + routeName);
+                }
+                DaemonStateStore.WatchEntry watch = store.registerWatch(
+                    routeName,
+                    req.path("host").asString(""),
+                    req.path("sessionId").asString(""),
+                    req.path("requestId").asString(null),
+                    req.path("operationKey").asString(null),
+                    req.path("target").asString(null)
+                );
+                signalPollLoop();
+                yield Map.of("ok", true, "watchId", watch.watchId(), "routeName", watch.routeName(), "status", watch.status());
+            }
+            case "list_pending" -> {
+                String host = req.path("host").asString("");
+                String sessionId = req.path("sessionId").asString("");
+                long afterSeq = req.path("afterSeq").asLong(0L);
+                List<DaemonStateStore.NoticeEntry> items = store.listPending(host, sessionId, afterSeq);
+                yield Map.of("ok", true, "currentSeq", store.currentSeq(), "pending", items);
+            }
+            case "wait_next" -> {
+                String host = req.path("host").asString("");
+                String sessionId = req.path("sessionId").asString("");
+                long afterSeq = req.path("afterSeq").asLong(0L);
+                long timeoutMs = Math.clamp(req.path("timeoutMs").asLong(25_000L), 0L, 60_000L);
+                List<DaemonStateStore.NoticeEntry> items = store.waitForPendingAfter(host, sessionId, afterSeq, timeoutMs);
+                yield Map.of("ok", true, "currentSeq", store.currentSeq(), "pending", items);
+            }
+            case "has_active_watches" -> {
+                String host = req.path("host").asString("");
+                String sessionId = req.path("sessionId").asString("");
+                yield Map.of("ok", true, "active", store.hasActiveWatchesForSession(host, sessionId));
+            }
+            case "ack" -> {
+                DaemonStateStore.NoticeEntry acked = store.ack(
+                    req.path("host").asString(""),
+                    req.path("sessionId").asString(""),
+                    req.path("receipt").asString(""),
+                    req.path("claim").asString("")
+                );
+                yield Map.of("ok", true, "receipt", acked.receipt(), "ackedAt", acked.ackedAt());
+            }
+            case "claim_wake" -> {
+                String host = req.path("host").asString("");
+                if ("antigravity".equals(host)) {
+                    lastSidecarHeartbeat.set(clock.instant());
+                }
+                long leaseMs = req.path("leaseMs").asLong(30_000L);
+                Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake(host, leaseMs);
+                if (claimed.isEmpty()) {
+                    yield Map.of("ok", true, "hasNotice", false);
+                }
+                DaemonStateStore.NoticeEntry n = claimed.orElseThrow();
+                yield Map.of(
+                    "ok", true,
+                    "hasNotice", true,
+                    "receipt", n.receipt(),
+                    "sessionId", n.sessionId(),
+                    "host", n.host(),
+                    "routeName", n.routeName(),
+                    "requestId", n.requestId(),
+                    "outcome", n.outcome()
+                );
+            }
+            case "report_wake" -> {
+                String receipt = req.path("receipt").asString("");
+                String state = req.path("wakeState").asString("");
+                String reason = req.path("reason").asString(null);
+                store.reportWakeResult(receipt, state, reason);
+                yield Map.of("ok", true);
+            }
+            case "sidecar_heartbeat" -> {
+                lastSidecarHeartbeat.set(clock.instant());
+                yield Map.of("ok", true, "sidecarRelayConnected", true);
+            }
+            default -> throw new IllegalArgumentException("Unknown IPC command: " + command);
+        };
+    }
+
+    private WatchRouteConfig.Route resolveStaticRoute(String routeName) {
+        if (routeConfig == null || routeConfig.routes().isEmpty()) {
+            return null;
+        }
+        Optional<WatchRouteConfig.Route> exact = routeConfig.findByName(routeName);
+        if (exact.isPresent()) {
+            return exact.orElseThrow();
+        }
+        return routeConfig.routes().size() == 1 ? routeConfig.routes().getFirst() : null;
+    }
+
+    private String resolveRouteToken(WatchRouteConfig.Route route) {
+        if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
+            Path p = Path.of(route.tokenFile()).toAbsolutePath().normalize();
+            fs.rejectReparsePoint(p, false);
+            try {
+                if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    String raw = Files.readString(p, StandardCharsets.UTF_8).trim();
+                    if (!raw.isEmpty()) {
+                        return raw;
+                    }
+                }
+            } catch (IOException ex) {
+                return null;
+            }
+        }
+        if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
+            String envVal = environment.getProperty(route.tokenEnv());
+            if (envVal != null && !envVal.isBlank()) {
+                return envVal.trim();
+            }
+        }
+        String devToken = environment.getProperty("OPERMAND_DEVICE_TOKEN");
+        if (devToken != null && !devToken.isBlank()) {
+            return devToken.trim();
+        }
+        String legacyDevToken = environment.getProperty("BRIDGE_DEVICE_TOKEN");
+        return legacyDevToken != null && !legacyDevToken.isBlank() ? legacyDevToken.trim() : null;
+    }
+
+    private boolean isExpired(DaemonStateStore.WatchEntry w) {
+        try {
+            return w.expiresAt() != null && !Instant.parse(w.expiresAt()).isAfter(clock.instant());
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    private void signalPollLoop() {
+        synchronized (pollSignal) {
+            pollSignal.notifyAll();
+        }
+    }
+
+    private void awaitSignal(long millis) {
+        if (millis <= 0L) {
+            return;
+        }
+        synchronized (pollSignal) {
+            try {
+                pollSignal.wait(millis);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** Blocks until shutdown (for CLI {@code opermand-client daemon}). */
+    public void awaitShutdown(CountDownLatch stopLatch) {
+        try {
+            stopLatch.await();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        running.set(false);
+        signalPollLoop();
+        IOException first = null;
+        try {
+            ipcServer.close();
+        } catch (IOException ex) {
+            first = ex;
+        }
+        try {
+            store.close();
+        } catch (IOException ex) {
+            if (first == null) {
+                first = ex;
+            }
+        }
+        if (first != null) {
+            throw first;
+        }
+    }
+}

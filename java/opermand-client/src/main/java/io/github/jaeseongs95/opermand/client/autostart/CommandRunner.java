@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.client.autostart;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Port abstracting OS command invocation and detached background launches so {@code opermand-client}
@@ -10,6 +11,10 @@ import java.util.List;
 public interface CommandRunner {
 
     CommandResult run(List<String> command);
+
+    default CommandResult run(List<String> command, Set<String> preserveEnvKeys) {
+        return run(command);
+    }
 
     long spawnDetached(List<String> command, Path workingDirectory);
 

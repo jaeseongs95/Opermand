@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.classify;
 
+import io.github.jaeseongs95.opermand.domain.command.SensitiveText;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,8 +59,8 @@ final class ReaderTable {
         }
         // BSD `ps e` / `ps auxe` and `--environment` dump process environment secrets and must require approval.
         readers.put("ps", ReaderGrammar.any().withOperands(OperandRules.allMatching(ReaderTable::isSafePsWord)));
-        // Recursive grep walks subtrees (such as ~ or /) and can read sensitive files without path arguments.
-        readers.put("grep", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findRecursiveGrepFlag)));
+        // Recursive grep walks subtrees (such as ~ or /) and file-reading flags (-f/--file/--exclude-from) can read secrets.
+        readers.put("grep", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findUnsafeGrepFlag)));
         readers.put("arp", ReaderGrammar.getopt(List.of("-a", "-e", "-n", "-v"))
             .withValueFlags(List.of("-H", "-t", "-i"))
             .withOperands(OperandRules.matching(NOT_ONE_LEVEL_BELOW_ROOT, 1)));
@@ -70,7 +71,7 @@ final class ReaderTable {
         readers.put("diff", ReaderGrammar.getopt(List.of("-q", "--brief", "-s", "--report-identical-files", "-c", "-u", "-e", "--ed", "-n", "--rcs",
                 "-y", "--side-by-side", "--left-column", "--suppress-common-lines", "-p", "--show-c-function",
                 "-t", "--expand-tabs", "-T", "--initial-tab", "--suppress-blank-empty",
-                "--no-dereference", "-N", "--new-file", "--unidirectional-new-file", "--ignore-file-name-case",
+                "--no-dereference", "--ignore-file-name-case",
                 "--no-ignore-file-name-case", "-i", "--ignore-case", "-E", "--ignore-tab-expansion", "-b",
                 "--ignore-space-change", "-w", "--ignore-all-space", "-B", "--ignore-blank-lines", "-a", "--text",
                 "--strip-trailing-cr", "-d", "--minimal"))
@@ -164,7 +165,7 @@ final class ReaderTable {
         return word.startsWith("-") || word.indexOf('e') < 0;
     }
 
-    private static Optional<String> findRecursiveGrepFlag(List<String> words) {
+    private static Optional<String> findUnsafeGrepFlag(List<String> words) {
         for (int i = 0; i < words.size(); i++) {
             String word = words.get(i);
             if ("--".equals(word)) {
@@ -173,57 +174,103 @@ final class ReaderTable {
             if (!word.startsWith("-") || word.length() < 2) {
                 continue;
             }
-            if (word.startsWith("--")) {
-                int eq = word.indexOf('=');
-                String optName = eq >= 0 ? word.substring(0, eq) : word;
-                if ((optName.startsWith("--rec") && "--recursive".startsWith(optName))
-                    || (optName.startsWith("--de") && "--dereference-recursive".startsWith(optName))) {
-                    return Optional.of(word);
-                }
-                if (optName.startsWith("--di") && "--directories".startsWith(optName)) {
-                    if (eq >= 0) {
-                        if (isRecurseAction(word.substring(eq + 1))) {
-                            return Optional.of(word);
-                        }
-                    } else if (i + 1 < words.size()) {
-                        if (isRecurseAction(words.get(i + 1))) {
-                            return Optional.of(word);
-                        }
-                        i++;
-                    }
-                    continue;
-                }
-                if (eq < 0 && GREP_LONG_VALUE_FLAGS.contains(optName) && i + 1 < words.size()) {
-                    i++;
-                }
-                continue;
+            int nextIndex = word.startsWith("--")
+                ? inspectGrepLongOption(words, i, word)
+                : inspectGrepShortCluster(words, i, word);
+            if (nextIndex < 0) {
+                return Optional.of(word);
             }
-            for (int k = 1; k < word.length(); k++) {
-                char ch = word.charAt(k);
-                if (ch == 'r' || ch == 'R') {
-                    return Optional.of(word);
-                }
-                if (ch == 'd') {
-                    String rest = word.substring(k + 1);
-                    String action = !rest.isEmpty() ? (rest.startsWith("=") ? rest.substring(1) : rest)
-                        : (i + 1 < words.size() ? words.get(i + 1) : "");
-                    if (isRecurseAction(action)) {
-                        return Optional.of(word);
-                    }
-                    if (rest.isEmpty() && i + 1 < words.size()) {
-                        i++;
-                    }
-                    break;
-                }
-                if (ch == 'e' || ch == 'f' || ch == 'm' || ch == 'A' || ch == 'B' || ch == 'C') {
-                    if (k + 1 == word.length() && i + 1 < words.size()) {
-                        i++;
-                    }
-                    break;
-                }
-            }
+            i = nextIndex;
         }
         return Optional.empty();
+    }
+
+    private static int inspectGrepLongOption(List<String> words, int index, String word) {
+        int eq = word.indexOf('=');
+        String optName = eq >= 0 ? word.substring(0, eq) : word;
+        if (isRecursiveGrepLongOption(optName)) {
+            return -1;
+        }
+        if (optName.startsWith("--di") && "--directories".startsWith(optName)) {
+            return inspectGrepDirectoriesLongOption(words, index, word, eq);
+        }
+        if (isGrepFileReadingLongOption(optName)) {
+            return inspectGrepFileLongOption(words, index, word, eq);
+        }
+        if (eq < 0 && GREP_LONG_VALUE_FLAGS.contains(optName) && index + 1 < words.size()) {
+            return index + 1;
+        }
+        return index;
+    }
+
+    private static boolean isRecursiveGrepLongOption(String optName) {
+        return (optName.startsWith("--rec") && "--recursive".startsWith(optName))
+            || (optName.startsWith("--de") && "--dereference-recursive".startsWith(optName));
+    }
+
+    private static boolean isGrepFileReadingLongOption(String optName) {
+        return (optName.startsWith("--fi") && "--file".startsWith(optName))
+            || (optName.startsWith("--exclude-f") && "--exclude-from".startsWith(optName));
+    }
+
+    private static int inspectGrepDirectoriesLongOption(List<String> words, int index, String word, int eq) {
+        if (eq >= 0) {
+            return isRecurseAction(word.substring(eq + 1)) ? -1 : index;
+        }
+        if (index + 1 >= words.size()) {
+            return index;
+        }
+        return isRecurseAction(words.get(index + 1)) ? -1 : index + 1;
+    }
+
+    private static int inspectGrepFileLongOption(List<String> words, int index, String word, int eq) {
+        if (eq >= 0) {
+            return SensitiveText.isSensitiveOptionValue(word.substring(eq + 1)) ? -1 : index;
+        }
+        if (index + 1 >= words.size()) {
+            return index;
+        }
+        return SensitiveText.isSensitiveOptionValue(words.get(index + 1)) ? -1 : index + 1;
+    }
+
+    private static int inspectGrepShortCluster(List<String> words, int index, String word) {
+        for (int k = 1; k < word.length(); k++) {
+            char ch = word.charAt(k);
+            if (ch == 'r' || ch == 'R') {
+                return -1;
+            }
+            if (ch == 'd') {
+                return inspectGrepShortDirectoryOption(words, index, word.substring(k + 1));
+            }
+            if (ch == 'f') {
+                return inspectGrepShortFileOption(words, index, word.substring(k + 1));
+            }
+            if (ch == 'e' || ch == 'm' || ch == 'A' || ch == 'B' || ch == 'C') {
+                return (k + 1 == word.length() && index + 1 < words.size()) ? index + 1 : index;
+            }
+        }
+        return index;
+    }
+
+    private static int inspectGrepShortDirectoryOption(List<String> words, int index, String rest) {
+        if (!rest.isEmpty()) {
+            String action = rest.startsWith("=") ? rest.substring(1) : rest;
+            return isRecurseAction(action) ? -1 : index;
+        }
+        if (index + 1 >= words.size()) {
+            return index;
+        }
+        return isRecurseAction(words.get(index + 1)) ? -1 : index + 1;
+    }
+
+    private static int inspectGrepShortFileOption(List<String> words, int index, String rest) {
+        if (!rest.isEmpty()) {
+            return SensitiveText.isSensitiveOptionValue(rest) ? -1 : index;
+        }
+        if (index + 1 >= words.size()) {
+            return index;
+        }
+        return SensitiveText.isSensitiveOptionValue(words.get(index + 1)) ? -1 : index + 1;
     }
 
     private static boolean isRecurseAction(String action) {

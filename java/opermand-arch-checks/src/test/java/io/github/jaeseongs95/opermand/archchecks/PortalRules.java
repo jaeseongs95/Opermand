@@ -596,6 +596,32 @@ final class PortalRules {
         return List.copyOf(rules);
     }
 
+    /**
+     * A-MCP-TOOL: every {@code McpTool} implementation lives in {@code web.mcp.tool}, is {@code final}, and ends with {@code McpTool};
+     * only {@code PublicToolDefinitions} and {@code UiToolDefinitions} may call {@code SyncToolSpecification.builder()} so no MCP tool can bypass the per-tool SHA-256 description gate.
+     */
+    static List<ArchRule> mcpTools(ModuleTable table) {
+        String mcpPkg = table.packageOf("web") + ".mcp";
+        String mcpToolInterface = mcpPkg + ".McpTool";
+        String mcpToolImplPkg = mcpPkg + ".tool";
+        Set<String> specRegistrars = Set.of(mcpPkg + ".PublicToolDefinitions", mcpPkg + ".UiToolDefinitions");
+        String syncToolSpec = "io.modelcontextprotocol.server.McpServerFeatures$SyncToolSpecification";
+        return List.of(
+            ArchRuleDefinition.classes()
+                .that().implement(mcpToolInterface)
+                .should().resideInAPackage(mcpToolImplPkg)
+                .andShould().haveSimpleNameEndingWith("McpTool")
+                .andShould().haveModifier(JavaModifier.FINAL)
+                .allowEmptyShould(true)
+                .as("A-MCP-TOOL: every McpTool implementation is final, named *McpTool, and resides in web.mcp.tool"),
+            ArchRuleDefinition.noClasses()
+                .that(notIn(specRegistrars))
+                .should().callCodeUnitWhere(call("builds a SyncToolSpecification outside tool definitions",
+                    c -> syncToolSpec.equals(c.getTargetOwner().getName()) && "builder".equals(c.getTarget().getName())))
+                .allowEmptyShould(true)
+                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions call SyncToolSpecification.builder()"));
+    }
+
     private static DescribedPredicate<JavaCall<?>> call(String description, Predicate<JavaCall<?>> predicate) {
         return DescribedPredicate.describe(description, predicate);
     }

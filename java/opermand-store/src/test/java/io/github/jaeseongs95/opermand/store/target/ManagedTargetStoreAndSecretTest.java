@@ -1,9 +1,15 @@
 package io.github.jaeseongs95.opermand.store.target;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
@@ -13,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -285,9 +292,103 @@ class ManagedTargetStoreAndSecretTest {
                 .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
             secrets.deleteIfExists(dirSecretId);
             assertThat(Files.isDirectory(roots.targetSecrets().resolve(dirSecretId + ".enc"))).isTrue();
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
+
+            // Oversized envelope file (> MAX_ENVELOPE_BYTES) rejected fail-closed as Missing
+            String hugeSecretId = "7".repeat(48);
+            Path hugeFile = roots.targetSecrets().resolve(hugeSecretId + ".enc");
+            try (var ch = storages.open(hugeFile, java.util.Set.of(
+                java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
+                ch.write(java.nio.ByteBuffer.wrap(new byte[FileTargetSecretStore.MAX_ENVELOPE_BYTES + 1]));
+            }
+            assertThat(secrets.resolve(hugeSecretId, alias, TargetSecretKind.PRIVATE_KEY))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+
+            // Storing a secret whose envelope exceeds MAX_ENVELOPE_BYTES is rejected upfront
+            assertThatThrownBy(() -> secrets.store(
+                alias, TargetSecretKind.PRIVATE_KEY, SecretValue.of("K".repeat(FileTargetSecretStore.MAX_ENVELOPE_BYTES))))
+                .isInstanceOf(IllegalArgumentException.class);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
+    }
+
+    @Test
+    @DisplayName("FileTargetSecretStore attempts ATOMIC_MOVE first, falls back on AtomicMoveNotSupportedException, and cleans temp files on move failure")
+    void atomicMoveAttemptFallbackAndTempCleanup(@TempDir Path dir) throws IOException {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        AttachmentKeyring keyring = new AttachmentKeyring(roots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        ProfileAlias alias = new ProfileAlias("prod_rw");
+
+        // 1. First attempt passes ATOMIC_MOVE + REPLACE_EXISTING
+        List<List<CopyOption>> atomicCalls = new ArrayList<>();
+        FileTargetSecretStore atomicStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+            atomicCalls.add(List.of(opts));
+            Files.move(src, dst, opts);
+        });
+        String id1 = atomicStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("atomic-pass"));
+        assertThat(atomicCalls).hasSize(1);
+        assertThat(atomicCalls.getFirst()).containsExactlyInAnyOrder(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        assertThat(atomicStore.resolve(id1, alias, TargetSecretKind.PASSWORD))
+            .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("atomic-pass")));
+
+        // 2. AtomicMoveNotSupportedException falls back to REPLACE_EXISTING
+        List<List<CopyOption>> fallbackCalls = new ArrayList<>();
+        FileTargetSecretStore fallbackStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+            List<CopyOption> optList = List.of(opts);
+            fallbackCalls.add(optList);
+            if (optList.contains(StandardCopyOption.ATOMIC_MOVE)) {
+                throw new AtomicMoveNotSupportedException(src.toString(), dst.toString(), "simulated cross-fs");
+            }
+            Files.move(src, dst, opts);
+        });
+        String id2 = fallbackStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("fallback-pass"));
+        assertThat(fallbackCalls).hasSize(2);
+        assertThat(fallbackCalls.get(0)).containsExactlyInAnyOrder(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        assertThat(fallbackCalls.get(1)).containsExactly(StandardCopyOption.REPLACE_EXISTING);
+        assertThat(fallbackStore.resolve(id2, alias, TargetSecretKind.PASSWORD))
+            .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("fallback-pass")));
+
+        // 3. Move failure cleans up temp file
+        FileTargetSecretStore failingStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+            throw new IOException("simulated move failure");
+        });
+        assertThatThrownBy(() -> failingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("fail-pass")))
+            .isInstanceOf(UncheckedIOException.class);
+        try (var files = Files.list(roots.targetSecrets())) {
+            assertThat(files.map(p -> p.getFileName().toString()).toList()).noneMatch(name -> name.startsWith(".tmp-"));
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("FileTargetSecretStore.resolve rejects symbolic-link secret files and symlinked secret vault roots")
+    void resolveRejectsSymbolicLinks(@TempDir Path dir) throws IOException {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        AttachmentKeyring keyring = new AttachmentKeyring(roots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        FileTargetSecretStore secrets = new FileTargetSecretStore(roots, keyring, storages, random);
+        ProfileAlias alias = new ProfileAlias("prod_rw");
+
+        String realId = secrets.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("real-secret"));
+        Path realFile = roots.targetSecrets().resolve(realId + ".enc");
+        String linkId = "8".repeat(48);
+        Path linkFile = roots.targetSecrets().resolve(linkId + ".enc");
+        Files.createSymbolicLink(linkFile, realFile);
+        assertThat(secrets.resolve(linkId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+
+        // Symlinked target-secrets root directory is also rejected
+        Path realVault = dir.resolve("real-vault");
+        Files.createDirectories(realVault);
+        StorageRoots symlinkRoots = new StorageRoots(dir.resolve("sym-artifacts"), dir.resolve("sym-outputs"));
+        Files.createDirectories(symlinkRoots.targetSecrets().getParent());
+        Files.createSymbolicLink(symlinkRoots.targetSecrets(), realVault);
+        FileTargetSecretStore symlinkRootStore = new FileTargetSecretStore(symlinkRoots, keyring, storages, random);
+        assertThat(symlinkRootStore.resolve(realId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
     }
 
     private static final class SimpleProvider<T> implements org.springframework.beans.factory.ObjectProvider<T> {

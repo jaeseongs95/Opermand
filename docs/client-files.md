@@ -6,9 +6,9 @@
 
 The existing remote MCP connection is used as-is. The local Java client (`opermand-client.jar`) first saves completion metadata to a local JSONL inbox, and a native hook in the same session picks up the body and injects it into the agent context. For Claude Code, the official `asyncRewake` background hook prints the new body to stderr and exits with code 2 to wake an idle session. No separate external agent runtime or additional MCP connection is needed.
 
-The distribution includes `opermand-client.jar` and host-specific `hooks/*.json` files (plus plugin manifests `claude-plugin.json` and `codex-plugin.json`). The host must trust and reload the local hook definitions it executes; merely extracting files does not mean they are loaded into the current session. Do not overwrite existing other hooks or authentication settings.
+The distribution includes `opermand-client.jar` and host-specific `hooks/*.json` files (including `hooks/antigravity-sidecar.json` and plugin manifests `claude-plugin.json` and `codex-plugin.json`). The host must trust and reload the local hook definitions it executes; merely extracting files does not mean they are loaded into the current session. Do not overwrite existing other hooks or authentication settings.
 
-When you pass TEST/PROD origins and the existing cloudflared to the installer, it creates `completion-watch.json` and wires it into the existing host hooks. Once a registered SSH MCP `submit` or `observe` call finishes, the hook automatically starts watching that same operation. The agent continues other work without a separate watch command or extra MCP connection. Watching is a bounded background task of the existing client and never re-executes the remote command.
+When you pass TEST/PROD origins and the existing cloudflared to the installer, it creates `completion-watch.json` and wires it into the existing host hooks. Once a registered SSH MCP `submit`, `observe`, or `files` (`copy`/`move`) call finishes, the hook registers the operation with the running resident daemon (`daemon`) over authenticated local IPC—or falls back to a bounded per-operation background watcher if no daemon is running. The agent continues other work without a separate watch command or extra MCP connection. Watching never re-executes the remote command.
 
 Codex and Claude Code use the ID from the MCP response forwarded by the host. Because Antigravity does not provide the tool response, it uses the original input's `operationKey` or `observe` ID, and observing by `operationKey` requires server `/api/operations/by-key` support. If tool names differ from the default aliases, specify the actual submit and observe names as comma-separated values in the installer's `--test-mcp-tools` and `--prod-mcp-tools` options. Origins and executables are read only from local installation config, never from tool responses.
 
@@ -20,11 +20,11 @@ java -jar opermand-client.jar --origin https://YOUR-PORTAL watch REQUEST_ID --no
 
 Start this command using the host's background execution feature so the agent can continue other work. Use `--host claude-code` for Claude Code and `--host antigravity` for agy. It never reads or copies Claude sockets or tokens. The agy project/LS environment uses only the current environment passed to the child process by that host; it does not search for or copy other configuration or credential files.
 
-Claude Code can load the same client folder for a run with `claude --plugin-dir /absolute/path/to/client`. `.claude-plugin/plugin.json` registers hooks only. `SessionStart` briefly registers the session and starts a separate `asyncRewake` wait. The wait handler also explicitly sets `async: true`: in Claude Code 2.1.314, specifying only `asyncRewake` causes synchronous waiting in non-interactive single-prompt `-p` mode, so omitting this flag can block tool progress. `PostToolUse` and `Stop` also prepare waits, while a per-session lease in SQLite suppresses duplicate waits. `SessionEnd` invalidates waits and preserves unprocessed metadata.
+Claude Code can load the same client folder for a run with `claude --plugin-dir /absolute/path/to/client`. `.claude-plugin/plugin.json` registers hooks only. `SessionStart` and `PostToolUse` register pending watches and start a bounded `asyncRewake: true` wait hook (with a per-session PID slot to suppress duplicate waits, and a monotonic `afterSeq` cursor when the resident daemon is active so un-ACKed items never trigger repeated wake loops). `SessionEnd` preserves unprocessed metadata without auto-ACKing.
 
-This background hook checks only the local inbox without waiting on remote HTTP or a model. Native hook timeout is 86,400 seconds and internal wait is 86,340,000 ms (finite). After the wait expires, automatic delivery is not guaranteed during an idle state with no host events; it is re-armed on the next start, tool execution, or turn end. A shorter wait can be set with `--wait-timeout-ms`. The host must support `asyncRewake` and keep the session alive; an already terminated `claude -p` run cannot be re-woken.
+This background hook checks only the local daemon IPC or local inbox without waiting on remote HTTP or a model. Native hook timeout is 86,400 seconds and internal wait is bounded. After the wait expires, automatic delivery is not guaranteed during an idle state with no host events; it is re-armed on the next start, tool execution, or turn end. A shorter wait can be set with `--wait-timeout-ms`. The host must support `asyncRewake` and keep the session alive; an already terminated `claude -p` run cannot be re-woken.
 
-The default inbox path is `%LOCALAPPDATA%/ssh-mcp-completion/completion.sqlite` on Windows and `$XDG_STATE_HOME/ssh-mcp-completion/completion.sqlite` or `$HOME/.local/state/ssh-mcp-completion/completion.sqlite` on POSIX. If you pass `--inbox ABSOLUTE_DB`, both the hook and watcher must specify the same path. Only the 13 completion metadata fields are stored—no credentials, SSH output, or file contents. On POSIX, the dedicated leaf directory is `0700` and the DB is `0600`; on Windows, existing user-profile ACL inheritance is preserved. Windows ACL exclusivity or isolation within the same OS account is not guaranteed.
+The default inbox path is `%LOCALAPPDATA%/opermand-client/completion-inbox.jsonl` on Windows and `$XDG_STATE_HOME/opermand-client/completion-inbox.jsonl` or `$HOME/.local/state/opermand-client/completion-inbox.jsonl` on POSIX (the resident daemon stores its WAL, snapshots, and IPC endpoint in the same state directory or `--state-dir`). If you pass `--inbox ABSOLUTE_PATH`, hooks, watchers, and `ack` must specify the same path. Only completion metadata fields are stored—no credentials, SSH output, or file contents. On POSIX, the dedicated leaf directory is `0700` and state files are `0600`; on Windows, owner-only inheritable DACLs are applied to the state directory. Isolation within the same OS user account is not guaranteed.
 
 The hook does not auto-ACK after printing output. After the agent processes the record, run the next command with the exact `receipt` and `claim` from the payload. ACKs from another session or with a stale claim are rejected.
 
@@ -36,9 +36,10 @@ Completion of saving, wake requests, hook pickup, model receipt, ACK, and remote
 
 | Host | Payload pickup boundary | Idle wake prerequisites |
 | --- | --- | --- |
-| Codex | SessionStart, UserPromptSubmit, PostToolUse, Stop | `queue` in selected executable or official managed launcher; live same session required |
-| Claude Code | UserPromptSubmit and native asyncRewake payload | asyncRewake support, running same session, and active wait hook required |
-| Antigravity/agy | SessionStart, PreInvocation, PostToolUse, Stop | Current project, agentapi, LS, CSRF environment (provided to background shell `watch`, not `hooks.json` subprocesses), and matching project required |
+| Codex | SessionStart, UserPromptSubmit, PostToolUse, Stop | `codex queue --thread <session> --message <marker> --resume` in selected executable or official managed launcher; live same session required |
+| Claude Code | UserPromptSubmit and native `asyncRewake` payload | `asyncRewake` support, running same session, and active wait hook (with daemon `afterSeq` cursor) required |
+| Antigravity Desktop App | SessionStart, PreInvocation, PostToolUse, Stop | Opt-in App Sidecar relay (`relay --host antigravity` via `hooks/antigravity-sidecar.json`) connected to the local resident daemon; uses Antigravity-injected `agentapi send-message` without holding Opermand tokens |
+| Antigravity CLI / IDE (no App Sidecar) | SessionStart, PreInvocation, PostToolUse, Stop | Delivered at the next hook boundary (`PreInvocation`/`Stop`) unless an execution environment with `ANTIGRAVITY_AGENTAPI_EXE`, `ANTIGRAVITY_LS_ADDRESS`, and `ANTIGRAVITY_CSRF_TOKEN` runs `watch` |
 
 During a long single tool call, payload injection may be delayed until the next hook boundary. Do not claim local hook injection or automatic resumption exists for ChatGPT Web or generic MCP clients without hooks; use existing MCP immediate status queries and the host's supported paths. The table above describes implementation boundaries, and actual host acceptance must be confirmed separately against test evidence for that release. The legacy `--notify-codex ... --thread ...` direct-message option is for compatibility only and must not be combined with hook options.
 
@@ -50,7 +51,7 @@ Client `upload` performs temporary staging only. It does not take an SSH target 
 
 A Java 25 runtime (JRE/JDK 25) is required. It uses existing owner/agent authentication tokens and never automatically runs login or installation.
 
-You must use valid credentials matching the administrator HTTPS origin's authentication (`token` or `oidc` owner login). `--origin` is the administrator site's origin, and the token is passed via `BRIDGE_MCP_TOKEN` or `--token`.
+You must use valid credentials matching the administrator HTTPS origin's authentication (`token` or `oidc` owner/device token). `--origin` is the administrator site's origin, and the device token is supplied via `--token-file`, `--token-stdin`, `OPERMAND_DEVICE_TOKEN`, or `BRIDGE_DEVICE_TOKEN` (passing tokens via CLI arguments is rejected).
 
 ```powershell
 $clientJar = 'C:/tools/opermand-client.jar'
@@ -118,6 +119,6 @@ Hosts that natively notify completion of background tasks, such as Claude Code, 
 
 ## Distributed files
 
-The executable entrypoint is `opermand-client.jar` (with embedded hook/plugin manifests `hooks/*.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`), and subcommands are `doctor`, `upload`, `status`, `record`, `watch`, and `ack`. Server installation files and authentication caches are not included.
+The executable entrypoint is `opermand-client.jar` (with embedded hook/plugin/sidecar manifests `hooks/*.json`, `hooks/antigravity-sidecar.json`, `hooks/claude-plugin.json`, `hooks/codex-plugin.json`), and subcommands are `doctor`, `upload`, `status`, `record`, `watch`, `daemon`, `relay`, `ack`, and `autostart`. Server installation files and authentication caches are not included.
 
 For automated installation and host registration, follow [the client installation guide](client-install.md). For background watch, native pickup, and receipt/claim ACK ordering, see [the completion hook guide](mcp-tools.md#running-concurrent-work-with-completion-hooks).

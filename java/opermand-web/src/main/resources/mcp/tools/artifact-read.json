@@ -1,6 +1,7 @@
 {
   "name": "artifact-read",
   "description": "Read a base64 page using the completed download operation id, not a path or UUID. Follow nextOffset to eof and verify totalBytes/SHA-256. completed means server snapshot ready, not saved on the PC. Only that authorized snapshot and current target revision are readable.",
+  "descriptionSha256": "180b81616cd078a3c414a6b7d82bdf18583dc723ebdd13fcbd6cefd18253af09",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

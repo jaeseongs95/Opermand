@@ -1,6 +1,7 @@
 {
   "name": "cancel",
   "description": "Request cancellation by operation id. terminating is still unconfirmed; inspect the same id for settlement. Never replay an unknown outcome.",
+  "descriptionSha256": "5bcb62ded5e167211e814c8e53f71b97cb02de1985b2a737d84ae5bfce94206a",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

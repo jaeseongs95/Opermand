@@ -1,11 +1,14 @@
 package io.github.jaeseongs95.opermand.store.target;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -25,6 +28,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
@@ -50,24 +54,44 @@ public class FileTargetSecretStore implements TargetSecretStore {
     private static final int GCM_TAG_BITS = 128;
     private static final int GCM_TAG_BYTES = GCM_TAG_BITS / 8;
     private static final int SECRET_ID_BYTES = 24;
+    static final int MAX_ENVELOPE_BYTES = 64 * 1024;
     private static final Pattern HEX_48 = Pattern.compile("[0-9a-f]{48}");
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+
+    /** Seam for deterministic testing of atomic-move fallback behavior. */
+    @FunctionalInterface
+    interface FileMover {
+        void move(Path source, Path target, CopyOption... options) throws IOException;
+    }
 
     private final Path rootFolder;
     private final AttachmentKeyring keyring;
     private final PrivateStorages storages;
     private final SecureRandom random;
+    private final FileMover fileMover;
 
+    @Autowired
     public FileTargetSecretStore(
         StorageRoots roots,
         AttachmentKeyring keyring,
         PrivateStorages storages,
         SecureRandom random
     ) {
+        this(roots, keyring, storages, random, Files::move);
+    }
+
+    FileTargetSecretStore(
+        StorageRoots roots,
+        AttachmentKeyring keyring,
+        PrivateStorages storages,
+        SecureRandom random,
+        FileMover fileMover
+    ) {
         this.rootFolder = Objects.requireNonNull(roots, "roots").targetSecrets().toAbsolutePath().normalize();
         this.keyring = Objects.requireNonNull(keyring, "keyring");
         this.storages = Objects.requireNonNull(storages, "storages");
         this.random = Objects.requireNonNull(random, "random");
+        this.fileMover = Objects.requireNonNull(fileMover, "fileMover");
     }
 
     @Override
@@ -90,6 +114,9 @@ public class FileTargetSecretStore implements TargetSecretStore {
         }
         try {
             byte[] envelope = encrypt(secretId, alias, kind, plaintext);
+            if (envelope.length > MAX_ENVELOPE_BYTES) {
+                throw new IllegalArgumentException("Encrypted target secret exceeds maximum size of " + MAX_ENVELOPE_BYTES + " bytes");
+            }
             writeEnvelope(secretId, envelope);
             return secretId;
         } finally {
@@ -109,14 +136,14 @@ public class FileTargetSecretStore implements TargetSecretStore {
             return new SecretResolution.Missing();
         }
         try {
-            if (!Files.isDirectory(rootFolder, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(rootFolder) || !Files.isDirectory(rootFolder, LinkOption.NOFOLLOW_LINKS)) {
                 return new SecretResolution.Missing();
             }
             if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 return new SecretResolution.Missing();
             }
             storages.requireOwnerOnlyFile(file);
-            byte[] envelope = Files.readAllBytes(file);
+            byte[] envelope = readBoundedNoFollow(file);
             byte[] plaintext = decrypt(secretId, alias, kind, envelope);
             if (plaintext == null) {
                 return new SecretResolution.Missing();
@@ -236,7 +263,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
                 ch.force(true);
             }
             Path dest = rootFolder.resolve(secretId + ".enc");
-            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+            moveReplacingAtomically(tmp, dest);
             tmp = null;
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed to write encrypted target secret", ex);
@@ -248,6 +275,25 @@ public class FileTargetSecretStore implements TargetSecretStore {
                     LOG.debug("Best-effort temp secret cleanup failed ({})", ex.getClass().getSimpleName());
                 }
             }
+        }
+    }
+
+    private static byte[] readBoundedNoFollow(Path file) throws IOException {
+        try (InputStream in = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = in.readNBytes(MAX_ENVELOPE_BYTES + 1);
+            if (bytes.length > MAX_ENVELOPE_BYTES) {
+                throw new IOException("Encrypted target secret exceeds maximum size of " + MAX_ENVELOPE_BYTES + " bytes");
+            }
+            return bytes;
+        }
+    }
+
+    private void moveReplacingAtomically(Path source, Path target) throws IOException {
+        try {
+            fileMover.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException ex) {
+            LOG.debug("Atomic move unsupported for target secret vault; falling back to replace move");
+            fileMover.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

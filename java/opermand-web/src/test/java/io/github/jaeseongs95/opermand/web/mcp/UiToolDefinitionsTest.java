@@ -332,6 +332,17 @@ class UiToolDefinitionsTest {
         assertThat(readOut.isError()).isFalse();
         assertThat(String.valueOf(readOut.meta().get("sshOutput"))).contains("owner output payload");
 
+        // Omitted maxBytes defaults to 4096 bytes per ui-read-command-output.json schema
+        SeededOutput largeOut = f.seedCompletedCommandWithOutput(UI_OWNER, "ui-owner-large-out-01", "x".repeat(5000));
+        CallToolResult showLarge = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", largeOut.operation().id().value()));
+        String largeTicket = metaString(showLarge, "sshApproval", "outputTicket");
+        CallToolResult readDefault = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", largeOut.operation().id().value(), "outputId", largeOut.outputId().value(), "ticket", largeTicket
+        ));
+        assertThat(readDefault.isError()).isFalse();
+        assertThat(textJson(readDefault).path("bytes").asInt()).isEqualTo(4096);
+        assertThat(textJson(readDefault).path("eof").asBoolean()).isFalse();
+
         CallToolResult showDl = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", ownerDl.id().value()));
         assertThat(showDl.isError()).isFalse();
         String downloadTicket = metaString(showDl, "sshApproval", "downloadTicket");
@@ -640,6 +651,11 @@ class UiToolDefinitionsTest {
     private record SeededOutput(Operation operation, OutputId outputId) {
     }
 
+    static List<McpTool> registeredUiTools() {
+        UiToolDefinitionsTest holder = new UiToolDefinitionsTest();
+        return holder.new Fixture(true).tools;
+    }
+
     private final class Fixture {
         final WebSecuritySettings settings;
         final UiTicketSigner ticketSigner;
@@ -649,6 +665,7 @@ class UiToolDefinitionsTest {
         final InMemoryOutputManifestStore outputManifests = new InMemoryOutputManifestStore();
         final InMemoryOutputPayloadStore outputPayloads = new InMemoryOutputPayloadStore();
         final ResolvedTarget resolvedTarget;
+        final List<McpTool> tools;
         final Map<String, SyncToolSpecification> uiSpecs;
         final AtomicInteger opSeq = new AtomicInteger(100);
         final AtomicInteger outSeq = new AtomicInteger(100);
@@ -801,6 +818,7 @@ class UiToolDefinitionsTest {
                 fixedProvider(nullSettings ? null : settings),
                 fixedProvider(maintenanceStore)
             );
+            this.tools = defs.tools();
             Map<String, SyncToolSpecification> map = new LinkedHashMap<>();
             for (SyncToolSpecification spec : defs.specifications(mcpJson)) {
                 map.put(spec.tool().name(), spec);

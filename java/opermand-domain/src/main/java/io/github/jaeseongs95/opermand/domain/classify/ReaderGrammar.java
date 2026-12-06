@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.classify;
 
+import io.github.jaeseongs95.opermand.domain.command.SensitiveText;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -98,30 +99,44 @@ record ReaderGrammar(Style style, Set<String> flags, Set<String> valueFlags, Set
                 i = cluster.nextIndex();
                 continue;
             }
-            int equalsAt = style == Style.GETOPT ? word.indexOf('=') : -1;
-            String name = equalsAt == -1 ? word : word.substring(0, equalsAt);
-            if (isAmbiguous(name)) {
-                return GrammarMatch.rejectedAt(word);
+            Cluster optionResult = matchLongOrExactOption(word, words, i);
+            if (!optionResult.accepted()) {
+                return GrammarMatch.rejectedAt(optionResult.word());
             }
-            if (valueFlags.contains(name)) {
-                if (equalsAt != -1) {
-                    continue;
-                }
-                if (i + 1 >= words.size()) {
-                    return GrammarMatch.rejectedAt(name);
-                }
-                i++;
-                continue;
-            }
-            if (optionalValueFlags.contains(name)) {
-                continue;
-            }
-            if (flags.contains(name) && equalsAt == -1) {
-                continue;
-            }
-            return GrammarMatch.rejectedAt(word);
+            i = optionResult.nextIndex();
         }
         return operands.check(operandWords);
+    }
+
+    private Cluster matchLongOrExactOption(String word, List<String> words, int index) {
+        int equalsAt = style == Style.GETOPT ? word.indexOf('=') : -1;
+        String name = equalsAt == -1 ? word : word.substring(0, equalsAt);
+        if (isAmbiguous(name)) {
+            return Cluster.rejectedAt(word);
+        }
+        if (valueFlags.contains(name)) {
+            if (equalsAt != -1) {
+                return SensitiveText.isSensitiveOptionValue(word.substring(equalsAt + 1))
+                    ? Cluster.rejectedAt(word)
+                    : Cluster.consumedUpTo(index);
+            }
+            if (index + 1 >= words.size()) {
+                return Cluster.rejectedAt(name);
+            }
+            String nextVal = words.get(index + 1);
+            return SensitiveText.isSensitiveOptionValue(nextVal)
+                ? Cluster.rejectedAt(nextVal)
+                : Cluster.consumedUpTo(index + 1);
+        }
+        if (optionalValueFlags.contains(name)) {
+            return equalsAt != -1 && SensitiveText.isSensitiveOptionValue(word.substring(equalsAt + 1))
+                ? Cluster.rejectedAt(word)
+                : Cluster.consumedUpTo(index);
+        }
+        if (flags.contains(name) && equalsAt == -1) {
+            return Cluster.consumedUpTo(index);
+        }
+        return Cluster.rejectedAt(word);
     }
 
     /** {@code /^-\d+$/} with ASCII digits: a hyphen and digits and nothing else. */
@@ -163,14 +178,25 @@ record ReaderGrammar(Style style, Set<String> flags, Set<String> valueFlags, Set
             if (valueFlags.contains(option)) {
                 String rest = word.substring(c + 1);
                 if (!rest.isEmpty()) {
+                    if (SensitiveText.isSensitiveOptionValue(rest)) {
+                        return Cluster.rejectedAt(word);
+                    }
                     return Cluster.consumedUpTo(index);
                 }
                 if (index + 1 >= words.size()) {
                     return Cluster.rejectedAt(option);
                 }
+                String nextVal = words.get(index + 1);
+                if (SensitiveText.isSensitiveOptionValue(nextVal)) {
+                    return Cluster.rejectedAt(nextVal);
+                }
                 return Cluster.consumedUpTo(index + 1);
             }
             if (optionalValueFlags.contains(option)) {
+                String rest = word.substring(c + 1);
+                if (!rest.isEmpty() && SensitiveText.isSensitiveOptionValue(rest)) {
+                    return Cluster.rejectedAt(word);
+                }
                 return Cluster.consumedUpTo(index);
             }
             return Cluster.rejectedAt(word);

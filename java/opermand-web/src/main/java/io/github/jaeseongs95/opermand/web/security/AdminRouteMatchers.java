@@ -28,6 +28,7 @@ public class AdminRouteMatchers {
         new MethodPathPattern("POST", Pattern.compile("^/api/files/downloads$")),
         new MethodPathPattern("POST", Pattern.compile("^/api/" + HEX48 + "/download$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/operations/by-key$")),
+        new MethodPathPattern("POST", Pattern.compile("^/api/operations/watch$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/" + HEX48 + "$")),
         new MethodPathPattern("POST", Pattern.compile("^/api/artifacts$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/artifacts/" + UUID_V4 + "$")),
@@ -83,7 +84,7 @@ public class AdminRouteMatchers {
         };
     }
 
-    /** Matches the 14 {@code auth30: owner-or-device} routes from {@code admin-routes.json}. */
+    /** Matches the 15 {@code auth30: owner-or-device} routes from {@code admin-routes.json}. */
     public RequestMatcher ownerOrDevice() {
         return request -> {
             String method = request.getMethod();

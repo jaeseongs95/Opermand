@@ -221,6 +221,13 @@
     "responseShape": "200 {contractVersion:'3.0', ok:true, data: presentOperation(result), error:null} (data = the operationData shape in mcp/tools/observe.json); errors {error: OPERATION_NOT_FOUND (404) | TARGET_REVISION_CONFLICT | OPERATION_OBSERVER_CAPACITY | OPERATION_OBSERVATION_FAILED (409)}; 503 {error:'OPERATION_OBSERVATION_UNAVAILABLE'} when operations is absent. waitMs > 0 detaches the admission lease (protocol.mjs:262)."
   },
   {
+    "port": "admin", "method": "POST", "pathPattern": "^/api/operations/watch$", "source": "OperationAdminController.watchBatch",
+    "auth": "admin-api: owner or active device token (capability-scoped per item); principal re-authorized before writing deferred response.",
+    "auth30": "owner-or-device",
+    "requestShape": "application/json {items:[{id|operationKey, afterVersion>=0}] (1..64 items), waitMs?: 0..60000}; no query string",
+    "responseShape": "200 Cache-Control: no-store {contractVersion:'3.0', ok:true, data:{items:[{id, operationKey, status:'CHANGED'|'UNCHANGED'|'NOT_FOUND'|'TARGET_REVISION_CONFLICT', version, operation}], timedOut}, error:null}"
+  },
+  {
     "port": "admin", "method": "GET", "pathPattern": "^/api/([a-f0-9]{48})$ with query observe=1", "source": "src/adapters/http/protocol.mjs:249,252-274",
     "auth": "admin-api, GET in the allow-list (admin-policy.mjs:34); principal re-authorized after waiting (protocol.mjs:265-266).",
     "auth30": "owner-or-device",

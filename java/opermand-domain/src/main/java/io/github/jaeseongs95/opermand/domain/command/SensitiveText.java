@@ -32,11 +32,18 @@ public record SensitiveText(String value) {
 
     private static final String TOKEN_DELIMITERS = ";&|()<>,`";
     private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
+    private static final int SHORT_OPTION_PREFIX_SCAN_LIMIT = 16;
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
-        "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env");
+        "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env",
+        "master.passwd", "crypttab", "krb5.keytab");
     private static final List<String> PROC_TOP_LEVEL_SENSITIVE = List.of("kcore", "keys", "key-users", "kallsyms");
+    private static final Set<String> SENSITIVE_DIR_ALWAYS = Set.of("secrets", "target-secrets", ".env", ".gnupg");
+    private static final Set<String> SENSITIVE_DIR_SELF = Set.of(".ssh", ".aws", ".docker", ".kube", ".azure");
     private static final Set<String> SENSITIVE_EXACT_NAMES = Set.of(
-        ".netrc", ".npmrc", ".pypirc", ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys");
+        ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf", ".htpasswd", ".s3cfg", ".dockercfg",
+        "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d",
+        "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk",
+        "authorized_keys", "authorized_keys2");
 
     public SensitiveText {
         Objects.requireNonNull(value, "value");
@@ -57,6 +64,23 @@ public record SensitiveText(String value) {
     /** True when the text holds credential material or names a place where secrets live. */
     public boolean isSensitive() {
         return containsCredential() || containsSensitivePlace();
+    }
+
+    /**
+     * True when an already-tokenized command option value (such as the path attached to {@code -f/etc/shadow} or
+     * {@code --files-from=/proc/self/environ}) holds credential material or targets a sensitive path or directory.
+     */
+    public static boolean isSensitiveOptionValue(String rawValue) {
+        if (rawValue == null || rawValue.isEmpty()) {
+            return false;
+        }
+        if (new SensitiveText(rawValue).containsCredential()) {
+            return true;
+        }
+        if (isSensitiveCandidate(stripQuotesAndNormalizeSeparators(rawValue))) {
+            return true;
+        }
+        return rawValue.indexOf('\\') >= 0 && isSensitiveCandidate(unescapePosixWord(rawValue));
     }
 
     /** A match of exactly {@code secret:} that starts a name-free position and continues as a well-formed reference is the reference scheme, not an assignment. */
@@ -153,11 +177,67 @@ public record SensitiveText(String value) {
         if (token.isEmpty()) {
             return false;
         }
-        if (isSensitiveNormalizedPath(collapsePosixPath(token))) {
+        if (isSensitivePathOrList(token)) {
             return true;
         }
         int eq = token.indexOf('=');
-        return eq >= 0 && eq + 1 < token.length() && isSensitiveNormalizedPath(collapsePosixPath(token.substring(eq + 1)));
+        if (eq >= 0 && eq + 1 < token.length() && isSensitivePathOrList(token.substring(eq + 1))) {
+            return true;
+        }
+        return isSensitiveAttachedShortOption(token);
+    }
+
+    private static boolean isSensitiveAttachedShortOption(String token) {
+        if (token.length() <= 2 || token.charAt(0) != '-' || token.charAt(1) == '-') {
+            return false;
+        }
+        int maxPrefix = Math.min(token.length() - 1, SHORT_OPTION_PREFIX_SCAN_LIMIT);
+        for (int k = 1; k < maxPrefix; k++) {
+            if (!isShortOptionChar(token.charAt(k))) {
+                return isSensitivePathOrList(token.substring(k));
+            }
+            if (isSensitivePathOrList(token.substring(k + 1))) {
+                return true;
+            }
+        }
+        for (int k = maxPrefix; k < token.length(); k++) {
+            if (!isShortOptionChar(token.charAt(k))) {
+                return isSensitivePathOrList(token.substring(k));
+            }
+        }
+        return false;
+    }
+
+    private static boolean isShortOptionChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    }
+
+    private static boolean isSensitivePathOrList(String candidate) {
+        if (candidate.isEmpty()) {
+            return false;
+        }
+        if (isSensitiveNormalizedPath(collapsePosixPath(candidate), candidate.indexOf('/') >= 0)) {
+            return true;
+        }
+        if (candidate.indexOf(':') < 0 || candidate.contains("://")) {
+            return false;
+        }
+        int start = 0;
+        while (start < candidate.length()) {
+            int colon = candidate.indexOf(':', start);
+            int end = colon < 0 ? candidate.length() : colon;
+            if (end > start) {
+                String part = candidate.substring(start, end);
+                if (isSensitiveNormalizedPath(collapsePosixPath(part), part.indexOf('/') >= 0)) {
+                    return true;
+                }
+            }
+            if (colon < 0) {
+                break;
+            }
+            start = colon + 1;
+        }
+        return false;
     }
 
     /** Strips single and double quotes while turning backslashes into forward slashes so Windows paths stay segmented. */
@@ -255,7 +335,7 @@ public record SensitiveText(String value) {
         return !(segment.length() == 2 && Character.isLetter(segment.charAt(0)) && segment.charAt(1) == ':');
     }
 
-    private static boolean isSensitiveNormalizedPath(String normalized) {
+    private static boolean isSensitiveNormalizedPath(String normalized, boolean hasSlash) {
         String lower = normalized.toLowerCase(Locale.ROOT);
         boolean absolute = lower.startsWith("/");
         List<String> segments = splitSegments(lower);
@@ -270,7 +350,7 @@ public record SensitiveText(String value) {
             return true;
         }
         String base = segments.get(segments.size() - 1);
-        return isSensitiveSystemPath(segments)
+        return isSensitiveSystemPath(segments, hasSlash)
             || isSensitiveDirectoryPath(segments)
             || isSensitiveFileName(base);
     }
@@ -289,14 +369,23 @@ public record SensitiveText(String value) {
         return segments;
     }
 
-    private static boolean isSensitiveSystemPath(List<String> segments) {
-        if (segments.size() < 2) {
-            return false;
-        }
+    private static boolean isSensitiveSystemPath(List<String> segments, boolean hasSlash) {
         String first = segments.get(0);
+        if (segments.size() == 1) {
+            return hasSlash && ("etc".equals(first) || "proc".equals(first));
+        }
         String second = segments.get(1);
-        if ("etc".equals(first) && ETC_SENSITIVE_ENTRIES.contains(second)) {
-            return true;
+        if ("etc".equals(first)) {
+            if (ETC_SENSITIVE_ENTRIES.contains(second)) {
+                return true;
+            }
+            if ("ssh".equals(second)) {
+                return segments.size() == 2;
+            }
+            if ("ssl".equals(second) && segments.size() >= 3 && "private".equals(segments.get(2))) {
+                return true;
+            }
+            return "security".equals(second) && segments.size() >= 3 && "opasswd".equals(segments.get(2));
         }
         return "proc".equals(first) && isSensitiveProcPath(segments);
     }
@@ -306,12 +395,9 @@ public record SensitiveText(String value) {
         if (PROC_TOP_LEVEL_SENSITIVE.contains(second)) {
             return true;
         }
-        if (segments.size() >= 3) {
-            return "self".equals(second)
-                || "thread-self".equals(second)
-                || isAllAsciiDigits(second);
-        }
-        return false;
+        return "self".equals(second)
+            || "thread-self".equals(second)
+            || isAllAsciiDigits(second);
     }
 
     private static boolean isAllAsciiDigits(String text) {
@@ -330,7 +416,13 @@ public record SensitiveText(String value) {
     private static boolean isSensitiveDirectoryPath(List<String> segments) {
         for (int i = 0; i < segments.size(); i++) {
             String seg = segments.get(i);
-            if ("secrets".equals(seg) || ".env".equals(seg)) {
+            if (SENSITIVE_DIR_ALWAYS.contains(seg)) {
+                return true;
+            }
+            if (SENSITIVE_DIR_SELF.contains(seg) && i == segments.size() - 1) {
+                return true;
+            }
+            if (".config".equals(seg) && i + 1 < segments.size() && "gcloud".equals(segments.get(i + 1))) {
                 return true;
             }
             if (i + 1 < segments.size() && isSensitiveChildOfDirectory(seg, segments.get(i + 1))) {
@@ -342,10 +434,12 @@ public record SensitiveText(String value) {
 
     private static boolean isSensitiveChildOfDirectory(String dir, String child) {
         return switch (dir) {
-            case ".ssh" -> child.startsWith("id_") || "authorized_keys".equals(child) || "authorized_keys2".equals(child);
+            case ".ssh" -> child.startsWith("id_") || child.endsWith("_key")
+                || "authorized_keys".equals(child) || "authorized_keys2".equals(child);
             case ".aws" -> "credentials".equals(child);
             case ".docker" -> "config.json".equals(child);
             case ".kube" -> "config".equals(child);
+            case ".azure" -> "msal_token_cache.json".equals(child) || "accesstokens.json".equals(child);
             default -> false;
         };
     }
@@ -354,7 +448,16 @@ public record SensitiveText(String value) {
         if (base.startsWith(".env") || base.endsWith(".env") || base.contains(".env.")) {
             return true;
         }
-        if (SENSITIVE_EXACT_NAMES.contains(base) || base.endsWith(".pem") || base.endsWith(".key") || base.contains("credentials")) {
+        if (SENSITIVE_EXACT_NAMES.contains(base)
+            || base.endsWith(".pem")
+            || base.endsWith(".key")
+            || base.endsWith(".p12")
+            || base.endsWith(".pfx")
+            || base.endsWith(".jks")
+            || base.endsWith(".keystore")
+            || base.endsWith(".kdbx")
+            || isSshHostPrivateKey(base)
+            || base.contains("credentials")) {
             return true;
         }
         if (!hasGlobWildcard(base)) {
@@ -364,7 +467,13 @@ public record SensitiveText(String value) {
             || base.contains(".pem")
             || base.contains(".key")
             || base.contains("shadow")
+            || base.contains("sudoers")
+            || base.contains("ssh_host_")
             || base.startsWith(".");
+    }
+
+    private static boolean isSshHostPrivateKey(String base) {
+        return base.startsWith("ssh_host_") && base.contains("_key") && !base.endsWith(".pub");
     }
 
     private static boolean hasGlobWildcard(String text) {

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -22,14 +23,11 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 
 /**
- * Who waits for an operation to change (2.x {@code scheduler.observe}, cases A-142 to A-155, B-193 to B-196). A waiter is woken by {@link OperationChanged} and by its
- * own deadline, both from the infrastructure, so no thread sleeps or polls. An abort of the waiter ends the wait and nothing else: the operation is never cancelled
- * by a caller that stops waiting (B-193). The number of waiters is bounded by the observer capacity ({@code OPERATION_OBSERVER_CAPACITY}, A-148).
- *
- * <p>Why a synchronized {@code byOperation} map over Spring {@code @TransactionalEventListener(AFTER_COMMIT)} rather than
- * {@code ApplicationEventMulticaster} or JDK blocking queues: waiters require per-operation filtering by {@code afterVersion < event.version()}
- * (eliminating lost updates between version check and listener registration), post-commit delivery only, bounded capacity enforcement,
- * and {@link TaskScheduler} + {@link Clock} non-blocking timeout/abort completion.
+ * Who waits for one or more operations to change. A waiter is woken by {@link OperationChanged} and by its
+ * own deadline, both from the infrastructure, so no thread sleeps or polls. An abort of the waiter ends the wait
+ * and nothing else: the operation is never cancelled by a caller that stops waiting. The number of active waits
+ * is bounded by the observer capacity ({@code OPERATION_OBSERVER_CAPACITY}), and a multi-operation batch wait
+ * ({@link #awaitAny(Map, Duration, CancelToken)}) consumes a single observer slot.
  */
 @Component
 public class ChangeWaiters {
@@ -48,23 +46,41 @@ public class ChangeWaiters {
     }
 
     /**
-     * Waits until the operation has a version above {@code afterVersion}, or until {@code timeout} has passed. The future fails with
-     * {@code RequestRefusedException(OPERATION_OBSERVER_ABORTED)} when the cancel token is asked to stop; the wait is then gone and the operation is untouched. A caller
-     * that registers and then reads the operation again does not miss a change that happened between the two.
-     *
-     * @throws RequestRefusedException {@code OPERATION_OBSERVER_CAPACITY} when as many waiters as the observer capacity are already waiting
+     * Waits until the operation has a version above {@code afterVersion}, or until {@code timeout} has passed.
      */
     public CompletableFuture<WaitResult> await(OperationId id, long afterVersion, Duration timeout, CancelToken cancel) {
         Objects.requireNonNull(id, "id");
+        return awaitAny(Map.of(id, afterVersion), timeout, cancel);
+    }
+
+    /**
+     * Waits until any operation in {@code afterVersions} reaches a version strictly greater than its recorded
+     * {@code afterVersion}, or until {@code timeout} has passed. Consumes exactly one observer capacity slot
+     * regardless of batch size and releases all registrations atomically upon completion, timeout, or cancel.
+     */
+    public CompletableFuture<WaitResult> awaitAny(Map<OperationId, Long> afterVersions, Duration timeout, CancelToken cancel) {
+        Objects.requireNonNull(afterVersions, "afterVersions");
         Objects.requireNonNull(timeout, "timeout");
         Objects.requireNonNull(cancel, "cancel");
+        if (afterVersions.isEmpty()) {
+            return CompletableFuture.completedFuture(new WaitResult.TimedOut());
+        }
+        Map<OperationId, Long> targets = new LinkedHashMap<>();
+        for (Map.Entry<OperationId, Long> entry : afterVersions.entrySet()) {
+            targets.put(
+                Objects.requireNonNull(entry.getKey(), "operationId"),
+                Objects.requireNonNull(entry.getValue(), "afterVersion")
+            );
+        }
         CompletableFuture<WaitResult> result = new CompletableFuture<>();
-        Waiter waiter = new Waiter(id, afterVersion, result);
+        Waiter waiter = new Waiter(Map.copyOf(targets), result);
         synchronized (lock) {
             if (waiting >= limits.observerCapacity().value()) {
                 throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_CAPACITY);
             }
-            byOperation.computeIfAbsent(id, key -> new ArrayList<>()).add(waiter);
+            for (OperationId id : waiter.afterVersions.keySet()) {
+                byOperation.computeIfAbsent(id, key -> new ArrayList<>()).add(waiter);
+            }
             waiting++;
         }
         result.whenComplete((value, failure) -> forget(waiter));
@@ -73,7 +89,7 @@ public class ChangeWaiters {
         return result;
     }
 
-    /** The number of waiters now. */
+    /** The number of active waits now. */
     public int waiting() {
         synchronized (lock) {
             return waiting;
@@ -86,7 +102,8 @@ public class ChangeWaiters {
         List<Waiter> due = new ArrayList<>();
         synchronized (lock) {
             for (Waiter waiter : byOperation.getOrDefault(event.id(), List.of())) {
-                if (waiter.afterVersion < event.version()) {
+                Long after = waiter.afterVersions.get(event.id());
+                if (after != null && after < event.version()) {
                     due.add(waiter);
                 }
             }
@@ -98,13 +115,20 @@ public class ChangeWaiters {
 
     private void forget(Waiter waiter) {
         synchronized (lock) {
-            List<Waiter> list = byOperation.get(waiter.id);
-            if (list != null && list.remove(waiter)) {
-                waiting--;
-                if (list.isEmpty()) {
-                    byOperation.remove(waiter.id);
+            if (!waiter.active) {
+                return;
+            }
+            waiter.active = false;
+            for (OperationId id : waiter.afterVersions.keySet()) {
+                List<Waiter> list = byOperation.get(id);
+                if (list != null) {
+                    list.remove(waiter);
+                    if (list.isEmpty()) {
+                        byOperation.remove(id);
+                    }
                 }
             }
+            waiting--;
         }
         ScheduledFuture<?> timer = waiter.timer;
         if (timer != null) {
@@ -114,14 +138,13 @@ public class ChangeWaiters {
 
     private static final class Waiter {
 
-        private final OperationId id;
-        private final long afterVersion;
+        private final Map<OperationId, Long> afterVersions;
         private final CompletableFuture<WaitResult> result;
         private volatile ScheduledFuture<?> timer;
+        private boolean active = true;
 
-        private Waiter(OperationId id, long afterVersion, CompletableFuture<WaitResult> result) {
-            this.id = id;
-            this.afterVersion = afterVersion;
+        private Waiter(Map<OperationId, Long> afterVersions, CompletableFuture<WaitResult> result) {
+            this.afterVersions = afterVersions;
             this.result = result;
         }
     }
