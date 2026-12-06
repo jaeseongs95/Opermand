@@ -296,7 +296,10 @@ public final class ClientCommand {
 
         CompletionInbox inbox = openInbox(parsed.inbox);
         if (!parsed.wait && "SessionStart".equals(event) && routeConfig != null && !routeConfig.routes().isEmpty()) {
-            maybeEnsureBackgroundDaemon(parsed, inbox);
+            String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
+            if (watchConfigRaw != null) {
+                maybeEnsureBackgroundDaemon(parsed, watchConfigRaw, inbox);
+            }
         }
         if (!parsed.wait && "PostToolUse".equals(event) && context.pendingOperation != null
             && (context.toolName == null || matchedOpermandTool)) {
@@ -757,7 +760,10 @@ public final class ClientCommand {
     }
 
     private Path resolveBackgroundJavaExecutable() {
-        Path base = resolveJavaExecutable();
+        return selectBackgroundJavaBinary(resolveJavaExecutable());
+    }
+
+    static Path selectBackgroundJavaBinary(Path base) {
         if (base == null) {
             return null;
         }
@@ -772,12 +778,8 @@ public final class ClientCommand {
         return base;
     }
 
-    private void maybeEnsureBackgroundDaemon(ParsedArgs parsed, CompletionInbox inbox) {
+    private void maybeEnsureBackgroundDaemon(ParsedArgs parsed, String watchConfigRaw, CompletionInbox inbox) {
         try {
-            String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
-            if (watchConfigRaw == null) {
-                return;
-            }
             Path safeWatchConfig = CompletionInbox.validateSafePath(watchConfigRaw);
             Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
             DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
@@ -986,7 +988,6 @@ public final class ClientCommand {
         while (true) {
             long remainingMs = Math.max(0L, waitMs - elapsedMillis(startNanos, startClockMs));
             long sliceMs = Math.min(daemonWaitSliceMs, remainingMs);
-            long sliceStartNanos = System.nanoTime();
             Map<String, Object> req = new LinkedHashMap<>();
             req.put("host", host);
             req.put("sessionId", sessionId);
@@ -1005,19 +1006,6 @@ public final class ClientCommand {
             }
             if (!notices.isEmpty() || waitMs == 0L || elapsedMillis(startNanos, startClockMs) >= waitMs) {
                 return Optional.of(notices);
-            }
-            long sliceTookMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - sliceStartNanos));
-            if (sliceTookMs < 5L) {
-                long afterSliceRemaining = Math.max(0L, waitMs - elapsedMillis(startNanos, startClockMs));
-                long pauseMs = Math.min(20L, afterSliceRemaining);
-                if (pauseMs > 0L) {
-                    try {
-                        watcherSleeper.sleep(pauseMs);
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        return Optional.of(List.of());
-                    }
-                }
             }
         }
     }

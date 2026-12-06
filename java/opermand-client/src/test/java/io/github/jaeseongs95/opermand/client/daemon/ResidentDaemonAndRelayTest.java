@@ -15,6 +15,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -637,6 +638,429 @@ class ResidentDaemonAndRelayTest {
             assertThat(stopOut.exitCode()).isZero();
             assertThat(JSON.readTree(stopOut.stdout()).path("stopped").asBoolean()).isTrue();
         }
+
+        // 4. Stopping when no daemon is running reports stopped=false cleanly, and relay rejects non-antigravity host
+        CliOutput stopWhenDown = runCli(
+            new String[]{"daemon", "--stop", "--state-dir", stateDir.resolve("never-started").toString(), "--inbox", inboxFile.toString()},
+            "", agyEnv, flakyThenOkRunner
+        );
+        assertThat(stopWhenDown.exitCode()).isZero();
+        assertThat(JSON.readTree(stopWhenDown.stdout()).path("stopped").asBoolean()).isFalse();
+
+        CliOutput badRelayHost = runCli(
+            new String[]{"relay", "--host", "codex", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()},
+            "", agyEnv, flakyThenOkRunner
+        );
+        assertThat(badRelayHost.exitCode()).isEqualTo(1);
+        assertThat(badRelayHost.stderr()).contains("antigravity");
+    }
+
+    @Test
+    @DisplayName("Relay runUntilStopped, lease exhaustion, route tokenEnv/fallback boundaries, string mcp_server, and daemon CLI lifecycle")
+    void relayLoopLeaseExhaustionRouteTokensAndDaemonCliBoundaries(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("state-bounds");
+        Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
+        Path fakeAgentApi = dir.resolve("language_server.exe");
+        Files.writeString(fakeAgentApi, "bin", StandardCharsets.UTF_8);
+
+        Path extraTok = dir.resolve("both-tok.tok");
+        Files.writeString(extraTok, "both-tok-secret\n", StandardCharsets.UTF_8);
+        WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("env-route", "https://env.opermand.test", null, "OPERMAND_ENV_ROUTE_TOKEN", null, List.of("ssh-env-mcp"), List.of()),
+            new WatchRouteConfig.Route("both-route", "https://both.opermand.test", extraTok.toString(), "OPERMAND_ENV_ROUTE_TOKEN", null, List.of("ssh-both-mcp"), List.of()),
+            new WatchRouteConfig.Route("missing-env-route", "https://missing-env.opermand.test", "   ", "OPERMAND_MISSING_ROUTE_TOKEN", null, List.of("ssh-missing-mcp"), List.of()),
+            new WatchRouteConfig.Route("global-fallback-route", "https://global.opermand.test", null, "   ", null, List.of("ssh-global-mcp"), List.of())
+        ), null);
+
+        // Normalized mcpServerName match ("ssh_env_mcp" -> "ssh-env-mcp"), <server>_<tool> prefix, and unmatched server empty
+        assertThat(routeConfig.matchTool("submit", "ssh_env_mcp", null))
+            .isPresent()
+            .get()
+            .extracting(WatchRouteConfig.Route::name)
+            .isEqualTo("env-route");
+        assertThat(routeConfig.matchTool("ssh_env_mcp_submit", null, null))
+            .isPresent()
+            .get()
+            .extracting(WatchRouteConfig.Route::name)
+            .isEqualTo("env-route");
+        assertThat(routeConfig.matchTool("mcp:ssh_env_mcp:submit", null, null))
+            .isPresent()
+            .get()
+            .extracting(WatchRouteConfig.Route::name)
+            .isEqualTo("env-route");
+        assertThat(routeConfig.matchTool("submit", "completely_unknown_mcp", null)).isEmpty();
+
+        List<String> observedAuthHeaders = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        OperationObserver authRecordingObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String authHeader, String id, long waitMs) {
+                observedAuthHeaders.add(origin.getHost() + "|" + authHeader);
+                return new ObservedOperation(id, null, "default", "COMPLETED", false, null, 0, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String authHeader, String key, long waitMs) {
+                observedAuthHeaders.add(origin.getHost() + "|" + authHeader);
+                return new ObservedOperation("e".repeat(48), key, "default", "COMPLETED", false, null, 0, false);
+            }
+        };
+
+        StandardEnvironment env = envOf(Map.of(
+            "OPERMAND_ENV_ROUTE_TOKEN", "named-env-secret",
+            "OPERMAND_DEVICE_TOKEN", "global-fallback-secret",
+            "ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi.toString(),
+            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-secret"
+        ));
+
+        CommandRunner alwaysNonZeroRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(2, "", "permanent error"); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
+        };
+        Clock clock = Clock.systemUTC();
+        SafeFilesystem fs = new SafeFilesystem();
+        CompletionInbox inbox = new CompletionInbox(inboxFile, JSON, clock);
+        CompletionWaker waker = new CompletionWaker(env, JSON, alwaysNonZeroRunner);
+
+        // Disconnected relay runUntilStopped backs off and exits cleanly when stopLatch counts down
+        DaemonIpcClient disconnectedClient = new DaemonIpcClient(dir.resolve("offline-state"), JSON, fs);
+        AntigravitySidecarRelay offlineRelay = new AntigravitySidecarRelay(disconnectedClient, waker, null);
+        assertThat(offlineRelay.pollOnce()).isFalse();
+        java.util.concurrent.CountDownLatch offlineStop = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CompletableFuture<Void> offlineLoop =
+            java.util.concurrent.CompletableFuture.runAsync(() -> offlineRelay.runUntilStopped(offlineStop, 120L));
+        Thread.sleep(80L);
+        offlineStop.countDown();
+        offlineLoop.get(3, TimeUnit.SECONDS);
+
+        Path watchCfg = dir.resolve("bounds-watch.json");
+        Files.writeString(watchCfg, """
+            {
+              "routes": [
+                {
+                  "name": "env-route",
+                  "origin": "https://env.opermand.test",
+                  "tokenEnv": "OPERMAND_ENV_ROUTE_TOKEN",
+                  "servers": ["ssh-env-mcp"],
+                  "tools": []
+                }
+              ]
+            }
+            """, StandardCharsets.UTF_8);
+
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-bounds-");
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, routeConfig, authRecordingObserver, waker, inbox, env, clock, fs, exec, JSON
+        ).orElseThrow()) {
+            // CLI daemon subcommand detects alreadyRunning=true when singleton lock is held
+            CliOutput alreadyRunningOut = runCli(
+                new String[]{"daemon", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                "", env, alwaysNonZeroRunner
+            );
+            assertThat(alreadyRunningOut.exitCode()).isZero();
+            assertThat(JSON.readTree(alreadyRunningOut.stdout()).path("alreadyRunning").asBoolean()).isTrue();
+
+            // String-form mcp_server metadata in Claude PostToolUse registers watch on env-route
+            String stringMetaStdin = """
+                {
+                  "session_id": "%s",
+                  "hook_event_name": "PostToolUse",
+                  "tool_name": "mcp__alias__submit",
+                  "mcp_server": "ssh-env-mcp",
+                  "tool_input": { "operationKey": "string_mcp_server_key_01", "target": "default" }
+                }
+                """.formatted(CLAUDE_SESSION);
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                stringMetaStdin, env, alwaysNonZeroRunner
+            ).exitCode()).isZero();
+
+            // Verify tokenEnv route uses OPERMAND_ENV_ROUTE_TOKEN, missing tokenEnv route blocks global fallback, and route without explicit source uses OPERMAND_DEVICE_TOKEN
+            daemon.store().registerWatch("both-route", "codex", CODEX_SESSION, "7".repeat(48), null, "default");
+            daemon.store().registerWatch("missing-env-route", "codex", CODEX_SESSION, "a".repeat(48), null, "default");
+            daemon.store().registerWatch("global-fallback-route", "antigravity", AGY_SESSION, "b".repeat(48), null, "default");
+            daemon.pollOnce(20L);
+            assertThat(observedAuthHeaders).contains(
+                "env.opermand.test|Bearer named-env-secret",
+                "global.opermand.test|Bearer global-fallback-secret"
+            );
+            assertThat(observedAuthHeaders.stream().anyMatch(s -> s.startsWith("missing-env.opermand.test|"))).isFalse();
+
+            // Connected relay runUntilStopped processes leased wake attempts, exhausts MAX_WAKE_ATTEMPTS=4 -> FAILED, and timeouts cleanly
+            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, JSON, fs);
+            AntigravitySidecarRelay connectedRelay = new AntigravitySidecarRelay(ipcClient, waker, null);
+            assertThat(daemon.store().claimNextWake("antigravity", 1_000L, 40L)).isPresent(); // attempt 1
+            String agyReceipt = daemon.store().listPending("antigravity", AGY_SESSION, 0L).getFirst().receipt();
+            daemon.store().releaseWakeLease(agyReceipt, 0L, "RETRY_1");
+            assertThat(connectedRelay.pollOnce()).isTrue(); // attempt 2 -> releaseWakeLease(1500ms)
+            daemon.store().releaseWakeLease(agyReceipt, 0L, "FAST_FORWARD_2");
+            assertThat(connectedRelay.pollOnce()).isTrue(); // attempt 3 -> releaseWakeLease(1500ms)
+            daemon.store().releaseWakeLease(agyReceipt, 0L, "FAST_FORWARD_3");
+            assertThat(connectedRelay.pollOnce()).isTrue(); // attempt 4 == MAX_TRANSIENT_WAKE_ATTEMPTS -> reports FAILED!
+            assertThat(daemon.store().releaseWakeLease(agyReceipt, 0L, "NOT_DISPATCHING")).isEmpty();
+            assertThat(daemon.store().claimNextWake("antigravity", 1_000L, 30L)).isEmpty(); // wait timeout returns empty
+
+            // Run connected relay loop briefly and stop cleanly
+            java.util.concurrent.CountDownLatch connectedStop = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CompletableFuture<Void> connectedLoop =
+                java.util.concurrent.CompletableFuture.runAsync(() -> connectedRelay.runUntilStopped(connectedStop, 100L));
+            Thread.sleep(130L);
+            connectedStop.countDown();
+            connectedLoop.get(3, TimeUnit.SECONDS);
+
+            // Direct store releaseWakeLease exhaustion at MAX_WAKE_ATTEMPTS=4, interrupted claimNextWake, and UNAVAILABLE report_wake
+            DaemonStateStore.RecordOutcome rec2 = daemon.store().recordTerminalNotice(
+                "env-route", "antigravity", AGY_SESSION, "f".repeat(48), "exhaust_lease_key_02", "default", "COMPLETED", 0
+            );
+            String r2 = rec2.notice().receipt();
+            for (int i = 0; i < 4; i++) {
+                assertThat(daemon.store().claimNextWake("antigravity", 1_000L, 20L)).isPresent();
+                if (i < 3) {
+                    assertThat(daemon.store().releaseWakeLease(r2, 0L, "RETRY_" + i)).isPresent();
+                }
+            }
+            // Attempt count is now 4 == MAX_WAKE_ATTEMPTS: releaseWakeLease transitions directly to FAILED
+            assertThat(daemon.store().releaseWakeLease(r2, 100L, "MAX_ATTEMPTS_EXHAUSTED"))
+                .isPresent()
+                .get()
+                .extracting(DaemonStateStore.NoticeEntry::wakeState)
+                .isEqualTo("FAILED");
+
+            // Report UNAVAILABLE via IPC and verify last-wake.json records state="unavailable" without reasonCode when null
+            ipcClient.send("report_wake", Map.of("receipt", r2, "wakeState", "UNAVAILABLE"));
+            JsonNode unavailWake = JSON.readTree(Files.readString(stateDir.resolve("watchers").resolve("last-wake.json"), StandardCharsets.UTF_8));
+            assertThat(unavailWake.path("state").asString()).isEqualTo("unavailable");
+            assertThat(unavailWake.has("reasonCode")).isFalse();
+
+            // Non-antigravity claim_wake over IPC and waitMs=0 daemon wait_next
+            assertThat(ipcClient.send("claim_wake", Map.of("host", "codex", "leaseMs", 1_000L))).isPresent();
+            CliOutput zeroWait = runCli(
+                new String[]{"--host", "claude-code", "--session", CLAUDE_SESSION, "--wait", "--wait-timeout-ms", "0",
+                    "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()},
+                "", env, alwaysNonZeroRunner
+            );
+            assertThat(zeroWait.exitCode()).isIn(0, 2);
+
+            // Interrupted claimNextWake restores interrupt status and returns empty
+            java.util.concurrent.atomic.AtomicBoolean wasInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
+            Thread intThread = new Thread(() -> {
+                Thread.currentThread().interrupt();
+                Optional<DaemonStateStore.NoticeEntry> res = daemon.store().claimNextWake("antigravity", 1_000L, 500L);
+                wasInterrupted.set(Thread.currentThread().isInterrupted() && res.isEmpty());
+            });
+            intThread.start();
+            intThread.join(2_000L);
+            assertThat(wasInterrupted.get()).isTrue();
+
+            // Blank object/string mcp_server falls back cleanly, portal tool name matches, and non-opermand server is ignored
+            String blankMetaStdin = """
+                {"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"mcp__custom__submit","mcp_server":{"name":""},"server_name":"opermand-srv","tool_input":{"operationKey":"blank_meta_opermand_hint_01"}}
+                """.formatted(CLAUDE_SESSION);
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                blankMetaStdin, env, alwaysNonZeroRunner
+            ).exitCode()).isZero();
+            String blankStrMetaStdin = """
+                {"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"mcp__custom__submit","mcp_server":"","server_name":"opermand-srv","tool_input":{"operationKey":"blank_str_opermand_hint_02"}}
+                """.formatted(CLAUDE_SESSION);
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                blankStrMetaStdin, env, alwaysNonZeroRunner
+            ).exitCode()).isZero();
+            String portalToolStdin = """
+                {"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"mcp__portal_srv__submit","tool_input":{"operationKey":"portal_tool_name_hint_003"}}
+                """.formatted(CLAUDE_SESSION);
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                portalToolStdin, env, alwaysNonZeroRunner
+            ).exitCode()).isZero();
+            String opermandToolStdin = """
+                {"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"mcp__opermand_srv__submit","tool_input":{"operationKey":"opermand_tool_name_hint_04"}}
+                """.formatted(CLAUDE_SESSION);
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                opermandToolStdin, env, alwaysNonZeroRunner
+            ).exitCode()).isZero();
+            String nonOpermandStdin = """
+                {"session_id":"%s","hook_event_name":"PostToolUse","tool_name":"mcp__github__list_prs","mcp_server":"github","tool_input":{}}
+                """.formatted(CLAUDE_SESSION);
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                nonOpermandStdin, env, alwaysNonZeroRunner
+            ).exitCode()).isZero();
+
+            // SessionStart with --wait and SessionStart with empty routes skip daemon autostart
+            Path emptyRoutesCfg = dir.resolve("empty-routes.json");
+            Files.writeString(emptyRoutesCfg, "{\"routes\":[]}", StandardCharsets.UTF_8);
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--session", CLAUDE_SESSION, "--wait", "--wait-timeout-ms", "10",
+                    "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                "{\"session_id\":\"" + CLAUDE_SESSION + "\",\"hook_event_name\":\"SessionStart\"}",
+                env, alwaysNonZeroRunner
+            ).exitCode()).isIn(0, 2);
+            assertThat(runCli(
+                new String[]{"--host", "antigravity", "--event", "SessionStart",
+                    "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", emptyRoutesCfg.toString()},
+                "{\"conversationId\":\"" + AGY_SESSION + "\",\"hookEventName\":\"SessionStart\"}",
+                env, alwaysNonZeroRunner
+            ).exitCode()).isZero();
+
+            // releaseWakeLease on unknown and acked receipts returns empty, and blank wakeReason is omitted from last-wake.json
+            assertThat(daemon.store().releaseWakeLease("00000000-0000-4000-8000-000000000000", 0L, "MISSING")).isEmpty();
+            DaemonStateStore.RecordOutcome recAcked = daemon.store().recordTerminalNotice(
+                "env-route", "antigravity", AGY_SESSION, "8".repeat(48), "acked_skip_wake_key_04", "default", "COMPLETED", 0
+            );
+            daemon.store().ack("antigravity", AGY_SESSION, recAcked.notice().receipt(), recAcked.notice().claim());
+            assertThat(daemon.store().releaseWakeLease(recAcked.notice().receipt(), 0L, "ACKED")).isEmpty();
+            ipcClient.send("report_wake", Map.of("receipt", recAcked.notice().receipt(), "wakeState", "REQUESTED", "reason", "   "));
+
+            // awaitShutdown unblocks via external stopLatch first, then via IPC shutdown
+            java.util.concurrent.CountDownLatch externalStopFirst = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CompletableFuture<Void> extFut =
+                java.util.concurrent.CompletableFuture.runAsync(() -> daemon.awaitShutdown(externalStopFirst));
+            Thread.sleep(40L);
+            externalStopFirst.countDown();
+            extFut.get(3, TimeUnit.SECONDS);
+
+            // Wait across an active 1s lease so claimNextWake computes untilMs and reclaims upon expiry
+            DaemonStateStore.RecordOutcome rec3 = daemon.store().recordTerminalNotice(
+                "env-route", "antigravity", AGY_SESSION, "9".repeat(48), "reclaim_lease_key_03", "default", "COMPLETED", 0
+            );
+            assertThat(daemon.store().claimNextWake("antigravity", 1_000L, 0L)).isPresent();
+            assertThat(daemon.store().claimNextWake("antigravity", 1_000L, 1_300L)).isPresent();
+            daemon.store().reportWakeResult(rec3.notice().receipt(), "FAILED", "TEST_FAILED_STATE")
+                .ifPresent(ignored -> {});
+            ipcClient.send("report_wake", Map.of("receipt", rec3.notice().receipt(), "wakeState", "FAILED", "reason", "TEST_FAILED_STATE"));
+
+            // awaitShutdown unblocks cleanly when shutdown IPC is received
+            java.util.concurrent.CountDownLatch externalStop = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CompletableFuture<Void> awaitFut =
+                java.util.concurrent.CompletableFuture.runAsync(() -> daemon.awaitShutdown(externalStop));
+            Thread.sleep(60L);
+            ipcClient.send("shutdown", Map.of());
+            awaitFut.get(3, TimeUnit.SECONDS);
+        }
+
+        // SessionStart when daemon is offline and spawnDetached throws emits DAEMON_AUTOSTART_FAILED without aborting hook
+        Path fakeJar3 = dir.resolve("autostart-fail.jar");
+        Files.writeString(fakeJar3, "jar", StandardCharsets.UTF_8);
+        StandardEnvironment failSpawnEnv = envOf(Map.of(
+            "OPERMAND_ENV_ROUTE_TOKEN", "named-env-secret",
+            "OPERMAND_CLIENT_JAR", fakeJar3.toString()
+        ));
+        CommandRunner throwingSpawnRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) {
+                throw new IllegalStateException("Simulated spawn failure");
+            }
+        };
+        CliOutput badAutoStart = runCli(
+            new String[]{"--host", "antigravity", "--event", "SessionStart", "--state-dir", dir.resolve("autostart-fail-state").toString(),
+                "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+            "{\"conversationId\":\"" + AGY_SESSION + "\",\"hookEventName\":\"SessionStart\"}",
+            failSpawnEnv, throwingSpawnRunner
+        );
+        assertThat(badAutoStart.exitCode()).isZero();
+        assertThat(badAutoStart.stderr()).contains("DAEMON_AUTOSTART_FAILED");
+
+        // Relay default pollIntervalMs=0 and INVALID_WAKE_UUID / suppressed release_wake error handling via custom DaemonIpcServer
+        Path customIpcDir = dir.resolve("custom-ipc");
+        SimpleAsyncTaskExecutor customExec = new SimpleAsyncTaskExecutor("custom-ipc-");
+        java.util.concurrent.atomic.AtomicInteger customClaims = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<String> reportedReason = new java.util.concurrent.atomic.AtomicReference<>();
+        try (DaemonIpcServer customSrv = new DaemonIpcServer(customIpcDir, JSON, fs, customExec, req -> {
+            String cmd = req.path("command").asString("");
+            if ("claim_wake".equals(cmd)) {
+                int c = customClaims.incrementAndGet();
+                if (c == 1) {
+                    return Map.of("ok", true, "hasNotice", true, "sessionId", "not-a-uuid", "receipt", "bad", "wakeAttempts", 1);
+                }
+                if (c == 2) {
+                    return Map.of("ok", true, "hasNotice", true, "sessionId", AGY_SESSION, "receipt", AGY_SESSION, "wakeAttempts", 1);
+                }
+                return Map.of("ok", true, "hasNotice", false);
+            }
+            if ("report_wake".equals(cmd)) {
+                reportedReason.set(req.path("reason").asString(""));
+                return Map.of("ok", true);
+            }
+            return Map.of("ok", true);
+        })) {
+            java.util.Objects.requireNonNull(customSrv);
+            DaemonIpcClient customClient = new DaemonIpcClient(customIpcDir, JSON, fs);
+            CommandRunner corruptingRunner = new CommandRunner() {
+                @Override
+                public CommandResult run(List<String> command) {
+                    // Corrupt daemon.endpoint mid-wake so release_wake throws JacksonException (added as suppressed!)
+                    fs.writeAtomicFsync(customIpcDir.resolve("daemon.endpoint"), "{corrupt-json");
+                    throw new LinkageError("Primary wake error");
+                }
+                @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
+            };
+            AntigravitySidecarRelay customRelay = new AntigravitySidecarRelay(customClient, new CompletionWaker(env, JSON, corruptingRunner), null);
+            assertThat(customRelay.pollOnce()).isTrue();
+            assertThat(reportedReason.get()).isEqualTo("INVALID_WAKE_UUID");
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(customRelay::pollOnce)
+                .isInstanceOf(LinkageError.class)
+                .satisfies(t -> assertThat(t.getSuppressed()).isNotEmpty());
+        }
+
+        // Custom IPC server returning ok=false exercises negative IPC branches and default relay host/pollIntervalMs=0 interruption
+        Path negIpcDir = dir.resolve("neg-ipc");
+        SimpleAsyncTaskExecutor negExec = new SimpleAsyncTaskExecutor("neg-ipc-");
+        try (DaemonIpcServer negSrv = new DaemonIpcServer(negIpcDir, JSON, fs, negExec, req -> Map.of("ok", false))) {
+            java.util.Objects.requireNonNull(negSrv);
+            assertThat(runCli(
+                new String[]{"daemon", "--stop", "--state-dir", negIpcDir.toString(), "--inbox", inboxFile.toString()},
+                "", failSpawnEnv, throwingSpawnRunner
+            ).stdout()).contains("\"stopped\":false");
+            assertThat(runCli(
+                new String[]{"--host", "claude-code", "--session", "neg-ipc-empty-sess", "--wait", "--wait-timeout-ms", "15",
+                    "--state-dir", negIpcDir.toString(), "--inbox", inboxFile.toString()},
+                "", failSpawnEnv, throwingSpawnRunner
+            ).exitCode()).isZero();
+            assertThat(runCli(
+                new String[]{"--host", "antigravity", "--event", "SessionStart",
+                    "--state-dir", negIpcDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchCfg.toString()},
+                "{\"conversationId\":\"" + AGY_SESSION + "\",\"hookEventName\":\"SessionStart\"}",
+                failSpawnEnv, throwingSpawnRunner
+            ).stderr()).contains("DAEMON_AUTOSTART_FAILED");
+        }
+
+        // Default relay host ("antigravity"), explicit --poll-wait-ms, and pollIntervalMs=0 exit cleanly on interrupt/stop
+        java.util.concurrent.CountDownLatch zeroPollStop = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CompletableFuture<Void> zeroPollLoop =
+            java.util.concurrent.CompletableFuture.runAsync(() -> offlineRelay.runUntilStopped(zeroPollStop, 0L));
+        Thread.sleep(60L);
+        zeroPollStop.countDown();
+        zeroPollLoop.get(3, TimeUnit.SECONDS);
+
+        Thread relayThread = new Thread(() -> runCli(
+            new String[]{"relay", "--poll-wait-ms", "120", "--state-dir", dir.resolve("offline-relay-default").toString(), "--inbox", inboxFile.toString()},
+            "", env, alwaysNonZeroRunner
+        ));
+        relayThread.start();
+        Thread.sleep(80L);
+        relayThread.interrupt();
+        relayThread.join(3_000L);
+        Thread relayThreadDefaultPoll = new Thread(() -> runCli(
+            new String[]{"relay", "--state-dir", dir.resolve("offline-relay-default-poll").toString(), "--inbox", inboxFile.toString()},
+            "", env, alwaysNonZeroRunner
+        ));
+        relayThreadDefaultPoll.start();
+        Thread.sleep(80L);
+        relayThreadDefaultPoll.interrupt();
+        relayThreadDefaultPoll.join(3_000L);
+        assertThat(relayThreadDefaultPoll.isAlive()).isFalse();
+
+        // Offline --wait fallback uses inbox.waitForPending when daemon is down
+        CliOutput offlineWait = runCli(
+            new String[]{"--host", "claude-code", "--session", "offline-sess-01", "--wait", "--wait-timeout-ms", "30",
+                "--state-dir", dir.resolve("offline-state").toString(), "--inbox", inboxFile.toString()},
+            "", env, alwaysNonZeroRunner
+        );
+        assertThat(offlineWait.exitCode()).isZero();
     }
 
     private record CliOutput(int exitCode, String stdout, String stderr) {

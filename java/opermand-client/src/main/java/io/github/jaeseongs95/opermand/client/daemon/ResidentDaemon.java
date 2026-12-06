@@ -546,10 +546,8 @@ public final class ResidentDaemon implements Closeable {
     /** Blocks until shutdown (for CLI {@code opermand-client daemon}). */
     public void awaitShutdown(CountDownLatch stopLatch) {
         try {
-            while (stopLatch.getCount() > 0L && shutdownLatch.getCount() > 0L && running.get()) {
-                if (shutdownLatch.await(250L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                    break;
-                }
+            while (stopLatch.getCount() > 0L && !shutdownLatch.await(250L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                // Poll stopLatch periodically while waiting on IPC shutdownLatch.
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
