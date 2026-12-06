@@ -195,13 +195,44 @@ class ApprovalJudgeTest {
             "cat ~/.my.cnf",
             "cat shadow",
             "cat sudoers",
-            "cat gshadow"
+            "cat gshadow",
+            "git diff /mnt ~",
+            "git diff /var/empty ~",
+            "git diff /mnt /home/ubuntu",
+            "git diff -u /mnt .",
+            "git diff -- /mnt ~",
+            "git diff /mnt",
+            "git diff ~",
+            "git diff .",
+            "cat /var/lib/opermand/keyring/attachment.keys",
+            "cat keyring/attachment.keys",
+            "cat ~/.opermand/daemon/daemon.endpoint",
+            "cat ~/.opermand/completion-watch.json",
+            "cat ~/.aws/sso/cache/0123456789abcdef.json",
+            "cat ~/.aws/cli/cache/0123456789abcdef.json",
+            "cat ~/.config/gh/hosts.yml",
+            "cat ~/.ssh/identity",
+            "cat ~/.ssh/github_deploy",
+            "cat ~/.kube/prod.yaml",
+            "dig -f /etc/hosts",
+            "dig -4f list.txt",
+            "dig -k /tmp/tsig.key example.com",
+            "dig -y hmac-sha256:k:secret example.com",
+            "dig -4444444444444444fshadow",
+            "dig --unknown example.com",
+            "file -bbbbbbbbbbbbbbbbfshadow"
         )) {
             Admission admission = judge.judge(command(READ, sensitive), target);
             assertThat(admission).as(sensitive).isInstanceOf(Admission.Review.class);
             assertThat(reasonOf(admission)).as(sensitive).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         }
         assertThat(reasonOf(judge.judge(command(READ, "grep ERROR /var/log/app.log"), target)))
+            .isEqualTo(DecisionReason.READ_ONLY);
+        assertThat(reasonOf(judge.judge(command(READ, "git diff --cached"), target)))
+            .isEqualTo(DecisionReason.READ_ONLY);
+        assertThat(reasonOf(judge.judge(command(READ, "git diff -U5 HEAD~1"), target)))
+            .isEqualTo(DecisionReason.READ_ONLY);
+        assertThat(reasonOf(judge.judge(command(READ, "dig -4 +short -t A example.com"), target)))
             .isEqualTo(DecisionReason.READ_ONLY);
     }
 

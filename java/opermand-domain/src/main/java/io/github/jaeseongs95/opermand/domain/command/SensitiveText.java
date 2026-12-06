@@ -32,15 +32,21 @@ public record SensitiveText(String value) {
 
     private static final String TOKEN_DELIMITERS = ";&|()<>,`";
     private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
-    private static final int SHORT_OPTION_PREFIX_SCAN_LIMIT = 16;
+    private static final int SHORT_OPTION_WINDOW = 32;
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env",
         "master.passwd", "crypttab", "krb5.keytab");
     private static final List<String> PROC_TOP_LEVEL_SENSITIVE = List.of("kcore", "keys", "key-users", "kallsyms");
-    private static final Set<String> SENSITIVE_DIR_ALWAYS = Set.of("secrets", "target-secrets", ".env", ".gnupg");
-    private static final Set<String> SENSITIVE_DIR_SELF = Set.of(".ssh", ".aws", ".docker", ".kube", ".azure");
+    private static final Set<String> SENSITIVE_DIR_ALWAYS = Set.of(
+        "secrets", "target-secrets", "keyring", ".opermand", "opermand-client",
+        ".env", ".gnupg", ".ssh", ".aws", ".docker", ".kube", ".azure", ".password-store");
+    private static final Set<String> CONFIG_SENSITIVE_SUBDIRS = Set.of(
+        "gcloud", "gh", "sops", "helm", "doctl", "rclone", "op");
     private static final Set<String> SENSITIVE_EXACT_NAMES = Set.of(
         ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf", ".htpasswd", ".s3cfg", ".dockercfg",
+        ".vault-token", ".kubeconfig", "kubeconfig",
+        "attachment.keys", "daemon.endpoint", "completion-watch.json",
+        "credentials.json", "tokens.json", "secrets.yml", "secrets.yaml", "secrets.json", "master.key", "vault.key",
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d",
         "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk",
         "authorized_keys", "authorized_keys2");
@@ -187,22 +193,44 @@ public record SensitiveText(String value) {
         return isSensitiveAttachedShortOption(token);
     }
 
+    /**
+     * Inspects single-dash short option clusters with attached values (e.g. {@code -f/etc/shadow}, {@code -bfshadow},
+     * {@code -4444444444444444fshadow}) in linear time regardless of cluster padding length.
+     */
     private static boolean isSensitiveAttachedShortOption(String token) {
-        if (token.length() <= 2 || token.charAt(0) != '-' || token.charAt(1) == '-') {
+        int len = token.length();
+        if (len <= 2 || token.charAt(0) != '-' || token.charAt(1) == '-') {
             return false;
         }
-        int maxPrefix = Math.min(token.length() - 1, SHORT_OPTION_PREFIX_SCAN_LIMIT);
-        for (int k = 1; k < maxPrefix; k++) {
-            if (!isShortOptionChar(token.charAt(k))) {
-                return isSensitivePathOrList(token.substring(k));
+        int firstSep = -1;
+        for (int i = 1; i < len; i++) {
+            if (!isShortOptionChar(token.charAt(i))) {
+                firstSep = i;
+                break;
             }
+        }
+        if (firstSep >= 0) {
+            if (isSensitivePathOrList(token.substring(firstSep))) {
+                return true;
+            }
+            int winStart = Math.max(1, firstSep - SHORT_OPTION_WINDOW);
+            for (int k = winStart; k < firstSep; k++) {
+                if (isSensitivePathOrList(token.substring(k))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        int prefixEnd = Math.min(len - 1, SHORT_OPTION_WINDOW);
+        for (int k = 1; k < prefixEnd; k++) {
             if (isSensitivePathOrList(token.substring(k + 1))) {
                 return true;
             }
         }
-        for (int k = maxPrefix; k < token.length(); k++) {
-            if (!isShortOptionChar(token.charAt(k))) {
-                return isSensitivePathOrList(token.substring(k));
+        int tailStart = Math.max(prefixEnd, len - SHORT_OPTION_WINDOW);
+        for (int k = tailStart; k < len; k++) {
+            if (isSensitivePathOrList(token.substring(k))) {
+                return true;
             }
         }
         return false;
@@ -419,29 +447,11 @@ public record SensitiveText(String value) {
             if (SENSITIVE_DIR_ALWAYS.contains(seg)) {
                 return true;
             }
-            if (SENSITIVE_DIR_SELF.contains(seg) && i == segments.size() - 1) {
-                return true;
-            }
-            if (".config".equals(seg) && i + 1 < segments.size() && "gcloud".equals(segments.get(i + 1))) {
-                return true;
-            }
-            if (i + 1 < segments.size() && isSensitiveChildOfDirectory(seg, segments.get(i + 1))) {
+            if (".config".equals(seg) && i + 1 < segments.size() && CONFIG_SENSITIVE_SUBDIRS.contains(segments.get(i + 1))) {
                 return true;
             }
         }
         return false;
-    }
-
-    private static boolean isSensitiveChildOfDirectory(String dir, String child) {
-        return switch (dir) {
-            case ".ssh" -> child.startsWith("id_") || child.endsWith("_key")
-                || "authorized_keys".equals(child) || "authorized_keys2".equals(child);
-            case ".aws" -> "credentials".equals(child);
-            case ".docker" -> "config.json".equals(child);
-            case ".kube" -> "config".equals(child);
-            case ".azure" -> "msal_token_cache.json".equals(child) || "accesstokens.json".equals(child);
-            default -> false;
-        };
     }
 
     private static boolean isSensitiveFileName(String base) {
@@ -451,11 +461,16 @@ public record SensitiveText(String value) {
         if (SENSITIVE_EXACT_NAMES.contains(base)
             || base.endsWith(".pem")
             || base.endsWith(".key")
+            || base.endsWith(".keys")
+            || base.endsWith(".tok")
+            || base.endsWith(".ppk")
             || base.endsWith(".p12")
             || base.endsWith(".pfx")
             || base.endsWith(".jks")
             || base.endsWith(".keystore")
             || base.endsWith(".kdbx")
+            || base.endsWith(".kdb")
+            || base.endsWith(".enc")
             || isSshHostPrivateKey(base)
             || base.contains("credentials")) {
             return true;
@@ -466,6 +481,7 @@ public record SensitiveText(String value) {
         return base.contains(".env")
             || base.contains(".pem")
             || base.contains(".key")
+            || base.contains("keyring")
             || base.contains("shadow")
             || base.contains("sudoers")
             || base.contains("ssh_host_")
