@@ -8,6 +8,22 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-06
+
+> Detailed EN/KO release notes for `v4.3.1` are available in [docs/releases/v4.3.1.md](docs/releases/v4.3.1.md) ([한국어](docs/releases/v4.3.1.ko.md)).
+
+### Security
+- **Resident Daemon Per-Route Credential Isolation**: Prevented the resident completion daemon from falling back to global token environment variables when a route configures an explicit `tokenFile` or `tokenEnv`.
+
+### Added
+- **Headless Daemon Lifecycle & Wake Diagnostics (`opermand-client`)**: Added `opermand-client daemon --stop` for authenticated local IPC shutdown, automatic headless daemon startup (`javaw.exe` on Windows) on `SessionStart` when `--watch-config` is configured, and atomic `watchers/last-wake.json` status recording across resident-daemon wake paths.
+
+### Changed
+- **Condition-Signaled Antigravity Sidecar Relay & Manifest Alignment**: Switched the Antigravity sidecar relay from 1-second polling to long-polling `claim_wake` with startup class pre-warming, immediate lease release on unexpected errors, and bounded retries on transient delivery failures, and updated `hooks/antigravity-sidecar.json` to `restart_policy: "always"`.
+
+### Fixed
+- **Multi-Slice Claude Code `--wait`, `mcp_server` Metadata & Codex Route Matching**: Looped daemon `wait_next` calls in bounded 30-second slices up to the monotonic wait deadline so long-running Claude Code `--wait` hooks never exit prematurely, extracted Claude Code `v2.1.274+` object-form `mcp_server.name`, and matched hyphen/underscore canonicalized server names for Codex MCP tool calls.
+
 ## [4.3.0] - 2026-12-06
 
 > Detailed EN/KO release notes for `v4.3.0` are available in [docs/releases/v4.3.0.md](docs/releases/v4.3.0.md) ([한국어](docs/releases/v4.3.0.ko.md)).
@@ -379,7 +395,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...develop
+[4.3.1]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0
 [4.2.2]: https://github.com/jaeseongs95/Opermand/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/jaeseongs95/Opermand/compare/v4.2.0...v4.2.1

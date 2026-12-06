@@ -8,6 +8,22 @@
 
 ## [미발행]
 
+## [4.3.1] - 2026-12-06
+
+> `v4.3.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.1.ko.md](docs/releases/v4.3.1.ko.md)([English](docs/releases/v4.3.1.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **상주 데몬 라우트별 자격 격리**: 감시 라우트에 명시적 `tokenFile` 또는 `tokenEnv`가 선언된 경우 상주 완료 데몬이 전역 토큰 환경변수로 폴백하지 않도록 차단했습니다.
+
+### 신규 기능
+- **무창 데몬 수명주기 제어 및 깨우기 진단 기록 (`opermand-client`)**: 인증된 로컬 IPC 종료 명령 `opermand-client daemon --stop`, `--watch-config` 구성 시 `SessionStart` 무창 백그라운드 데몬 자동 기동(Windows `javaw.exe`), 상주 데몬 깨우기 경로의 `watchers/last-wake.json` 원자적 상태 기록을 추가했습니다.
+
+### 변경사항
+- **조건변수 기반 Antigravity 사이드카 릴레이 및 매니페스트 정렬**: Antigravity 사이드카 릴레이를 1초 폴링에서 조건변수 신호 기반 long-poll `claim_wake`로 전환하고 기동 시 클래스 선로딩·오류 시 즉시 리스 반납·일시 발송 실패 제한 재시도를 적용했으며, `hooks/antigravity-sidecar.json`을 `restart_policy: "always"` 규격으로 갱신했습니다.
+
+### 버그 수정
+- **Claude Code 다중 슬라이스 `--wait`·`mcp_server` 매칭 및 Codex 라우트 정규화 매칭**: 상주 데몬 `wait_next`를 단조 시계 마감까지 30초 슬라이스로 반복 호출해 Claude Code `--wait` 훅의 60초 조기 종료를 수정하고, Claude Code `v2.1.274+` 객체형 `mcp_server.name` 추출과 Codex MCP 도구명의 하이픈/언더스코어 정규화 서버 매칭을 추가했습니다.
+
 ## [4.3.0] - 2026-12-06
 
 > `v4.3.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.0.ko.md](docs/releases/v4.3.0.ko.md)([English](docs/releases/v4.3.0.md))에서 확인할 수 있습니다.
@@ -379,7 +395,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...develop
+[4.3.1]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0
 [4.2.2]: https://github.com/jaeseongs95/Opermand/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/jaeseongs95/Opermand/compare/v4.2.0...v4.2.1
