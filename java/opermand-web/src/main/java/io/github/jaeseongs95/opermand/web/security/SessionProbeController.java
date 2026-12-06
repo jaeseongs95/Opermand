@@ -217,15 +217,30 @@ public class SessionProbeController {
         if (refusalRecorder != null) {
             refusalRecorder.recordLoginSuccess(source);
         }
+        if (!refreshPersistentStepUpOrInvalidate(request, response, session)) {
+            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        }
         if (validHttpSession) {
             sessionAdapter.refreshStepUp(session);
         }
-        if (family != null && persistentSessionService != null && response != null) {
-            if (persistentSessionService.refreshStepUp(request, response).isEmpty()) {
-                return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
-            }
-        }
         return ResponseEntity.ok(probe(request, authentication));
+    }
+
+    private boolean refreshPersistentStepUpOrInvalidate(
+        HttpServletRequest request,
+        HttpServletResponse response,
+        HttpSession session
+    ) {
+        if (persistentSessionService == null || currentFamilyId(request) == null) {
+            return true;
+        }
+        if (persistentSessionService.refreshStepUp(request, response).isPresent()) {
+            return true;
+        }
+        if (session != null) {
+            session.invalidate();
+        }
+        return false;
     }
 
     @GetMapping("/api/session/policy")

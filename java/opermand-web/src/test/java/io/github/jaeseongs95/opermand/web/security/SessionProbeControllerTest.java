@@ -286,11 +286,52 @@ class SessionProbeControllerTest {
         assertThat(revokeAllRes.signedOut()).isTrue();
 
         // Revoked persistent session family attempting /api/session/reauth with valid token -> 401 UNAUTHENTICATED
+        // Must validate persistent refreshStepUp BEFORE refreshing HttpSession step-up and invalidate HttpSession immediately.
+        var stepUpUpdatedBeforeInvalidation = new java.util.concurrent.atomic.AtomicBoolean(false);
+        MockHttpSession boundHttpSession = new MockHttpSession() {
+            @Override
+            public void setAttribute(String name, Object value) {
+                if ("opermand.session.authTime".equals(name)) {
+                    stepUpUpdatedBeforeInvalidation.set(true);
+                }
+                super.setAttribute(name, value);
+            }
+        };
+        adapter.markAuthenticated(boundHttpSession, BASE_TIME.minus(Duration.ofHours(1)));
+        stepUpUpdatedBeforeInvalidation.set(false);
+        boundHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, fam1.familyId());
+
         MockHttpServletRequest revokedReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
+        revokedReauth.setSession(boundHttpSession);
         revokedReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam1);
         revokedReauth.setRemoteAddr("198.51.100.99");
         revokedReauth.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
-        assertProblem(controller.reauth(revokedReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        MockHttpServletResponse revokedRes = new MockHttpServletResponse();
+        assertProblem(controller.reauth(revokedReauth, revokedRes, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        assertThat(stepUpUpdatedBeforeInvalidation.get()).as("HttpSession step-up must not refresh before persistent refresh succeeds").isFalse();
+        assertThat(boundHttpSession.isInvalid()).as("HttpSession must be immediately invalidated on persistent refreshStepUp failure").isTrue();
+        assertThat(revokedRes.getHeader("Set-Cookie")).contains("Max-Age=0");
+
+        // Same invariant when persistent family is bound only via HttpSession FAMILY_ID_ATTR (without REQ_ATTR_SESSION)
+        MockHttpSession attrOnlySession = new MockHttpSession() {
+            @Override
+            public void setAttribute(String name, Object value) {
+                if ("opermand.session.authTime".equals(name)) {
+                    stepUpUpdatedBeforeInvalidation.set(true);
+                }
+                super.setAttribute(name, value);
+            }
+        };
+        adapter.markAuthenticated(attrOnlySession, BASE_TIME.minus(Duration.ofHours(1)));
+        stepUpUpdatedBeforeInvalidation.set(false);
+        attrOnlySession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, fam1.familyId());
+        MockHttpServletRequest attrOnlyReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
+        attrOnlyReauth.setSession(attrOnlySession);
+        attrOnlyReauth.setRemoteAddr("198.51.100.100");
+        attrOnlyReauth.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
+        assertProblem(controller.reauth(attrOnlyReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        assertThat(stepUpUpdatedBeforeInvalidation.get()).isFalse();
+        assertThat(attrOnlySession.isInvalid()).isTrue();
     }
 
     @Test
