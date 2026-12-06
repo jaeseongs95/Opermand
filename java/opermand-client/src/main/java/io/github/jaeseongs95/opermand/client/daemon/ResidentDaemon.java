@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.client.daemon;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -50,6 +51,9 @@ public final class ResidentDaemon implements Closeable {
     private static final long DEFAULT_BATCH_WAIT_MS = 25_000L;
     private static final long IDLE_POLL_SLEEP_MS = 500L;
     private static final long SIDECAR_HEARTBEAT_TTL_MS = 30_000L;
+    private static final long CODEX_LEASE_MS = 30_000L;
+    private static final long CODEX_RETRY_DELAY_MS = 1_500L;
+    private static final int MAX_TRANSIENT_WAKE_ATTEMPTS = 4;
     private static final int MAX_BATCH_SIZE = 64;
 
     private final Path stateDir;
@@ -67,6 +71,9 @@ public final class ResidentDaemon implements Closeable {
     private final DaemonStateStore store;
     private final DaemonIpcServer ipcServer;
     private final AtomicBoolean running = new AtomicBoolean(true);
+    private final AtomicBoolean asyncCloseScheduled = new AtomicBoolean(false);
+    private final CountDownLatch closeDelayLatch = new CountDownLatch(1);
+    private boolean closed;
     private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private final Object pollSignal = new Object();
     private final ConcurrentHashMap<String, Boolean> routeBatchSupported = new ConcurrentHashMap<>();
@@ -137,6 +144,7 @@ public final class ResidentDaemon implements Closeable {
 
     /** Executes one poll cycle synchronously (also useful for deterministic tests). */
     public void pollOnce(long waitMs) {
+        drainPendingCodexWakes();
         List<DaemonStateStore.WatchEntry> active = store.activeWatches();
         if (active.isEmpty()) {
             return;
@@ -150,7 +158,13 @@ public final class ResidentDaemon implements Closeable {
             byRoute.computeIfAbsent(w.routeName(), ignored -> new ArrayList<>()).add(w);
         }
         for (Map.Entry<String, List<DaemonStateStore.WatchEntry>> entry : byRoute.entrySet()) {
-            pollRoute(entry.getKey(), entry.getValue(), waitMs);
+            try {
+                pollRoute(entry.getKey(), entry.getValue(), waitMs);
+            } catch (RuntimeException ex) {
+                // Isolate per-route failures (e.g. bad token file/reparse point or transient observer crash)
+                // so sibling healthy routes continue polling in the same cycle.
+                Objects.requireNonNull(ex);
+            }
         }
     }
 
@@ -158,6 +172,7 @@ public final class ResidentDaemon implements Closeable {
         long backoffMs = 1_000L;
         while (running.get()) {
             try {
+                drainPendingCodexWakes();
                 List<DaemonStateStore.WatchEntry> active = store.activeWatches();
                 if (active.isEmpty()) {
                     awaitSignal(IDLE_POLL_SLEEP_MS);
@@ -343,24 +358,41 @@ public final class ResidentDaemon implements Closeable {
             return;
         }
         if ("codex".equals(notice.host())) {
-            executor.execute(() -> {
-                Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake("codex", 30_000L);
-                if (claimed.isEmpty()) {
-                    return;
-                }
-                DaemonStateStore.NoticeEntry target = claimed.orElseThrow();
-                CompletionWaker.WakeResult res = waker.wake("codex", target.sessionId(), target.receipt(), null);
-                String mapped = switch (res.state()) {
-                    case "requested" -> "REQUESTED";
-                    case "deferred" -> "DEFERRED";
-                    case "unavailable" -> "UNAVAILABLE";
-                    default -> "FAILED";
-                };
-                store.reportWakeResult(target.receipt(), mapped, res.reasonCode())
-                    .ifPresent(this::recordLastWakeStatus);
-            });
+            drainPendingCodexWakes();
         }
         // For "antigravity", Pattern S1 Sidecar relay claims wakes over local IPC via claim_wake.
+    }
+
+    void drainPendingCodexWakes() {
+        while (running.get()) {
+            Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake("codex", CODEX_LEASE_MS);
+            if (claimed.isEmpty()) {
+                return;
+            }
+            DaemonStateStore.NoticeEntry target = claimed.orElseThrow();
+            executor.execute(() -> executeCodexWake(target));
+        }
+    }
+
+    private void executeCodexWake(DaemonStateStore.NoticeEntry target) {
+        CompletionWaker.WakeResult res;
+        try {
+            res = waker.wake("codex", target.sessionId(), target.receipt(), null);
+        } catch (Throwable err) {
+            store.releaseWakeLease(target.receipt(), 500L, err.getClass().getSimpleName());
+            throw err;
+        }
+        if ("unknown".equals(res.state()) && target.wakeAttempts() < MAX_TRANSIENT_WAKE_ATTEMPTS) {
+            store.releaseWakeLease(target.receipt(), CODEX_RETRY_DELAY_MS, res.reasonCode());
+            return;
+        }
+        String mapped = switch (res.state()) {
+            case "requested" -> "REQUESTED";
+            case "unavailable" -> "UNAVAILABLE";
+            default -> "FAILED";
+        };
+        store.reportWakeResult(target.receipt(), mapped, res.reasonCode())
+            .ifPresent(this::recordLastWakeStatus);
     }
 
     private Map<String, Object> handleIpc(JsonNode req) {
@@ -473,9 +505,11 @@ public final class ResidentDaemon implements Closeable {
             }
             case "shutdown" -> {
                 running.set(false);
+                store.beginShutdown();
                 signalPollLoop();
                 shutdownLatch.countDown();
-                yield Map.of("ok", true, "stopping", true);
+                scheduleAsyncShutdownClose();
+                yield Map.of("ok", true, "stopping", true, "pid", ProcessHandle.current().pid());
             }
             default -> throw new IllegalArgumentException("Unknown IPC command: " + command);
         };
@@ -489,7 +523,13 @@ public final class ResidentDaemon implements Closeable {
         if (exact.isPresent()) {
             return exact.orElseThrow();
         }
-        return routeConfig.routes().size() == 1 ? routeConfig.routes().getFirst() : null;
+        if ("default".equalsIgnoreCase(routeName) && routeConfig.routes().size() == 1) {
+            WatchRouteConfig.Route sole = routeConfig.routes().getFirst();
+            if (sole.servers().isEmpty() && sole.tools().isEmpty()) {
+                return sole;
+            }
+        }
+        return null;
     }
 
     private void recordLastWakeStatus(DaemonStateStore.NoticeEntry entry) {
@@ -521,16 +561,17 @@ public final class ResidentDaemon implements Closeable {
         boolean hasExplicitTokenSource = (route.tokenFile() != null && !route.tokenFile().isBlank())
             || (route.tokenEnv() != null && !route.tokenEnv().isBlank());
         if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
-            Path p = Path.of(route.tokenFile()).toAbsolutePath().normalize();
-            fs.rejectReparsePoint(p, false);
             try {
+                Path p = CompletionInbox.validateSafePath(route.tokenFile().trim());
+                fs.rejectSymlinkChain(p);
+                fs.rejectReparsePoint(p, false);
                 if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
                     String raw = Files.readString(p, StandardCharsets.UTF_8).trim();
                     if (!raw.isEmpty()) {
                         return raw;
                     }
                 }
-            } catch (IOException ex) {
+            } catch (IOException | IllegalArgumentException | UncheckedIOException ex) {
                 return null;
             }
         }
@@ -583,7 +624,7 @@ public final class ResidentDaemon implements Closeable {
     /** Blocks until shutdown (for CLI {@code opermand-client daemon}). */
     public void awaitShutdown(CountDownLatch stopLatch) {
         try {
-            while (stopLatch.getCount() > 0L && !shutdownLatch.await(250L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            while (stopLatch.getCount() > 0L && !shutdownLatch.await(50L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
                 // Poll stopLatch periodically while waiting on IPC shutdownLatch.
             }
         } catch (InterruptedException ex) {
@@ -591,11 +632,36 @@ public final class ResidentDaemon implements Closeable {
         }
     }
 
+    private void scheduleAsyncShutdownClose() {
+        if (!asyncCloseScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                boolean early = closeDelayLatch.await(15L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                Objects.requireNonNull(Boolean.valueOf(early));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            try {
+                close();
+            } catch (IOException ex) {
+                Objects.requireNonNull(ex);
+            }
+        });
+    }
+
     @Override
-    public void close() throws IOException {
+    public synchronized void close() throws IOException {
         running.set(false);
+        store.beginShutdown();
+        closeDelayLatch.countDown();
         shutdownLatch.countDown();
         signalPollLoop();
+        if (closed) {
+            return;
+        }
+        closed = true;
         IOException first = null;
         try {
             ipcServer.close();

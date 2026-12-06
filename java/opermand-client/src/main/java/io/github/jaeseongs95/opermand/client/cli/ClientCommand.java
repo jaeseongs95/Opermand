@@ -5,10 +5,14 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,6 +26,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
@@ -63,7 +69,19 @@ public final class ClientCommand {
 
     public static final long MAX_WAIT_TIMEOUT_MS = 86_340_000L;
     public static final long DEFAULT_DAEMON_WAIT_SLICE_MS = 30_000L;
+    private static final long DAEMON_STOP_WAIT_TIMEOUT_MS = 5_000L;
+    private static final long DAEMON_STOP_POLL_INTERVAL_MS = 25L;
     private static final int MAX_STDIN_BYTES = 262_144;
+    /**
+     * Explicit environment allowlist preserved when spawning Opermand's own resident daemon or watcher JVM,
+     * keeping headless device tokens and Cloudflare Access Service Token credentials intact while continuing
+     * to scrub admin/MCP/host tokens and untrusted interpreter injection variables.
+     */
+    private static final Set<String> CLIENT_DAEMON_PRESERVED_ENV_KEYS = Set.of(
+        "OPERMAND_DEVICE_TOKEN",
+        "BRIDGE_DEVICE_TOKEN",
+        "CF_ACCESS_CLIENT_SECRET"
+    );
     private static final java.util.regex.Pattern HEX48_ID = java.util.regex.Pattern.compile("^[a-f0-9]{48}$");
     private static final java.util.regex.Pattern OPERATION_KEY_ID = java.util.regex.Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
     private static final Set<String> SUPPORTED_HOSTS = Set.of("claude-code", "codex", "antigravity");
@@ -123,6 +141,7 @@ public final class ClientCommand {
     private final CommandRunner commandRunner;
     private final OperationWatcher.Sleeper watcherSleeper;
     private final long daemonWaitSliceMs;
+    private final LongSupplier nanoClock;
     private final TerminalOperationStates terminalStates = new TerminalOperationStates();
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
@@ -141,6 +160,7 @@ public final class ClientCommand {
         this.commandRunner = new ProcessCommandRunner();
         this.watcherSleeper = Thread::sleep;
         this.daemonWaitSliceMs = DEFAULT_DAEMON_WAIT_SLICE_MS;
+        this.nanoClock = System::nanoTime;
     }
 
     public ClientCommand(
@@ -225,6 +245,38 @@ public final class ClientCommand {
         OperationWatcher.Sleeper watcherSleeper,
         long daemonWaitSliceMs
     ) {
+        this(
+            environment,
+            jsonMapper,
+            clock,
+            out,
+            err,
+            in,
+            uploadTransport,
+            operationObserver,
+            digester,
+            commandRunner,
+            watcherSleeper,
+            daemonWaitSliceMs,
+            System::nanoTime
+        );
+    }
+
+    ClientCommand(
+        Environment environment,
+        JsonMapper jsonMapper,
+        Clock clock,
+        PrintStream out,
+        PrintStream err,
+        InputStream in,
+        UploadTransport uploadTransport,
+        OperationObserver operationObserver,
+        Digester digester,
+        CommandRunner commandRunner,
+        OperationWatcher.Sleeper watcherSleeper,
+        long daemonWaitSliceMs,
+        LongSupplier nanoClock
+    ) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -239,6 +291,7 @@ public final class ClientCommand {
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
         this.watcherSleeper = Objects.requireNonNull(watcherSleeper, "watcherSleeper");
         this.daemonWaitSliceMs = Math.clamp(daemonWaitSliceMs, 1L, 60_000L);
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
     }
 
     public int run(String[] args) {
@@ -314,11 +367,10 @@ public final class ClientCommand {
             }
             try {
                 long waitMs = Math.clamp(parsed.waitTimeoutMs != null ? parsed.waitTimeoutMs : MAX_WAIT_TIMEOUT_MS, 0L, MAX_WAIT_TIMEOUT_MS);
-                long startNanos = System.nanoTime();
-                long startClockMs = clock.millis();
-                pending = tryDaemonWaitNext(parsed, inbox, host, sessionId, waitMs, startNanos, startClockMs)
+                long startNanos = nanoClock.getAsLong();
+                pending = tryDaemonWaitNext(parsed, inbox, host, sessionId, waitMs, startNanos)
                     .orElseGet(() -> {
-                        long remainingMs = Math.max(0L, waitMs - elapsedMillis(startNanos, startClockMs));
+                        long remainingMs = Math.max(0L, waitMs - elapsedMillis(startNanos));
                         return inbox.waitForPending(host, sessionId, remainingMs);
                     });
             } finally {
@@ -572,7 +624,7 @@ public final class ClientCommand {
             String pidHash = digester.digestUtf8(host + "|" + sessionId + "|" + dedupeKey).hex().substring(0, 24);
             Path pidFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("watch-" + pidHash + ".pid"));
             AutostartConfig config = new AutostartConfig("opermand-watch-" + pidHash, javaExe, List.copyOf(args), workDir, workDir);
-            new HookLauncher(commandRunner).ensureResident(config, pidFile);
+            new HookLauncher(commandRunner).ensureResident(config, pidFile, CLIENT_DAEMON_PRESERVED_ENV_KEYS);
         } catch (RuntimeException ex) {
             writeError("WATCH_LAUNCH_FAILED", ex.getMessage());
         }
@@ -583,10 +635,13 @@ public final class ClientCommand {
         HookContext context,
         WatchRouteConfig routeConfig
     ) {
-        if (routeConfig != null) {
+        if (routeConfig != null && !routeConfig.routes().isEmpty()) {
             WatchRouteConfig.Route matched = routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).orElse(null);
             if (matched != null) {
                 return resolveEndpointFromRoute(matched, parsed);
+            }
+            if (parsed.origin == null || parsed.origin.isBlank()) {
+                return null;
             }
         }
         String rawOrigin = firstNonBlank(parsed.origin, environment.getProperty("BRIDGE_ORIGIN"));
@@ -743,20 +798,20 @@ public final class ClientCommand {
     }
 
     private Path resolveJavaExecutable() {
-        String current = ProcessHandle.current().info().command().orElse(null);
-        if (current != null && !current.isBlank()) {
-            return Path.of(current).toAbsolutePath().normalize();
+        return resolveJavaExecutable(ProcessHandle.current().info().command().orElse(null));
+    }
+
+    Path resolveJavaExecutable(String currentCommand) {
+        Path fromCurrent = validateSafeExecutableFile(currentCommand);
+        if (fromCurrent != null) {
+            return fromCurrent;
         }
         String javaHome = environment.getProperty("java.home");
         if (javaHome == null || javaHome.isBlank()) {
             return null;
         }
-        Path javaExe = Path.of(javaHome, "bin", "java.exe").toAbsolutePath().normalize();
-        if (Files.isRegularFile(javaExe)) {
-            return javaExe;
-        }
-        Path javaBin = Path.of(javaHome, "bin", "java").toAbsolutePath().normalize();
-        return Files.isRegularFile(javaBin) ? javaBin : null;
+        Path javaExe = validateSafeExecutableFile(Path.of(javaHome, "bin", "java.exe").toString());
+        return javaExe != null ? javaExe : validateSafeExecutableFile(Path.of(javaHome, "bin", "java").toString());
     }
 
     private Path resolveBackgroundJavaExecutable() {
@@ -767,22 +822,43 @@ public final class ClientCommand {
         if (base == null) {
             return null;
         }
-        Path fileName = base.getFileName();
-        Path parent = base.getParent();
-        if (fileName != null && parent != null && "java.exe".equalsIgnoreCase(fileName.toString())) {
-            Path javaw = parent.resolve("javaw.exe").toAbsolutePath().normalize();
-            if (Files.isRegularFile(javaw, LinkOption.NOFOLLOW_LINKS)) {
-                return javaw;
+        if (base.getParent() == null) {
+            String raw = base.toString();
+            return (raw.startsWith("\\\\") || raw.startsWith("//")) ? null : base;
+        }
+        Path safeBase = validateSafeExecutableFile(base.toString());
+        if (safeBase == null) {
+            return null;
+        }
+        Path fileName = safeBase.getFileName();
+        Path parent = safeBase.getParent();
+        if ("java.exe".equalsIgnoreCase(fileName.toString())) {
+            Path safeJavaw = validateSafeExecutableFile(parent.resolve("javaw.exe").toString());
+            if (safeJavaw != null) {
+                return safeJavaw;
             }
         }
-        return base;
+        return safeBase;
+    }
+
+    private static Path validateSafeExecutableFile(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return null;
+        }
+        try {
+            Path safe = CompletionInbox.validateSafePath(rawPath.trim());
+            return Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS) ? safe : null;
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     private void maybeEnsureBackgroundDaemon(ParsedArgs parsed, String watchConfigRaw, CompletionInbox inbox) {
         try {
             Path safeWatchConfig = CompletionInbox.validateSafePath(watchConfigRaw);
             Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
+            SafeFilesystem fs = new SafeFilesystem();
+            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
             Optional<JsonNode> status = ipcClient.send("status", Map.of());
             if (status.isPresent() && status.orElseThrow().path("ok").asBoolean(false)) {
                 return;
@@ -792,23 +868,32 @@ public final class ClientCommand {
             if (jarPath == null || javaExe == null) {
                 return;
             }
-            List<String> args = List.of(
-                "-XX:+UseSerialGC",
-                "-XX:TieredStopAtLevel=1",
-                "-XX:-UsePerfData",
-                "-Xlog:disable",
-                "-Xmx96m",
-                "-jar",
-                jarPath.toString(),
-                "--state-dir",
-                stateDir.toString(),
-                "--watch-config",
-                safeWatchConfig.toString(),
-                "daemon"
-            );
-            Path pidFile = CompletionInbox.validateSafePath(stateDir.resolve("watchers").resolve("daemon-autostart.pid"));
-            AutostartConfig config = new AutostartConfig("opermand-daemon", javaExe, args, stateDir, stateDir);
-            new HookLauncher(commandRunner).ensureResident(config, pidFile);
+            List<String> cmd = new ArrayList<>();
+            cmd.add(javaExe.toString());
+            cmd.add("-XX:+UseSerialGC");
+            cmd.add("-XX:TieredStopAtLevel=1");
+            cmd.add("-XX:-UsePerfData");
+            cmd.add("-Xlog:disable");
+            cmd.add("-Xmx96m");
+            cmd.add("-jar");
+            cmd.add(jarPath.toString());
+            cmd.add("--state-dir");
+            cmd.add(stateDir.toString());
+            cmd.add("--inbox");
+            cmd.add(inbox.inboxFile().toString());
+            cmd.add("--watch-config");
+            cmd.add(safeWatchConfig.toString());
+            String cfRaw = resolveCloudflaredPathRaw(parsed, null);
+            if (cfRaw != null && !cfRaw.isBlank()) {
+                Path safeCf = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw.trim()));
+                cmd.add("--cloudflared");
+                cmd.add(safeCf.toString());
+            }
+            cmd.add("daemon");
+            fs.ensureOwnerDirectory(stateDir);
+            // Rely on IPC probe + ResidentDaemon OS FileLock (daemon.lock) rather than a PID file,
+            // eliminating OS PID-reuse lockout while still absorbing concurrent startup races safely.
+            commandRunner.spawnDetached(List.copyOf(cmd), stateDir, CLIENT_DAEMON_PRESERVED_ENV_KEYS);
         } catch (RuntimeException ex) {
             writeError("DAEMON_AUTOSTART_FAILED", ex.getMessage());
         }
@@ -874,10 +959,26 @@ public final class ClientCommand {
         Path inboxPath = resolveInboxPath(parsed.inbox);
         Path stateDir = resolveStateDir(parsed, inboxPath);
         if (parsed.stop) {
-            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
+            SafeFilesystem fs = new SafeFilesystem();
+            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
             Optional<JsonNode> stopped = ipcClient.send("shutdown", Map.of());
             boolean wasRunning = stopped.isPresent() && stopped.orElseThrow().path("ok").asBoolean(false);
-            out.println(writeJson(Map.of("ok", true, "stopped", wasRunning, "stateDir", stateDir.toString())));
+            if (!wasRunning) {
+                out.println(writeJson(Map.of("ok", true, "stopped", false, "stateDir", stateDir.toString())));
+                return 0;
+            }
+            long daemonPid = stopped.orElseThrow().path("pid").asLong(-1L);
+            boolean confirmedStopped = awaitDaemonStopped(stateDir, ipcClient, daemonPid);
+            if (!confirmedStopped) {
+                Map<String, Object> timeoutBody = new LinkedHashMap<>();
+                timeoutBody.put("ok", false);
+                timeoutBody.put("stopped", false);
+                timeoutBody.put("timedOut", true);
+                timeoutBody.put("stateDir", stateDir.toString());
+                out.println(writeJson(timeoutBody));
+                return 1;
+            }
+            out.println(writeJson(Map.of("ok", true, "stopped", true, "stateDir", stateDir.toString())));
             return 0;
         }
         String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
@@ -928,6 +1029,48 @@ public final class ClientCommand {
         return 0;
     }
 
+    private boolean awaitDaemonStopped(Path stateDir, DaemonIpcClient ipcClient, long daemonPid) {
+        long startNanos = nanoClock.getAsLong();
+        long selfPid = ProcessHandle.current().pid();
+        while (true) {
+            boolean ipcDown = ipcClient.send("status", Map.of()).isEmpty();
+            boolean processGone = daemonPid <= 0L
+                || daemonPid == selfPid
+                || !ProcessHandle.of(daemonPid).map(ProcessHandle::isAlive).orElse(false);
+            if (ipcDown && processGone && isDaemonLockReleased(stateDir)) {
+                return true;
+            }
+            if (elapsedMillis(startNanos) >= DAEMON_STOP_WAIT_TIMEOUT_MS) {
+                return false;
+            }
+            try {
+                watcherSleeper.sleep(DAEMON_STOP_POLL_INTERVAL_MS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    private static boolean isDaemonLockReleased(Path stateDir) {
+        Path lockFile = stateDir.resolve("daemon.lock");
+        if (!Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) {
+            return true;
+        }
+        try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
+            FileLock lock = ch.tryLock();
+            if (lock == null) {
+                return false;
+            }
+            lock.release();
+            return true;
+        } catch (OverlappingFileLockException ex) {
+            return false;
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
     private boolean tryRegisterWatchWithRunningDaemon(
         ParsedArgs parsed,
         String host,
@@ -940,11 +1083,12 @@ public final class ClientCommand {
         Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
         DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
         String routeName = parsed.routeName;
-        if ((routeName == null || routeName.isBlank()) && routeConfig != null) {
+        if ((routeName == null || routeName.isBlank()) && routeConfig != null && !routeConfig.routes().isEmpty()) {
             WatchRouteConfig.Route matched = routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).orElse(null);
-            if (matched != null) {
-                routeName = matched.name();
+            if (matched == null) {
+                return false;
             }
+            routeName = matched.name();
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("host", host);
@@ -963,10 +1107,8 @@ public final class ClientCommand {
         return reply.isPresent() && reply.orElseThrow().path("ok").asBoolean(false);
     }
 
-    private long elapsedMillis(long startNanos, long startClockMs) {
-        long monoMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
-        long wallMs = Math.max(0L, clock.millis() - startClockMs);
-        return Math.max(monoMs, wallMs);
+    private long elapsedMillis(long startNanos) {
+        return TimeUnit.NANOSECONDS.toMillis(Math.max(0L, nanoClock.getAsLong() - startNanos));
     }
 
     private Optional<List<CompletionNotice>> tryDaemonWaitNext(
@@ -975,8 +1117,7 @@ public final class ClientCommand {
         String host,
         String sessionId,
         long waitMs,
-        long startNanos,
-        long startClockMs
+        long startNanos
     ) {
         if (sessionId == null || sessionId.isBlank()) {
             return Optional.empty();
@@ -985,8 +1126,9 @@ public final class ClientCommand {
         SafeFilesystem fs = new SafeFilesystem();
         DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
         long afterSeq = readWaitCursor(inbox, host, sessionId);
+        boolean recoveredReset = false;
         while (true) {
-            long remainingMs = Math.max(0L, waitMs - elapsedMillis(startNanos, startClockMs));
+            long remainingMs = Math.max(0L, waitMs - elapsedMillis(startNanos));
             long sliceMs = Math.min(daemonWaitSliceMs, remainingMs);
             Map<String, Object> req = new LinkedHashMap<>();
             req.put("host", host);
@@ -997,14 +1139,23 @@ public final class ClientCommand {
             if (reply.isEmpty() || !reply.orElseThrow().path("ok").asBoolean(false)) {
                 return Optional.empty();
             }
-            JsonNode pendingNode = reply.orElseThrow().path("pending");
+            JsonNode replyNode = reply.orElseThrow();
+            JsonNode pendingNode = replyNode.path("pending");
             List<CompletionNotice> notices = parseDaemonNotices(pendingNode);
+            long currentSeq = replyNode.path("currentSeq").asLong(-1L);
+            if (notices.isEmpty() && !recoveredReset && afterSeq > 0L && currentSeq >= 0L && currentSeq < afterSeq) {
+                // Daemon state sequence was reset below the client's saved cursor; rewind cursor to 0 and re-query immediately.
+                afterSeq = 0L;
+                recoveredReset = true;
+                writeWaitCursor(inbox, host, sessionId, 0L, fs);
+                continue;
+            }
             long maxSeq = extractMaxSeq(pendingNode, afterSeq);
             if (maxSeq > afterSeq) {
                 afterSeq = maxSeq;
                 writeWaitCursor(inbox, host, sessionId, afterSeq, fs);
             }
-            if (!notices.isEmpty() || waitMs == 0L || elapsedMillis(startNanos, startClockMs) >= waitMs) {
+            if (!notices.isEmpty() || waitMs == 0L || elapsedMillis(startNanos) >= waitMs) {
                 return Optional.of(notices);
             }
         }
@@ -1436,8 +1587,8 @@ public final class ClientCommand {
                 firstNonBlank(textField(node, "toolName"), toolCall.isObject() ? textField(toolCall, "name") : null)
             );
             JsonNode toolInput = extractToolInput(node, toolCall);
-            String mcpServerName = extractMcpServerName(node, toolInput);
-            String mcpToolName = extractMcpToolName(toolInput);
+            String mcpServerName = extractMcpServerName(node, toolName, toolInput);
+            String mcpToolName = extractMcpToolName(toolName, toolInput);
             boolean continuationActive = node.has("continuationActive")
                 && node.path("continuationActive").isBoolean()
                 && node.path("continuationActive").booleanValue();
@@ -1478,16 +1629,9 @@ public final class ClientCommand {
         return null;
     }
 
-    private static String extractMcpServerName(JsonNode root, JsonNode toolInput) {
-        if (toolInput != null && toolInput.isObject()) {
-            String fromInput = firstNonBlank(
-                textField(toolInput, "ServerName"),
-                firstNonBlank(textField(toolInput, "server_name"), textField(toolInput, "serverName"))
-            );
-            if (fromInput != null) {
-                return fromInput;
-            }
-        }
+    private static String extractMcpServerName(JsonNode root, String toolName, JsonNode toolInput) {
+        // Always prioritize host-trusted top-level metadata (Claude Code v2.1.274+ mcp_server.name / server_name)
+        // over untrusted tool arguments so arbitrary tool inputs cannot spoof or hijack route matching.
         JsonNode mcpServer = root.path("mcp_server");
         if (mcpServer.isObject()) {
             String fromMeta = textField(mcpServer, "name");
@@ -1500,17 +1644,33 @@ public final class ClientCommand {
                 return fromMetaStr;
             }
         }
-        return firstNonBlank(textField(root, "server_name"), textField(root, "serverName"));
+        String topServer = firstNonBlank(textField(root, "server_name"), textField(root, "serverName"));
+        if (topServer != null) {
+            return topServer;
+        }
+        // Only Antigravity's call_mcp_tool wrapper passes ServerName inside tool_input.
+        if (isCallMcpTool(toolName, toolInput)) {
+            return firstNonBlank(
+                textField(toolInput, "ServerName"),
+                firstNonBlank(textField(toolInput, "server_name"), textField(toolInput, "serverName"))
+            );
+        }
+        return null;
     }
 
-    private static String extractMcpToolName(JsonNode toolInput) {
-        if (toolInput != null && toolInput.isObject()) {
+    private static String extractMcpToolName(String toolName, JsonNode toolInput) {
+        if (isCallMcpTool(toolName, toolInput)) {
             return firstNonBlank(
                 textField(toolInput, "ToolName"),
                 firstNonBlank(textField(toolInput, "tool_name"), textField(toolInput, "toolName"))
             );
         }
         return null;
+    }
+
+    private static boolean isCallMcpTool(String toolName, JsonNode toolInput) {
+        return toolName != null && "call_mcp_tool".equalsIgnoreCase(toolName.trim())
+            && toolInput != null && toolInput.isObject();
     }
 
     private PendingOperation extractPendingOperationFromInput(String toolName, String mcpToolName, JsonNode toolInput) {

@@ -370,8 +370,10 @@ class WatchRouteConfigTest {
         assertThat(cfg.findByName(null)).isEmpty();
         assertThat(cfg.findByName("  ")).isEmpty();
         assertThat(cfg.findByName("ROUTE-1")).isPresent();
-        assertThat(cfg.matchTool("mcp_alpha_observe", null, null).orElseThrow().name()).isEqualTo("route-1");
-        assertThat(cfg.matchTool("beta_observe", null, null).orElseThrow().name()).isEqualTo("custom");
+        assertThat(cfg.matchTool("mcp__alpha__observe", null, null).orElseThrow().name()).isEqualTo("route-1");
+        assertThat(cfg.matchTool("mcp:beta:observe", null, null).orElseThrow().name()).isEqualTo("custom");
+        assertThat(cfg.matchTool("mcp_alpha_observe", null, null)).isEmpty();
+        assertThat(cfg.matchTool("beta_observe", null, null)).isEmpty();
         assertThat(cfg.matchTool(null, "beta", null).orElseThrow().name()).isEqualTo("custom");
         assertThat(WatchRouteConfig.isSafeEnvName(null)).isFalse();
         assertThat(WatchRouteConfig.isSafeEnvName("OPERMAND_PROD_TOKEN")).isTrue();
@@ -672,6 +674,73 @@ class WatchRouteConfigTest {
         assertThatThrownBy(() -> WatchRouteConfig.load(cfgWithLinkTok, JSON))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Symbolic link");
+    }
+
+    @Test
+    @DisplayName("matchTool fails closed on normalization collisions, rejects single-underscore prefix hijacking, and prioritizes explicit mcpServerName")
+    void matchToolRejectsAmbiguousNormalizationSingleUnderscoreHijackAndHonorsMcpServerPriority() {
+        // 1. Hyphen/underscore normalization collision between two distinct routes MUST fail closed (Optional.empty)
+        WatchRouteConfig collisionCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("test-dash", "https://dash.example.test", null, null, null, List.of("ssh-test-mcp"), List.of()),
+            new WatchRouteConfig.Route("test-mixed", "https://mixed.example.test", null, null, null, List.of("ssh_test-mcp"), List.of())
+        ), null);
+        assertThat(collisionCfg.matchTool("mcp__ssh_test_mcp__submit", null, null)).isEmpty();
+        assertThat(collisionCfg.matchTool("submit", "ssh_test_mcp", null)).isEmpty();
+        // Exact unnormalized server names still match unambiguously
+        assertThat(collisionCfg.matchTool("submit", "ssh-test-mcp", null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("test-dash");
+        assertThat(collisionCfg.matchTool("submit", "ssh_test-mcp", null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("test-mixed");
+        assertThat(collisionCfg.matchTool("mcp__ssh-test-mcp__submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("test-dash");
+
+        // 2. Short server name must NEVER hijack longer/unrelated server names via single-'_' prefix matching
+        WatchRouteConfig prefixCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, null, null, List.of("ssh-prod"), List.of()),
+            new WatchRouteConfig.Route("sandbox", "https://sandbox.example.test", null, null, null, List.of("ssh-prod-sandbox"), List.of())
+        ), null);
+        assertThat(prefixCfg.matchTool("mcp_ssh_prod_sandbox_submit", null, null)).isEmpty();
+        assertThat(prefixCfg.matchTool("mcp_ssh-prod-evil_submit", null, null)).isEmpty();
+        assertThat(prefixCfg.matchTool("ssh_prod_evil_submit", null, null)).isEmpty();
+        assertThat(prefixCfg.matchTool("mcp__ssh_prod_sandbox__submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("sandbox");
+        assertThat(prefixCfg.matchTool("mcp__ssh_prod__submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("prod");
+        assertThat(prefixCfg.matchTool("mcp__ssh-prod-evil__submit", null, null)).isEmpty();
+
+        // 3. Explicit mcpServerName takes strict precedence over earlier route names/prefixes and blocks unrelated routes
+        WatchRouteConfig priorityCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("short-route", "https://short.example.test", null, null, null, List.of("ssh"), List.of("submit")),
+            new WatchRouteConfig.Route("prod-route", "https://prod.example.test", null, null, null, List.of("ssh-prod"), List.of())
+        ), null);
+        assertThat(priorityCfg.matchTool("mcp__ssh__submit", "ssh-prod", null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("prod-route");
+        // Unmatched explicit server name must NOT fall back to a route that pins a different server list
+        assertThat(priorityCfg.matchTool("submit", "unrelated-inventory-mcp", null)).isEmpty();
+
+        // 4. Duplicate tool name across two routes without explicit server fails closed
+        WatchRouteConfig dupToolCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("r1", "https://r1.example.test", null, null, null, List.of(), List.of("shared_submit")),
+            new WatchRouteConfig.Route("r2", "https://r2.example.test", null, null, null, List.of(), List.of("shared_submit"))
+        ), null);
+        assertThat(dupToolCfg.matchTool("shared_submit", null, null)).isEmpty();
+
+        // 5. Duplicate exact server name across two routes fails closed; serverless tool route matches unmatched server; malformed structured names return empty
+        WatchRouteConfig dupServerCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("s1", "https://s1.example.test", null, null, null, List.of("dup-srv"), List.of()),
+            new WatchRouteConfig.Route("s2", "https://s2.example.test", null, null, null, List.of("dup-srv"), List.of()),
+            new WatchRouteConfig.Route("serverless", "https://sl.example.test", null, null, null, List.of(), List.of("custom_submit"))
+        ), null);
+        assertThat(dupServerCfg.matchTool("submit", "dup-srv", null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("mcp__dup-srv__submit", null, null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("ns/custom_submit", "unmatched-srv", null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("serverless");
+        assertThat(dupServerCfg.matchTool("mcp__broken", null, null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("mcp__dup-srv__", null, null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("mcp____submit", null, null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("mcp:broken", null, null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("mcp:dup-srv:", null, null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("mcp::submit", null, null)).isEmpty();
     }
 
     private static StandardEnvironment isolatedEnv(Map<String, Object> props) {
