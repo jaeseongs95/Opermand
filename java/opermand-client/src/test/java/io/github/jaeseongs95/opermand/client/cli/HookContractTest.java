@@ -82,7 +82,9 @@ class HookContractTest {
         JsonNode agySidecar = JSON.readTree(readResource("/hooks/antigravity-sidecar.json"));
         assertThat(agySidecar.path("command").stringValue()).isEqualTo("java");
         assertThat(agySidecar.path("args").toString()).contains("-Xmx64m", "relay", "--host", "antigravity");
-        assertThat(agySidecar.path("restart_policy").stringValue()).isEqualTo("on-failure");
+        assertThat(agySidecar.path("restart_policy").stringValue()).isEqualTo("always");
+        assertThat(agySidecar.path("has_web_ui").booleanValue()).isFalse();
+        assertThat(agySidecar.path("agent_permissions").path("allows_user_interactions").booleanValue()).isFalse();
     }
 
     private static String readResource(String path) throws IOException {

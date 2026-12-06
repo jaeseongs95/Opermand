@@ -391,10 +391,262 @@ class ResidentDaemonAndRelayTest {
         assertThat(observedWaits).containsExactly(1_000L, 0L);
     }
 
+    @Test
+    @DisplayName("Claude --wait loops across multiple daemon wait_next slices, matches mcp_server.name & Codex '-'->'_', and isolates route tokens")
+    void claudeMultiSliceWaitMcpServerMetaCodexNormalizedMatchAndRouteTokenIsolation(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("state3");
+        Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
+        Path validTok = dir.resolve("valid.tok");
+        Files.writeString(validTok, "valid-route-token\n", StandardCharsets.UTF_8);
+        Path missingTok = dir.resolve("missing.tok");
+
+        WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("test", "https://test.opermand.test", validTok.toString(), null, null, List.of("ssh-test-mcp"), List.of()),
+            new WatchRouteConfig.Route("isolated", "https://isolated.opermand.test", missingTok.toString(), null, null, List.of("ssh-isolated-mcp"), List.of())
+        ), null);
+
+        // Codex CDX-14 normalizes '-' -> '_' in mcp__<server>__<tool>: must match "ssh-test-mcp"
+        assertThat(routeConfig.matchTool("mcp__ssh_test_mcp__submit", null, null))
+            .isPresent()
+            .get()
+            .extracting(WatchRouteConfig.Route::name)
+            .isEqualTo("test");
+
+        Clock clock = Clock.systemUTC();
+        SafeFilesystem fs = new SafeFilesystem();
+        CompletionInbox inbox = new CompletionInbox(inboxFile, JSON, clock);
+
+        AtomicInteger isolatedObserverCalls = new AtomicInteger();
+        OperationObserver observer = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String authHeader, String id, long waitMs) {
+                if (origin.toString().contains("isolated")) {
+                    isolatedObserverCalls.incrementAndGet();
+                }
+                return new ObservedOperation(id, null, "srv-1", "PENDING", false, null, null, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String authHeader, String key, long waitMs) {
+                return new ObservedOperation(OP_ID, key, "srv-1", "PENDING", false, null, null, false);
+            }
+
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String authHeader, List<BatchWatchTarget> targets, long waitMs) {
+                if (origin.toString().contains("isolated")) {
+                    isolatedObserverCalls.incrementAndGet();
+                }
+                return new BatchWatchResult(true, List.of(), false);
+            }
+        };
+
+        CommandRunner noopRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { throw new AssertionError("Should register with daemon"); }
+        };
+
+        // Even with global OPERMAND_DEVICE_TOKEN set, "isolated" route with missing tokenFile must NOT leak global token.
+        StandardEnvironment env = envOf(Map.of("OPERMAND_DEVICE_TOKEN", "global-fallback-secret"));
+        CompletionWaker waker = new CompletionWaker(env, JSON, noopRunner);
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-daemon3-");
+
+        Path watchConfigFile = dir.resolve("watch3.json");
+        Files.writeString(watchConfigFile, """
+            {
+              "routes": [
+                {
+                  "name": "test",
+                  "origin": "https://test.opermand.test",
+                  "tokenFile": "%s",
+                  "servers": ["ssh-test-mcp"],
+                  "tools": []
+                }
+              ]
+            }
+            """.formatted(validTok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
+
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, routeConfig, observer, waker, inbox, env, clock, fs, exec, JSON
+        ).orElseThrow()) {
+            // 1. Explicit tokenFile missing -> must NOT call observer with OPERMAND_DEVICE_TOKEN
+            daemon.store().registerWatch("isolated", "codex", CODEX_SESSION, OP_ID, null, "srv-1");
+            daemon.pollOnce(20L);
+            assertThat(isolatedObserverCalls.get()).isZero();
+
+            // 2. Claude Code v2.1.274+ object mcp_server.name registers watch on "test" route
+            String claudePostToolStdin = """
+                {
+                  "session_id": "%s",
+                  "hook_event_name": "PostToolUse",
+                  "tool_name": "mcp__alias__submit",
+                  "mcp_server": { "name": "ssh-test-mcp", "source": "user" },
+                  "tool_input": { "operationKey": "claude_mcp_meta_key_0001", "target": "srv-1" }
+                }
+                """.formatted(CLAUDE_SESSION);
+            CliOutput postOut = runCliWithSlice(
+                new String[]{"--host", "claude-code", "--inbox", inboxFile.toString(),
+                    "--state-dir", stateDir.toString(), "--watch-config", watchConfigFile.toString()},
+                claudePostToolStdin, env, noopRunner, 30L
+            );
+            assertThat(postOut.exitCode()).isZero();
+            assertThat(daemon.store().hasActiveWatchesForSession("claude-code", CLAUDE_SESSION)).isTrue();
+
+            // 3. Multi-slice wait_next: slice=25ms, total wait=1500ms; record terminal notice after ~90ms (> 3 slices)
+            java.util.concurrent.CompletableFuture<CliOutput> waiterFuture = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                runCliWithSlice(
+                    new String[]{"--host", "claude-code", "--session", CLAUDE_SESSION, "--wait", "--wait-timeout-ms", "1500",
+                        "--inbox", inboxFile.toString(), "--state-dir", stateDir.toString()},
+                    "", env, noopRunner, 25L
+                )
+            );
+            Thread.sleep(90L);
+            daemon.store().recordTerminalNotice("test", "claude-code", CLAUDE_SESSION, "c".repeat(48), "claude_mcp_meta_key_0001", "srv-1", "COMPLETED", 0);
+            CliOutput woken = waiterFuture.get(5, TimeUnit.SECONDS);
+            assertThat(woken.exitCode()).isEqualTo(2);
+            assertThat(woken.stderr()).contains("[Opermand completion notice]", "c".repeat(48));
+
+            // While ResidentDaemon is running, SessionStart must NOT spawn a duplicate daemon
+            List<List<String>> spawnedWhenRunning = new java.util.ArrayList<>();
+            CommandRunner spyRunner = new CommandRunner() {
+                @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+                @Override public long spawnDetached(List<String> command, Path workDir) {
+                    spawnedWhenRunning.add(List.copyOf(command));
+                    return 9001L;
+                }
+            };
+            Path fakeJar = dir.resolve("opermand-client.jar");
+            Files.writeString(fakeJar, "jar", StandardCharsets.UTF_8);
+            env.getPropertySources().addFirst(new MapPropertySource("jarProp", Map.of("OPERMAND_CLIENT_JAR", fakeJar.toString())));
+            CliOutput sessionStartRunning = runCli(
+                new String[]{"--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchConfigFile.toString(), "--host", "antigravity", "--event", "SessionStart"},
+                "{\"conversationId\":\"" + AGY_SESSION + "\",\"hookEventName\":\"SessionStart\"}",
+                env,
+                spyRunner
+            );
+            assertThat(sessionStartRunning.exitCode()).isZero();
+            assertThat(spawnedWhenRunning).isEmpty();
+        }
+
+        // Once ResidentDaemon is stopped, SessionStart silently auto-starts the background daemon
+        List<List<String>> spawnedWhenStopped = new java.util.ArrayList<>();
+        CommandRunner spyStoppedRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) {
+                spawnedWhenStopped.add(List.copyOf(command));
+                return 9002L;
+            }
+        };
+        Path fakeJar2 = dir.resolve("opermand-client-2.jar");
+        Files.writeString(fakeJar2, "jar", StandardCharsets.UTF_8);
+        StandardEnvironment stoppedEnv = new StandardEnvironment();
+        stoppedEnv.getPropertySources().addFirst(new MapPropertySource("stoppedTest", Map.of(
+            "OPERMAND_STATE_DIR", stateDir.toString(),
+            "OPERMAND_CLIENT_JAR", fakeJar2.toString()
+        )));
+        CliOutput sessionStartStopped = runCli(
+            new String[]{"--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchConfigFile.toString(), "--host", "antigravity", "--event", "SessionStart"},
+            "{\"conversationId\":\"" + AGY_SESSION + "\",\"hookEventName\":\"SessionStart\"}",
+            stoppedEnv,
+            spyStoppedRunner
+        );
+        assertThat(sessionStartStopped.exitCode()).isZero();
+        assertThat(spawnedWhenStopped).hasSize(1);
+        assertThat(spawnedWhenStopped.getFirst()).contains("daemon", "--watch-config", watchConfigFile.toString());
+    }
+
+    @Test
+    @DisplayName("Antigravity sidecar relay wakes immediately via long-poll claim_wake and releases lease on error/transient failure without 30s stall")
+    void sidecarLongPollInstantWakeAndCrashLeaseRelease(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("state-fast");
+        Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
+        Path fakeAgentApi = dir.resolve("language_server.exe");
+        Files.writeString(fakeAgentApi, "bin", StandardCharsets.UTF_8);
+
+        Clock clock = Clock.systemUTC();
+        SafeFilesystem fs = new SafeFilesystem();
+        CompletionInbox inbox = new CompletionInbox(inboxFile, JSON, clock);
+        WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(), null);
+        OperationObserver noopObserver = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        StandardEnvironment agyEnv = envOf(Map.of(
+            "ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi.toString(),
+            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-secret"
+        ));
+
+        AtomicInteger sendCalls = new AtomicInteger();
+        CommandRunner flakyThenOkRunner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                int call = sendCalls.incrementAndGet();
+                if (call == 1) {
+                    throw new LinkageError("Simulated overwritten JAR classload error");
+                }
+                if (call == 2) {
+                    return new CommandResult(1, "", "transient server restart");
+                }
+                return new CommandResult(0, "ok", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workDir) {
+                return 0L;
+            }
+        };
+        CompletionWaker waker = new CompletionWaker(agyEnv, JSON, flakyThenOkRunner);
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-fast-wake-");
+
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, routeConfig, noopObserver, waker, inbox, agyEnv, clock, fs, exec, JSON
+        ).orElseThrow()) {
+            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, JSON, fs);
+            AntigravitySidecarRelay relay = new AntigravitySidecarRelay(ipcClient, waker, null);
+
+            // 1. Long-polling claimNextWake wakes immediately (< 500ms) even with 15s waitMs
+            long t0 = System.nanoTime();
+            java.util.concurrent.CompletableFuture<java.util.Optional<DaemonStateStore.NoticeEntry>> claimFuture =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> daemon.store().claimNextWake("antigravity", 8_000L, 15_000L));
+            Thread.sleep(60L);
+            DaemonStateStore.RecordOutcome rec1 = daemon.store().recordTerminalNotice(
+                "test", "antigravity", AGY_SESSION, "d".repeat(48), "fast_wake_key_0001", "default", "COMPLETED", 0
+            );
+            java.util.Optional<DaemonStateStore.NoticeEntry> fastClaimed = claimFuture.get(2, TimeUnit.SECONDS);
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            assertThat(fastClaimed).isPresent();
+            assertThat(elapsedMs).isLessThan(1_500L);
+            daemon.store().releaseWakeLease(rec1.notice().receipt(), 0L, "TEST_RESET");
+
+            // 2. Relay attempt #1 throws LinkageError -> releases lease (500ms), attempt #2 gets exitCode=1 -> retries (1500ms), attempt #3 succeeds!
+            org.assertj.core.api.Assertions.assertThatThrownBy(relay::pollOnce).isInstanceOf(LinkageError.class);
+            Thread.sleep(550L);
+            assertThat(relay.pollOnce()).isTrue(); // attempt #2: transient exitCode=1 -> schedules 1.5s retry
+            Thread.sleep(1_550L);
+            assertThat(relay.pollOnce()).isTrue(); // attempt #3: exitCode=0 -> REQUESTED!
+            assertThat(sendCalls.get()).isEqualTo(3);
+
+            JsonNode lastWake = JSON.readTree(Files.readString(stateDir.resolve("watchers").resolve("last-wake.json"), StandardCharsets.UTF_8));
+            assertThat(lastWake.path("state").asString()).isEqualTo("requested");
+
+            // 3. Authenticated daemon --stop triggers shutdown cleanly
+            CliOutput stopOut = runCli(
+                new String[]{"daemon", "--stop", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()},
+                "", agyEnv, flakyThenOkRunner
+            );
+            assertThat(stopOut.exitCode()).isZero();
+            assertThat(JSON.readTree(stopOut.stdout()).path("stopped").asBoolean()).isTrue();
+        }
+    }
+
     private record CliOutput(int exitCode, String stdout, String stderr) {
     }
 
     private CliOutput runCli(String[] args, String stdin, StandardEnvironment env, CommandRunner runner) {
+        return runCliWithSlice(args, stdin, env, runner, ClientCommand.DEFAULT_DAEMON_WAIT_SLICE_MS);
+    }
+
+    private CliOutput runCliWithSlice(String[] args, String stdin, StandardEnvironment env, CommandRunner runner, long sliceMs) {
         ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
         ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
         UploadTransport unusedUpload = new UploadTransport() {
@@ -410,7 +662,7 @@ class ResidentDaemonAndRelayTest {
         ClientCommand cmd = new ClientCommand(
             env,
             JSON,
-            Clock.fixed(Instant.parse("2026-12-04T06:00:00Z"), ZoneOffset.UTC),
+            Clock.systemUTC(),
             new PrintStream(outBuf, true, StandardCharsets.UTF_8),
             new PrintStream(errBuf, true, StandardCharsets.UTF_8),
             new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)),
@@ -418,7 +670,8 @@ class ResidentDaemonAndRelayTest {
             unusedObserver,
             new Sha256Digester(),
             runner,
-            ms -> {}
+            Thread::sleep,
+            sliceMs
         );
         int code = cmd.run(args);
         return new CliOutput(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));

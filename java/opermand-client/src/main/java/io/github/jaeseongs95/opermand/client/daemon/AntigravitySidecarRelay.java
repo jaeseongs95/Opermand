@@ -25,8 +25,11 @@ public final class AntigravitySidecarRelay {
     private static final Pattern UUID_PATTERN = Pattern.compile(
         "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
     );
-    private static final long DEFAULT_LEASE_MS = 30_000L;
-    private static final long DEFAULT_POLL_INTERVAL_MS = 1_000L;
+    private static final long DEFAULT_LEASE_MS = 8_000L;
+    private static final long DEFAULT_WAIT_MS = 15_000L;
+    private static final long DISCONNECTED_RETRY_MS = 500L;
+    private static final long TRANSIENT_WAKE_RETRY_DELAY_MS = 1_500L;
+    private static final int MAX_TRANSIENT_WAKE_ATTEMPTS = 4;
 
     private final DaemonIpcClient ipcClient;
     private final CompletionWaker waker;
@@ -36,25 +39,62 @@ public final class AntigravitySidecarRelay {
         this.ipcClient = Objects.requireNonNull(ipcClient, "ipcClient");
         this.waker = Objects.requireNonNull(waker, "waker");
         this.explicitExecutable = explicitExecutable;
+        // Eagerly resolve wake result types at startup before claiming any wake lease
+        Objects.requireNonNull(CompletionWaker.WakeResult.deferred("WARMUP"));
     }
 
-    /** Executes one claim-and-dispatch cycle; returns true if a leased notice was processed. */
+    /** Executes one immediate non-blocking claim-and-dispatch cycle; returns true if a leased notice was processed. */
     public boolean pollOnce() {
-        Optional<JsonNode> replyOpt = ipcClient.send("claim_wake", Map.of("host", "antigravity", "leaseMs", DEFAULT_LEASE_MS));
+        return pollOnce(0L).processed();
+    }
+
+    private record PollOutcome(boolean daemonConnected, boolean processed) {
+    }
+
+    private PollOutcome pollOnce(long waitMs) {
+        long clampedWait = Math.clamp(waitMs, 0L, 25_000L);
+        Optional<JsonNode> replyOpt = ipcClient.send(
+            "claim_wake",
+            Map.of("host", "antigravity", "leaseMs", DEFAULT_LEASE_MS, "waitMs", clampedWait)
+        );
         if (replyOpt.isEmpty()) {
-            return false;
+            return new PollOutcome(false, false);
         }
         JsonNode reply = replyOpt.orElseThrow();
         if (!reply.path("ok").asBoolean(false) || !reply.path("hasNotice").asBoolean(false)) {
-            return false;
+            return new PollOutcome(true, false);
         }
         String sessionId = reply.path("sessionId").asString("");
         String receipt = reply.path("receipt").asString("");
+        int wakeAttempts = reply.path("wakeAttempts").asInt(1);
         if (!UUID_PATTERN.matcher(sessionId).matches() || !UUID_PATTERN.matcher(receipt).matches()) {
             ipcClient.send("report_wake", Map.of("receipt", receipt, "wakeState", "FAILED", "reason", "INVALID_WAKE_UUID"));
-            return true;
+            return new PollOutcome(true, true);
         }
-        CompletionWaker.WakeResult result = waker.wake("antigravity", sessionId, receipt, explicitExecutable);
+        CompletionWaker.WakeResult result;
+        try {
+            result = waker.wake("antigravity", sessionId, receipt, explicitExecutable);
+        } catch (Throwable err) {
+            try {
+                ipcClient.send(
+                    "release_wake",
+                    Map.of("receipt", receipt, "retryAfterMs", 500L, "reason", err.getClass().getSimpleName())
+                );
+            } catch (Throwable releaseErr) {
+                err.addSuppressed(releaseErr);
+            }
+            throw err;
+        }
+        if ("unknown".equals(result.state()) && wakeAttempts < MAX_TRANSIENT_WAKE_ATTEMPTS) {
+            Map<String, Object> releaseReq = new java.util.LinkedHashMap<>();
+            releaseReq.put("receipt", receipt);
+            releaseReq.put("retryAfterMs", TRANSIENT_WAKE_RETRY_DELAY_MS);
+            if (result.reasonCode() != null) {
+                releaseReq.put("reason", result.reasonCode());
+            }
+            ipcClient.send("release_wake", releaseReq);
+            return new PollOutcome(true, true);
+        }
         String mapped = switch (result.state()) {
             case "requested" -> "REQUESTED";
             case "deferred" -> "DEFERRED";
@@ -68,17 +108,17 @@ public final class AntigravitySidecarRelay {
             report.put("reason", result.reasonCode());
         }
         ipcClient.send("report_wake", report);
-        return true;
+        return new PollOutcome(true, true);
     }
 
-    /** Runs the relay loop until {@code stopLatch} is counted down or the thread is interrupted. */
+    /** Runs the long-polling relay loop until {@code stopLatch} is counted down or the thread is interrupted. */
     public void runUntilStopped(CountDownLatch stopLatch, long pollIntervalMs) {
-        long interval = Math.max(100L, pollIntervalMs <= 0L ? DEFAULT_POLL_INTERVAL_MS : pollIntervalMs);
+        long waitMs = pollIntervalMs > 0L ? Math.clamp(pollIntervalMs, 100L, 25_000L) : DEFAULT_WAIT_MS;
         while (stopLatch.getCount() > 0L) {
-            boolean processed = pollOnce();
-            if (!processed) {
+            PollOutcome outcome = pollOnce(waitMs);
+            if (!outcome.daemonConnected()) {
                 try {
-                    if (stopLatch.await(interval, TimeUnit.MILLISECONDS)) {
+                    if (stopLatch.await(DISCONNECTED_RETRY_MS, TimeUnit.MILLISECONDS)) {
                         return;
                     }
                 } catch (InterruptedException ex) {

@@ -340,34 +340,106 @@ public final class DaemonStateStore implements Closeable {
         }
     }
 
+    private static final int MAX_WAKE_ATTEMPTS = 4;
+
     /**
      * Atomically claims at most one pending wake notice for {@code host}, transitioning
      * {@code PENDING -> DISPATCHING} (or reclaiming an expired {@code DISPATCHING} lease) to prevent double-wakeups.
      */
     public Optional<NoticeEntry> claimNextWake(String host, long leaseMs) {
+        return claimNextWake(host, leaseMs, 0L);
+    }
+
+    /**
+     * Long-polling variant of {@link #claimNextWake(String, long)} that blocks up to {@code waitMs}
+     * until a claimable notice becomes available (waking immediately on {@code recordTerminalNotice}
+     * or {@code releaseWakeLease}).
+     */
+    public Optional<NoticeEntry> claimNextWake(String host, long leaseMs, long waitMs) {
         validateHost(host);
         long clampedLeaseMs = Math.clamp(leaseMs, 1_000L, 120_000L);
+        long clampedWaitMs = Math.clamp(waitMs, 0L, 60_000L);
+        long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(clampedWaitMs);
         synchronized (monitor) {
-            Instant now = clock.instant();
-            for (NoticeEntry n : noticesByReceipt.values()) {
-                if (n.ackedAt() != null || !n.host().equals(host)) {
-                    continue;
+            while (true) {
+                Instant now = clock.instant();
+                long nearestExpiryWaitMs = 1_000L;
+                for (NoticeEntry n : noticesByReceipt.values()) {
+                    if (n.ackedAt() != null || !n.host().equals(host)) {
+                        continue;
+                    }
+                    boolean claimable = "PENDING".equals(n.wakeState())
+                        || ("DISPATCHING".equals(n.wakeState()) && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && isLeaseExpired(n.wakeLeaseUntil(), now));
+                    if (claimable) {
+                        NoticeEntry claimed = new NoticeEntry(
+                            n.seq(), n.receipt(), n.claim(), n.routeName(), n.host(), n.sessionId(),
+                            n.requestId(), n.operationKey(), n.target(), n.outcome(), n.exitCode(), n.terminal(),
+                            n.createdAt(), "DISPATCHING", now.plusMillis(clampedLeaseMs).toString(),
+                            n.wakeAttempts() + 1, n.wakeReason(), n.ackedAt()
+                        );
+                        applyAndPersistLocked("UPSERT_NOTICE", claimed);
+                        return Optional.of(claimed);
+                    }
+                    if ("DISPATCHING".equals(n.wakeState()) && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && n.wakeLeaseUntil() != null) {
+                        try {
+                            long untilMs = Math.max(1L, Instant.parse(n.wakeLeaseUntil()).toEpochMilli() - now.toEpochMilli());
+                            nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
+                        } catch (RuntimeException parseEx) {
+                            Objects.requireNonNull(parseEx);
+                            nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, 1_000L);
+                        }
+                    }
                 }
-                boolean claimable = "PENDING".equals(n.wakeState())
-                    || ("DISPATCHING".equals(n.wakeState()) && n.wakeAttempts() < 2 && isLeaseExpired(n.wakeLeaseUntil(), now));
-                if (!claimable) {
-                    continue;
+                if (clampedWaitMs == 0L) {
+                    return Optional.empty();
                 }
-                NoticeEntry claimed = new NoticeEntry(
-                    n.seq(), n.receipt(), n.claim(), n.routeName(), n.host(), n.sessionId(),
-                    n.requestId(), n.operationKey(), n.target(), n.outcome(), n.exitCode(), n.terminal(),
-                    n.createdAt(), "DISPATCHING", now.plusMillis(clampedLeaseMs).toString(),
-                    n.wakeAttempts() + 1, n.wakeReason(), n.ackedAt()
-                );
-                applyAndPersistLocked("UPSERT_NOTICE", claimed);
-                return Optional.of(claimed);
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    return Optional.empty();
+                }
+                long remainingMs = Math.max(1L, (remainingNanos + 999_999L) / 1_000_000L);
+                try {
+                    monitor.wait(Math.min(remainingMs, nearestExpiryWaitMs));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return Optional.empty();
+                }
             }
-            return Optional.empty();
+        }
+    }
+
+    /**
+     * Releases or shortens an active {@code DISPATCHING} lease on transient error/crash recovery so a healthy
+     * relay can retry after {@code retryAfterMs} without waiting out the full lease duration.
+     */
+    public Optional<NoticeEntry> releaseWakeLease(String receipt, long retryAfterMs, String reason) {
+        Objects.requireNonNull(receipt, "receipt");
+        long boundedDelayMs = Math.clamp(retryAfterMs, 0L, 30_000L);
+        synchronized (monitor) {
+            NoticeEntry current = noticesByReceipt.get(receipt);
+            if (current == null || current.ackedAt() != null || !"DISPATCHING".equals(current.wakeState())) {
+                return Optional.empty();
+            }
+            if (current.wakeAttempts() >= MAX_WAKE_ATTEMPTS) {
+                NoticeEntry exhausted = new NoticeEntry(
+                    current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
+                    current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
+                    current.createdAt(), "FAILED", null, current.wakeAttempts(), reason, current.ackedAt()
+                );
+                applyAndPersistLocked("UPSERT_NOTICE", exhausted);
+                return Optional.of(exhausted);
+            }
+            Instant retryAt = clock.instant().plusMillis(boundedDelayMs);
+            String nextState = boundedDelayMs == 0L ? "PENDING" : "DISPATCHING";
+            String nextLease = boundedDelayMs == 0L ? null : retryAt.toString();
+            NoticeEntry updated = new NoticeEntry(
+                current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
+                current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
+                current.createdAt(), nextState, nextLease, current.wakeAttempts(), reason, current.ackedAt()
+            );
+            applyAndPersistLocked("UPSERT_NOTICE", updated);
+            monitor.notifyAll();
+            return Optional.of(updated);
         }
     }
 

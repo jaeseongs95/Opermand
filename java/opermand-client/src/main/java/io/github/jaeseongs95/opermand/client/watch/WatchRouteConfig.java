@@ -157,7 +157,7 @@ public final class WatchRouteConfig {
                 }
             }
         }
-        // 2. Server name match (Antigravity ServerName / mcp:<server>:<tool> or mcp__<server>__<tool>)
+        // 2. Exact server name match (Antigravity ServerName / mcp:<server>:<tool> or mcp__<server>__<tool>)
         for (Route route : routes) {
             for (String configuredServer : route.servers()) {
                 String lower = configuredServer.toLowerCase(Locale.ROOT);
@@ -165,14 +165,36 @@ public final class WatchRouteConfig {
                     return Optional.of(route);
                 }
                 for (String candidate : candidates) {
-                    if (candidate.startsWith("mcp__" + lower + "__") || candidate.startsWith("mcp_" + lower + "_")
-                        || candidate.startsWith("mcp:" + lower + ":") || candidate.startsWith(lower + "_")) {
+                    if (matchesServerPrefix(candidate, lower)) {
+                        return Optional.of(route);
+                    }
+                }
+            }
+        }
+        // 3. Normalized hyphen/underscore server name match (Codex CDX-14 normalizes '-' -> '_' in mcp__<server>__<tool>)
+        String serverNorm = serverLower != null ? serverLower.replace('-', '_') : null;
+        for (Route route : routes) {
+            for (String configuredServer : route.servers()) {
+                String norm = configuredServer.toLowerCase(Locale.ROOT).replace('-', '_');
+                if (serverNorm != null && serverNorm.equals(norm)) {
+                    return Optional.of(route);
+                }
+                for (String candidate : candidates) {
+                    String candNorm = candidate.replace('-', '_');
+                    if (matchesServerPrefix(candNorm, norm)) {
                         return Optional.of(route);
                     }
                 }
             }
         }
         return Optional.empty();
+    }
+
+    private static boolean matchesServerPrefix(String candidate, String serverName) {
+        return candidate.startsWith("mcp__" + serverName + "__")
+            || candidate.startsWith("mcp_" + serverName + "_")
+            || candidate.startsWith("mcp:" + serverName + ":")
+            || candidate.startsWith(serverName + "_");
     }
 
     private static List<String> readStringList(JsonNode node) {

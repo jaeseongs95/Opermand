@@ -80,21 +80,23 @@ java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --ro
 
 Instead of spawning one short-lived JVM per pending operation, you can run a single OS-resident completion daemon per user account:
 
-1. Start the resident daemon with your static `completion-watch.json` (optionally register OS login startup via `autostart register`):
+1. Start the resident daemon with your static `completion-watch.json` (optionally register OS login startup via `autostart register`; when `--watch-config` is configured on `SessionStart`, the hook also launches the resident daemon automatically in the background using `javaw.exe` on Windows when not already running, and `daemon --stop` requests a clean authenticated shutdown):
 
 ```sh
 java -jar opermand-client.jar --watch-config /path/to/completion-watch.json daemon
+# Stop a running daemon cleanly over authenticated local IPC before replacing the JAR:
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json daemon --stop
 ```
 
-   The daemon holds an OS `daemon.lock` singleton lock, persists watches and notices in a CRC32C append-only WAL plus fsynced snapshots under the owner-only state directory, multiplexes up to 64 active watches per route over `POST /api/operations/watch` (falling back automatically to per-operation endpoints on older servers), and exposes an authenticated local IPC socket (`AF_UNIX`, or ephemeral `127.0.0.1` fallback when the socket path exceeds OS limits) that rejects dynamic origin, token, or executable overrides.
+   The daemon holds an OS `daemon.lock` singleton lock, persists watches and notices in a CRC32C append-only WAL plus fsynced snapshots under the owner-only state directory, multiplexes up to 64 active watches per route over `POST /api/operations/watch` (falling back automatically to per-operation endpoints on older servers), isolates route-pinned `tokenFile`/`tokenEnv` credentials without falling back to global tokens, and exposes an authenticated local IPC socket (`AF_UNIX`, or ephemeral `127.0.0.1` fallback when the socket path exceeds OS limits) that rejects dynamic origin, token, or executable overrides.
 
-2. For idle-session wakeups in the Antigravity Desktop App, register the embedded `hooks/antigravity-sidecar.json` template as an [Antigravity App Sidecar](https://antigravity.google/docs/sidecars) pointing `${OPERMAND_CLIENT_JAR}` to your verified `opermand-client.jar`:
+2. For idle-session wakeups in the Antigravity Desktop App, register the embedded `hooks/antigravity-sidecar.json` template (`"restart_policy": "always"`, `"has_web_ui": false`) as an [Antigravity App Sidecar](https://antigravity.google/docs/sidecars) pointing `${OPERMAND_CLIENT_JAR}` to your verified `opermand-client.jar`:
 
 ```sh
 java -Xmx64m -jar /path/to/opermand-client.jar relay --host antigravity
 ```
 
-   The sidecar relay holds zero Opermand tokens and opens zero outbound network connections. It claims leased `antigravity` notices over the local authenticated IPC socket and invokes `agentapi send-message` using the Antigravity App's own injected `ANTIGRAVITY_AGENTAPI_EXE`, `ANTIGRAVITY_LS_ADDRESS`, and `ANTIGRAVITY_CSRF_TOKEN` environment variables.
+   The sidecar relay holds zero Opermand tokens and opens zero outbound network connections. It long-polls the local authenticated IPC socket for leased `antigravity` notices (releasing leases immediately on unexpected errors and retrying transient delivery failures with bounded backoff) and invokes `agentapi send-message` using the Antigravity App's own injected `ANTIGRAVITY_AGENTAPI_EXE`, `ANTIGRAVITY_LS_ADDRESS`, and `ANTIGRAVITY_CSRF_TOKEN` environment variables.
 
 3. Verify the running daemon and sidecar relay health:
 

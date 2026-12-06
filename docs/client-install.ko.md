@@ -80,21 +80,23 @@ java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --ro
 
 대기 작업마다 단기 JVM을 띄우는 대신 사용자 계정당 단일 OS 상주 완료 데몬을 실행할 수 있습니다:
 
-1. 정적 `completion-watch.json`을 지정해 상주 데몬을 시작합니다(필요 시 `autostart register`로 OS 로그인 자동 시작 등록):
+1. 정적 `completion-watch.json`을 지정해 상주 데몬을 시작합니다(필요 시 `autostart register`로 OS 로그인 자동 시작 등록; `SessionStart`에 `--watch-config`가 연결된 경우 미기동 시 Windows `javaw.exe` 무창 백그라운드로 데몬을 자동 기동하며, JAR 교체 전에는 `daemon --stop`으로 인증된 정상 종료를 요청할 수 있습니다):
 
 ```sh
 java -jar opermand-client.jar --watch-config /path/to/completion-watch.json daemon
+# JAR 교체 전 인증된 로컬 IPC로 실행 중인 데몬을 정상 종료합니다:
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json daemon --stop
 ```
 
-   데몬은 OS `daemon.lock` 단일 인스턴스 잠금을 유지하고, 소유자 전용 상태 디렉터리에 CRC32C 추가 전용 WAL 및 fsync 스냅샷으로 감시·완료 공지를 영속화합니다. route당 최대 64개 활성 감시를 `POST /api/operations/watch` 하나로 다중화하며(구버전 서버에서는 작업별 엔드포인트로 자동 폴백), 인증된 로컬 IPC 소켓(`AF_UNIX`, OS 경로 길이 제한 초과 시 임시 `127.0.0.1` 폴백)에서 동적 origin·토큰·실행 파일 덮어쓰기를 거부합니다.
+   데몬은 OS `daemon.lock` 단일 인스턴스 잠금을 유지하고, 소유자 전용 상태 디렉터리에 CRC32C 추가 전용 WAL 및 fsync 스냅샷으로 감시·완료 공지를 영속화합니다. route당 최대 64개 활성 감시를 `POST /api/operations/watch` 하나로 다중화하며(구버전 서버에서는 작업별 엔드포인트로 자동 폴백), route에 명시된 `tokenFile`/`tokenEnv`가 실패하더라도 전역 토큰으로 폴백하지 않아 오리진 간 자격을 격리하고, 인증된 로컬 IPC 소켓(`AF_UNIX`, OS 경로 길이 제한 초과 시 임시 `127.0.0.1` 폴백)에서 동적 origin·토큰·실행 파일 덮어쓰기를 거부합니다.
 
-2. Antigravity 데스크톱 앱에서 유휴 대화를 즉시 깨우려면 내장 `hooks/antigravity-sidecar.json` 템플릿의 `${OPERMAND_CLIENT_JAR}`를 검증된 `opermand-client.jar` 경로로 지정해 [Antigravity App Sidecar](https://antigravity.google/docs/sidecars)로 등록합니다:
+2. Antigravity 데스크톱 앱에서 유휴 대화를 즉시 깨우려면 내장 `hooks/antigravity-sidecar.json` 템플릿(`"restart_policy": "always"`, `"has_web_ui": false`)의 `${OPERMAND_CLIENT_JAR}`를 검증된 `opermand-client.jar` 경로로 지정해 [Antigravity App Sidecar](https://antigravity.google/docs/sidecars)로 등록합니다:
 
 ```sh
 java -Xmx64m -jar /path/to/opermand-client.jar relay --host antigravity
 ```
 
-   Sidecar 릴레이는 Opermand 토큰을 일절 보유하지 않으며 외부 네트워크 소켓을 열지 않습니다. 인증된 로컬 IPC 소켓으로 `antigravity` 깨우기 임대를 받아 Antigravity 앱이 자체 주입한 `ANTIGRAVITY_AGENTAPI_EXE`·`ANTIGRAVITY_LS_ADDRESS`·`ANTIGRAVITY_CSRF_TOKEN` 환경으로 `agentapi send-message`를 호출합니다.
+   Sidecar 릴레이는 Opermand 토큰을 일절 보유하지 않으며 외부 네트워크 소켓을 열지 않습니다. 인증된 로컬 IPC 소켓을 조건변수 기반으로 long-poll하여 완료 공지 발생 즉시 깨우기 임대를 수령하고(예기치 못한 오류 시 임대를 즉시 반납하며 일시적 발송 실패는 제한된 백오프로 재시도), Antigravity 앱이 자체 주입한 `ANTIGRAVITY_AGENTAPI_EXE`·`ANTIGRAVITY_LS_ADDRESS`·`ANTIGRAVITY_CSRF_TOKEN` 환경으로 `agentapi send-message`를 호출합니다.
 
 3. 상주 데몬과 Sidecar 릴레이 상태를 확인합니다:
 
