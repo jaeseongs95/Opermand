@@ -91,8 +91,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> CURL_UNSAFE_FLAGS = Set.of("-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
         "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config", "-D", "--dump-header", "-c", "--cookie-jar",
         "--trace", "--trace-ascii", "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config");
-    private static final Set<String> WGET_UNSAFE_FLAGS = Set.of("-O", "--output-document", "-P", "--directory-prefix", "--post-data", "--post-file", "--method",
-        "-i", "--input-file", "--config");
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "--compress-program");
     private static final Set<String> SED_SAFE_LONG_FLAGS = Set.of(
         "--quiet", "--silent", "--regexp-extended", "--posix", "--separate", "--unbuffered", "--null-data", "--zero-terminated", "--debug", "--version", "--help"
@@ -125,8 +123,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         "--header", "--user-agent", "--compressed", "--http1.1", "--http2", "--ipv4", "--ipv6", "--version", "--help"
     );
     private static final Set<String> CURL_SAFE_LONG_VALUE_PREFIXES = Set.of("--max-time=", "--connect-timeout=", "--header=", "--user-agent=");
-    private static final Set<String> WGET_SAFE_LONG_FLAGS = Set.of("--spider", "--server-response", "--quiet", "--verbose", "--timeout", "--tries", "--version", "--help");
-    private static final Set<String> WGET_SAFE_LONG_VALUE_PREFIXES = Set.of("--timeout=", "--tries=");
+    private static final Set<String> WGET_SAFE_LONG_FLAGS = Set.of(
+        "--spider", "--server-response", "--quiet", "--verbose", "--no-verbose", "--version", "--help", "--inet4-only", "--inet6-only"
+    );
+    private static final Set<String> WGET_SAFE_LONG_VALUE_FLAGS = Set.of(
+        "--timeout", "--dns-timeout", "--connect-timeout", "--read-timeout", "--tries", "--max-redirect", "--user-agent", "--header"
+    );
+    private static final Set<Character> WGET_SAFE_SHORT_BOOLEAN_FLAGS = Set.of('q', 'v', 'S', 'V', 'h', '4', '6');
+    private static final Set<Character> WGET_SAFE_SHORT_VALUE_FLAGS = Set.of('T', 't', 'U');
     private static final Set<String> RSYNC_SAFE_LONG_FLAGS = Set.of("--dry-run", "--list-only", "--verbose", "--stats", "--human-readable", "--version", "--help");
     private static final Set<Character> RSYNC_PURE_BOOLEAN_SHORT_FLAGS = Set.of(
         'a', 'c', 'd', 'g', 'h', 'i', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'x', 'y', 'z',
@@ -744,7 +748,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return;
             }
             if ("wget".equals(headText)) {
-                checkUtilityFlags(words, WGET_UNSAFE_FLAGS, WGET_SAFE_LONG_FLAGS, WGET_SAFE_LONG_VALUE_PREFIXES);
+                inspectWgetFlags(words);
                 return;
             }
             if ("sort".equals(headText)) {
@@ -871,6 +875,88 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             if (hasAnyFlag(words, unsafeFlags) || hasUnknownLongFlag(words, safeLongFlags, safeLongPrefixes)) {
                 unsafeEffect = true;
             }
+        }
+
+        private void inspectWgetFlags(List<Word> words) {
+            boolean explicitNoWrite = false;
+            for (int i = 1; i < words.size(); i++) {
+                String arg = words.get(i).text();
+                if ("--".equals(arg)) {
+                    break;
+                }
+                if (arg.startsWith("--")) {
+                    int nextIndex = inspectSafeWgetLongOption(words, i, arg);
+                    if (nextIndex < 0) {
+                        unsafeEffect = true;
+                        return;
+                    }
+                    if (isWgetNoWriteLongFlag(arg)) {
+                        explicitNoWrite = true;
+                    }
+                    i = nextIndex;
+                    continue;
+                }
+                if (arg.startsWith("-") && arg.length() > 1) {
+                    int nextIndex = inspectSafeWgetShortBundle(words, i, arg);
+                    if (nextIndex < 0) {
+                        unsafeEffect = true;
+                        return;
+                    }
+                    if (containsWgetNoWriteShortFlag(arg)) {
+                        explicitNoWrite = true;
+                    }
+                    i = nextIndex;
+                }
+            }
+            if (!explicitNoWrite) {
+                unsafeEffect = true;
+            }
+        }
+
+        private static int inspectSafeWgetLongOption(List<Word> words, int index, String arg) {
+            int eq = arg.indexOf('=');
+            String optName = eq >= 0 ? arg.substring(0, eq) : arg;
+            if (WGET_SAFE_LONG_VALUE_FLAGS.contains(optName)) {
+                if (eq >= 0) {
+                    return index;
+                }
+                return index + 1 < words.size() ? index + 1 : -1;
+            }
+            return (eq < 0 && WGET_SAFE_LONG_FLAGS.contains(optName)) ? index : -1;
+        }
+
+        private static boolean isWgetNoWriteLongFlag(String arg) {
+            return "--spider".equals(arg) || "--version".equals(arg) || "--help".equals(arg);
+        }
+
+        private static int inspectSafeWgetShortBundle(List<Word> words, int index, String arg) {
+            for (int k = 1; k < arg.length(); k++) {
+                char flag = arg.charAt(k);
+                if (WGET_SAFE_SHORT_BOOLEAN_FLAGS.contains(flag)) {
+                    continue;
+                }
+                if (WGET_SAFE_SHORT_VALUE_FLAGS.contains(flag)) {
+                    if (k + 1 < arg.length()) {
+                        return index;
+                    }
+                    return index + 1 < words.size() ? index + 1 : -1;
+                }
+                return -1;
+            }
+            return index;
+        }
+
+        private static boolean containsWgetNoWriteShortFlag(String arg) {
+            for (int k = 1; k < arg.length(); k++) {
+                char flag = arg.charAt(k);
+                if (WGET_SAFE_SHORT_VALUE_FLAGS.contains(flag)) {
+                    return false;
+                }
+                if (flag == 'V' || flag == 'h') {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void inspectRsyncFlags(List<Word> words) {

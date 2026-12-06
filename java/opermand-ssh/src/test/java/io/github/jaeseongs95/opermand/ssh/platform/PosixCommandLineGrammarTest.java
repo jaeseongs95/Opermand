@@ -479,7 +479,27 @@ class PosixCommandLineGrammarTest {
             "curl -: https://example.com https://example.org",
             "curl -s#: https://example.com",
             "curl -d secret https://example.com",
+            "wget https://example.com",
+            "wget -q https://example.com",
+            "wget -S https://example.com",
+            "wget -qS --timeout=5 https://example.com",
             "wget -O /tmp/out https://example.com",
+            "wget -O- https://example.com",
+            "wget -P /tmp https://example.com",
+            "wget --spider -o /tmp/log https://example.com",
+            "wget --spider -a /tmp/log https://example.com",
+            "wget --spider -O /tmp/out https://example.com",
+            "wget --spider -e spider=off https://example.com",
+            "wget --spider --no-spider https://example.com",
+            "wget --spider --save-cookies=/tmp/c https://example.com",
+            "wget --spider --warc-file=/tmp/w https://example.com",
+            "wget --spider --unknown https://example.com",
+            "wget --spider --timeout",
+            "wget --spider -T",
+            "wget -T --spider https://example.com",
+            "wget --timeout --spider https://example.com",
+            "wget -UV https://example.com",
+            "wget -- --spider https://example.com",
             "sort -o /tmp/out /tmp/in",
             "sort -uo /tmp/out /tmp/in",
             "rsync -e sh a b",
@@ -539,14 +559,23 @@ class PosixCommandLineGrammarTest {
             reads("rsync --version", "rsync"),
             reads("rsync --help", "rsync"),
             reads("rsync --verbose --dry-run a b", "rsync"),
-            reads("rsync -n - a b", "rsync")));
+            reads("rsync -n - a b", "rsync"),
+            reads("wget --spider https://example.com", "wget"),
+            reads("wget --spider -q -S --timeout=5 --tries=1 https://example.com", "wget"),
+            reads("wget --spider -qS -T 5 -t 1 -U check --header=\"Accept: */*\" https://example.com", "wget"),
+            reads("wget --spider -T5 -t1 -4 https://example.com", "wget"),
+            reads("wget --version", "wget"),
+            reads("wget --help", "wget"),
+            reads("wget -V", "wget"),
+            reads("wget -h", "wget"),
+            reads("wget -qV", "wget")));
     }
 
     @Test
     @DisplayName("RuleApprovalPolicy never auto-approves wrapper-hidden sudo, output redirections, or mutating/exec flags under COMMAND_SET")
     void ruleApprovalPolicyRejectsWrapperSudoAndUnsafeEffects() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git")
+        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git", "wget")
             .stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
         TargetRule rule = new TargetRule(new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
@@ -562,16 +591,19 @@ class PosixCommandLineGrammarTest {
 
         for (String unsafeMutation : List.of("id > ~/.ssh/authorized_keys", "find /tmp -exec rm {} +", "sed -i 's/a/b/' /tmp/f",
             "sed -f/tmp/evil.sed /etc/hosts", "awk -f/tmp/evil.awk /etc/hosts", "gawk -i/tmp/evil.awk /etc/hosts",
-            "sed '1w /tmp/out' /tmp/f", "sed 's/a/b/e' /tmp/f", "git -c core.pager=sh status", "git diff --output=/tmp/out")) {
+            "sed '1w /tmp/out' /tmp/f", "sed 's/a/b/e' /tmp/f", "git -c core.pager=sh status", "git diff --output=/tmp/out",
+            "wget https://example.com", "wget --spider -o /tmp/log https://example.com")) {
             CommandText text = new CommandText(unsafeMutation);
             CommandLineAnalysis analysis = grammar.analyze(text);
             DecisionReason reason = policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false);
             assertThat(reason).as(unsafeMutation).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         }
 
-        // Control: benign `id` still auto-approves under COMMAND_SET.
+        // Control: benign `id` and explicit no-write `wget --spider` auto-approve under COMMAND_SET.
         CommandText benign = new CommandText("id");
         assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(benign, grammar.analyze(benign)), false, false)).isEqualTo(DecisionReason.COMMAND_SET);
+        CommandText spiderWget = new CommandText("wget --spider https://example.com");
+        assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(spiderWget, grammar.analyze(spiderWget)), false, false)).isEqualTo(DecisionReason.COMMAND_SET);
     }
 
     @Test
