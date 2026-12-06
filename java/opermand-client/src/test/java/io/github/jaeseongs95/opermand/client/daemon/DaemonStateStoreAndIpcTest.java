@@ -122,4 +122,134 @@ class DaemonStateStoreAndIpcTest {
             assertThat(denied.path("error").asString()).isEqualTo("UNAUTHORIZED");
         }
     }
+
+    @Test
+    @DisplayName("DaemonIpcServer falls back to loopback when AF_UNIX path is too long or blocked, isolates handler exceptions, and drops bad frames")
+    void ipcLoopbackFallbackFrameGuardsAndFilesystemBoundaries(@TempDir Path dir) throws Exception {
+        // SafeFilesystem type mismatch & regular-file checks
+        Path subDir = fs.ensureOwnerDirectory(dir.resolve("sub"));
+        Path regFile = subDir.resolve("regular.txt");
+        fs.writeAtomicFsync(regFile, "hello");
+        assertThat(fs.isSafeRegularFile(regFile)).isTrue();
+        assertThat(fs.isSafeRegularFile(subDir)).isFalse();
+        assertThat(fs.isSafeRegularFile(subDir.resolve("missing.txt"))).isFalse();
+        assertThatThrownBy(() -> fs.rejectReparsePoint(regFile, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected directory");
+        assertThatThrownBy(() -> fs.rejectReparsePoint(subDir, false))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected regular file");
+
+        // Long state directory path (> 100 UTF-8 bytes) forces loopback TCP listener fallback
+        Path longStateDir = dir.resolve("seg_" + "x".repeat(95)).resolve("ipc_loopback");
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-loop-");
+        try (DaemonIpcServer server = new DaemonIpcServer(longStateDir, json, fs, exec, req -> {
+            String cmd = req.path("command").asString("");
+            return switch (cmd) {
+                case "bad_arg" -> throw new IllegalArgumentException("bad parameter");
+                case "boom" -> throw new IllegalStateException("unexpected failure");
+                default -> Map.of("ok", true, "transportSeen", "loopback");
+            };
+        })) {
+            assertThat(server.transport()).isEqualTo("loopback");
+            assertThat(server.port()).isPositive();
+
+            // Send invalid frames (0 length, oversized length, EOF) directly to loopback port; server must survive
+            for (int badLen : List.of(0, -5, DaemonIpcServer.MAX_FRAME_BYTES + 10)) {
+                try (java.nio.channels.SocketChannel raw = java.nio.channels.SocketChannel.open(
+                    new java.net.InetSocketAddress(java.net.InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), server.port())
+                )) {
+                    ByteBuffer buf = ByteBuffer.allocate(4).putInt(badLen).flip();
+                    while (buf.hasRemaining()) {
+                        raw.write(buf);
+                    }
+                }
+            }
+            try (java.nio.channels.SocketChannel eofSock = java.nio.channels.SocketChannel.open(
+                new java.net.InetSocketAddress(java.net.InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), server.port())
+            )) {
+                ByteBuffer partial = ByteBuffer.allocate(6).putInt(32).put((byte) '{').put((byte) '"').flip();
+                while (partial.hasRemaining()) {
+                    eofSock.write(partial);
+                }
+            }
+
+            DaemonIpcClient client = new DaemonIpcClient(longStateDir, json, fs);
+            JsonNode invalidReq = client.send("bad_arg", Map.of()).orElseThrow();
+            assertThat(invalidReq.path("ok").asBoolean()).isFalse();
+            assertThat(invalidReq.path("error").asString()).isEqualTo("INVALID_REQUEST");
+
+            JsonNode internalErr = client.send("boom", Map.of()).orElseThrow();
+            assertThat(internalErr.path("ok").asBoolean()).isFalse();
+            assertThat(internalErr.path("error").asString()).isEqualTo("INTERNAL_ERROR");
+
+            JsonNode okReply = client.send("status", Map.of()).orElseThrow();
+            assertThat(okReply.path("ok").asBoolean()).isTrue();
+            assertThat(okReply.path("transportSeen").asString()).isEqualTo("loopback");
+        }
+
+        // Short path where d.sock is pre-created as a directory also falls back cleanly to loopback
+        Path blockedUnixDir = dir.resolve("short");
+        fs.ensureOwnerDirectory(blockedUnixDir.resolve("d.sock"));
+        try (DaemonIpcServer fallbackServer = new DaemonIpcServer(blockedUnixDir, json, fs, exec, req -> Map.of("ok", true))) {
+            assertThat(fallbackServer.transport()).isEqualTo("loopback");
+            assertThat(new DaemonIpcClient(blockedUnixDir, json, fs).send("status", Map.of()).orElseThrow().path("ok").asBoolean()).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonStateStore wakes long-polling claimNextWake and waitForPendingAfter immediately and enforces releaseWakeLease backoff")
+    void storeLongPollWakeAndLeaseReleaseBoundaries(@TempDir Path dir) throws Exception {
+        Clock clock = Clock.systemUTC();
+        Path stateDir = dir.resolve("wake-store");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, clock, fs).orElseThrow()) {
+            assertThat(store.hasActiveWatchesForSession("antigravity", SESSION_A)).isFalse();
+            DaemonStateStore.WatchEntry w = store.registerWatch("prod", "antigravity", SESSION_A, OP_ID, OP_KEY, "srv-1");
+            assertThat(store.hasActiveWatchesForSession("antigravity", SESSION_A)).isTrue();
+            assertThat(store.hasActiveWatchesForSession("antigravity", SESSION_B)).isFalse();
+
+            // Empty long-poll times out cleanly when nothing arrives
+            assertThat(store.claimNextWake("antigravity", 5_000L, 40L)).isEmpty();
+            assertThat(store.waitForPendingAfter("antigravity", SESSION_A, 0L, 40L)).isEmpty();
+
+            // Async terminal notice wakes long-polling claimNextWake immediately
+            Thread producer = Thread.ofVirtual().start(() -> {
+                try {
+                    new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+                store.updateWatchProgress(w.watchId(), OP_ID, OP_KEY, "srv-1", 2L, "TERMINAL_RECORDED");
+                store.recordTerminalNotice("prod", "antigravity", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0);
+            });
+            Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake("antigravity", 10_000L, 5_000L);
+            producer.join();
+            assertThat(claimed).isPresent();
+            String receipt = claimed.orElseThrow().receipt();
+
+            // Release with 5s retryAfterMs blocks immediate re-claim; release with 0ms makes it immediately claimable again
+            store.releaseWakeLease(receipt, 5_000L, "TRANSIENT_ERR");
+            assertThat(store.claimNextWake("antigravity", 5_000L, 0L)).isEmpty();
+
+            store.releaseWakeLease(receipt, 0L, "READY_NOW");
+            Optional<DaemonStateStore.NoticeEntry> reclaimed = store.claimNextWake("antigravity", 5_000L, 0L);
+            assertThat(reclaimed).isPresent();
+            assertThat(reclaimed.orElseThrow().receipt()).isEqualTo(receipt);
+
+            // Interrupting a thread blocked in claimNextWake returns empty cleanly and preserves interrupt status
+            store.reportWakeResult(receipt, "REQUESTED", "OK");
+            java.util.concurrent.atomic.AtomicBoolean wasInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
+            java.util.concurrent.atomic.AtomicReference<Optional<DaemonStateStore.NoticeEntry>> interruptedResult =
+                new java.util.concurrent.atomic.AtomicReference<>();
+            Thread waiter = Thread.ofVirtual().start(() -> {
+                interruptedResult.set(store.claimNextWake("antigravity", 5_000L, 10_000L));
+                wasInterrupted.set(Thread.currentThread().isInterrupted());
+            });
+            new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            waiter.interrupt();
+            waiter.join();
+            assertThat(interruptedResult.get()).isEmpty();
+            assertThat(wasInterrupted.get()).isTrue();
+        }
+    }
 }

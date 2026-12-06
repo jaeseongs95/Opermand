@@ -759,6 +759,154 @@ class ClientMainTest {
         assertThat(cxUpsRes.out).contains("\"hookSpecificOutput\"", "\"hookEventName\":\"UserPromptSubmit\"", "DENIED", "rcpt-cx-1");
     }
 
+    @Test
+    @DisplayName("Covers doctor route/daemon status, watch --route validation, autostart register/unregister, waiter PID slot, and daemon-backed ack")
+    void doctorWatchRouteAutostartAndDaemonAckBoundaries(@TempDir Path tempDir) throws Exception {
+        Path stateDir = tempDir.resolve("state");
+        Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
+        Path tokFile = tempDir.resolve("prod.tok");
+        Files.writeString(tokFile, "prod-secret-tok\n", StandardCharsets.UTF_8);
+        Path fakeCf = tempDir.resolve("cloudflared.exe");
+        Files.writeString(fakeCf, "bin", StandardCharsets.UTF_8);
+        Path fakeJar = tempDir.resolve("opermand-client.jar");
+        Files.writeString(fakeJar, "jar", StandardCharsets.UTF_8);
+
+        Path watchCfg = tempDir.resolve("watch-routes.json");
+        Files.writeString(watchCfg, """
+            {
+              "routes": [
+                {
+                  "name": "prod",
+                  "origin": "https://prod.example.test",
+                  "tokenFile": "%s",
+                  "cloudflared": "%s",
+                  "mcpServers": ["prod_server_mcp"]
+                },
+                {
+                  "name": "missing-tok",
+                  "origin": "https://missing.example.test",
+                  "tokenEnv": "UNSET_ROUTE_TOKEN",
+                  "mcpServers": ["missing_mcp"]
+                }
+              ]
+            }
+            """.formatted(
+                tokFile.toString().replace("\\", "\\\\"),
+                fakeCf.toString().replace("\\", "\\\\")
+            ), StandardCharsets.UTF_8);
+
+        StandardEnvironment env = testEnv(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "HOME", tempDir.toString()
+        ));
+
+        // 1. watch --route error boundaries
+        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(), "--route", "prod"
+        ).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
+            "--watch-config", watchCfg.toString(), "--route", "unknown"
+        ).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
+            "--watch-config", watchCfg.toString(), "--route", "missing-tok"
+        ).exitCode).isEqualTo(1);
+        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "watch", "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString()
+        ).exitCode).isEqualTo(1);
+
+        // 2. autostart register & unregister on windows/linux and invalid action/platform refusals
+        java.util.List<java.util.List<String>> cmds = new java.util.ArrayList<>();
+        io.github.jaeseongs95.opermand.client.autostart.CommandRunner mockRunner = new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
+            @Override
+            public CommandResult run(java.util.List<String> command) {
+                cmds.add(command);
+                return new CommandResult(0, "ok", "");
+            }
+
+            @Override
+            public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
+                cmds.add(command);
+                return 4242L;
+            }
+        };
+        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+            "autostart", "register", "--platform", "windows", "--executable", fakeJar.toString(), "--name", "opermand-daemon"
+        ).exitCode).isZero();
+        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+            "autostart", "unregister", "--platform", "windows", "--executable", fakeJar.toString(), "--name", "opermand-daemon"
+        ).exitCode).isZero();
+        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+            "autostart", "register", "--platform", "linux", "--executable", fakeJar.toString(), "--workdir", tempDir.toString()
+        ).exitCode).isZero();
+        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+            "autostart", "invalid", "--platform", "windows", "--executable", fakeJar.toString()
+        ).exitCode).isEqualTo(1);
+        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+            "autostart", "register", "--platform", "beos", "--executable", fakeJar.toString()
+        ).exitCode).isEqualTo(1);
+
+        // 3. SessionStart skips launch cleanly when running unpacked classes (no JAR), auto-launches when JAR exists, and skips when daemon is running
+        String sessStart = "{\"session_id\":\"s-auto\",\"hook_event_name\":\"SessionStart\"}";
+        assertThat(invokeWithRunner(testEnv(Map.of("HOME", tempDir.toString())),
+            new ByteArrayInputStream(sessStart.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), mockRunner,
+            "--inbox", inboxFile.toString(), "--state-dir", stateDir.toString(), "--watch-config", watchCfg.toString(), "--host", "codex"
+        ).exitCode).isZero();
+        int beforeCmds = cmds.size();
+        assertThat(invokeWithRunner(env, new ByteArrayInputStream(sessStart.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(), mockRunner,
+            "--inbox", inboxFile.toString(), "--state-dir", stateDir.toString(), "--watch-config", watchCfg.toString(), "--host", "codex"
+        ).exitCode).isZero();
+        assertThat(cmds.size()).isGreaterThan(beforeCmds);
+
+        // Start a real in-process ResidentDaemon and test doctor + daemon-only ack + PostToolUse daemon watch registration
+        io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig loadedCfg =
+            io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig.load(watchCfg, JSON);
+        io.github.jaeseongs95.opermand.client.watch.OperationObserver stubObs = new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI adminOrigin, String authorizationHeader, String requestId, long waitMs) {
+                return new ObservedOperation(requestId, null, "srv-1", "RUNNING", null, null, null, true);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI adminOrigin, String authorizationHeader, String operationKey, long waitMs) {
+                return new ObservedOperation("b".repeat(48), operationKey, "srv-1", "RUNNING", null, null, null, true);
+            }
+        };
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec = new org.springframework.core.task.SimpleAsyncTaskExecutor("cli-daemon-");
+        try (io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon daemon =
+                 io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon.tryStart(
+                     stateDir, loadedCfg, stubObs,
+                     new io.github.jaeseongs95.opermand.client.watch.CompletionWaker(env, JSON, mockRunner),
+                     null, env, FIXED_CLOCK, new io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem(), exec, JSON
+                 ).orElseThrow()) {
+
+            InvocationResult docLive = invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+                "--inbox", inboxFile.toString(), "--state-dir", stateDir.toString(),
+                "--watch-config", watchCfg.toString(), "--cloudflared", fakeCf.toString(), "--host", "antigravity", "doctor"
+            );
+            assertThat(docLive.exitCode).isZero();
+            JsonNode docJson = JSON.readTree(docLive.out);
+            assertThat(docJson.path("daemonRunning").asBoolean()).isTrue();
+            assertThat(docJson.path("routes")).hasSize(2);
+            assertThat(docJson.path("routes").get(0).path("tokenConfigured").asBoolean()).isTrue();
+            assertThat(docJson.path("routes").get(1).path("tokenConfigured").asBoolean()).isFalse();
+
+            // Record notice directly in daemon store (not in legacy file inbox) and ack via CLI
+            io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore.RecordOutcome rec =
+                daemon.store().recordTerminalNotice("prod", "codex", "s-daemon", "c".repeat(48), null, "srv-1", "COMPLETED", 0);
+            InvocationResult ackRes = invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+                "--inbox", inboxFile.toString(), "--state-dir", stateDir.toString(),
+                "ack", "--host", "codex", "--session", "s-daemon",
+                "--receipt", rec.notice().receipt(), "--claim", rec.notice().claim()
+            );
+            assertThat(ackRes.exitCode).isZero();
+            assertThat(ackRes.out).contains("\"acked\":true");
+        }
+    }
+
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);

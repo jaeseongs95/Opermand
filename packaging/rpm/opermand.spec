@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.3.0}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.3.1}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Sun Dec 06 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.1-1
+- Add long-polling Antigravity sidecar relay with immediate error lease release and transient retry, SessionStart headless daemon auto-launch and daemon --stop, multi-slice Claude Code wait_next and mcp_server matching, Codex server-name normalization, and resident daemon per-route token isolation.
+
 * Sun Dec 06 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.0-1
 - Add async multiplexed POST /api/operations/watch, opt-in resident completion daemon and credential-free Antigravity sidecar relay, per-tool 24-tool MCP SHA-256 description integrity gate, and security/reliability hardening across command policy, secret storage, session re-authentication, and environment overrides.
 

@@ -10,5 +10,9 @@
     "--host",
     "antigravity"
   ],
-  "restart_policy": "on-failure"
+  "restart_policy": "always",
+  "has_web_ui": false,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  }
 }

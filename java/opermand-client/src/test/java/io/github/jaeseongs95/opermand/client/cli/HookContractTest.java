@@ -74,15 +74,42 @@ class HookContractTest {
         assertThat(agyPostTool.path("hooks").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PostToolUse");
 
-        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.3.0");
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.3.1");
         JsonNode codexPlugin = JSON.readTree(readResource("/hooks/codex-plugin.json"));
-        assertThat(codexPlugin.path("version").stringValue()).isEqualTo("4.3.0");
+        assertThat(codexPlugin.path("version").stringValue()).isEqualTo("4.3.1");
         assertThat(codexPlugin.path("extensions").path("com.openai").path("hooks").stringValue()).isEqualTo("./hooks/codex.json");
 
         JsonNode agySidecar = JSON.readTree(readResource("/hooks/antigravity-sidecar.json"));
         assertThat(agySidecar.path("command").stringValue()).isEqualTo("java");
         assertThat(agySidecar.path("args").toString()).contains("-Xmx64m", "relay", "--host", "antigravity");
-        assertThat(agySidecar.path("restart_policy").stringValue()).isEqualTo("on-failure");
+        assertThat(agySidecar.path("restart_policy").stringValue()).isEqualTo("always");
+        assertThat(agySidecar.path("has_web_ui").booleanValue()).isFalse();
+        assertThat(agySidecar.path("agent_permissions").path("allows_user_interactions").booleanValue()).isFalse();
+    }
+
+    @Test
+    @DisplayName("selectBackgroundJavaBinary prefers sibling javaw.exe on Windows while preserving java.exe/java fallback")
+    void selectBackgroundJavaBinaryPrefersJavawWhenPresent(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        assertThat(ClientCommand.selectBackgroundJavaBinary(null)).isNull();
+        Path fsRoot = dir.toAbsolutePath().getRoot();
+        if (fsRoot != null) {
+            assertThat(ClientCommand.selectBackgroundJavaBinary(fsRoot)).isEqualTo(fsRoot);
+        }
+
+        Path posixJava = dir.resolve("bin").resolve("java");
+        Files.createDirectories(posixJava.getParent());
+        Files.writeString(posixJava, "bin", StandardCharsets.UTF_8);
+        assertThat(ClientCommand.selectBackgroundJavaBinary(posixJava)).isEqualTo(posixJava);
+
+        Path winDir = dir.resolve("win-bin");
+        Files.createDirectories(winDir);
+        Path javaExe = winDir.resolve("java.exe");
+        Files.writeString(javaExe, "bin", StandardCharsets.UTF_8);
+        assertThat(ClientCommand.selectBackgroundJavaBinary(javaExe)).isEqualTo(javaExe);
+
+        Path javawExe = winDir.resolve("javaw.exe");
+        Files.writeString(javawExe, "bin", StandardCharsets.UTF_8);
+        assertThat(ClientCommand.selectBackgroundJavaBinary(javaExe)).isEqualTo(javawExe.toAbsolutePath().normalize());
     }
 
     private static String readResource(String path) throws IOException {
