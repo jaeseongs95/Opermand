@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.client.cli;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.channels.FileChannel;
@@ -11,6 +12,7 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
@@ -361,8 +363,8 @@ public final class ClientCommand {
 
         List<CompletionNotice> pending;
         if (parsed.wait) {
-            Path waiterPidFile = acquireWaiterSlot(inbox, host, sessionId);
-            if (waiterPidFile == null && sessionId != null && !sessionId.isBlank()) {
+            WaiterSlot waiterSlot = acquireWaiterSlot(inbox, host, sessionId);
+            if (waiterSlot == null && sessionId != null && !sessionId.isBlank()) {
                 return 0;
             }
             try {
@@ -374,7 +376,7 @@ public final class ClientCommand {
                         return inbox.waitForPending(host, sessionId, remainingMs);
                     });
             } finally {
-                releaseWaiterSlot(waiterPidFile);
+                releaseWaiterSlot(waiterSlot);
             }
             if ("claude-code".equals(host) && !pending.isEmpty()) {
                 Map<String, Object> wake = new LinkedHashMap<>();
@@ -404,30 +406,38 @@ public final class ClientCommand {
         return 0;
     }
 
-    private Path acquireWaiterSlot(CompletionInbox inbox, String host, String sessionId) {
+    private record WaiterSlot(FileChannel channel, FileLock lock) {
+    }
+
+    private WaiterSlot acquireWaiterSlot(CompletionInbox inbox, String host, String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             return null;
         }
+        FileChannel ch = null;
         try {
             Path parent = inbox.inboxFile().getParent();
             Path workDir = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
             String hash = digester.digestUtf8(host + "|" + sessionId).hex().substring(0, 24);
-            Path pidFile = CompletionInbox.validateSafePath(workDir.resolve("waiters").resolve("wait-" + hash + ".pid"));
-            if (Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
-                long existingPid = parsePidOrNegative(Files.readString(pidFile, StandardCharsets.UTF_8).trim());
-                if (existingPid > 0L
-                    && existingPid != ProcessHandle.current().pid()
-                    && ProcessHandle.of(existingPid).map(ProcessHandle::isAlive).orElse(false)) {
-                    return null;
+            SafeFilesystem fs = new SafeFilesystem();
+            Path waitersDir = fs.ensureOwnerDirectory(workDir.resolve("waiters"));
+            Path lockFile = CompletionInbox.validateSafePath(waitersDir.resolve("wait-" + hash + ".lock"));
+            fs.rejectReparsePoint(lockFile, false);
+            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            fs.applyOwnerFilePermissions(lockFile);
+            FileLock lock = ch.tryLock();
+            if (lock == null) {
+                ch.close();
+                return null;
+            }
+            return new WaiterSlot(ch, lock);
+        } catch (IOException | RuntimeException ex) {
+            if (ch != null) {
+                try {
+                    ch.close();
+                } catch (IOException closeEx) {
+                    ex.addSuppressed(closeEx);
                 }
             }
-            Path waitersDir = pidFile.getParent();
-            if (waitersDir != null) {
-                Files.createDirectories(waitersDir);
-            }
-            Files.writeString(pidFile, Long.toString(ProcessHandle.current().pid()), StandardCharsets.UTF_8);
-            return pidFile;
-        } catch (IOException | RuntimeException ex) {
             return null;
         }
     }
@@ -443,16 +453,17 @@ public final class ClientCommand {
         }
     }
 
-    private void releaseWaiterSlot(Path pidFile) {
-        if (pidFile == null) {
+    private void releaseWaiterSlot(WaiterSlot slot) {
+        if (slot == null) {
             return;
         }
         try {
-            if (Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
-                String raw = Files.readString(pidFile, StandardCharsets.UTF_8).trim();
-                if (Long.toString(ProcessHandle.current().pid()).equals(raw)) {
-                    Files.deleteIfExists(pidFile);
+            try {
+                if (slot.lock().isValid()) {
+                    slot.lock().release();
                 }
+            } finally {
+                slot.channel().close();
             }
         } catch (IOException | RuntimeException ex) {
             writeError("WAITER_CLEANUP_FAILED", ex.getMessage());
@@ -1052,21 +1063,27 @@ public final class ClientCommand {
         }
     }
 
-    private static boolean isDaemonLockReleased(Path stateDir) {
-        Path lockFile = stateDir.resolve("daemon.lock");
-        if (!Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) {
-            return true;
-        }
-        try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
-            FileLock lock = ch.tryLock();
-            if (lock == null) {
+    static boolean isDaemonLockReleased(Path stateDir) {
+        SafeFilesystem fs = new SafeFilesystem();
+        try {
+            Path normalizedDir = stateDir.toAbsolutePath().normalize();
+            fs.rejectSymlinkChain(normalizedDir);
+            fs.rejectReparsePoint(normalizedDir, true);
+            Path lockFile = normalizedDir.resolve("daemon.lock");
+            fs.rejectReparsePoint(lockFile, false);
+            try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
+                FileLock lock = ch.tryLock();
+                if (lock == null) {
+                    return false;
+                }
+                lock.release();
+                return true;
+            } catch (NoSuchFileException missing) {
+                return true;
+            } catch (OverlappingFileLockException | IOException ex) {
                 return false;
             }
-            lock.release();
-            return true;
-        } catch (OverlappingFileLockException ex) {
-            return false;
-        } catch (IOException ex) {
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
             return false;
         }
     }

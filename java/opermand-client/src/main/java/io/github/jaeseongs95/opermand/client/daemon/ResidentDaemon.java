@@ -105,7 +105,12 @@ public final class ResidentDaemon implements Closeable {
         this.jsonMapper = jsonMapper;
         this.store = store;
         this.ipcServer = new DaemonIpcServer(stateDir, jsonMapper, fs, executor, this::handleIpc);
-        this.executor.execute(this::watchLoop);
+        try {
+            this.executor.execute(this::watchLoop);
+        } catch (RuntimeException | Error ex) {
+            DaemonStateStore.closeQuietly(this.ipcServer, ex);
+            throw ex;
+        }
     }
 
     public static Optional<ResidentDaemon> tryStart(
@@ -124,9 +129,15 @@ public final class ResidentDaemon implements Closeable {
         if (opened.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(new ResidentDaemon(
-            stateDir, routeConfig, observer, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, opened.orElseThrow()
-        ));
+        DaemonStateStore store = opened.orElseThrow();
+        try {
+            return Optional.of(new ResidentDaemon(
+                stateDir, routeConfig, observer, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store
+            ));
+        } catch (RuntimeException | Error ex) {
+            DaemonStateStore.closeQuietly(store, ex);
+            throw ex;
+        }
     }
 
     public String transport() {

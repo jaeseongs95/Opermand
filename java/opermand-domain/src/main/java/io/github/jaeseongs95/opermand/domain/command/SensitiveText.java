@@ -45,7 +45,7 @@ public record SensitiveText(String value) {
     private static final Set<String> SENSITIVE_EXACT_NAMES = Set.of(
         ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf", ".htpasswd", ".s3cfg", ".dockercfg",
         ".vault-token", ".kubeconfig", "kubeconfig",
-        "attachment.keys", "daemon.endpoint", "completion-watch.json",
+        "attachment.keys", "daemon.endpoint", "completion-watch.json", "portal.mv.db",
         "credentials.json", "tokens.json", "secrets.yml", "secrets.yaml", "secrets.json", "master.key", "vault.key",
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d",
         "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk",
@@ -471,6 +471,8 @@ public record SensitiveText(String value) {
             || base.endsWith(".kdbx")
             || base.endsWith(".kdb")
             || base.endsWith(".enc")
+            || base.endsWith(".mv.db")
+            || base.endsWith(".trace.db")
             || isSshHostPrivateKey(base)
             || base.contains("credentials")) {
             return true;
@@ -481,6 +483,8 @@ public record SensitiveText(String value) {
         return base.contains(".env")
             || base.contains(".pem")
             || base.contains(".key")
+            || base.contains(".mv.db")
+            || base.contains("portal.mv")
             || base.contains("keyring")
             || base.contains("shadow")
             || base.contains("sudoers")

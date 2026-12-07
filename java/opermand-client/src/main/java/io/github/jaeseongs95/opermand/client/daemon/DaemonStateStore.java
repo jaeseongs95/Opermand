@@ -89,7 +89,13 @@ public final class DaemonStateStore implements Closeable {
         this.fs = fs;
         this.lockChannel = lockChannel;
         this.daemonLock = daemonLock;
-        recover();
+        try {
+            recover();
+        } catch (IOException | RuntimeException | Error ex) {
+            closeQuietly(this.walChannel, ex);
+            this.walChannel = null;
+            throw ex;
+        }
     }
 
     /**
@@ -104,10 +110,11 @@ public final class DaemonStateStore implements Closeable {
         Path dir = fs.ensureOwnerDirectory(stateDir);
         Path lockFile = dir.resolve("daemon.lock");
         fs.rejectReparsePoint(lockFile, false);
+        FileChannel ch = null;
+        FileLock lock = null;
         try {
-            FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             fs.applyOwnerFilePermissions(lockFile);
-            FileLock lock;
             try {
                 lock = ch.tryLock();
             } catch (OverlappingFileLockException ex) {
@@ -120,7 +127,23 @@ public final class DaemonStateStore implements Closeable {
             }
             return Optional.of(new DaemonStateStore(dir, jsonMapper, clock, fs, ch, lock));
         } catch (IOException ex) {
+            closeQuietly(lock, ex);
+            closeQuietly(ch, ex);
             throw new UncheckedIOException("Failed opening daemon state store in " + dir, ex);
+        } catch (RuntimeException | Error ex) {
+            closeQuietly(lock, ex);
+            closeQuietly(ch, ex);
+            throw ex;
+        }
+    }
+
+    static void closeQuietly(AutoCloseable resource, Throwable primary) {
+        if (resource != null) {
+            try {
+                resource.close();
+            } catch (Exception ex) {
+                primary.addSuppressed(ex);
+            }
         }
     }
 
@@ -332,7 +355,7 @@ public final class DaemonStateStore implements Closeable {
         synchronized (monitor) {
             while (true) {
                 List<NoticeEntry> ready = listPending(host, sessionId, afterSeq);
-                if (!ready.isEmpty() || closed) {
+                if (!ready.isEmpty() || closed || (afterSeq > 0L && nextSeq < afterSeq)) {
                     return ready;
                 }
                 long remainingNanos = deadlineNanos - System.nanoTime();

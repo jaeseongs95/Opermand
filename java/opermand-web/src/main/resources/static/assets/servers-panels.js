@@ -22,7 +22,7 @@ function hasImportDraft() {
   }
 }
 
-export async function renderServersView(root, { isStale = () => false, session = null } = {}) {
+export async function renderServersView(root, { isStale = () => false, session = null, initialTab = null } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const targetsSlot = el('div', {}, createLoadingState());
 
@@ -63,7 +63,10 @@ export async function renderServersView(root, { isStale = () => false, session =
     { key: 'desktop', label: t('sectionDesktop'), panel: desktopCard },
   ];
 
-  let activeTab = hasImportDraft() ? 'policy' : 'targets';
+  const validTabs = new Set(tabSpecs.map(spec => spec.key));
+  let activeTab = hasImportDraft()
+    ? 'policy'
+    : (initialTab && validTabs.has(initialTab) ? initialTab : 'targets');
   const tabButtons = new Map();
 
   function selectTab(nextKey, { focusTab = false } = {}) {
@@ -202,7 +205,12 @@ export async function renderServersView(root, { isStale = () => false, session =
     const globalSummary = el('div', { className: 'capacity-global-box' },
       el('div', { className: 'capacity-global-head' },
         el('span', { className: 'muted small-meta', textContent: t('capacityGlobalReadonlyHint') }),
-        el('a', { className: 'link small-link', href: '/bridge', textContent: t('capacityEditGlobalLink') })
+        el('a', {
+          className: 'link small-link',
+          href: '/bridge?tab=capacity',
+          'data-nav-path': '/bridge?tab=capacity',
+          textContent: t('capacityEditGlobalLink'),
+        })
       ),
       el('div', { className: 'grid-two' },
         el('div', { className: 'capacity-stat-tile' },
@@ -551,6 +559,7 @@ export async function renderServersView(root, { isStale = () => false, session =
   await renderManagedTargetsPanel(targetsSlot, {
     isStale,
     session,
+    onOpenCapacityTab: () => selectTab('capacity', { focusTab: true }),
     onTargetsChanged: async () => {
       await refreshSiblingPanels();
     },

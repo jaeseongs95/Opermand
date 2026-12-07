@@ -461,7 +461,7 @@ class AdminUiPlaywrightTest {
 
                 for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {390, 844}}) {
                     page.setViewportSize(vp[0], vp[1]);
-                    for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/reconciliation", "/bridge", "/preferences")) {
+                    for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/reconciliation", "/bridge", "/updates", "/preferences")) {
                         page.locator("nav a[href='" + route + "']").click();
                         page.locator("#view-root h1").waitFor();
                         if ("/sessions".equals(route)) {
@@ -663,8 +663,8 @@ class AdminUiPlaywrightTest {
     }
 
     @Test
-    @DisplayName("triggers one-click self-update from /bridge and displays completion status")
-    void triggersOneClickSelfUpdateFromAdminBridgeView(@TempDir Path root) throws Exception {
+    @DisplayName("triggers one-click self-update from /updates and displays completion status")
+    void triggersOneClickSelfUpdateFromAdminUpdatesView(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data-update");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
 
@@ -689,7 +689,11 @@ class AdminUiPlaywrightTest {
             page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
 
             page.locator("nav a[href='/bridge']").click();
-            Locator updateBtn = page.locator("#bridge-update-btn");
+            page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+            assertThat(page.locator("#updates-apply-btn").count()).isZero();
+
+            page.locator("nav a[href='/updates']").click();
+            Locator updateBtn = page.locator("#updates-apply-btn");
             updateBtn.waitFor();
             assertThat(updateBtn.textContent()).isEqualTo("Update now");
             updateBtn.click();
@@ -724,7 +728,7 @@ class AdminUiPlaywrightTest {
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker() {
             return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "4.3.2",
+                "4.3.3",
                 "4.4.0",
                 true,
                 "update_available",
@@ -748,7 +752,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "4.3.2", "4.4.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "4.3.3", "4.4.0", "Update staged cleanly", true);
                 }
             };
         }

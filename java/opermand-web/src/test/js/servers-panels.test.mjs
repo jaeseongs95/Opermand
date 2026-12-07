@@ -131,3 +131,26 @@ test('desktop authentication sends credential and sas actions cleanly and reject
   assert.equal(authCalls[1].action, 'sas');
   assert.equal(authCalls[1].value, null);
 });
+
+test('renderServersView supports initialTab=capacity deep link and SPA link to /bridge?tab=capacity', async () => {
+  globalThis.fetch = async url => {
+    if (url === '/api/targets') {
+      return jsonResponse({ targets: [{ id: 'alpha', os: 'linux', revision: 'r'.repeat(64) }] });
+    }
+    if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+    if (url === '/api/capacity') return jsonResponse({ version: 2, queueCapacity: 20, maxConcurrency: 2, targets: [] });
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderServersView(root, { isStale: () => false, initialTab: 'capacity' });
+
+  const capTab = root.queryAll(n => n.getAttribute('id') === 'servers-tab-capacity')[0];
+  const capPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-capacity')[0];
+  assert.equal(capTab.getAttribute('aria-selected'), 'true');
+  assert.equal(capPanel.hidden, false);
+
+  const globalLink = root.queryAll(n => n.tagName === 'A' && n.getAttribute('href') === '/bridge?tab=capacity')[0];
+  assert.ok(globalLink);
+  assert.equal(globalLink.getAttribute('data-nav-path'), '/bridge?tab=capacity');
+});

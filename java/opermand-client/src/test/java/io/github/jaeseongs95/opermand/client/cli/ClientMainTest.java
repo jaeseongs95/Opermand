@@ -1021,23 +1021,38 @@ class ClientMainTest {
         assertThat(customEvent.exitCode).isZero();
         assertThat(customEvent.out).contains("\"host\":\"codex\"", "\"event\":\"Notification\"", "\"notices\"");
 
-        // Pre-populate waiter PID file with parent process PID (alive, != current PID) -> --wait skips cleanly; corrupt PID file is overwritten
+        // Stale legacy waiter PID file (even containing a live parent PID) must NOT skip --wait;
+        // live OS FileLock on wait-<hash>.lock skips duplicate concurrent waiters and recovers immediately on release.
+        Path waitSlotInbox = tempDir.resolve("wait-slot-dir").resolve("inbox.jsonl");
         String hash = new Sha256Digester().digestUtf8("claude-code|s-wait-slot").hex().substring(0, 24);
-        Path waiterPid = inboxFile.getParent().resolve("waiters").resolve("wait-" + hash + ".pid");
-        Files.createDirectories(waiterPid.getParent());
-        long parentPid = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(-1L);
-        if (parentPid > 0L) {
-            Files.writeString(waiterPid, Long.toString(parentPid), StandardCharsets.UTF_8);
+        Path waitersDir = waitSlotInbox.getParent().resolve("waiters");
+        Files.createDirectories(waitersDir);
+        Path legacyPid = waitersDir.resolve("wait-" + hash + ".pid");
+        long parentPid = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(ProcessHandle.current().pid());
+        Files.writeString(legacyPid, Long.toString(parentPid), StandardCharsets.UTF_8);
+
+        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "record", "--inbox", waitSlotInbox.toString(), "--host", "claude-code", "--session", "s-wait-slot",
+            "--request-id", "e".repeat(48), "--receipt", "r-wait", "--claim", "c-wait"
+        ).exitCode).isZero();
+
+        Path lockFile = waitersDir.resolve("wait-" + hash + ".lock");
+        try (java.nio.channels.FileChannel heldCh = java.nio.channels.FileChannel.open(
+                lockFile, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock heldLock = heldCh.tryLock()) {
+            assertThat(heldLock).isNotNull();
+            long skipStart = System.nanoTime();
             InvocationResult skippedWait = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-                "--inbox", inboxFile.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "100");
+                "--inbox", waitSlotInbox.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "5000");
+            long skipElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - skipStart);
             assertThat(skippedWait.exitCode).isZero();
-            assertThat(Files.readString(waiterPid, StandardCharsets.UTF_8).trim()).isEqualTo(Long.toString(parentPid));
+            assertThat(skipElapsedMs).isLessThan(1_000L);
         }
-        Files.writeString(waiterPid, "not-a-pid", StandardCharsets.UTF_8);
-        InvocationResult corruptPidWait = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "--inbox", inboxFile.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "20");
-        assertThat(corruptPidWait.exitCode).isZero();
-        assertThat(Files.exists(waiterPid)).isFalse();
+        // Once the OS lock is released, --wait ignores the stale legacy .pid file and delivers the pending notice (exit 2).
+        InvocationResult afterReleaseWait = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", waitSlotInbox.toString(), "--host", "claude-code", "--session", "s-wait-slot", "--wait", "--wait-timeout-ms", "200");
+        assertThat(afterReleaseWait.exitCode).isEqualTo(2);
+        assertThat(afterReleaseWait.err).contains("\"pendingCount\":1");
 
         // 5. CLI/flag/subcommand error boundaries: --token forbidden, unknown flag, missing flag value,
         // --token-stdin in hook mode, --wait without session, relay unsupported host, autostart validation,
@@ -1497,6 +1512,61 @@ class ClientMainTest {
         assertThat(dirLockCmd.run(new String[]{
             "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
         })).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("isDaemonLockReleased and waiter slot reject NTFS junctions and symlinks fail-closed")
+    void daemonLockProbeAndWaiterSlotRejectReparsePointsAndJunctions(@TempDir Path tempDir) throws Exception {
+        // 1. Regular directory: absent lock -> true, held lock -> false, released lock -> true
+        Path normalState = tempDir.resolve("normal-state");
+        Files.createDirectories(normalState);
+        assertThat(ClientCommand.isDaemonLockReleased(normalState)).isTrue();
+        Path normalLock = normalState.resolve("daemon.lock");
+        try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(
+                normalLock, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock lock = ch.tryLock()) {
+            assertThat(lock).isNotNull();
+            assertThat(ClientCommand.isDaemonLockReleased(normalState)).isFalse();
+        }
+        assertThat(ClientCommand.isDaemonLockReleased(normalState)).isTrue();
+
+        // 2. Directory junction (Windows) or symlink (POSIX) in stateDir chain -> fail-closed false
+        Path outsideTarget = tempDir.resolve("outside-target");
+        Files.createDirectories(outsideTarget);
+        Files.writeString(outsideTarget.resolve("daemon.lock"), "sentinel", StandardCharsets.UTF_8);
+
+        Path linkedParent = tempDir.resolve("linked-state-parent");
+        Path linkedWaitersParent = tempDir.resolve("waiter-host");
+        Files.createDirectories(linkedWaitersParent);
+        Path linkedWaiters = linkedWaitersParent.resolve("waiters");
+        Path outsideWaiters = tempDir.resolve("outside-waiters");
+        Files.createDirectories(outsideWaiters);
+
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        if (isWindows) {
+            Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedParent.toString(), outsideTarget.toString())
+                .redirectErrorStream(true).start();
+            assertThat(p1.waitFor()).isZero();
+            Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedWaiters.toString(), outsideWaiters.toString())
+                .redirectErrorStream(true).start();
+            assertThat(p2.waitFor()).isZero();
+        } else {
+            Files.createSymbolicLink(linkedParent, outsideTarget);
+            Files.createSymbolicLink(linkedWaiters, outsideWaiters);
+        }
+
+        // Direct linked stateDir and nested child under linked ancestor must both fail closed (false)
+        assertThat(ClientCommand.isDaemonLockReleased(linkedParent)).isFalse();
+        assertThat(ClientCommand.isDaemonLockReleased(linkedParent.resolve("nested"))).isFalse();
+
+        // --wait with junction/symlink waiters directory must fail closed without creating any lock file in outsideWaiters
+        Path junctionInbox = linkedWaitersParent.resolve("inbox.jsonl");
+        InvocationResult junctionWait = invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", junctionInbox.toString(), "--host", "claude-code", "--session", "s-junc", "--wait", "--wait-timeout-ms", "100");
+        assertThat(junctionWait.exitCode).isZero();
+        try (var stream = Files.list(outsideWaiters)) {
+            assertThat(stream.toList()).isEmpty();
+        }
     }
 
     private record InvocationResult(int exitCode, String out, String err) {

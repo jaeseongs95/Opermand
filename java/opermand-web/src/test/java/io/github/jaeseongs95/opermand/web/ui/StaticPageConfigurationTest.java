@@ -80,6 +80,7 @@ class StaticPageConfigurationTest {
         "/",
         "/settings",
         "/bridge",
+        "/updates",
         "/preferences",
         "/servers",
         "/history",
@@ -138,6 +139,17 @@ class StaticPageConfigurationTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"));
 
+            mvc.perform(get("/favicon.ico"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(new MediaType("image", "x-icon")))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+
+            mvc.perform(get("/assets/favicon.svg"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+
             for (String moduleAsset : List.of(
                 "/assets/dom.js",
                 "/assets/command-line-import.js",
@@ -147,6 +159,7 @@ class StaticPageConfigurationTest {
                 "/assets/targets-manage.js",
                 "/assets/history-view.js",
                 "/assets/bridge-view.js",
+                "/assets/updates-view.js",
                 "/assets/sessions-view.js"
             )) {
                 mvc.perform(get(moduleAsset))
@@ -176,7 +189,7 @@ class StaticPageConfigurationTest {
             assertThat(ctx.getBean(PortalReleaseChecker.class)).isNotNull();
 
             // Pre-auth static resources & /login?error work anonymously without setting a session cookie
-            for (String path : List.of("/", "/login?error", "/signed-out", "/devices", "/reconciliation", "/app.js", "/assets/api.js", "/assets/i18n.js", "/assets/views.js", "/assets/styles.css")) {
+            for (String path : List.of("/", "/login?error", "/signed-out", "/devices", "/reconciliation", "/updates", "/favicon.ico", "/app.js", "/assets/api.js", "/assets/i18n.js", "/assets/views.js", "/assets/updates-view.js", "/assets/favicon.svg", "/assets/styles.css")) {
                 mvc.perform(get(path))
                     .andExpect(status().isOk())
                     .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
@@ -245,6 +258,7 @@ class StaticPageConfigurationTest {
         String targetsManageJs = readClasspath("static/assets/targets-manage.js");
         String historyJs = readClasspath("static/assets/history-view.js");
         String bridgeJs = readClasspath("static/assets/bridge-view.js");
+        String updatesJs = readClasspath("static/assets/updates-view.js");
         String sessionsJs = readClasspath("static/assets/sessions-view.js");
         String importJs = readClasspath("static/assets/command-line-import.js");
         String domJs = readClasspath("static/assets/dom.js");
@@ -271,6 +285,7 @@ class StaticPageConfigurationTest {
             .contains("./history-view.js")
             .contains("./servers-panels.js")
             .contains("./bridge-view.js")
+            .contains("./updates-view.js")
             .contains("./sessions-view.js");
         assertThat(workJs).contains("/api/pending").contains("/api/targets");
         assertThat(policyJs).contains("/api/command-policy").contains("/api/command-policy/review");
@@ -278,7 +293,8 @@ class StaticPageConfigurationTest {
             .contains("action: 'credential'").contains("action: 'sas'").doesNotContain("action: 'unlock'");
         assertThat(targetsManageJs).contains("/api/targets/manage").contains("renderManagedTargetsPanel");
         assertThat(historyJs).contains("/api/history").contains("/api/automation-metrics").contains("/download");
-        assertThat(bridgeJs).contains("/api/environment").contains("/api/version");
+        assertThat(bridgeJs).contains("/api/environment").doesNotContain("/api/version");
+        assertThat(updatesJs).contains("/api/version").contains("/api/version/update");
         assertThat(sessionsJs).contains("/api/session/policy").contains("/api/session/revoke").contains("/api/session/revoke-all");
         assertThat(stylesCss).contains(".banner.saturated");
 

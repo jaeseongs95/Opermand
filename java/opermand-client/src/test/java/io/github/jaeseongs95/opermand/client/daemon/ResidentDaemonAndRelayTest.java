@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.client.daemon;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -1849,6 +1850,104 @@ class ResidentDaemonAndRelayTest {
         Path linkDir = dir.resolve("link-secret");
         Files.createSymbolicLink(linkDir, outsideSecret);
         assertRouteTokenRejectedThroughLink(dir.resolve("posix-link-state"), linkDir.resolve("route.tok"));
+    }
+
+    @Test
+    @DisplayName("tryOpen and tryStart release daemon.lock, channels, and store on initialization failures without leaking locks")
+    void tryOpenAndTryStartReleaseResourcesOnInitFailure(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        Clock clock = Clock.systemUTC();
+
+        // 1. Corrupt state.1.snap triggers JacksonException during recover() inside tryOpen().
+        //    daemon.lock MUST be released so reopening in the same JVM succeeds once the corrupt snapshot is removed.
+        Path corruptDir = dir.resolve("corrupt-snap-state");
+        Files.createDirectories(corruptDir);
+        Path corruptSnap = corruptDir.resolve("state.1.snap");
+        Files.writeString(corruptSnap, "{not-valid-json", StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(corruptDir, JSON, clock, fs))
+            .isInstanceOf(RuntimeException.class);
+
+        Files.delete(corruptSnap);
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(corruptDir, JSON, clock, fs).orElseThrow()) {
+            assertThat(reopened.currentSeq()).isZero();
+        }
+
+        // 1b. IOException during recover() (invalid UTF-8 bytes in state.1.snap trigger MalformedInputException)
+        //     releases daemon.lock cleanly and throws UncheckedIOException without leaking.
+        Path ioFailDir = dir.resolve("io-fail-state");
+        Files.createDirectories(ioFailDir);
+        Path invalidUtf8Snap = ioFailDir.resolve("state.1.snap");
+        Files.write(invalidUtf8Snap, new byte[] {(byte) 0xFF, (byte) 0xFE, (byte) 0x80});
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(ioFailDir, JSON, clock, fs))
+            .isInstanceOf(java.io.UncheckedIOException.class);
+        Files.delete(invalidUtf8Snap);
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(ioFailDir, JSON, clock, fs).orElseThrow()) {
+            assertThat(reopened.currentSeq()).isZero();
+        }
+
+        // 2. ResidentDaemon.tryStart() failing inside constructor AFTER DaemonIpcServer starts
+        //    (accepting call #1 for IPC accept loop, rejecting call #2 for watchLoop)
+        //    MUST close BOTH ipcServer and the opened DaemonStateStore so daemon.lock is not leaked.
+        Path initFailDir = dir.resolve("daemon-init-fail-state");
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(), null);
+        StandardEnvironment env = envOf(Map.of());
+        CommandRunner noopRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
+        };
+        OperationObserver noopObs = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        SimpleAsyncTaskExecutor delegateExec = new SimpleAsyncTaskExecutor("fail-2nd-");
+        AtomicInteger execCalls = new AtomicInteger();
+        org.springframework.core.task.TaskExecutor failOnWatchLoopExec = task -> {
+            if (execCalls.incrementAndGet() >= 2) {
+                throw new java.util.concurrent.RejectedExecutionException("simulated watchLoop rejection");
+            }
+            delegateExec.execute(task);
+        };
+        assertThatThrownBy(() -> ResidentDaemon.tryStart(
+            initFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failOnWatchLoopExec, JSON
+        )).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+
+        // Lock, IPC server, and store must have been cleanly released -> tryOpen succeeds immediately in the same JVM.
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(initFailDir, JSON, clock, fs).orElseThrow()) {
+            assertThat(reopened.currentSeq()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("waitForPendingAfter returns immediately on sequence inversion instead of blocking the full timeout slice")
+    void waitForPendingAfterReturnsImmediatelyOnSequenceInversion(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        Clock clock = Clock.systemUTC();
+        Path stateDir = dir.resolve("seq-inversion-state");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, JSON, clock, fs).orElseThrow()) {
+            store.recordTerminalNotice(
+                "test", "claude-code", CLAUDE_SESSION, "a".repeat(48), null, "srv", "COMPLETED", 0
+            );
+            assertThat(store.currentSeq()).isEqualTo(1L);
+
+            long startNanos = System.nanoTime();
+            List<DaemonStateStore.NoticeEntry> inverted = store.waitForPendingAfter("claude-code", CLAUDE_SESSION, 5L, 10_000L);
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            assertThat(inverted).isEmpty();
+            assertThat(elapsedMs).isLessThan(1_000L);
+
+            // Rewinding cursor to 0 immediately delivers the pending notice at seq=1.
+            List<DaemonStateStore.NoticeEntry> rewound = store.waitForPendingAfter("claude-code", CLAUDE_SESSION, 0L, 1_000L);
+            assertThat(rewound).hasSize(1);
+            assertThat(rewound.getFirst().seq()).isEqualTo(1L);
+
+            // Normal caught-up cursor (afterSeq == currentSeq) still waits for the requested short timeout.
+            long normalStart = System.nanoTime();
+            List<DaemonStateStore.NoticeEntry> caughtUp = store.waitForPendingAfter("claude-code", CLAUDE_SESSION, 1L, 80L);
+            long normalElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - normalStart);
+            assertThat(caughtUp).isEmpty();
+            assertThat(normalElapsedMs).isGreaterThanOrEqualTo(40L);
+        }
     }
 
     private void assertRouteTokenRejectedThroughLink(Path stateDir, Path linkedTokenFile) throws Exception {

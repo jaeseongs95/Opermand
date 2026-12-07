@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Opermand Administration</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/assets/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -47,6 +49,10 @@
         <a href="/bridge" data-nav-path="/bridge">
           <span data-i18n="navBridge">Environment</span>
         </a>
+        <a href="/updates" data-nav-path="/updates">
+          <span data-i18n="navUpdates">Updates</span>
+          <span id="nav-update-badge" class="nav-badge warn" aria-hidden="true" hidden></span>
+        </a>
         <a href="/preferences" data-nav-path="/preferences">
           <span data-i18n="navPreferences">Preferences</span>
         </a>
@@ -63,10 +69,7 @@
           <strong>Opermand</strong>
         </div>
         <div class="topbar-meta">
-          <span id="version-badge" class="pill" hidden></span>
-          <button type="button" id="version-update-btn" class="btn small" data-i18n="versionUpdateNow" hidden>Update now</button>
-          <button type="button" id="version-refresh-btn" class="btn secondary small" data-i18n="checkUpdates" hidden>Check updates</button>
-          <a id="version-notes-link" class="link small-link" href="https://github.com/jaeseongs95/Opermand/releases" target="_blank" rel="noopener noreferrer" data-i18n="releaseNotes" hidden>Release notes</a>
+          <a id="version-badge" href="/updates" data-nav-path="/updates" class="pill version-badge-link" hidden></a>
         </div>
         <div class="topbar-controls">
           <label class="lang-switcher" for="topbar-lang">
@@ -89,7 +92,7 @@
       </main>
 
       <footer class="footer">
-        <a id="source-offer-link" href="https://github.com/jaeseongs95/Opermand/tree/v4.3.2" target="_blank" rel="noopener noreferrer" data-i18n="sourceCodeLink">Source code (AGPL-3.0-or-later)</a>
+        <a id="source-offer-link" href="https://github.com/jaeseongs95/Opermand/tree/v4.3.3" target="_blank" rel="noopener noreferrer" data-i18n="sourceCodeLink">Source code (AGPL-3.0-or-later)</a>
       </footer>
     </div>
   </div>
