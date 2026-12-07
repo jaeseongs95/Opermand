@@ -8,6 +8,23 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.3.3] - 2026-12-07
+
+> Detailed EN/KO release notes for `v4.3.3` are available in [docs/releases/v4.3.3.md](docs/releases/v4.3.3.md) ([한국어](docs/releases/v4.3.3.ko.md)).
+
+### Security
+- **Multi-Origin MCP Route Pinning & Lock Probing FS Guards (`opermand-client`)**: Prioritized unambiguous structured server identifiers ahead of tool-name matching, enforced route `servers` pin boundaries fail-closed across unconfigured and cross-origin servers, and validated ancestor symbolic-link and Windows NTFS junction chains before probing daemon locks or acquiring waiter locks.
+- **Windows Command-Grammar & Embedded Database Path Hardening**: Extended Windows command-line analysis to block additional output-writing flag prefixes, mutating/exec options on ported POSIX text/search utilities, and mutating/upload PowerShell web request parameters, and classified embedded H2 database and trace files as sensitive paths.
+
+### Added
+- **Dedicated `/updates` Admin Menu & Built-In Favicons**: Extracted release status, manual checks, release notes, and two-step self-update into a dedicated `/updates` sidebar route with a pending-update badge, and served built-in SVG/ICO favicons (`/assets/favicon.svg`, `/favicon.ico`) while preserving `script-src 'self'` CSP.
+
+### Changed
+- **Admin UI Single-Source-of-Truth Consolidation**: Consolidated global capacity defaults under `/bridge?tab=capacity`, per-target capacity overrides under `/servers?tab=capacity` (preserving overrides during target edits), live admin session lifetime under `/sessions`, and theme selection in `/preferences`, while simplifying the topbar to a clickable version pill and hiding non-applicable direct-mode Linux inputs in existing-profile mode.
+
+### Fixed
+- **Daemon Initialization Cleanup, Sequence-Inversion Responsiveness & Kernel Waiter Locks (`opermand-client`)**: Released acquired file locks, channels, IPC servers, and store handles cleanly on daemon initialization errors, returned immediately on waiter sequence inversion instead of blocking a full timeout slice, and replaced legacy waiter PID files with OS-kernel file locks.
+
 ## [4.3.2] - 2026-12-06
 
 > Detailed EN/KO release notes for `v4.3.2` are available in [docs/releases/v4.3.2.md](docs/releases/v4.3.2.md) ([한국어](docs/releases/v4.3.2.ko.md)).

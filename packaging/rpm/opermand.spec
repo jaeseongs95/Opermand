@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.3.2}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.3.3}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Mon Dec 07 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.3-1
+- Add dedicated /updates Admin UI menu and SVG/ICO favicons, consolidate duplicate capacity/session/theme controls into single sources of truth, harden cross-origin MCP route pinning, Windows command-grammar guards, embedded database path protection, and resident daemon lock/waiter lifecycle reliability.
+
 * Sun Dec 06 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.2-1
 - Harden read-only command classification, sensitive-path detection, POSIX/Windows command-grammar guards, environment override validation, and secret-store path checks; make per-principal watch slot accounting atomic, poll all active daemon watches fairly, and harden resident daemon IPC timeouts, strict route matching, host metadata priority, autostart reliability, monotonic wait timing, and shutdown confirmation.
 

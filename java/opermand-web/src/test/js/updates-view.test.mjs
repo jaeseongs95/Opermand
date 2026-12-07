@@ -84,7 +84,7 @@ test('renderUpdatesView shows versions, supports two-step confirmation, step-up 
     calls.push({ method, url, body: opts?.body ? JSON.parse(opts.body) : null });
     if (method === 'GET' && url.startsWith('/api/version')) {
       return jsonResponse({
-        currentVersion: '4.3.2',
+        currentVersion: '4.3.3',
         latestVersion: '4.4.0',
         updateAvailable: true,
         status: 'update_available',
@@ -99,7 +99,7 @@ test('renderUpdatesView shows versions, supports two-step confirmation, step-up 
       if (updateAttempt === 1) {
         return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED', detail: 'Reauth required' }, 403);
       }
-      return jsonResponse({ status: 'RESTARTING', fromVersion: '4.3.2', toVersion: '4.4.0', restartScheduled: true });
+      return jsonResponse({ status: 'RESTARTING', fromVersion: '4.3.3', toVersion: '4.4.0', restartScheduled: true });
     }
     if (method === 'POST' && url === '/api/session/reauth') {
       return jsonResponse({ ok: true, csrfToken: 'fresh-csrf' });
@@ -157,7 +157,7 @@ test('renderUpdatesView shows versions, supports two-step confirmation, step-up 
 
 test('renderUpdatesView explains unsupported self-update environments, blocks unsafe release URLs, and handles fetch errors', async () => {
   globalThis.fetch = async () => jsonResponse({
-    currentVersion: '4.3.2',
+    currentVersion: '4.3.3',
     latestVersion: '4.4.0',
     updateAvailable: true,
     status: 'update_available',

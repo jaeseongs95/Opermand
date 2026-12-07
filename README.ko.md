@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.3.2 .
+docker build -f docker/Dockerfile.java -t opermand:4.3.3 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.3.2
+  opermand:4.3.3
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,7 +105,7 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 4.3.2가 지원하는 핵심 환경변수입니다:
+Opermand 4.3.3이 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
@@ -139,7 +139,8 @@ Opermand 4.3.2가 지원하는 핵심 환경변수입니다:
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v4.3.2 릴리즈 노트](docs/releases/v4.3.2.ko.md) | 최신 4.3.2 명령·경로·환경설정·파일시스템 경계 보안 강화, 원자적 감시 슬롯·다중 청크 공정 폴링, 유한 타임아웃 데몬 IPC·엄격 라우팅·전 호스트 깨우기 수명주기 안정화 ([English](docs/releases/v4.3.2.md)) |
+| [v4.3.3 릴리즈 노트](docs/releases/v4.3.3.ko.md) | 최신 4.3.3 전용 `/updates` 관리자 메뉴·중복 옵션 SSOT 정리·기본 파비콘, 다중 오리진 MCP 라우트 핀 격리, Windows 명령 문법·내장 DB 경로 보안 강화 및 커널 락 기반 데몬·대기자 안정화 ([English](docs/releases/v4.3.3.md)) |
+| [v4.3.2 릴리즈 노트](docs/releases/v4.3.2.ko.md) | 4.3.2 명령·경로·환경설정·파일시스템 경계 보안 강화, 원자적 감시 슬롯·다중 청크 공정 폴링, 유한 타임아웃 데몬 IPC·엄격 라우팅·전 호스트 깨우기 수명주기 안정화 ([English](docs/releases/v4.3.2.md)) |
 | [v4.3.1 릴리즈 노트](docs/releases/v4.3.1.ko.md) | 4.3.1 초저지연 long-poll Antigravity 사이드카 릴레이, 무창 데몬 수명주기(`SessionStart` 및 `daemon --stop`), Claude 다중 슬라이스 `--wait`·`mcp_server` 매칭, Codex 서버명 정규화 및 데몬 라우트 자격 격리 ([English](docs/releases/v4.3.1.md)) |
 | [v4.3.0 릴리즈 노트](docs/releases/v4.3.0.ko.md) | 4.3.0 비동기 다중 일괄 감시(`POST /api/operations/watch`), 상주 완료 데몬·Antigravity 사이드카 릴레이, 24개 MCP 도구 SHA-256 게이트 및 보안·안정성 강화 ([English](docs/releases/v4.3.0.md)) |
 | [v4.2.2 릴리즈 노트](docs/releases/v4.2.2.ko.md) | 4.2.2 전 호스트 유휴 완료 깨우기(`CompletionWaker`), Claude Code·Codex·Antigravity 네이티브 훅 계약 정렬 및 신규 설치 워처 수정 ([English](docs/releases/v4.2.2.md)) |
