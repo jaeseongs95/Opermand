@@ -342,14 +342,36 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         return false;
     }
 
+    static boolean isExplicitHttpUrl(String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        int hostStart;
+        if (lower.startsWith("http://")) {
+            hostStart = "http://".length();
+        } else if (lower.startsWith("https://")) {
+            hostStart = "https://".length();
+        } else {
+            return false;
+        }
+        if (hostStart >= value.length()) {
+            return false;
+        }
+        char firstHostChar = value.charAt(hostStart);
+        return firstHostChar != '/' && firstHostChar != '?' && firstHostChar != '#' && !Character.isWhitespace(firstHostChar);
+    }
+
     static boolean isUnsafeWgetArgs(List<String> args) {
         boolean explicitNoWrite = false;
+        boolean optionsEnded = false;
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
-            if ("--".equals(arg)) {
-                break;
+            if (!optionsEnded && "--".equals(arg)) {
+                optionsEnded = true;
+                continue;
             }
-            if (arg.startsWith("--")) {
+            if (!optionsEnded && arg.startsWith("--")) {
                 int nextIndex = inspectSafeWgetLongOption(args, i, arg);
                 if (nextIndex < 0) {
                     return true;
@@ -360,7 +382,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 i = nextIndex;
                 continue;
             }
-            if (arg.startsWith("-") && arg.length() > 1) {
+            if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
                 int nextIndex = inspectSafeWgetShortBundle(args, i, arg);
                 if (nextIndex < 0) {
                     return true;
@@ -369,6 +391,10 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     explicitNoWrite = true;
                 }
                 i = nextIndex;
+                continue;
+            }
+            if (!isExplicitHttpUrl(arg)) {
+                return true;
             }
         }
         return !explicitNoWrite;
@@ -548,7 +574,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 }
                 continue;
             }
-            if (!GIT_READ_ONLY_SUBCOMMANDS.contains(arg)) {
+            if (sawInfoFlag || !GIT_READ_ONLY_SUBCOMMANDS.contains(arg)) {
                 return true;
             }
             return hasUnsafeGitSubcommandArgs(arg, args, i + 1);
@@ -557,16 +583,18 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     }
 
     private static boolean hasUnsafeGitSubcommandArgs(String subcommand, List<String> args, int start) {
+        if ("help".equals(subcommand)) {
+            for (int i = start; i < args.size(); i++) {
+                if (!GIT_HELP_SAFE_FLAGS.contains(args.get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
         for (int i = start; i < args.size(); i++) {
             String arg = args.get(i);
             if ("--".equals(arg)) {
                 return false;
-            }
-            if ("help".equals(subcommand)) {
-                if (arg.startsWith("-") && !GIT_HELP_SAFE_FLAGS.contains(arg)) {
-                    return true;
-                }
-                continue;
             }
             if (matchesFlagToken(arg, GIT_UNSAFE_FLAGS)
                 || !isAllowedLongFlagToken(arg, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES)) {
@@ -577,29 +605,58 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     }
 
     /**
-     * Restricts {@code curl}/{@code curl.exe} auto-approval to read-only HTTP flags and blocks {@code -H}/{@code --header}
-     * {@code @file} local-file header exfiltration across space-separated, attached, equals, and quoted forms.
+     * Restricts {@code curl}/{@code curl.exe} auto-approval to read-only HTTP(S) flags and explicit {@code http://} or
+     * {@code https://} URLs, blocking non-HTTP schemes, scheme-less operands, and {@code -H}/{@code --header} {@code @file}
+     * local-file references before and after {@code --}.
      */
     static boolean isUnsafeCurlArgs(List<String> args) {
+        boolean optionsEnded = false;
+        boolean sawInfoFlag = false;
+        int urlCount = 0;
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
-            if ("--".equals(arg)) {
-                return false;
+            if (!optionsEnded && "--".equals(arg)) {
+                optionsEnded = true;
+                continue;
             }
-            if (arg.startsWith("--")) {
+            if (!optionsEnded && arg.startsWith("--")) {
                 int next = inspectSafeCurlLongOption(args, i, arg);
                 if (next < 0) {
                     return true;
                 }
+                if ("--version".equals(arg) || "--help".equals(arg)) {
+                    sawInfoFlag = true;
+                }
                 i = next;
                 continue;
             }
-            if (arg.length() > 1 && arg.charAt(0) == '-') {
+            if (!optionsEnded && arg.length() > 1 && arg.charAt(0) == '-') {
                 int next = inspectSafeCurlShortBundle(args, i, arg);
                 if (next < 0) {
                     return true;
                 }
+                if (containsCurlInfoShortFlag(arg)) {
+                    sawInfoFlag = true;
+                }
                 i = next;
+                continue;
+            }
+            if (!isExplicitHttpUrl(arg)) {
+                return true;
+            }
+            urlCount++;
+        }
+        return urlCount == 0 && !sawInfoFlag;
+    }
+
+    private static boolean containsCurlInfoShortFlag(String arg) {
+        for (int k = 1; k < arg.length(); k++) {
+            char flag = arg.charAt(k);
+            if (flag == 'H' || CURL_SAFE_SHORT_VALUE_FLAGS.contains(flag)) {
+                return false;
+            }
+            if (flag == 'V' || flag == 'h') {
+                return true;
             }
         }
         return false;

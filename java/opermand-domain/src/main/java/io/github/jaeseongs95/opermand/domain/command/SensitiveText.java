@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.domain.command;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -244,12 +246,29 @@ public record SensitiveText(String value) {
         if (candidate.isEmpty()) {
             return false;
         }
-        if (isSensitiveNormalizedPath(collapsePosixPath(candidate), candidate.indexOf('/') >= 0)) {
+        if (isSensitiveSingleOrUri(candidate)) {
             return true;
+        }
+        if (candidate.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(candidate).replace('\\', '/');
+            if (!decoded.equals(candidate) && isSensitiveSingleOrUri(decoded)) {
+                return true;
+            }
         }
         if (candidate.indexOf(':') < 0 || candidate.contains("://")) {
             return false;
         }
+        return hasSensitiveColonPart(candidate);
+    }
+
+    private static boolean isSensitiveSingleOrUri(String candidate) {
+        if (isSensitiveNormalizedPath(collapsePosixPath(candidate), candidate.indexOf('/') >= 0)) {
+            return true;
+        }
+        return hasSensitiveUriPath(candidate);
+    }
+
+    private static boolean hasSensitiveColonPart(String candidate) {
         int start = 0;
         while (start < candidate.length()) {
             int colon = candidate.indexOf(':', start);
@@ -259,6 +278,12 @@ public record SensitiveText(String value) {
                 if (isSensitiveNormalizedPath(collapsePosixPath(part), part.indexOf('/') >= 0)) {
                     return true;
                 }
+                if (part.indexOf('%') >= 0) {
+                    String decoded = percentDecodeBounded(part).replace('\\', '/');
+                    if (isSensitiveNormalizedPath(collapsePosixPath(decoded), decoded.indexOf('/') >= 0)) {
+                        return true;
+                    }
+                }
             }
             if (colon < 0) {
                 break;
@@ -266,6 +291,108 @@ public record SensitiveText(String value) {
             start = colon + 1;
         }
         return false;
+    }
+
+    private static boolean hasSensitiveUriPath(String candidate) {
+        int schemeSep = candidate.indexOf("://");
+        if (schemeSep > 0 && isUriScheme(candidate, schemeSep)) {
+            String rest = candidate.substring(schemeSep + 3);
+            if (rest.startsWith("/")) {
+                return isSensitiveUriExtractedPath(rest);
+            }
+            if (isDriveLetterPrefix(rest) && isSensitiveUriExtractedPath(rest)) {
+                return true;
+            }
+            int pathSlash = rest.indexOf('/');
+            return pathSlash >= 0 && isSensitiveUriExtractedPath(rest.substring(pathSlash));
+        }
+        if (candidate.length() > 5 && candidate.regionMatches(true, 0, "file:", 0, 5) && candidate.charAt(5) == '/') {
+            return isSensitiveUriExtractedPath(candidate.substring(5));
+        }
+        return false;
+    }
+
+    private static boolean isUriScheme(String text, int schemeEnd) {
+        char first = text.charAt(0);
+        if (!Character.isLetter(first)) {
+            return false;
+        }
+        for (int i = 1; i < schemeEnd; i++) {
+            char c = text.charAt(i);
+            if (!Character.isLetterOrDigit(c) && c != '+' && c != '.' && c != '-') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isDriveLetterPrefix(String text) {
+        return text.length() >= 3 && Character.isLetter(text.charAt(0)) && text.charAt(1) == ':' && text.charAt(2) == '/';
+    }
+
+    private static boolean isSensitiveUriExtractedPath(String rawPath) {
+        if (isSensitiveNormalizedPath(collapsePosixPath(rawPath), true)) {
+            return true;
+        }
+        String stripped = stripQueryAndFragment(rawPath);
+        if (!stripped.equals(rawPath) && isSensitiveNormalizedPath(collapsePosixPath(stripped), true)) {
+            return true;
+        }
+        if (stripped.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(stripped).replace('\\', '/');
+            if (isSensitiveNormalizedPath(collapsePosixPath(decoded), decoded.indexOf('/') >= 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String stripQueryAndFragment(String path) {
+        int q = path.indexOf('?');
+        int h = path.indexOf('#');
+        int cut = q >= 0 && h >= 0 ? Math.min(q, h) : Math.max(q, h);
+        return cut >= 0 ? path.substring(0, cut) : path;
+    }
+
+    private static String percentDecodeBounded(String input) {
+        String current = input;
+        for (int pass = 0; pass < 2; pass++) {
+            String next = percentDecodeOnce(current);
+            if (next.equals(current)) {
+                return current;
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    private static String percentDecodeOnce(String input) {
+        if (input.indexOf('%') < 0) {
+            return input;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(input.length());
+        int i = 0;
+        int len = input.length();
+        while (i < len) {
+            char c = input.charAt(i);
+            if (c == '%' && i + 2 < len) {
+                int hi = Character.digit(input.charAt(i + 1), 16);
+                int lo = Character.digit(input.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+            }
+            if (c < 0x80) {
+                out.write(c);
+            } else {
+                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                out.write(utf8, 0, utf8.length);
+            }
+            i++;
+        }
+        return out.toString(StandardCharsets.UTF_8);
     }
 
     /** Strips single and double quotes while turning backslashes into forward slashes so Windows paths stay segmented. */

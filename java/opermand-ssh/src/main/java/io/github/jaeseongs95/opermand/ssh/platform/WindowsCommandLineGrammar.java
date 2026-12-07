@@ -46,23 +46,55 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final String UNQUOTED_FORBIDDEN = "'\"`$@(){}[],&<>#~";
     private static final String STOP_PARSING = "--%";
 
-    /** PowerShell parameters that redirect output to files or run arbitrary code. */
+    /** PowerShell parameters that redirect output to files, attach credentials/remote sessions, or run arbitrary code. */
     private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
-        "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec"
+        "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec", "-usetx", "-cn"
     );
-    /** Read-only PowerShell cmdlet verbs allowed under COMMAND_SET (all other verbs fail closed as INCOMPLETE). */
-    private static final Set<String> SAFE_READ_ONLY_CMDLET_VERBS = Set.of(
-        "get", "select", "sort", "group", "where", "compare", "measure", "resolve", "test",
-        "convertto", "convertfrom", "join", "split"
+    /** Explicit read-only built-in module-qualified PowerShell cmdlets allowed under COMMAND_SET (all other cmdlets/modules fail closed). */
+    private static final Set<String> SAFE_READ_ONLY_MODULE_CMDLETS = Set.of(
+        "microsoft.powershell.utility\\get-date",
+        "microsoft.powershell.utility\\select-object",
+        "microsoft.powershell.utility\\sort-object",
+        "microsoft.powershell.utility\\group-object",
+        "microsoft.powershell.utility\\measure-object",
+        "microsoft.powershell.utility\\compare-object",
+        "microsoft.powershell.utility\\select-string",
+        "microsoft.powershell.utility\\format-table",
+        "microsoft.powershell.utility\\format-list",
+        "microsoft.powershell.utility\\format-wide",
+        "microsoft.powershell.utility\\format-custom",
+        "microsoft.powershell.utility\\format-hex",
+        "microsoft.powershell.utility\\out-string",
+        "microsoft.powershell.utility\\write-output",
+        "microsoft.powershell.utility\\get-filehash",
+        "microsoft.powershell.utility\\get-host",
+        "microsoft.powershell.utility\\get-culture",
+        "microsoft.powershell.utility\\get-uiculture",
+        "microsoft.powershell.utility\\convertto-json",
+        "microsoft.powershell.utility\\convertfrom-json",
+        "microsoft.powershell.utility\\convertto-csv",
+        "microsoft.powershell.utility\\convertfrom-csv",
+        "microsoft.powershell.utility\\invoke-webrequest",
+        "microsoft.powershell.utility\\invoke-restmethod",
+        "microsoft.powershell.management\\get-location",
+        "microsoft.powershell.management\\test-path",
+        "microsoft.powershell.management\\get-childitem",
+        "microsoft.powershell.management\\get-content",
+        "microsoft.powershell.management\\get-item",
+        "microsoft.powershell.management\\get-itemproperty",
+        "microsoft.powershell.management\\get-process",
+        "microsoft.powershell.management\\get-service",
+        "microsoft.powershell.management\\get-computerinfo",
+        "microsoft.powershell.management\\get-timezone",
+        "microsoft.powershell.management\\resolve-path",
+        "microsoft.powershell.management\\split-path",
+        "microsoft.powershell.management\\join-path",
+        "microsoft.powershell.management\\get-psdrive",
+        "microsoft.powershell.core\\get-command",
+        "microsoft.powershell.core\\get-module"
     );
-    /** Additional non-mutating display cmdlets whose verb is not broadly allowlisted (e.g., excludes Format-Volume, Out-File). */
-    private static final Set<String> SAFE_READ_ONLY_CMDLETS = Set.of(
-        "format-table", "format-list", "format-wide", "format-custom", "format-hex", "out-string", "write-output"
-    );
-    /** Specific cmdlets under otherwise read-only verbs that execute code or mutate system state. */
-    private static final Set<String> UNSAFE_CMDLETS = Set.of(
-        "measure-command", "test-computersecurechannel"
-    );
+    /** Matches RFC 3986 URI schemes with 2+ scheme characters so Windows drive paths like {@code C:\file} are not misclassified. */
+    private static final Pattern URI_SCHEME_PREFIX = Pattern.compile("^[a-z][a-z0-9+.-]+:.*");
     /** Windows script-host executables that execute arbitrary scripts regardless of flags. */
     private static final Set<String> ALWAYS_UNSAFE_EXECUTABLES = Set.of(
         "wscript.exe", "cscript.exe", "mshta.exe"
@@ -279,16 +311,18 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (isUnsafeModuleCmdlet(headKey) || ALWAYS_UNSAFE_EXECUTABLES.contains(exe)) {
                 throw new Unknown();
             }
-            if (args.isEmpty()) {
-                return;
+            if (WINDOWS_SHELL_EXES.contains(exe) && args.isEmpty()) {
+                throw new Unknown();
             }
-            if ("tar.exe".equals(exe) && !args.get(0).text().startsWith("-")) {
+            if ("tar.exe".equals(exe) && !args.isEmpty() && !args.get(0).text().startsWith("-")) {
                 String cluster = args.get(0).text();
                 if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W')) {
                     throw new Unknown();
                 }
             }
-            if (isUnsafePortedUtility(exe, args) || ("certutil.exe".equals(exe) && isUnsafeCertutilArgs(args))) {
+            if (isUnsafePortedUtility(exe, args)
+                || ("certutil.exe".equals(exe) && isUnsafeCertutilArgs(args))
+                || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestArgs(args))) {
                 throw new Unknown();
             }
             boolean optionsEnded = false;
@@ -300,7 +334,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     throw new Unknown();
                 }
                 if (isUnsafePowerShellFlag(flagHead)
-                    || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestFlag(flagHead))
                     || ("sort.exe".equals(exe) && flagHead.startsWith("/o"))) {
                     throw new Unknown();
                 }
@@ -319,34 +352,106 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (slash <= 0 || headKey.charAt(1) == ':') {
                 return false;
             }
-            String cmdlet = headKey.substring(slash + 1);
-            if (UNSAFE_CMDLETS.contains(cmdlet)) {
-                return true;
-            }
-            if (WINDOWS_WEB_CMDLETS.contains(cmdlet) || SAFE_READ_ONLY_CMDLETS.contains(cmdlet)) {
-                return false;
-            }
-            String verb = cmdlet.substring(0, cmdlet.indexOf('-'));
-            return !SAFE_READ_ONLY_CMDLET_VERBS.contains(verb);
+            return !SAFE_READ_ONLY_MODULE_CMDLETS.contains(headKey);
         }
 
         private static boolean isUnsafeCertutilArgs(List<Word> args) {
-            int verbCount = 0;
+            String verb = null;
+            int positional = 0;
             for (Word arg : args) {
                 String lower = arg.text().toLowerCase(Locale.ROOT);
                 if (lower.startsWith("-") || lower.startsWith("/")) {
-                    String flagHead = stripFlagValue(lower);
-                    if (CERTUTIL_SAFE_VERBS.contains(flagHead)) {
-                        verbCount++;
-                        if (verbCount > 1) {
+                    if (CERTUTIL_SAFE_VERBS.contains(lower)) {
+                        if (verb != null) {
                             return true;
                         }
-                    } else if (!CERTUTIL_SAFE_AUX_FLAGS.contains(flagHead)) {
+                        verb = lower;
+                    } else if (!CERTUTIL_SAFE_AUX_FLAGS.contains(lower)) {
                         return true;
                     }
+                } else {
+                    if (hasUriSchemeOrUnc(lower)) {
+                        return true;
+                    }
+                    positional++;
                 }
             }
-            return verbCount == 0;
+            if (verb == null) {
+                return true;
+            }
+            if ("-?".equals(verb) || "/?".equals(verb)) {
+                return positional > 0;
+            }
+            return positional < 1 || positional > 2;
+        }
+
+        private static boolean hasUriSchemeOrUnc(String lower) {
+            String trimmed = lower.trim();
+            if (trimmed.startsWith("\\\\") || trimmed.startsWith("//") || trimmed.startsWith("\\/") || trimmed.startsWith("/\\")) {
+                return true;
+            }
+            return trimmed.contains("://") || URI_SCHEME_PREFIX.matcher(trimmed).matches();
+        }
+
+        private static boolean isUnsafeWebRequestArgs(List<Word> args) {
+            boolean optionsEnded = false;
+            int uriCount = 0;
+            for (int i = 0; i < args.size(); i++) {
+                String raw = args.get(i).text();
+                if (!optionsEnded && "--".equals(raw)) {
+                    optionsEnded = true;
+                    continue;
+                }
+                if (!optionsEnded && raw.startsWith("-")) {
+                    int next = inspectSafeWebRequestOption(args, i, raw);
+                    if (next == -1) {
+                        return true;
+                    }
+                    if (next == -2) {
+                        uriCount++;
+                    } else if (next == -3) {
+                        uriCount++;
+                        i++;
+                    } else {
+                        i = next;
+                    }
+                    continue;
+                }
+                if (!PosixCommandLineGrammar.isExplicitHttpUrl(raw)) {
+                    return true;
+                }
+                uriCount++;
+            }
+            return uriCount != 1;
+        }
+
+        private static int inspectSafeWebRequestOption(List<Word> args, int index, String raw) {
+            String lower = raw.toLowerCase(Locale.ROOT);
+            int colon = lower.indexOf(':');
+            String flagHead = colon > 0 ? lower.substring(0, colon) : lower;
+            String attachedVal = colon > 0 ? raw.substring(colon + 1) : null;
+            if (matchesPrefix(flagHead, "-uri", 3)) {
+                if (attachedVal != null) {
+                    return PosixCommandLineGrammar.isExplicitHttpUrl(attachedVal) ? -2 : -1;
+                }
+                if (index + 1 >= args.size() || !PosixCommandLineGrammar.isExplicitHttpUrl(args.get(index + 1).text())) {
+                    return -1;
+                }
+                return -3;
+            }
+            if (matchesPrefix(flagHead, "-timeoutsec", 3)
+                || matchesPrefix(flagHead, "-maximumredirection", 4)
+                || matchesPrefix(flagHead, "-useragent", 5)) {
+                if (attachedVal != null) {
+                    return index;
+                }
+                return index + 1 < args.size() ? index + 1 : -1;
+            }
+            if (attachedVal == null
+                && (matchesPrefix(flagHead, "-usebasicparsing", 5) || matchesPrefix(flagHead, "-disablekeepalive", 4))) {
+                return index;
+            }
+            return -1;
         }
 
         private static boolean isUnsafePortedUtility(String exe, List<Word> args) {
@@ -417,14 +522,15 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             return matchesPrefix(flagHead, "-outfile", 4)
                 || matchesPrefix(flagHead, "-filepath", 6)
                 || matchesPrefix(flagHead, "-scriptblock", 7)
-                || matchesPrefix(flagHead, "-encodedcommand", 4);
-        }
-
-        private static boolean isUnsafeWebRequestFlag(String flagHead) {
-            return matchesPrefix(flagHead, "-method", 3)
-                || matchesPrefix(flagHead, "-infile", 3)
-                || matchesPrefix(flagHead, "-body", 2)
-                || matchesPrefix(flagHead, "-form", 3);
+                || matchesPrefix(flagHead, "-encodedcommand", 4)
+                || matchesPrefix(flagHead, "-credential", 3)
+                || matchesPrefix(flagHead, "-usedefaultcredentials", 5)
+                || matchesPrefix(flagHead, "-proxycredential", 7)
+                || matchesPrefix(flagHead, "-proxyusedefaultcredentials", 7)
+                || matchesPrefix(flagHead, "-pssession", 4)
+                || matchesPrefix(flagHead, "-cimsession", 5)
+                || matchesPrefix(flagHead, "-computername", 6)
+                || matchesPrefix(flagHead, "-usetransaction", 5);
         }
 
         private static boolean matchesPrefix(String flagHead, String canonicalFlag, int minLength) {
