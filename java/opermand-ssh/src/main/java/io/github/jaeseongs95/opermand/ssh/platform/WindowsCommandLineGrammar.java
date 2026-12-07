@@ -50,27 +50,18 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
         "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec"
     );
-    /** PowerShell cmdlets that execute arbitrary scripts, write files, or stop/modify system state unconditionally. */
-    private static final Set<String> ALWAYS_UNSAFE_CMDLETS = Set.of(
-        "invoke-expression", "invoke-command", "start-process",
-        "out-file", "set-content", "add-content", "clear-content",
-        "new-item", "remove-item", "copy-item", "move-item", "rename-item",
-        "stop-process", "stop-service", "restart-service",
-        "microsoft.powershell.utility\\invoke-expression",
-        "microsoft.powershell.core\\invoke-command",
-        "microsoft.powershell.management\\start-process",
-        "microsoft.powershell.utility\\out-file",
-        "microsoft.powershell.management\\set-content",
-        "microsoft.powershell.management\\add-content",
-        "microsoft.powershell.management\\clear-content",
-        "microsoft.powershell.management\\new-item",
-        "microsoft.powershell.management\\remove-item",
-        "microsoft.powershell.management\\copy-item",
-        "microsoft.powershell.management\\move-item",
-        "microsoft.powershell.management\\rename-item",
-        "microsoft.powershell.management\\stop-process",
-        "microsoft.powershell.management\\stop-service",
-        "microsoft.powershell.management\\restart-service"
+    /** Read-only PowerShell cmdlet verbs allowed under COMMAND_SET (all other verbs fail closed as INCOMPLETE). */
+    private static final Set<String> SAFE_READ_ONLY_CMDLET_VERBS = Set.of(
+        "get", "select", "sort", "group", "where", "compare", "measure", "resolve", "test",
+        "convertto", "convertfrom", "join", "split"
+    );
+    /** Additional non-mutating display cmdlets whose verb is not broadly allowlisted (e.g., excludes Format-Volume, Out-File). */
+    private static final Set<String> SAFE_READ_ONLY_CMDLETS = Set.of(
+        "format-table", "format-list", "format-wide", "format-custom", "format-hex", "out-string", "write-output"
+    );
+    /** Specific cmdlets under otherwise read-only verbs that execute code or mutate system state. */
+    private static final Set<String> UNSAFE_CMDLETS = Set.of(
+        "measure-command", "test-computersecurechannel"
     );
     /** Windows script-host executables that execute arbitrary scripts regardless of flags. */
     private static final Set<String> ALWAYS_UNSAFE_EXECUTABLES = Set.of(
@@ -89,16 +80,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> SAFE_SHELL_INFO_FLAGS = Set.of(
         "-?", "/?", "-h", "-help", "--help", "-v", "-version", "--version"
     );
-    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
-        "-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
-    );
-    private static final Set<String> CURL_UNSAFE_FLAGS = Set.of(
-        "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
-        "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config",
-        "-D", "--dump-header", "-c", "--cookie-jar", "-Q", "--quote", "-J", "--remote-header-name", "-a", "--append",
-        "--trace", "--trace-ascii",
-        "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config"
-    );
     private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
         "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
         "--new-volume-script", "--info-script", "--files-from",
@@ -106,24 +87,14 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
     );
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
-    private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of(
-        "-urlcache", "-decode", "-encode", "-decodehex", "-f",
-        "/urlcache", "/decode", "/encode", "/decodehex", "/f"
+    /** Read-only certutil.exe verbs; all other flags/verbs (-encodehex, -addstore, -delstore, -importpfx, -exportpfx, -f, etc.) fail closed. */
+    private static final Set<String> CERTUTIL_SAFE_VERBS = Set.of(
+        "-hashfile", "/hashfile", "-verify", "/verify", "-dump", "/dump",
+        "-store", "/store", "-verifystore", "/verifystore", "-?", "/?"
     );
-    private static final Set<String> GIT_SAFE_LONG_FLAGS = Set.of(
-        "--version", "--help", "--no-pager", "--paginate", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
-        "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
-        "--author", "--grep", "--abbrev-commit", "--no-merges", "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat",
-        "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified"
+    private static final Set<String> CERTUTIL_SAFE_AUX_FLAGS = Set.of(
+        "-v", "/v", "-user", "/user", "-enterprise", "/enterprise", "-silent", "/silent"
     );
-    private static final Set<String> GIT_SAFE_LONG_PREFIXES = Set.of(
-        "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=", "--color=", "--unified=", "--decorate="
-    );
-    private static final Set<String> CURL_SAFE_LONG_FLAGS = Set.of(
-        "--silent", "--show-error", "--fail", "--location", "--head", "--include", "--verbose", "--max-time", "--connect-timeout",
-        "--header", "--user-agent", "--compressed", "--http1.1", "--http2", "--ipv4", "--ipv6", "--version", "--help"
-    );
-    private static final Set<String> CURL_SAFE_LONG_PREFIXES = Set.of("--max-time=", "--connect-timeout=", "--header=", "--user-agent=");
     private static final Set<String> TAR_SAFE_LONG_FLAGS = Set.of(
         "--list", "--verbose", "--gzip", "--bzip2", "--xz", "--zstd", "--file", "--directory", "--numeric-owner", "--utc", "--full-time", "--version", "--help"
     );
@@ -305,14 +276,11 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
          */
         private void checkDangerousFlags(String headKey, List<Word> args) {
             String exe = executableBasename(headKey);
-            if (ALWAYS_UNSAFE_CMDLETS.contains(headKey) || ALWAYS_UNSAFE_EXECUTABLES.contains(exe)) {
+            if (isUnsafeModuleCmdlet(headKey) || ALWAYS_UNSAFE_EXECUTABLES.contains(exe)) {
                 throw new Unknown();
             }
             if (args.isEmpty()) {
                 return;
-            }
-            if ("git.exe".equals(exe) && args.stream().anyMatch(w -> "config".equalsIgnoreCase(w.text()))) {
-                throw new Unknown();
             }
             if ("tar.exe".equals(exe) && !args.get(0).text().startsWith("-")) {
                 String cluster = args.get(0).text();
@@ -320,7 +288,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     throw new Unknown();
                 }
             }
-            if (isUnsafePortedUtility(exe, args)) {
+            if (isUnsafePortedUtility(exe, args) || ("certutil.exe".equals(exe) && isUnsafeCertutilArgs(args))) {
                 throw new Unknown();
             }
             boolean optionsEnded = false;
@@ -341,13 +309,54 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     continue;
                 }
                 if (!optionsEnded) {
-                    checkExecutableFlag(exe, raw, flagHead);
+                    checkExecutableFlag(exe, raw);
                 }
             }
         }
 
+        private static boolean isUnsafeModuleCmdlet(String headKey) {
+            int slash = headKey.lastIndexOf('\\');
+            if (slash <= 0 || (headKey.length() >= 2 && headKey.charAt(1) == ':')) {
+                return false;
+            }
+            String cmdlet = headKey.substring(slash + 1);
+            if (UNSAFE_CMDLETS.contains(cmdlet)) {
+                return true;
+            }
+            if (WINDOWS_WEB_CMDLETS.contains(cmdlet) || SAFE_READ_ONLY_CMDLETS.contains(cmdlet)) {
+                return false;
+            }
+            int dash = cmdlet.indexOf('-');
+            if (dash <= 0) {
+                return true;
+            }
+            String verb = cmdlet.substring(0, dash);
+            return !SAFE_READ_ONLY_CMDLET_VERBS.contains(verb);
+        }
+
+        private static boolean isUnsafeCertutilArgs(List<Word> args) {
+            int verbCount = 0;
+            for (Word arg : args) {
+                String lower = arg.text().toLowerCase(Locale.ROOT);
+                if (lower.startsWith("-") || lower.startsWith("/")) {
+                    String flagHead = stripFlagValue(lower);
+                    if (CERTUTIL_SAFE_VERBS.contains(flagHead)) {
+                        verbCount++;
+                        if (verbCount > 1) {
+                            return true;
+                        }
+                    } else if (!CERTUTIL_SAFE_AUX_FLAGS.contains(flagHead)) {
+                        return true;
+                    }
+                }
+            }
+            return verbCount == 0;
+        }
+
         private static boolean isUnsafePortedUtility(String exe, List<Word> args) {
             return switch (exe) {
+                case "git.exe" -> PosixCommandLineGrammar.isUnsafeGitArgs(argTexts(args));
+                case "curl.exe" -> PosixCommandLineGrammar.isUnsafeCurlArgs(argTexts(args));
                 case "wget.exe" -> PosixCommandLineGrammar.isUnsafeWgetArgs(argTexts(args));
                 case "rsync.exe" -> PosixCommandLineGrammar.isUnsafeRsyncArgs(argTexts(args));
                 case "uniq.exe" -> PosixCommandLineGrammar.isUnsafeUniqArgs(argTexts(args));
@@ -357,17 +366,10 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             };
         }
 
-        private static void checkExecutableFlag(String exe, String raw, String flagHead) {
+        private static void checkExecutableFlag(String exe, String raw) {
             switch (exe) {
-                case "git.exe" -> failIfUnsafe(raw, GIT_UNSAFE_FLAGS, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_PREFIXES);
-                case "curl.exe" -> failIfUnsafe(raw, CURL_UNSAFE_FLAGS, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_PREFIXES);
                 case "tar.exe" -> failIfUnsafe(raw, TAR_UNSAFE_FLAGS, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_PREFIXES);
                 case "sort.exe" -> failIfUnsafe(raw, SORT_UNSAFE_FLAGS, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_PREFIXES);
-                case "certutil.exe" -> {
-                    if (CERTUTIL_UNSAFE_FLAGS.contains(flagHead)) {
-                        throw new Unknown();
-                    }
-                }
                 default -> {
                     // No additional executable-specific flags.
                 }

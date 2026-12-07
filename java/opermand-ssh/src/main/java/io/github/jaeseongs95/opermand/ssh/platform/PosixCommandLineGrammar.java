@@ -88,10 +88,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
     );
     private static final Set<String> GIT_UNSAFE_FLAGS = Set.of("-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff");
-    private static final Set<String> CURL_UNSAFE_FLAGS = Set.of("-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
-        "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config", "-D", "--dump-header", "-c", "--cookie-jar",
-        "-Q", "--quote", "-J", "--remote-header-name", "-a", "--append",
-        "--trace", "--trace-ascii", "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config");
+    private static final Set<String> GIT_SAFE_GLOBAL_INFO_FLAGS = Set.of("--version", "-v", "--help", "-h");
+    private static final Set<String> GIT_SAFE_GLOBAL_FLAGS = Set.of("--no-pager", "--paginate", "--version", "-v", "--help", "-h");
+    private static final Set<String> GIT_READ_ONLY_SUBCOMMANDS = Set.of(
+        "status", "log", "diff", "show", "rev-parse", "describe", "ls-files", "ls-tree",
+        "cat-file", "blame", "shortlog", "rev-list", "merge-base", "for-each-ref", "name-rev",
+        "version", "help"
+    );
+    private static final Set<String> GIT_HELP_SAFE_FLAGS = Set.of("--all", "-a", "--guides", "-g");
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "--compress-program");
     private static final Set<String> SED_SAFE_LONG_FLAGS = Set.of(
         "--quiet", "--silent", "--regexp-extended", "--posix", "--separate", "--unbuffered", "--null-data", "--zero-terminated", "--debug", "--version", "--help"
@@ -114,16 +118,19 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         "--version", "--help", "--no-pager", "--paginate", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
         "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
         "--author", "--grep", "--abbrev-commit", "--no-merges", "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat",
-        "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified"
+        "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified", "--abbrev-ref", "--tags", "--count"
     );
     private static final Set<String> GIT_SAFE_LONG_VALUE_PREFIXES = Set.of(
         "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=", "--color=", "--unified=", "--decorate="
     );
     private static final Set<String> CURL_SAFE_LONG_FLAGS = Set.of(
-        "--silent", "--show-error", "--fail", "--location", "--head", "--include", "--verbose", "--max-time", "--connect-timeout",
-        "--header", "--user-agent", "--compressed", "--http1.1", "--http2", "--ipv4", "--ipv6", "--version", "--help"
+        "--silent", "--show-error", "--fail", "--location", "--head", "--include", "--verbose",
+        "--compressed", "--http1.1", "--http2", "--ipv4", "--ipv6", "--version", "--help"
     );
-    private static final Set<String> CURL_SAFE_LONG_VALUE_PREFIXES = Set.of("--max-time=", "--connect-timeout=", "--header=", "--user-agent=");
+    private static final Set<String> CURL_SAFE_LONG_VALUE_FLAGS = Set.of("--max-time", "--connect-timeout", "--user-agent");
+    private static final Set<String> CURL_SAFE_LONG_VALUE_PREFIXES = Set.of("--max-time=", "--connect-timeout=", "--user-agent=");
+    private static final Set<Character> CURL_SAFE_SHORT_BOOLEAN_FLAGS = Set.of('s', 'S', 'f', 'L', 'I', 'i', 'v', '4', '6', 'V', 'h', 'k', 'g', 'N');
+    private static final Set<Character> CURL_SAFE_SHORT_VALUE_FLAGS = Set.of('m', 'A');
     private static final Set<String> WGET_SAFE_LONG_FLAGS = Set.of(
         "--spider", "--server-response", "--quiet", "--verbose", "--no-verbose", "--version", "--help", "--inet4-only", "--inet6-only"
     );
@@ -522,6 +529,165 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return -1;
         }
         return index;
+    }
+
+    /**
+     * Restricts {@code git}/{@code git.exe} auto-approval to a strict read-only subcommand allowlist and safe flags,
+     * rejecting mutating subcommands, external config overrides, and unrecognized long options fail-closed.
+     */
+    static boolean isUnsafeGitArgs(List<String> args) {
+        if (args.isEmpty()) {
+            return false;
+        }
+        boolean sawInfoFlag = false;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (arg.startsWith("-")) {
+                if (!GIT_SAFE_GLOBAL_FLAGS.contains(arg)) {
+                    return true;
+                }
+                if (GIT_SAFE_GLOBAL_INFO_FLAGS.contains(arg)) {
+                    sawInfoFlag = true;
+                }
+                continue;
+            }
+            if (!GIT_READ_ONLY_SUBCOMMANDS.contains(arg)) {
+                return true;
+            }
+            return hasUnsafeGitSubcommandArgs(arg, args, i + 1);
+        }
+        return !sawInfoFlag;
+    }
+
+    private static boolean hasUnsafeGitSubcommandArgs(String subcommand, List<String> args, int start) {
+        for (int i = start; i < args.size(); i++) {
+            String arg = args.get(i);
+            if ("--".equals(arg)) {
+                return false;
+            }
+            if ("help".equals(subcommand)) {
+                if (arg.startsWith("-") && !GIT_HELP_SAFE_FLAGS.contains(arg)) {
+                    return true;
+                }
+                continue;
+            }
+            if (matchesFlagToken(arg, GIT_UNSAFE_FLAGS)
+                || !isAllowedLongFlagToken(arg, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Restricts {@code curl}/{@code curl.exe} auto-approval to read-only HTTP flags and blocks {@code -H}/{@code --header}
+     * {@code @file} local-file header exfiltration across space-separated, attached, equals, and quoted forms.
+     */
+    static boolean isUnsafeCurlArgs(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if ("--".equals(arg)) {
+                return false;
+            }
+            if (arg.startsWith("--")) {
+                int next = inspectSafeCurlLongOption(args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
+                continue;
+            }
+            if (arg.length() > 1 && arg.charAt(0) == '-') {
+                int next = inspectSafeCurlShortBundle(args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
+            }
+        }
+        return false;
+    }
+
+    private static int inspectSafeCurlLongOption(List<String> args, int index, String arg) {
+        if ("--header".equals(arg)) {
+            if (index + 1 >= args.size() || isCurlFileReference(args.get(index + 1))) {
+                return -1;
+            }
+            return index + 1;
+        }
+        if (arg.startsWith("--header=")) {
+            return isCurlFileReference(arg.substring("--header=".length())) ? -1 : index;
+        }
+        if (CURL_SAFE_LONG_VALUE_FLAGS.contains(arg)) {
+            return index + 1 < args.size() ? index + 1 : -1;
+        }
+        return isAllowedLongFlagToken(arg, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_VALUE_PREFIXES) ? index : -1;
+    }
+
+    private static int inspectSafeCurlShortBundle(List<String> args, int index, String arg) {
+        for (int k = 1; k < arg.length(); k++) {
+            char flag = arg.charAt(k);
+            if (CURL_SAFE_SHORT_BOOLEAN_FLAGS.contains(flag)) {
+                continue;
+            }
+            if (flag == 'H') {
+                if (k + 1 < arg.length()) {
+                    return isCurlFileReference(arg.substring(k + 1)) ? -1 : index;
+                }
+                if (index + 1 >= args.size() || isCurlFileReference(args.get(index + 1))) {
+                    return -1;
+                }
+                return index + 1;
+            }
+            if (CURL_SAFE_SHORT_VALUE_FLAGS.contains(flag)) {
+                if (k + 1 < arg.length()) {
+                    return index;
+                }
+                return index + 1 < args.size() ? index + 1 : -1;
+            }
+            return -1;
+        }
+        return index;
+    }
+
+    private static boolean isCurlFileReference(String value) {
+        if (value == null || value.isEmpty()) {
+            return true;
+        }
+        return value.charAt(0) == '@' || value.trim().startsWith("@");
+    }
+
+    private static boolean isAllowedLongFlagToken(String arg, Set<String> safeExact, Set<String> safePrefixes) {
+        if (!arg.startsWith("--") || safeExact.contains(arg)) {
+            return true;
+        }
+        for (String prefix : safePrefixes) {
+            if (arg.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesFlagToken(String arg, Set<String> flags) {
+        if (flags.contains(arg)) {
+            return true;
+        }
+        int eq = arg.indexOf('=');
+        if (eq > 0 && flags.contains(arg.substring(0, eq))) {
+            return true;
+        }
+        if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
+            if (flags.contains(arg.substring(0, 2))) {
+                return true;
+            }
+            for (int k = 1; k < arg.length(); k++) {
+                if (flags.contains("-" + arg.charAt(k))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** What one reader found: the names in the order they were found, whether it is sure of the line and whether {@code sudo} is used. */
@@ -1086,14 +1252,15 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return;
             }
             if ("git".equals(headText)) {
-                checkUtilityFlags(words, GIT_UNSAFE_FLAGS, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES);
-                if (words.stream().skip(1).anyMatch(w -> "config".equals(w.text()))) {
+                if (isUnsafeGitArgs(extractArgTexts(words))) {
                     unsafeEffect = true;
                 }
                 return;
             }
             if ("curl".equals(headText)) {
-                checkUtilityFlags(words, CURL_UNSAFE_FLAGS, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_VALUE_PREFIXES);
+                if (isUnsafeCurlArgs(extractArgTexts(words))) {
+                    unsafeEffect = true;
+                }
                 return;
             }
             if ("wget".equals(headText)) {
