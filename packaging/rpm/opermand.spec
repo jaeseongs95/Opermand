@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.3.4}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.3.5}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}

@@ -5,7 +5,7 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 GRADLE_PROPS="$REPO_ROOT/java/gradle.properties"
 
-VERSION="4.3.4"
+VERSION="4.3.5"
 if [ -f "$GRADLE_PROPS" ]; then
     PARSED_VERSION=$(sed -n 's/^version=//p' "$GRADLE_PROPS" | head -n 1 | tr -d '\r')
     if [ -n "$PARSED_VERSION" ]; then

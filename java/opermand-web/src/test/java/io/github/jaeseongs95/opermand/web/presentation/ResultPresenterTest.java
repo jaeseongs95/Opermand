@@ -106,8 +106,8 @@ class ResultPresenterTest {
     @DisplayName("B-9: SourceOffer resolves configured https URL or falls back to the public release tag URL")
     void sourceOfferResolvesDefaultAndRejectsNonHttps() {
         assertThat(SourceOffer.resolve("", "3.0.0").url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v3.0.0");
-        assertThat(SourceOffer.resolve("", null).url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.3.4");
-        assertThat(SourceOffer.resolve("", "   ").url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.3.4");
+        assertThat(SourceOffer.resolve("", null).url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.3.5");
+        assertThat(SourceOffer.resolve("", "   ").url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.3.5");
         assertThat(SourceOffer.resolve("https://fork.example/opermand", "3.0.0").url()).isEqualTo("https://fork.example/opermand");
         assertThatThrownBy(() -> SourceOffer.resolve("http://insecure.example/opermand", "3.0.0"))
             .isInstanceOf(IllegalArgumentException.class);
