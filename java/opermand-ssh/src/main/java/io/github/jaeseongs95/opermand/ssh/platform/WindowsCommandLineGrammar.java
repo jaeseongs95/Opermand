@@ -316,7 +316,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
         private static boolean isUnsafeModuleCmdlet(String headKey) {
             int slash = headKey.lastIndexOf('\\');
-            if (slash <= 0 || (headKey.length() >= 2 && headKey.charAt(1) == ':')) {
+            if (slash <= 0 || headKey.charAt(1) == ':') {
                 return false;
             }
             String cmdlet = headKey.substring(slash + 1);
@@ -326,11 +326,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (WINDOWS_WEB_CMDLETS.contains(cmdlet) || SAFE_READ_ONLY_CMDLETS.contains(cmdlet)) {
                 return false;
             }
-            int dash = cmdlet.indexOf('-');
-            if (dash <= 0) {
-                return true;
-            }
-            String verb = cmdlet.substring(0, dash);
+            String verb = cmdlet.substring(0, cmdlet.indexOf('-'));
             return !SAFE_READ_ONLY_CMDLET_VERBS.contains(verb);
         }
 

@@ -648,7 +648,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     }
 
     private static boolean isCurlFileReference(String value) {
-        if (value == null || value.isEmpty()) {
+        if (value.isEmpty()) {
             return true;
         }
         return value.charAt(0) == '@' || value.trim().startsWith("@");

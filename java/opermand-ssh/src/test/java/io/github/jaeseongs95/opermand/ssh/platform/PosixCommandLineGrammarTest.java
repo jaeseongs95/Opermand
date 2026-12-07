@@ -938,5 +938,8 @@ class PosixCommandLineGrammarTest {
             assertThat(analysis.names()).as(expected.line()).containsExactlyElementsOf(expected.names());
         }
         assertThat(analyze("git").isComplete()).isTrue();
+        assertThat(analyze("git help --all").isComplete()).isTrue();
+        assertThat(analyze("curl - https://example.com").isComplete()).isTrue();
+        assertThat(analyze("curl -H '' https://example.com").isComplete()).isFalse();
     }
 }

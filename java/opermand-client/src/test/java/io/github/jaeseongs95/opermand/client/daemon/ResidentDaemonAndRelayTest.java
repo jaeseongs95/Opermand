@@ -2120,7 +2120,8 @@ class ResidentDaemonAndRelayTest {
             "--host", "claude-code",
             "--session", CLAUDE_SESSION,
             "--origin", "https://example.test",
-            "--inbox", inboxFile.toString()
+            "--inbox", inboxFile.toString(),
+            "--watcher-lock", "   "
         });
         assertThat(code2).isZero();
         assertThat(Files.isDirectory(lastWake)).isTrue();
