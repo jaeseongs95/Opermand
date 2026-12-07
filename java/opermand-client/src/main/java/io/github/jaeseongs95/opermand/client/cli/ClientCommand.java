@@ -121,6 +121,7 @@ public final class ClientCommand {
         "--exit-code",
         "--terminal",
         "--wake-executable",
+        "--watcher-lock",
         "--platform",
         "--name",
         "--executable",
@@ -481,10 +482,6 @@ public final class ClientCommand {
             Path parent = inbox.inboxFile().getParent();
             Path workDir = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
             Path statusFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("last-wake.json"));
-            Path dir = statusFile.getParent();
-            if (dir != null) {
-                Files.createDirectories(dir);
-            }
             Map<String, Object> record = new LinkedHashMap<>();
             record.put("recordedAt", Instant.now(clock).toString());
             record.put("host", host);
@@ -494,8 +491,8 @@ public final class ClientCommand {
             if (wakeResult.reasonCode() != null) {
                 record.put("reasonCode", wakeResult.reasonCode());
             }
-            Files.writeString(statusFile, writeJson(record) + "\n", StandardCharsets.UTF_8);
-        } catch (IOException | RuntimeException ex) {
+            new SafeFilesystem().writeAtomicFsync(statusFile, writeJson(record) + "\n");
+        } catch (RuntimeException ex) {
             writeError("WAKE_STATUS_WRITE_FAILED", ex.getMessage());
         }
     }
@@ -634,6 +631,9 @@ public final class ClientCommand {
             String dedupeKey = hasId ? op.id() : "key:" + op.operationKey();
             String pidHash = digester.digestUtf8(host + "|" + sessionId + "|" + dedupeKey).hex().substring(0, 24);
             Path pidFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("watch-" + pidHash + ".pid"));
+            Path aliveLock = HookLauncher.aliveLockPath(pidFile);
+            args.add("--watcher-lock");
+            args.add(aliveLock.toString());
             AutostartConfig config = new AutostartConfig("opermand-watch-" + pidHash, javaExe, List.copyOf(args), workDir, workDir);
             new HookLauncher(commandRunner).ensureResident(config, pidFile, CLIENT_DAEMON_PRESERVED_ENV_KEYS);
         } catch (RuntimeException ex) {
@@ -1382,62 +1382,21 @@ public final class ClientCommand {
         }
 
         if (!syntheticLocalRecord && rawOrigin != null && token != null) {
-            URI origin = parseOrigin(rawOrigin);
-            long maxWaitMs = Math.clamp(parsed.waitTimeoutMs != null ? parsed.waitTimeoutMs : MAX_WAIT_TIMEOUT_MS, 0L, MAX_WAIT_TIMEOUT_MS);
-            long pollWaitMs = Math.clamp(
-                parsed.pollWaitMs != null ? parsed.pollWaitMs : OperationWatcher.DEFAULT_POLL_WAIT_MS,
-                1L,
-                HttpOperationObserver.MAX_SERVER_WAIT_MS
-            );
-            OperationWatcher watcher = new OperationWatcher(resolveOperationObserver(parsed, routeCloudflared), clock, watcherSleeper);
-            OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
-                new OperationWatcher.WatchRequest(
-                    origin,
-                    "Bearer " + token,
-                    host,
-                    sessionId,
-                    requestId,
-                    operationKey,
-                    parsed.target,
-                    parsed.receipt,
-                    parsed.claim,
-                    pollWaitMs,
-                    maxWaitMs
-                ),
-                inbox
-            );
-            CompletionWaker.WakeResult wakeResult = null;
-            if (outcome.reachedTerminal() && outcome.notice() != null) {
-                CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
-                wakeResult = waker.wake(host, sessionId, outcome.notice().receipt(), parsed.wakeExecutable);
-                recordLastWakeStatus(inbox, host, sessionId, outcome.notice().requestId(), wakeResult);
-            }
-            List<CompletionNotice> pending = inbox.listPending(host, sessionId);
-            Map<String, Object> result = new LinkedHashMap<>();
-            result.put("mode", "server");
-            result.put("requestId", outcome.notice() != null ? outcome.notice().requestId() : requestId);
-            if (operationKey != null) {
-                result.put("operationKey", operationKey);
-            }
-            result.put("host", host);
-            result.put("sessionId", sessionId);
-            result.put("reachedTerminal", outcome.reachedTerminal());
-            result.put("stopReason", outcome.stopReason());
-            if (outcome.lastState() != null) {
-                result.put("lastState", outcome.lastState());
-            }
-            if (wakeResult != null) {
-                Map<String, Object> wakeMap = new LinkedHashMap<>();
-                wakeMap.put("state", wakeResult.state());
-                if (wakeResult.reasonCode() != null) {
-                    wakeMap.put("reasonCode", wakeResult.reasonCode());
+            AutoCloseable watcherLock = null;
+            if (parsed.watcherLock != null && !parsed.watcherLock.isBlank()) {
+                Path lockPath = CompletionInbox.validateSafePath(parsed.watcherLock.trim());
+                Optional<AutoCloseable> acquired = HookLauncher.tryAcquireWatcherAliveLock(lockPath);
+                if (acquired.isEmpty()) {
+                    out.println(writeJson(Map.of("mode", "server", "alreadyWatching", true, "host", host, "sessionId", sessionId)));
+                    return 0;
                 }
-                result.put("wake", wakeMap);
+                watcherLock = acquired.orElseThrow();
             }
-            result.put("pendingCount", pending.size());
-            result.put("notices", summarizeNotices(pending));
-            out.println(writeJson(result));
-            return (outcome.reachedTerminal() || "TIMEOUT".equals(outcome.stopReason())) ? 0 : 1;
+            try {
+                return runServerWatchLoop(parsed, requestId, operationKey, host, sessionId, inbox, rawOrigin, token, routeCloudflared);
+            } finally {
+                closeWatcherLockQuietly(watcherLock);
+            }
         }
 
         requestId = requireOption(requestId, "<requestId>");
@@ -1472,6 +1431,86 @@ public final class ClientCommand {
         result.put("notices", summarizeNotices(pending));
         out.println(writeJson(result));
         return 0;
+    }
+
+    private int runServerWatchLoop(
+        ParsedArgs parsed,
+        String requestId,
+        String operationKey,
+        String host,
+        String sessionId,
+        CompletionInbox inbox,
+        String rawOrigin,
+        String token,
+        String routeCloudflared
+    ) {
+        URI origin = parseOrigin(rawOrigin);
+        long maxWaitMs = Math.clamp(parsed.waitTimeoutMs != null ? parsed.waitTimeoutMs : MAX_WAIT_TIMEOUT_MS, 0L, MAX_WAIT_TIMEOUT_MS);
+        long pollWaitMs = Math.clamp(
+            parsed.pollWaitMs != null ? parsed.pollWaitMs : OperationWatcher.DEFAULT_POLL_WAIT_MS,
+            1L,
+            HttpOperationObserver.MAX_SERVER_WAIT_MS
+        );
+        OperationWatcher watcher = new OperationWatcher(resolveOperationObserver(parsed, routeCloudflared), clock, watcherSleeper);
+        OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
+            new OperationWatcher.WatchRequest(
+                origin,
+                "Bearer " + token,
+                host,
+                sessionId,
+                requestId,
+                operationKey,
+                parsed.target,
+                parsed.receipt,
+                parsed.claim,
+                pollWaitMs,
+                maxWaitMs
+            ),
+            inbox
+        );
+        CompletionWaker.WakeResult wakeResult = null;
+        if (outcome.reachedTerminal() && outcome.notice() != null) {
+            CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
+            wakeResult = waker.wake(host, sessionId, outcome.notice().receipt(), parsed.wakeExecutable);
+            recordLastWakeStatus(inbox, host, sessionId, outcome.notice().requestId(), wakeResult);
+        }
+        List<CompletionNotice> pending = inbox.listPending(host, sessionId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("mode", "server");
+        result.put("requestId", outcome.notice() != null ? outcome.notice().requestId() : requestId);
+        if (operationKey != null) {
+            result.put("operationKey", operationKey);
+        }
+        result.put("host", host);
+        result.put("sessionId", sessionId);
+        result.put("reachedTerminal", outcome.reachedTerminal());
+        result.put("stopReason", outcome.stopReason());
+        if (outcome.lastState() != null) {
+            result.put("lastState", outcome.lastState());
+        }
+        if (wakeResult != null) {
+            Map<String, Object> wakeMap = new LinkedHashMap<>();
+            wakeMap.put("state", wakeResult.state());
+            if (wakeResult.reasonCode() != null) {
+                wakeMap.put("reasonCode", wakeResult.reasonCode());
+            }
+            result.put("wake", wakeMap);
+        }
+        result.put("pendingCount", pending.size());
+        result.put("notices", summarizeNotices(pending));
+        out.println(writeJson(result));
+        return (outcome.reachedTerminal() || "TIMEOUT".equals(outcome.stopReason())) ? 0 : 1;
+    }
+
+    private void closeWatcherLockQuietly(AutoCloseable watcherLock) {
+        if (watcherLock == null) {
+            return;
+        }
+        try {
+            watcherLock.close();
+        } catch (Exception ex) {
+            writeError("WATCHER_LOCK_CLEANUP_FAILED", ex.getMessage());
+        }
     }
 
     private int runAck(ParsedArgs parsed) {
@@ -2190,6 +2229,7 @@ public final class ClientCommand {
             case "--home" -> parsed.home = value;
             case "--arg" -> parsed.autostartArgs.add(value);
             case "--wake-executable" -> parsed.wakeExecutable = value;
+            case "--watcher-lock" -> parsed.watcherLock = value;
             default -> throw new IllegalArgumentException("Unknown flag: " + flag);
         }
     }
@@ -2230,6 +2270,7 @@ public final class ClientCommand {
         String routeName;
         String cloudflared;
         String wakeExecutable;
+        String watcherLock;
         String tokenFile;
         String tokenEnv;
         String file;

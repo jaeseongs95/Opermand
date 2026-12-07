@@ -81,6 +81,18 @@ class CompletionInboxTest {
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> CompletionInbox.validateSafePath("\\/server/share/inbox.jsonl"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("C:drive-relative.jsonl"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("C:drive-relative.jsonl")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("d:sub\\inbox.jsonl"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("C:"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
     }
 
     @Test

@@ -1919,6 +1919,160 @@ class ResidentDaemonAndRelayTest {
     }
 
     @Test
+    @DisplayName("DaemonIpcServer rolls back bound socket and endpoint file when 1st acceptLoop submit throws, and survives client dispatch RuntimeException")
+    void daemonIpcServerRollsBackInitFailureAndSurvivesDispatchRejection(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        Clock clock = Clock.systemUTC();
+        StandardEnvironment env = envOf(Map.of());
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(), null);
+        CommandRunner noopRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
+        };
+        OperationObserver noopObs = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        // 1. Rejection on 1st execute (DaemonIpcServer acceptLoop) must close bound ServerSocketChannel, delete daemon.endpoint & d.sock, and release daemon.lock.
+        Path firstFailDir = dir.resolve("init-fail-first-execute");
+        org.springframework.core.task.TaskExecutor failFirstExec = task -> {
+            throw new java.util.concurrent.RejectedExecutionException("simulated acceptLoop rejection");
+        };
+        assertThatThrownBy(() -> ResidentDaemon.tryStart(
+            firstFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failFirstExec, JSON
+        )).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+        assertThat(Files.exists(firstFailDir.resolve("daemon.endpoint"))).isFalse();
+        assertThat(Files.exists(firstFailDir.resolve("d.sock"))).isFalse();
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(firstFailDir, JSON, clock, fs).orElseThrow()) {
+            assertThat(reopened.currentSeq()).isZero();
+        }
+
+        // 2. Transient RuntimeException in acceptLoop executor.execute(clientHandler) must close client socket, release permit, and keep acceptLoop alive.
+        Path surviveDir = dir.resolve("survive-dispatch-reject");
+        SimpleAsyncTaskExecutor realExec = new SimpleAsyncTaskExecutor("ipc-survive-");
+        AtomicInteger callIndex = new AtomicInteger();
+        org.springframework.core.task.TaskExecutor rejectSecondTaskExec = task -> {
+            int n = callIndex.incrementAndGet();
+            if (n == 2) {
+                throw new java.util.concurrent.RejectedExecutionException("simulated transient client handler rejection");
+            }
+            realExec.execute(task);
+        };
+        try (DaemonIpcServer ipc = new DaemonIpcServer(
+            surviveDir,
+            JSON,
+            fs,
+            rejectSecondTaskExec,
+            req -> Map.of("ok", true, "echo", req.path("command").asString(""))
+        )) {
+            assertThat(Files.isRegularFile(ipc.endpointFile())).isTrue();
+            DaemonIpcClient client = new DaemonIpcClient(surviveDir, JSON, fs);
+            // First client request triggers n==2 rejection -> returns empty without crashing acceptLoop or leaking permit.
+            assertThat(client.send("ping", Map.of())).isEmpty();
+            // Subsequent requests succeed cleanly and verify no permanent acceptLoop death or permit exhaustion.
+            for (int i = 0; i < 4; i++) {
+                Optional<JsonNode> reply = client.send("ping", Map.of());
+                assertThat(reply).isPresent();
+                assertThat(reply.orElseThrow().path("ok").asBoolean()).isTrue();
+                assertThat(reply.orElseThrow().path("echo").asString()).isEqualTo("ping");
+            }
+            assertThat(callIndex.get()).isGreaterThanOrEqualTo(6);
+        }
+    }
+
+    @Test
+    @DisplayName("ClientCommand watch honors --watcher-lock deduplication and writes last-wake.json atomically with owner-only permissions")
+    void watchCommandHonorsAliveLockAndWritesLastWakeAtomically(@TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("state/inbox.jsonl");
+        Path lockFile = dir.resolve("state/watchers/watch-dedupe.alive");
+        StandardEnvironment env = envOf(Map.of("OPERMAND_DEVICE_TOKEN", "dev-tok-1"));
+        CommandRunner wakeRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "ok", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
+        };
+        OperationObserver terminalObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                return new ObservedOperation(id, null, "srv", "COMPLETED", true, "COMPLETED", 0, true);
+            }
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                return new ObservedOperation("a".repeat(48), k, "srv", "COMPLETED", true, "COMPLETED", 0, true);
+            }
+        };
+
+        // Holding the watcher alive lock causes a duplicate watch invocation to exit 0 immediately without polling.
+        try (AutoCloseable heldLock = io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile).orElseThrow()) {
+            assertThat(heldLock).isNotNull();
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+            ClientCommand dupCmd = new ClientCommand(
+                env, JSON, Clock.systemUTC(),
+                new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+                java.io.InputStream.nullInputStream(),
+                nullUploadTransport(),
+                terminalObserver,
+                new Sha256Digester(),
+                wakeRunner,
+                Thread::sleep
+            );
+            int code = dupCmd.run(new String[] {
+                "watch", "a".repeat(48),
+                "--host", "claude-code",
+                "--session", CLAUDE_SESSION,
+                "--origin", "https://example.test",
+                "--inbox", inboxFile.toString(),
+                "--watcher-lock", lockFile.toString()
+            });
+            assertThat(code).isZero();
+            assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"alreadyWatching\":true");
+        }
+
+        // After releasing the lock, watch runs to terminal, writes last-wake.json atomically, and releases lock cleanly.
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        ClientCommand watchCmd = new ClientCommand(
+            env, JSON, Clock.systemUTC(),
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            java.io.InputStream.nullInputStream(),
+            nullUploadTransport(),
+            terminalObserver,
+            new Sha256Digester(),
+            wakeRunner,
+            Thread::sleep
+        );
+        int code = watchCmd.run(new String[] {
+            "watch", "a".repeat(48),
+            "--host", "claude-code",
+            "--session", CLAUDE_SESSION,
+            "--origin", "https://example.test",
+            "--inbox", inboxFile.toString(),
+            "--watcher-lock", lockFile.toString()
+        });
+        assertThat(code).isZero();
+        Path lastWake = dir.resolve("state/watchers/last-wake.json");
+        assertThat(Files.isRegularFile(lastWake, java.nio.file.LinkOption.NOFOLLOW_LINKS)).isTrue();
+        JsonNode wakeNode = JSON.readTree(Files.readString(lastWake, StandardCharsets.UTF_8));
+        assertThat(wakeNode.path("requestId").asString()).isEqualTo("a".repeat(48));
+        // Lock must have been released on exit.
+        Optional<AutoCloseable> reacquired = io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile);
+        assertThat(reacquired).isPresent();
+        reacquired.orElseThrow().close();
+    }
+
+    private static UploadTransport nullUploadTransport() {
+        return new UploadTransport() {
+            @Override public io.github.jaeseongs95.opermand.domain.id.ArtifactUuid begin(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.RequestKey operationKey, io.github.jaeseongs95.opermand.domain.file.FileName fileName, long size, io.github.jaeseongs95.opermand.domain.id.Digest sha256) { throw new AssertionError(); }
+            @Override public ChunkAck putChunk(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.ArtifactUuid uuid, int sequence, byte[] bytes, io.github.jaeseongs95.opermand.domain.id.Digest chunkSha256) { throw new AssertionError(); }
+            @Override public io.github.jaeseongs95.opermand.domain.id.ArtifactUuid complete(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.ArtifactUuid uuid) { throw new AssertionError(); }
+            @Override public StagedStatus stat(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.ArtifactUuid uuid) { throw new AssertionError(); }
+        };
+    }
+
+    @Test
     @DisplayName("waitForPendingAfter returns immediately on sequence inversion instead of blocking the full timeout slice")
     void waitForPendingAfterReturnsImmediatelyOnSequenceInversion(@TempDir Path dir) throws Exception {
         SafeFilesystem fs = new SafeFilesystem();

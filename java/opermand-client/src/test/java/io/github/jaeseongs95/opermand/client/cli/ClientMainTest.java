@@ -423,6 +423,7 @@ class ClientMainTest {
 
         // 2. PostToolUse hook auto-spawns detached watcher for pending submit response (and Antigravity call_mcp_tool)
         java.util.List<java.util.List<String>> spawnedCommands = new java.util.ArrayList<>();
+        java.util.List<AutoCloseable> heldWatcherLocks = new java.util.ArrayList<>();
         long currentPid = ProcessHandle.current().pid();
         io.github.jaeseongs95.opermand.client.autostart.CommandRunner recordingRunner =
             new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
@@ -434,6 +435,7 @@ class ClientMainTest {
                 @Override
                 public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
                     spawnedCommands.add(command);
+                    acquireSimulatedWatcherLock(command, heldWatcherLocks);
                     return currentPid;
                 }
             };
@@ -452,46 +454,50 @@ class ClientMainTest {
             }
             """.formatted(opId, opKey);
 
-        InvocationResult post1 = invokeWithRunner(env,
-            new ByteArrayInputStream(submitHookStdin.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(),
-            recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity"
-        );
-        assertThat(post1.exitCode).isZero();
-        assertThat(spawnedCommands).hasSize(1);
-        assertThat(spawnedCommands.get(0)).contains("watch", opId, "--host", "antigravity", "--session", "agy-1", "--origin", "https://approve.example.test");
-        assertThat(String.join(" ", spawnedCommands.get(0))).doesNotContain("secret-device-token-never-in-argv", "--token");
+        try {
+            InvocationResult post1 = invokeWithRunner(env,
+                new ByteArrayInputStream(submitHookStdin.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(),
+                recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity"
+            );
+            assertThat(post1.exitCode).isZero();
+            assertThat(spawnedCommands).hasSize(1);
+            assertThat(spawnedCommands.get(0)).contains("watch", opId, "--host", "antigravity", "--session", "agy-1", "--origin", "https://approve.example.test");
+            assertThat(String.join(" ", spawnedCommands.get(0))).doesNotContain("secret-device-token-never-in-argv", "--token");
 
-        // Second PostToolUse for same pending op does NOT spawn duplicate watcher because PID is alive
-        InvocationResult post2 = invokeWithRunner(env,
-            new ByteArrayInputStream(submitHookStdin.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(),
-            recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity"
-        );
-        assertThat(post2.exitCode).isZero();
-        assertThat(spawnedCommands).hasSize(1);
+            // Second PostToolUse for same pending op does NOT spawn duplicate watcher while kernel alive lock is held
+            InvocationResult post2 = invokeWithRunner(env,
+                new ByteArrayInputStream(submitHookStdin.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(),
+                recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity"
+            );
+            assertThat(post2.exitCode).isZero();
+            assertThat(spawnedCommands).hasSize(1);
 
-        // Terminal operation response does NOT spawn watcher
-        String terminalHookStdin = """
-            {
-              "session_id": "agy-2",
-              "hook_event_name": "PostToolUse",
-              "tool_name": "mcp__ssh-approval-bridge__observe",
-              "tool_response": {
-                "structuredContent": {"ok": true, "data": {"id": "%s", "state": "completed"}}
-              }
-            }
-            """.formatted("c".repeat(48));
-        InvocationResult postTerminal = invokeWithRunner(env,
-            new ByteArrayInputStream(terminalHookStdin.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(),
-            recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "codex"
-        );
-        assertThat(postTerminal.exitCode).isZero();
-        assertThat(spawnedCommands).hasSize(1);
+            // Terminal operation response does NOT spawn watcher
+            String terminalHookStdin = """
+                {
+                  "session_id": "agy-2",
+                  "hook_event_name": "PostToolUse",
+                  "tool_name": "mcp__ssh-approval-bridge__observe",
+                  "tool_response": {
+                    "structuredContent": {"ok": true, "data": {"id": "%s", "state": "completed"}}
+                  }
+                }
+                """.formatted("c".repeat(48));
+            InvocationResult postTerminal = invokeWithRunner(env,
+                new ByteArrayInputStream(terminalHookStdin.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(),
+                recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "codex"
+            );
+            assertThat(postTerminal.exitCode).isZero();
+            assertThat(spawnedCommands).hasSize(1);
+        } finally {
+            closeAll(heldWatcherLocks);
+        }
     }
 
     @Test
@@ -507,6 +513,7 @@ class ClientMainTest {
         ));
 
         java.util.List<java.util.List<String>> spawned = new java.util.ArrayList<>();
+        java.util.List<AutoCloseable> heldWatcherLocks = new java.util.ArrayList<>();
         long currentPid = ProcessHandle.current().pid();
         io.github.jaeseongs95.opermand.client.autostart.CommandRunner recordingRunner =
             new io.github.jaeseongs95.opermand.client.autostart.CommandRunner() {
@@ -518,6 +525,7 @@ class ClientMainTest {
                 @Override
                 public long spawnDetached(java.util.List<String> command, Path workingDirectory) {
                     spawned.add(command);
+                    acquireSimulatedWatcherLock(command, heldWatcherLocks);
                     return currentPid;
                 }
             };
@@ -548,113 +556,117 @@ class ClientMainTest {
               }
             }
             """.formatted(convId, opKeyObj);
-        InvocationResult r1 = invokeWithRunner(env,
-            new ByteArrayInputStream(agPostObj.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(), recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
-        );
-        assertThat(r1.exitCode).isZero();
-        assertThat(r1.out.trim()).isEqualTo("{}");
-        assertThat(spawned).hasSize(1);
-        assertThat(spawned.get(0)).contains("watch", "--host", "antigravity", "--session", convId, "--operation-key", opKeyObj, "--target", "default");
+        try {
+            InvocationResult r1 = invokeWithRunner(env,
+                new ByteArrayInputStream(agPostObj.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+            );
+            assertThat(r1.exitCode).isZero();
+            assertThat(r1.out.trim()).isEqualTo("{}");
+            assertThat(spawned).hasSize(1);
+            assertThat(spawned.get(0)).contains("watch", "--host", "antigravity", "--session", convId, "--operation-key", opKeyObj, "--target", "default");
 
-        // Duplicate call with same operationKey does not respawn while PID is alive
-        InvocationResult r1Dup = invokeWithRunner(env,
-            new ByteArrayInputStream(agPostObj.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(), recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
-        );
-        assertThat(r1Dup.exitCode).isZero();
-        assertThat(r1Dup.out.trim()).isEqualTo("{}");
-        assertThat(spawned).hasSize(1);
+            // Duplicate call with same operationKey does not respawn while kernel alive lock is held
+            InvocationResult r1Dup = invokeWithRunner(env,
+                new ByteArrayInputStream(agPostObj.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+            );
+            assertThat(r1Dup.exitCode).isZero();
+            assertThat(r1Dup.out.trim()).isEqualTo("{}");
+            assertThat(spawned).hasSize(1);
 
-        // 2. Real Antigravity PostToolUse with JSON-string Arguments
-        String agPostStr = """
-            {
-              "conversationId": "%s",
-              "hookEventName": "PostToolUse",
-              "toolCall": {
-                "id": "toolu_02",
-                "name": "call_mcp_tool",
-                "args": {
-                  "ServerName": "prod_server_mcp",
-                  "ToolName": "ssh-approval-bridge_submit",
-                  "Arguments": "{\\"operationKey\\":\\"%s\\",\\"target\\":\\"prod-a\\"}"
+            // 2. Real Antigravity PostToolUse with JSON-string Arguments
+            String agPostStr = """
+                {
+                  "conversationId": "%s",
+                  "hookEventName": "PostToolUse",
+                  "toolCall": {
+                    "id": "toolu_02",
+                    "name": "call_mcp_tool",
+                    "args": {
+                      "ServerName": "prod_server_mcp",
+                      "ToolName": "ssh-approval-bridge_submit",
+                      "Arguments": "{\\"operationKey\\":\\"%s\\",\\"target\\":\\"prod-a\\"}"
+                    }
+                  }
                 }
-              }
-            }
-            """.formatted(convId, opKeyStr);
-        InvocationResult r2 = invokeWithRunner(env,
-            new ByteArrayInputStream(agPostStr.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(), recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
-        );
-        assertThat(r2.exitCode).isZero();
-        assertThat(r2.out.trim()).isEqualTo("{}");
-        assertThat(spawned).hasSize(2);
-        assertThat(spawned.get(1)).contains("--operation-key", opKeyStr, "--target", "prod-a");
+                """.formatted(convId, opKeyStr);
+            InvocationResult r2 = invokeWithRunner(env,
+                new ByteArrayInputStream(agPostStr.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+            );
+            assertThat(r2.exitCode).isZero();
+            assertThat(r2.out.trim()).isEqualTo("{}");
+            assertThat(spawned).hasSize(2);
+            assertThat(spawned.get(1)).contains("--operation-key", opKeyStr, "--target", "prod-a");
 
-        // 3. Eager MCP tool (mcp:<server>:<tool>) with operationKey directly under toolCall.args
-        String agPostEager = """
-            {
-              "conversationId": "%s",
-              "hookEventName": "PostToolUse",
-              "toolCall": {
-                "id": "toolu_03",
-                "name": "mcp:test_server_mcp:ssh-test_submit",
-                "args": {
-                  "operationKey": "%s"
+            // 3. Eager MCP tool (mcp:<server>:<tool>) with operationKey directly under toolCall.args
+            String agPostEager = """
+                {
+                  "conversationId": "%s",
+                  "hookEventName": "PostToolUse",
+                  "toolCall": {
+                    "id": "toolu_03",
+                    "name": "mcp:test_server_mcp:ssh-test_submit",
+                    "args": {
+                      "operationKey": "%s"
+                    }
+                  }
                 }
-              }
-            }
-            """.formatted(convId, opKeyEager);
-        InvocationResult r3 = invokeWithRunner(env,
-            new ByteArrayInputStream(agPostEager.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(), recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
-        );
-        assertThat(r3.exitCode).isZero();
-        assertThat(r3.out.trim()).isEqualTo("{}");
-        assertThat(spawned).hasSize(3);
-        assertThat(spawned.get(2)).contains("--operation-key", opKeyEager);
+                """.formatted(convId, opKeyEager);
+            InvocationResult r3 = invokeWithRunner(env,
+                new ByteArrayInputStream(agPostEager.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+            );
+            assertThat(r3.exitCode).isZero();
+            assertThat(r3.out.trim()).isEqualTo("{}");
+            assertThat(spawned).hasSize(3);
+            assertThat(spawned.get(2)).contains("--operation-key", opKeyEager);
 
-        // 4. Failed tool call (error present) or non-submit observe call must NOT spawn watcher
-        String agPostErr = """
-            {
-              "conversationId": "%s",
-              "hookEventName": "PostToolUse",
-              "error": "HTTP 502",
-              "toolCall": {
-                "id": "toolu_04",
-                "name": "call_mcp_tool",
-                "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-submit-err-0004"}}
-              }
-            }
-            """.formatted(convId);
-        assertThat(invokeWithRunner(env,
-            new ByteArrayInputStream(agPostErr.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(), recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
-        ).out.trim()).isEqualTo("{}");
-        assertThat(spawned).hasSize(3);
+            // 4. Failed tool call (error present) or non-submit observe call must NOT spawn watcher
+            String agPostErr = """
+                {
+                  "conversationId": "%s",
+                  "hookEventName": "PostToolUse",
+                  "error": "HTTP 502",
+                  "toolCall": {
+                    "id": "toolu_04",
+                    "name": "call_mcp_tool",
+                    "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-submit-err-0004"}}
+                  }
+                }
+                """.formatted(convId);
+            assertThat(invokeWithRunner(env,
+                new ByteArrayInputStream(agPostErr.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+            ).out.trim()).isEqualTo("{}");
+            assertThat(spawned).hasSize(3);
 
-        String agPostObserve = """
-            {
-              "conversationId": "%s",
-              "hookEventName": "PostToolUse",
-              "toolCall": {
-                "id": "toolu_05",
-                "name": "call_mcp_tool",
-                "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_observe", "Arguments": {"operationKey": "ag-live-observe-ign-0005"}}
-              }
-            }
-            """.formatted(convId);
-        assertThat(invokeWithRunner(env,
-            new ByteArrayInputStream(agPostObserve.getBytes(StandardCharsets.UTF_8)),
-            new StubTransport(), recordingRunner,
-            "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
-        ).out.trim()).isEqualTo("{}");
-        assertThat(spawned).hasSize(3);
+            String agPostObserve = """
+                {
+                  "conversationId": "%s",
+                  "hookEventName": "PostToolUse",
+                  "toolCall": {
+                    "id": "toolu_05",
+                    "name": "call_mcp_tool",
+                    "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_observe", "Arguments": {"operationKey": "ag-live-observe-ign-0005"}}
+                  }
+                }
+                """.formatted(convId);
+            assertThat(invokeWithRunner(env,
+                new ByteArrayInputStream(agPostObserve.getBytes(StandardCharsets.UTF_8)),
+                new StubTransport(), recordingRunner,
+                "--inbox", inboxFile.toString(), "--host", "antigravity", "--event", "PostToolUse"
+            ).out.trim()).isEqualTo("{}");
+            assertThat(spawned).hasSize(3);
+        } finally {
+            closeAll(heldWatcherLocks);
+        }
 
         // 5. Empty inbox PreInvocation and Stop both emit valid empty JSON {}
         String preStdin = "{\"conversationId\":\"" + convId + "\",\"hookEventName\":\"PreInvocation\"}";
@@ -1567,6 +1579,22 @@ class ClientMainTest {
         try (var stream = Files.list(outsideWaiters)) {
             assertThat(stream.toList()).isEmpty();
         }
+    }
+
+    private static void acquireSimulatedWatcherLock(java.util.List<String> command, java.util.List<AutoCloseable> locks) {
+        int idx = command.indexOf("--watcher-lock");
+        if (idx >= 0 && idx + 1 < command.size()) {
+            io.github.jaeseongs95.opermand.client.autostart.HookLauncher
+                .tryAcquireWatcherAliveLock(Path.of(command.get(idx + 1)))
+                .ifPresent(locks::add);
+        }
+    }
+
+    private static void closeAll(java.util.List<AutoCloseable> locks) throws Exception {
+        for (AutoCloseable lock : locks) {
+            lock.close();
+        }
+        locks.clear();
     }
 
     private record InvocationResult(int exitCode, String out, String err) {

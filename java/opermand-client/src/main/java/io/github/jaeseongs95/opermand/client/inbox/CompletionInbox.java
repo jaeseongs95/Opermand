@@ -346,6 +346,13 @@ public final class CompletionInbox {
             }
         }
         Path normalized = path.toAbsolutePath().normalize();
+        Path root = normalized.getRoot();
+        if (root != null) {
+            String rootText = root.toString();
+            if (rootText.startsWith("\\\\") || rootText.startsWith("//")) {
+                throw new IllegalArgumentException("UNC root is forbidden in inbox path: " + raw);
+            }
+        }
         validateNoSymlinkChain(normalized);
         return normalized;
     }
@@ -354,6 +361,21 @@ public final class CompletionInbox {
         if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
             throw new IllegalArgumentException("UNC or device inbox paths are forbidden: " + raw);
         }
+        if (isWindowsDriveRelative(raw)) {
+            throw new IllegalArgumentException("Windows drive-relative inbox paths are forbidden: " + raw);
+        }
+    }
+
+    private static boolean isWindowsDriveRelative(String raw) {
+        if (raw.length() < 2 || raw.charAt(1) != ':') {
+            return false;
+        }
+        char drive = raw.charAt(0);
+        boolean asciiLetter = (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z');
+        if (!asciiLetter) {
+            return false;
+        }
+        return raw.length() == 2 || (raw.charAt(2) != '\\' && raw.charAt(2) != '/');
     }
 
     private static void validateNoSymlinkChain(Path target) {

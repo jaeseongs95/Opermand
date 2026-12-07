@@ -105,8 +105,22 @@ public final class DaemonIpcServer implements Closeable {
         this.unixSocketPath = bound.socketPath();
         this.port = bound.port();
 
-        writeEndpointDescriptor();
-        this.executor.execute(this::acceptLoop);
+        try {
+            writeEndpointDescriptor();
+            this.executor.execute(this::acceptLoop);
+        } catch (RuntimeException | Error ex) {
+            running.set(false);
+            rollbackInitQuietly(ex);
+            throw ex;
+        }
+    }
+
+    private void rollbackInitQuietly(Throwable failure) {
+        try {
+            close();
+        } catch (IOException | RuntimeException cleanupEx) {
+            failure.addSuppressed(cleanupEx);
+        }
     }
 
     public String transport() {
@@ -147,17 +161,35 @@ public final class DaemonIpcServer implements Closeable {
                     closeQuietly(client);
                     continue;
                 }
-                executor.execute(() -> {
-                    try {
-                        handleConnection(client);
-                    } finally {
-                        connectionSlots.release();
-                    }
-                });
-            } catch (IOException ex) {
+                dispatchAcceptedClient(client);
+            } catch (IOException | RuntimeException ex) {
                 if (!running.get()) {
                     return;
                 }
+            }
+        }
+    }
+
+    private void dispatchAcceptedClient(SocketChannel client) {
+        AtomicBoolean permitReleased = new AtomicBoolean(false);
+        Runnable releaseOnce = () -> {
+            if (permitReleased.compareAndSet(false, true)) {
+                connectionSlots.release();
+            }
+        };
+        try {
+            executor.execute(() -> {
+                try {
+                    handleConnection(client);
+                } finally {
+                    releaseOnce.run();
+                }
+            });
+        } catch (RuntimeException | Error ex) {
+            closeQuietly(client);
+            releaseOnce.run();
+            if (ex instanceof Error err) {
+                throw err;
             }
         }
     }
@@ -257,22 +289,26 @@ public final class DaemonIpcServer implements Closeable {
     private static BoundChannel bindChannel(Path stateDir, SafeFilesystem fs) {
         Path sock = stateDir.resolve("d.sock");
         if (sock.toString().getBytes(StandardCharsets.UTF_8).length <= MAX_AF_UNIX_PATH_UTF8_BYTES) {
+            ServerSocketChannel unix = null;
             try {
                 removeStaleUnixSocket(sock);
-                ServerSocketChannel unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+                unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
                 unix.bind(UnixDomainSocketAddress.of(sock));
                 return new BoundChannel(unix, "unix", sock, 0);
             } catch (IOException | UnsupportedOperationException ex) {
+                closeServerQuietly(unix);
                 // Fall back to hardened ephemeral loopback below.
                 unixUnavailable(ex);
             }
         }
+        ServerSocketChannel tcp = null;
         try {
-            ServerSocketChannel tcp = ServerSocketChannel.open();
+            tcp = ServerSocketChannel.open();
             tcp.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0));
             InetSocketAddress local = (InetSocketAddress) tcp.getLocalAddress();
             return new BoundChannel(tcp, "loopback", null, local.getPort());
         } catch (IOException ex) {
+            closeServerQuietly(tcp);
             throw new UncheckedIOException("Failed binding daemon IPC channel", ex);
         }
     }
@@ -291,6 +327,17 @@ public final class DaemonIpcServer implements Closeable {
     }
 
     private static void closeQuietly(SocketChannel channel) {
+        try {
+            channel.close();
+        } catch (IOException ex) {
+            Objects.requireNonNull(ex);
+        }
+    }
+
+    private static void closeServerQuietly(ServerSocketChannel channel) {
+        if (channel == null) {
+            return;
+        }
         try {
             channel.close();
         } catch (IOException ex) {
