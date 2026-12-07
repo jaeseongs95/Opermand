@@ -44,6 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
 public final class CompletionInbox {
 
     private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$");
+    private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
     private static final Set<PosixFilePermission> OWNER_DIR_PERMS = EnumSet.of(
         PosixFilePermission.OWNER_READ,
         PosixFilePermission.OWNER_WRITE,
@@ -346,13 +347,7 @@ public final class CompletionInbox {
             }
         }
         Path normalized = path.toAbsolutePath().normalize();
-        Path root = normalized.getRoot();
-        if (root != null) {
-            String rootText = root.toString();
-            if (rootText.startsWith("\\\\") || rootText.startsWith("//")) {
-                throw new IllegalArgumentException("UNC root is forbidden in inbox path: " + raw);
-            }
-        }
+        rejectUncOrMixedPrefix(normalized.toString());
         validateNoSymlinkChain(normalized);
         return normalized;
     }
@@ -361,21 +356,9 @@ public final class CompletionInbox {
         if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
             throw new IllegalArgumentException("UNC or device inbox paths are forbidden: " + raw);
         }
-        if (isWindowsDriveRelative(raw)) {
+        if (DRIVE_RELATIVE_PATH.matcher(raw).matches()) {
             throw new IllegalArgumentException("Windows drive-relative inbox paths are forbidden: " + raw);
         }
-    }
-
-    private static boolean isWindowsDriveRelative(String raw) {
-        if (raw.length() < 2 || raw.charAt(1) != ':') {
-            return false;
-        }
-        char drive = raw.charAt(0);
-        boolean asciiLetter = (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z');
-        if (!asciiLetter) {
-            return false;
-        }
-        return raw.length() == 2 || (raw.charAt(2) != '\\' && raw.charAt(2) != '/');
     }
 
     private static void validateNoSymlinkChain(Path target) {

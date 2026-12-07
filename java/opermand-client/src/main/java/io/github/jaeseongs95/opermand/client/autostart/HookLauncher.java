@@ -58,6 +58,13 @@ public final class HookLauncher {
     private final BiPredicate<ResidentRecord, AutostartConfig> residentAliveCheck;
     private final LongUnaryOperator startTimeResolver;
 
+    /** Held kernel lock handle released without checked exceptions when a watcher exits. */
+    @FunctionalInterface
+    public interface WatcherLock extends AutoCloseable {
+        @Override
+        void close();
+    }
+
     public HookLauncher(CommandRunner runner) {
         this(runner, HookLauncher::isVerifiedProcessAlive, HookLauncher::resolveStartEpochMillis);
     }
@@ -89,20 +96,20 @@ public final class HookLauncher {
      * of a fallback watcher process without relying on reusable OS PIDs. Returns {@link Optional#empty()}
      * when another live watcher already holds the lock.
      */
-    public static Optional<AutoCloseable> tryAcquireWatcherAliveLock(Path aliveLockFile) {
+    public static Optional<WatcherLock> tryAcquireWatcherAliveLock(Path aliveLockFile) {
         Path normalized = Objects.requireNonNull(aliveLockFile, "aliveLockFile").toAbsolutePath().normalize();
-        rejectSymlinkChain(normalized);
         Path parent = Objects.requireNonNull(normalized.getParent(), "aliveLockFile parent");
-        ensureDirectoryNoLinks(parent);
-        rejectLinkOrDirectory(normalized);
         FileChannel channel = null;
         FileLock lock = null;
         try {
+            rejectSymlinkChain(normalized);
+            Files.createDirectories(parent);
+            rejectLinkOrDirectory(normalized);
             channel = FileChannel.open(normalized, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             applyPosixOwnerFilePerms(normalized);
             lock = channel.tryLock();
             if (lock == null) {
-                channel.close();
+                closeLockQuietly(null, channel);
                 return Optional.empty();
             }
             FileChannel heldChannel = channel;
@@ -131,52 +138,58 @@ public final class HookLauncher {
         Objects.requireNonNull(pidFile, "pidFile");
         Objects.requireNonNull(preserveEnvKeys, "preserveEnvKeys");
         Path safePidFile = pidFile.toAbsolutePath().normalize();
-        rejectSymlinkChain(safePidFile);
+        Path safeWorkDir = config.workingDirectory().toAbsolutePath().normalize();
+        Path aliveLock = aliveLockPath(safePidFile);
+        Path spawnLock = spawnLockPath(safePidFile);
+        Path parent = Objects.requireNonNull(safePidFile.getParent(), "PID file parent");
+
         if (Files.isDirectory(safePidFile, LinkOption.NOFOLLOW_LINKS)) {
             throw new UncheckedIOException(
                 "Failed writing resident PID file: " + safePidFile,
                 new IOException("PID path is a directory: " + safePidFile)
             );
         }
-        Path safeWorkDir = config.workingDirectory().toAbsolutePath().normalize();
-        rejectSymlinkChain(safeWorkDir);
-
-        Path aliveLock = aliveLockPath(safePidFile);
-        Path spawnLock = spawnLockPath(safePidFile);
-        Path parent = Objects.requireNonNull(safePidFile.getParent(), "PID file parent");
-        ensureDirectoryNoLinks(parent);
-        rejectLinkOrDirectory(aliveLock);
-        rejectLinkOrDirectory(spawnLock);
 
         ReentrantLock inProcessLock = IN_PROCESS_LOCKS.computeIfAbsent(spawnLock, ignored -> new ReentrantLock());
         inProcessLock.lock();
-        try (FileChannel spawnChannel = FileChannel.open(spawnLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             FileLock spawnFileLock = spawnChannel.lock()) {
-            applyPosixOwnerFilePerms(spawnLock);
-            ResidentRecord existing = readResidentRecord(safePidFile);
-            if (spawnFileLock.isValid() && isAliveLockHeld(aliveLock)) {
-                return new LaunchOutcome(false, existing != null ? existing.pid() : -1L);
-            }
-            if (existing != null && residentAliveCheck.test(existing, config)) {
-                return new LaunchOutcome(false, existing.pid());
-            }
+        try {
+            rejectSymlinkChain(safePidFile);
+            rejectSymlinkChain(safeWorkDir);
+            Files.createDirectories(parent);
+            rejectLinkOrDirectory(aliveLock);
+            rejectLinkOrDirectory(spawnLock);
+            try (FileChannel spawnChannel = FileChannel.open(spawnLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+                FileLock spawnFileLock = spawnChannel.lock();
+                try {
+                    applyPosixOwnerFilePerms(spawnLock);
+                    ResidentRecord existing = readResidentRecord(safePidFile);
+                    if (isAliveLockHeld(aliveLock)) {
+                        return new LaunchOutcome(false, existing != null ? existing.pid() : -1L);
+                    }
+                    if (existing != null && residentAliveCheck.test(existing, config)) {
+                        return new LaunchOutcome(false, existing.pid());
+                    }
 
-            List<String> command = new ArrayList<>();
-            command.add(config.executablePath().toString());
-            command.addAll(config.arguments());
-            try {
-                Files.createDirectories(safeWorkDir);
-            } catch (IOException ex) {
-                throw new UncheckedIOException("Failed creating resident working directory: " + safeWorkDir, ex);
+                    List<String> command = new ArrayList<>();
+                    command.add(config.executablePath().toString());
+                    command.addAll(config.arguments());
+                    try {
+                        Files.createDirectories(safeWorkDir);
+                    } catch (IOException ex) {
+                        throw new UncheckedIOException("Failed creating resident working directory: " + safeWorkDir, ex);
+                    }
+                    long newPid = runner.spawnDetached(List.copyOf(command), safeWorkDir, preserveEnvKeys);
+                    if (newPid <= 0) {
+                        throw new IllegalStateException("spawnDetached returned invalid PID: " + newPid);
+                    }
+                    long startEpochMillis = startTimeResolver.applyAsLong(newPid);
+                    String execName = executableFileName(config.executablePath());
+                    writeRecordAtomically(safePidFile, new ResidentRecord(newPid, startEpochMillis, execName));
+                    return new LaunchOutcome(true, newPid);
+                } finally {
+                    spawnFileLock.release();
+                }
             }
-            long newPid = runner.spawnDetached(List.copyOf(command), safeWorkDir, preserveEnvKeys);
-            if (newPid <= 0) {
-                throw new IllegalStateException("spawnDetached returned invalid PID: " + newPid);
-            }
-            long startEpochMillis = startTimeResolver.applyAsLong(newPid);
-            String execName = executableFileName(config.executablePath());
-            writeRecordAtomically(safePidFile, new ResidentRecord(newPid, startEpochMillis, execName));
-            return new LaunchOutcome(true, newPid);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed coordinating resident launcher lock: " + safePidFile, ex);
         } finally {
@@ -184,8 +197,11 @@ public final class HookLauncher {
         }
     }
 
-    private static boolean isAliveLockHeld(Path aliveLock) {
+    private static boolean isAliveLockHeld(Path aliveLock) throws IOException {
         rejectLinkOrDirectory(aliveLock);
+        if (Files.notExists(aliveLock, LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
         try (FileChannel ch = FileChannel.open(aliveLock, StandardOpenOption.WRITE)) {
             FileLock probe = ch.tryLock();
             if (probe == null) {
@@ -193,13 +209,8 @@ public final class HookLauncher {
             }
             probe.release();
             return false;
-        } catch (NoSuchFileException missing) {
-            return false;
         } catch (OverlappingFileLockException busy) {
             return true;
-        } catch (IOException ex) {
-            LOG.debug("Alive lock probe failed for {}: {}", aliveLock, ex.getMessage());
-            return false;
         }
     }
 
@@ -223,20 +234,7 @@ public final class HookLauncher {
         }
     }
 
-    private static void ensureDirectoryNoLinks(Path dir) {
-        rejectSymlinkChain(dir);
-        try {
-            Files.createDirectories(dir);
-            BasicFileAttributes attrs = Files.readAttributes(dir, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isDirectory()) {
-                throw new IllegalArgumentException("Unsafe directory path rejected: " + dir);
-            }
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed creating launcher directory: " + dir, ex);
-        }
-    }
-
-    private static void rejectLinkOrDirectory(Path path) {
+    private static void rejectLinkOrDirectory(Path path) throws IOException {
         try {
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
@@ -244,12 +242,10 @@ public final class HookLauncher {
             }
         } catch (NoSuchFileException missing) {
             LOG.trace("Launcher state path does not yet exist: {}", path);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed inspecting launcher path: " + path, ex);
         }
     }
 
-    private static void rejectSymlinkChain(Path path) {
+    private static void rejectSymlinkChain(Path path) throws IOException {
         Path cursor = path.getRoot();
         for (Path segment : path) {
             cursor = cursor == null ? segment : cursor.resolve(segment);
@@ -260,8 +256,6 @@ public final class HookLauncher {
                 }
             } catch (NoSuchFileException missing) {
                 break;
-            } catch (IOException ex) {
-                throw new UncheckedIOException("Failed inspecting path segment: " + cursor, ex);
             }
         }
     }
@@ -273,16 +267,11 @@ public final class HookLauncher {
         }
     }
 
-    private static ResidentRecord readResidentRecord(Path pidFile) {
+    private static ResidentRecord readResidentRecord(Path pidFile) throws IOException {
         if (!Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
             return null;
         }
-        try {
-            return ResidentRecord.parse(Files.readString(pidFile, StandardCharsets.UTF_8).trim());
-        } catch (IOException ex) {
-            LOG.debug("Ignoring unreadable resident PID record {}: {}", pidFile, ex.getMessage());
-            return null;
-        }
+        return ResidentRecord.parse(Files.readString(pidFile, StandardCharsets.UTF_8).trim());
     }
 
     static boolean isVerifiedProcessAlive(ResidentRecord record, AutostartConfig config) {
@@ -293,12 +282,9 @@ public final class HookLauncher {
         if (handle == null || !handle.isAlive()) {
             return false;
         }
-        Instant actualStart = handle.info().startInstant().orElse(null);
-        if (actualStart == null || actualStart.toEpochMilli() != record.startEpochMillis()) {
-            return false;
-        }
-        String actualCmd = handle.info().command().orElse(null);
-        if (actualCmd == null || actualCmd.isBlank()) {
+        long actualStart = handle.info().startInstant().map(Instant::toEpochMilli).orElse(-1L);
+        String actualCmd = handle.info().command().orElse("");
+        if (actualStart != record.startEpochMillis() || actualCmd.isBlank()) {
             return false;
         }
         String actualName = executableFileName(Path.of(actualCmd));
@@ -314,8 +300,7 @@ public final class HookLauncher {
     }
 
     private static String executableFileName(Path path) {
-        Path fileName = path.getFileName();
-        return fileName != null ? fileName.toString() : path.toString();
+        return Objects.toString(path.getFileName(), "");
     }
 
     private static boolean sameExecutableName(String a, String b) {
@@ -329,18 +314,14 @@ public final class HookLauncher {
 
     private static void closeLockQuietly(FileLock lock, FileChannel channel) {
         try {
-            if (lock != null && lock.isValid()) {
+            if (lock != null) {
                 lock.release();
             }
-        } catch (IOException ex) {
-            LOG.debug("Ignoring watcher lock release failure during shutdown: {}", ex.getMessage());
-        }
-        if (channel != null) {
-            try {
+            if (channel != null) {
                 channel.close();
-            } catch (IOException ex) {
-                LOG.debug("Ignoring watcher lock channel close failure during shutdown: {}", ex.getMessage());
             }
+        } catch (IOException ex) {
+            LOG.debug("Ignoring watcher lock close failure during shutdown: {}", ex.getMessage());
         }
     }
 

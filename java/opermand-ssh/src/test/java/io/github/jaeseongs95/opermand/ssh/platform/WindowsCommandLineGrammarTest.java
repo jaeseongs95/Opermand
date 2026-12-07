@@ -443,6 +443,7 @@ class WindowsCommandLineGrammarTest {
             "certutil.exe -encode in.bin out.b64",
             "curl.exe -oC:\\temp\\out.bin https://example.com",
             "tar.exe --to-command=sh -xf a.tar",
-            "git.exe --unknown-flag"));
+            "git.exe --unknown-flag",
+            "Microsoft.PowerShell.Utility\\NoVerbCmdlet"));
     }
 }

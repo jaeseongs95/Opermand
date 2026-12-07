@@ -937,5 +937,6 @@ class PosixCommandLineGrammarTest {
             assertThat(analysis.usesSudo()).as(expected.line()).isFalse();
             assertThat(analysis.names()).as(expected.line()).containsExactlyElementsOf(expected.names());
         }
+        assertThat(analyze("git").isComplete()).isTrue();
     }
 }

@@ -102,9 +102,9 @@ class HookLauncherTest {
         // Holding the OS kernel alive lock prevents duplicate spawn even if the PID file is absent or corrupt.
         Path kernelPidFile = tempDir.resolve("kernel/watch.pid");
         Path aliveLockPath = HookLauncher.aliveLockPath(kernelPidFile);
-        Optional<AutoCloseable> held = HookLauncher.tryAcquireWatcherAliveLock(aliveLockPath);
+        Optional<HookLauncher.WatcherLock> held = HookLauncher.tryAcquireWatcherAliveLock(aliveLockPath);
         assertThat(held).isPresent();
-        try (AutoCloseable heldLock = held.orElseThrow()) {
+        try (HookLauncher.WatcherLock heldLock = held.orElseThrow()) {
             assertThat(heldLock).isNotNull();
             assertThat(HookLauncher.tryAcquireWatcherAliveLock(aliveLockPath)).isEmpty();
             HookLauncher.LaunchOutcome whileLocked = prodLauncher.ensureResident(config, kernelPidFile);
@@ -222,6 +222,9 @@ class HookLauncherTest {
             assertThatThrownBy(() -> launcher.ensureResident(config, linkDir.resolve("resident.pid")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("junction");
+            assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(linkDir))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("junction");
         } finally {
             Files.deleteIfExists(linkDir);
         }
@@ -244,6 +247,8 @@ class HookLauncherTest {
         assertThat(HookLauncher.isVerifiedProcessAlive(null, matchingCurrentCfg)).isFalse();
         assertThat(HookLauncher.isVerifiedProcessAlive(new HookLauncher.ResidentRecord(0L, currentStartMs, currentExeName), matchingCurrentCfg)).isFalse();
         assertThat(HookLauncher.isVerifiedProcessAlive(new HookLauncher.ResidentRecord(unrelatedLivePid, -1L, currentExeName), matchingCurrentCfg)).isFalse();
+        assertThat(HookLauncher.isVerifiedProcessAlive(new HookLauncher.ResidentRecord(unrelatedLivePid, currentStartMs, "   "), matchingCurrentCfg)).isFalse();
+        assertThat(HookLauncher.isVerifiedProcessAlive(matchingRecord, config)).isFalse();
         assertThat(HookLauncher.isVerifiedProcessAlive(new HookLauncher.ResidentRecord(999_999_999L, currentStartMs, currentExeName), matchingCurrentCfg)).isFalse();
 
         // Directory occupying alive-lock path is rejected fail-closed
@@ -252,5 +257,13 @@ class HookLauncherTest {
         assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(dirAsAliveLock))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("non-regular");
+
+        // Regular file occupying parent directory fails cleanly with UncheckedIOException
+        Path fileAsParent = tempDir.resolve("file-as-parent");
+        Files.writeString(fileAsParent, "x", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(fileAsParent.resolve("w.alive")))
+            .isInstanceOf(UncheckedIOException.class);
+        assertThatThrownBy(() -> launcher.ensureResident(config, fileAsParent.resolve("w.pid")))
+            .isInstanceOf(UncheckedIOException.class);
     }
 }

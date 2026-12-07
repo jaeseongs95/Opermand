@@ -10,6 +10,7 @@ import java.net.SocketTimeoutException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
@@ -185,12 +186,9 @@ public final class DaemonIpcServer implements Closeable {
                     releaseOnce.run();
                 }
             });
-        } catch (RuntimeException | Error ex) {
+        } catch (RuntimeException ex) {
             closeQuietly(client);
             releaseOnce.run();
-            if (ex instanceof Error err) {
-                throw err;
-            }
         }
     }
 
@@ -296,7 +294,7 @@ public final class DaemonIpcServer implements Closeable {
                 unix.bind(UnixDomainSocketAddress.of(sock));
                 return new BoundChannel(unix, "unix", sock, 0);
             } catch (IOException | UnsupportedOperationException ex) {
-                closeServerQuietly(unix);
+                closeQuietly(unix);
                 // Fall back to hardened ephemeral loopback below.
                 unixUnavailable(ex);
             }
@@ -308,7 +306,7 @@ public final class DaemonIpcServer implements Closeable {
             InetSocketAddress local = (InetSocketAddress) tcp.getLocalAddress();
             return new BoundChannel(tcp, "loopback", null, local.getPort());
         } catch (IOException ex) {
-            closeServerQuietly(tcp);
+            closeQuietly(tcp);
             throw new UncheckedIOException("Failed binding daemon IPC channel", ex);
         }
     }
@@ -326,15 +324,7 @@ public final class DaemonIpcServer implements Closeable {
         }
     }
 
-    private static void closeQuietly(SocketChannel channel) {
-        try {
-            channel.close();
-        } catch (IOException ex) {
-            Objects.requireNonNull(ex);
-        }
-    }
-
-    private static void closeServerQuietly(ServerSocketChannel channel) {
+    private static void closeQuietly(Channel channel) {
         if (channel == null) {
             return;
         }

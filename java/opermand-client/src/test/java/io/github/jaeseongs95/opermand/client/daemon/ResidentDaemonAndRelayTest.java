@@ -1257,11 +1257,11 @@ class ResidentDaemonAndRelayTest {
             @Override public Instant instant() { return clockRef.get(); }
         };
 
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("legacy-daemon-");
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, legacyObserver,
             new CompletionWaker(env, JSON, wakeRunner),
-            null, env, mutableClock, new SafeFilesystem(), exec, JSON
+            null, env, mutableClock, new SafeFilesystem(), pool::execute, JSON
         ).orElseThrow()) {
             DaemonIpcClient ipc = new DaemonIpcClient(stateDir, JSON, new SafeFilesystem());
 
@@ -1323,6 +1323,9 @@ class ResidentDaemonAndRelayTest {
             assertThat(emptyClaim.path("hasNotice").asBoolean()).isFalse();
             assertThat(ipc.send("report_wake", Map.of("receipt", "missing-rcpt", "wakeState", "REQUESTED")).orElseThrow().path("ok").asBoolean()).isTrue();
             assertThat(ipc.send("release_wake", Map.of("receipt", "missing-rcpt", "retryAfterMs", 500)).orElseThrow().path("ok").asBoolean()).isTrue();
+        } finally {
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -2003,7 +2006,8 @@ class ResidentDaemonAndRelayTest {
         };
 
         // Holding the watcher alive lock causes a duplicate watch invocation to exit 0 immediately without polling.
-        try (AutoCloseable heldLock = io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile).orElseThrow()) {
+        try (io.github.jaeseongs95.opermand.client.autostart.HookLauncher.WatcherLock heldLock =
+                 io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile).orElseThrow()) {
             assertThat(heldLock).isNotNull();
             ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
             ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
@@ -2045,7 +2049,7 @@ class ResidentDaemonAndRelayTest {
             Thread::sleep
         );
         int code = watchCmd.run(new String[] {
-            "watch", "a".repeat(48),
+            "watch", "--operation-key", "watch_lock_op_key_01",
             "--host", "claude-code",
             "--session", CLAUDE_SESSION,
             "--origin", "https://example.test",
@@ -2053,12 +2057,14 @@ class ResidentDaemonAndRelayTest {
             "--watcher-lock", lockFile.toString()
         });
         assertThat(code).isZero();
+        assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"operationKey\":\"watch_lock_op_key_01\"");
         Path lastWake = dir.resolve("state/watchers/last-wake.json");
         assertThat(Files.isRegularFile(lastWake, java.nio.file.LinkOption.NOFOLLOW_LINKS)).isTrue();
         JsonNode wakeNode = JSON.readTree(Files.readString(lastWake, StandardCharsets.UTF_8));
         assertThat(wakeNode.path("requestId").asString()).isEqualTo("a".repeat(48));
         // Lock must have been released on exit.
-        Optional<AutoCloseable> reacquired = io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile);
+        Optional<io.github.jaeseongs95.opermand.client.autostart.HookLauncher.WatcherLock> reacquired =
+            io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile);
         assertThat(reacquired).isPresent();
         reacquired.orElseThrow().close();
     }

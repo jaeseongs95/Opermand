@@ -536,9 +536,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
      * rejecting mutating subcommands, external config overrides, and unrecognized long options fail-closed.
      */
     static boolean isUnsafeGitArgs(List<String> args) {
-        if (args.isEmpty()) {
-            return false;
-        }
         boolean sawInfoFlag = false;
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
@@ -678,9 +675,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return true;
         }
         if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
-            if (flags.contains(arg.substring(0, 2))) {
-                return true;
-            }
             for (int k = 1; k < arg.length(); k++) {
                 if (flags.contains("-" + arg.charAt(k))) {
                     return true;
