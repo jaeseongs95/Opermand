@@ -396,6 +396,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
     case '/servers':
     case '/settings':
       await renderServersView(viewRoot, {
+        registerCleanup,
         isStale,
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
@@ -470,6 +471,9 @@ globalThis.addEventListener('popstate', () => {
 });
 
 globalThis.addEventListener('languagechange', () => {
+  if (topbarLang?.disabled) {
+    return;
+  }
   if (getLangPreference() === 'auto') {
     void renderCurrentRoute({ moveFocus: false });
   }
@@ -508,6 +512,9 @@ document.addEventListener('visibilitychange', () => {
 
 if (topbarLang) {
   topbarLang.addEventListener('change', () => {
+    if (topbarLang.disabled) {
+      return;
+    }
     clearToasts();
     setLangPreference(topbarLang.value);
     void renderCurrentRoute({ moveFocus: false });

@@ -23,9 +23,76 @@ function hasImportDraft() {
   }
 }
 
+const SPECIAL_KEYSYMS = {
+  Enter: 0xff0d,
+  Backspace: 0xff08,
+  Tab: 0xff09,
+  Escape: 0xff1b,
+  Delete: 0xffff,
+  Insert: 0xff63,
+  Home: 0xff50,
+  End: 0xff57,
+  PageUp: 0xff55,
+  PageDown: 0xff56,
+  ArrowLeft: 0xff51,
+  ArrowUp: 0xff52,
+  ArrowRight: 0xff53,
+  ArrowDown: 0xff54,
+  F1: 0xffbe,
+  F2: 0xffbf,
+  F3: 0xffc0,
+  F4: 0xffc1,
+  F5: 0xffc2,
+  F6: 0xffc3,
+  F7: 0xffc4,
+  F8: 0xffc5,
+  F9: 0xffc6,
+  F10: 0xffc7,
+  F11: 0xffc8,
+  F12: 0xffc9,
+  ' ': 0x0020,
+};
+
+const MODIFIER_ONLY_KEYS = new Set([
+  'Control', 'Alt', 'Shift', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock', 'Dead', 'Process', 'Unidentified',
+]);
+
+const TERMINAL_DESKTOP_STATES = new Set(['closed', 'expired', 'terminated']);
+
+function domKeyToX11Keysym(key) {
+  if (!key || MODIFIER_ONLY_KEYS.has(key)) return null;
+  if (Object.hasOwn(SPECIAL_KEYSYMS, key)) return SPECIAL_KEYSYMS[key];
+  const chars = [...key];
+  if (chars.length !== 1) return null;
+  const cp = chars[0].codePointAt(0);
+  if (cp >= 0x20 && cp <= 0x7e) return cp;
+  if (cp > 0xff && cp <= 0x10ffff) return 0x01000000 | cp;
+  return null;
+}
+
+function buildKeyboardActions(ev) {
+  if (!ev || ev.isComposing || ev.keyCode === 229) return null;
+  const keysym = domKeyToX11Keysym(ev.key);
+  if (!keysym) return null;
+  const mods = [];
+  if (ev.ctrlKey) mods.push(0xffe3);
+  if (ev.altKey) mods.push(0xffe9);
+  if (ev.metaKey) mods.push(0xffeb);
+  const isSpecial = ev.key.length > 1;
+  if (ev.shiftKey && (isSpecial || ev.ctrlKey || ev.altKey || ev.metaKey)) {
+    mods.push(0xffe1);
+  }
+  const actions = [];
+  for (const mod of mods) actions.push({ type: 'key', keysym: mod, down: true });
+  actions.push({ type: 'key', keysym, down: true });
+  actions.push({ type: 'key', keysym, down: false });
+  for (let i = mods.length - 1; i >= 0; i--) actions.push({ type: 'key', keysym: mods[i], down: false });
+  return actions;
+}
+
 export async function renderServersView(
   root,
-  { isStale = () => false, session = null, onSessionUpdated = null, initialTab = null } = {}
+  { registerCleanup = () => {}, isStale = () => false, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const targetsSlot = el('div', {}, createLoadingState());
@@ -377,33 +444,77 @@ export async function renderServersView(
     let lastFrame = null;
     let desktopInFlight = false;
 
+    function syncTopbarLangLock(locked) {
+      const langEl = document.getElementById?.('topbar-lang');
+      if (!langEl) return;
+      langEl.disabled = Boolean(locked);
+      if (locked) {
+        langEl.setAttribute('aria-disabled', 'true');
+        langEl.setAttribute('title', t('desktopLangLockedHint'));
+      } else {
+        langEl.removeAttribute('aria-disabled');
+        langEl.removeAttribute('title');
+      }
+    }
+
+    registerCleanup(() => syncTopbarLangLock(false));
+
     const openBtn = el('button', { type: 'button', className: 'btn small', textContent: t('desktopOpenBtn') });
+    const statusBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopStatusBtn') });
     const observeBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopObserveBtn') });
     const closeBtn = el('button', { type: 'button', className: 'btn danger small', textContent: t('desktopCloseBtn') });
     const sendTextBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopSendTextBtn') });
     const authBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopAuthBtn') });
     const sasBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopSasBtn') });
 
+    const shortcutSpecs = [
+      { label: 'Esc', actions: [{ type: 'key', keysym: 0xff1b, down: true }, { type: 'key', keysym: 0xff1b, down: false }] },
+      { label: 'Tab', actions: [{ type: 'key', keysym: 0xff09, down: true }, { type: 'key', keysym: 0xff09, down: false }] },
+      { label: 'Ctrl+C', actions: [{ type: 'key', keysym: 0xffe3, down: true }, { type: 'key', keysym: 0x0063, down: true }, { type: 'key', keysym: 0x0063, down: false }, { type: 'key', keysym: 0xffe3, down: false }] },
+      { label: 'Ctrl+V', actions: [{ type: 'key', keysym: 0xffe3, down: true }, { type: 'key', keysym: 0x0076, down: true }, { type: 'key', keysym: 0x0076, down: false }, { type: 'key', keysym: 0xffe3, down: false }] },
+    ];
+    const shortcutBtns = shortcutSpecs.map(spec => {
+      const btn = el('button', { type: 'button', className: 'btn secondary small', textContent: spec.label });
+      btn.addEventListener('click', () => void sendDesktopKeyActions(spec.actions, 'shortcut'));
+      return btn;
+    });
+
     function syncSessionButtons() {
       const hasSession = Boolean(desktopSession);
       const hasFrame = Boolean(desktopSession && lastFrame);
-      openBtn.disabled = selectableTargets.length === 0 || desktopInFlight;
+      targetSelect.disabled = hasSession || selectableTargets.length === 0 || desktopInFlight;
+      openBtn.disabled = hasSession || selectableTargets.length === 0 || desktopInFlight;
+      statusBtn.disabled = !hasSession || desktopInFlight;
       observeBtn.disabled = !hasSession || desktopInFlight;
       closeBtn.disabled = !hasSession || desktopInFlight;
+      for (const btn of shortcutBtns) {
+        btn.disabled = !hasFrame || desktopInFlight;
+      }
       sendTextBtn.disabled = !hasFrame || desktopInFlight;
       authBtn.disabled = !hasFrame || desktopInFlight;
       sasBtn.disabled = !hasFrame || desktopInFlight;
       textInput.disabled = !hasFrame;
       authInput.disabled = !hasFrame;
+      syncTopbarLangLock(hasSession);
     }
 
-    function updateFrameView(res, detailObj) {
+    function updateFrameView(res, detailObj, action) {
+      const stateText = formatOpState(res.state) || res.state;
+      if (action !== 'close' && TERMINAL_DESKTOP_STATES.has(String(res.state || '').toLowerCase())) {
+        desktopSession = null;
+        lastFrame = null;
+        frameImg.hidden = true;
+        canvasWrap.hidden = true;
+        frameMeta.textContent = t('desktopSessionEnded', { id: res.sessionId, state: stateText });
+        syncSessionButtons();
+        return;
+      }
       desktopSession = res;
       if (detailObj && detailObj.frameId) {
         lastFrame = detailObj;
         frameMeta.textContent = t('desktopSessionState', {
           id: res.sessionId,
-          state: formatOpState(res.state) || res.state,
+          state: stateText,
           width: detailObj.width,
           height: detailObj.height,
           geo: detailObj.geometryRevision,
@@ -413,11 +524,29 @@ export async function renderServersView(
           frameImg.hidden = false;
           canvasWrap.hidden = false;
         }
+      } else if (lastFrame) {
+        const plainDetail = res.detail && !res.detail.startsWith('{') ? res.detail : '';
+        frameMeta.textContent = plainDetail
+          ? t('desktopSessionStatus', {
+            id: res.sessionId,
+            state: stateText,
+            detail: plainDetail,
+            width: lastFrame.width,
+            height: lastFrame.height,
+            geo: lastFrame.geometryRevision,
+          })
+          : t('desktopSessionState', {
+            id: res.sessionId,
+            state: stateText,
+            width: lastFrame.width,
+            height: lastFrame.height,
+            geo: lastFrame.geometryRevision,
+          });
       } else {
-        frameMeta.textContent = t('desktopSessionHeader', {
-          id: res.sessionId,
-          state: formatOpState(res.state) || res.state,
-        });
+        const plainDetail = res.detail && !res.detail.startsWith('{') ? res.detail : '';
+        frameMeta.textContent = plainDetail
+          ? t('desktopSessionHeaderDetail', { id: res.sessionId, state: stateText, detail: plainDetail })
+          : t('desktopSessionHeader', { id: res.sessionId, state: stateText });
       }
       syncSessionButtons();
     }
@@ -429,16 +558,25 @@ export async function renderServersView(
       dStatus.replaceChildren();
       try {
         const res = await apiRequest(`/api/desktop/${action}`, { method: 'POST', body: payload });
-        if (isStale()) return false;
+        if (isStale()) {
+          syncTopbarLangLock(false);
+          return false;
+        }
         let parsedDetail = null;
         if (res.detail && res.detail.startsWith('{')) {
           try { parsedDetail = JSON.parse(res.detail); } catch { /* ignore */ }
         }
-        updateFrameView(res, parsedDetail);
+        updateFrameView(res, parsedDetail, action);
         return true;
       } catch (err) {
-        if (isStale()) return false;
+        if (isStale()) {
+          syncTopbarLangLock(false);
+          return false;
+        }
         if (err.status === 404) {
+          desktopSession = null;
+          lastFrame = null;
+          syncTopbarLangLock(false);
           desktopCard.replaceChildren(
             el('div', { className: 'section-header' }, el('h2', { textContent: t('desktopPanelTitle') })),
             alertBox('info', t('desktopUnavailable'))
@@ -473,8 +611,35 @@ export async function renderServersView(
       }
     }
 
+    async function sendDesktopKeyActions(actions, prefix) {
+      if (desktopInFlight || !desktopSession || !lastFrame || !actions?.length) return;
+      const seq = Number(lastFrame.nextInputSequence ?? 1);
+      const observeAfter = () => callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+      const ok = await callDesktop('input', {
+        sessionId: desktopSession.sessionId,
+        epoch: desktopSession.epoch,
+        frameId: lastFrame.frameId,
+        geometryRevision: lastFrame.geometryRevision,
+        sequence: seq,
+        requestKey: `${prefix}-${Date.now()}-${seq}`,
+        actions,
+      }, { onRetrySuccess: observeAfter });
+      if (ok) {
+        await observeAfter();
+      }
+    }
+
+    canvasWrap.addEventListener('keydown', ev => {
+      if (desktopInFlight || !desktopSession || !lastFrame) return;
+      const actions = buildKeyboardActions(ev);
+      if (!actions) return;
+      ev.preventDefault?.();
+      void sendDesktopKeyActions(actions, 'key');
+    });
+
     frameImg.addEventListener('click', ev => {
       if (desktopInFlight || !desktopSession || !lastFrame || !frameImg.clientWidth || !frameImg.clientHeight) return;
+      canvasWrap.focus?.();
       const rect = frameImg.getBoundingClientRect();
       const x = Math.round(((ev.clientX - rect.left) / rect.width) * lastFrame.width);
       const y = Math.round(((ev.clientY - rect.top) / rect.height) * lastFrame.height);
@@ -498,6 +663,10 @@ export async function renderServersView(
       const chosen = selectableTargets.find(tgt => tgt.id === targetSelect.value);
       if (!chosen?.revision) return;
       void runLocked(openBtn, () => callDesktop('open', { target: chosen.id, expectedTargetRevision: chosen.revision }), { syncDisabled: syncSessionButtons });
+    });
+    statusBtn.addEventListener('click', () => {
+      if (!desktopSession) return;
+      void runLocked(statusBtn, () => callDesktop('status', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
     });
     observeBtn.addEventListener('click', () => {
       if (!desktopSession) return;
@@ -605,10 +774,11 @@ export async function renderServersView(
       dStatus,
       el('div', { className: 'row' },
         el('label', { className: 'field inline-field' }, t('desktopTargetLabel'), targetSelect),
-        el('div', { className: 'actions inline-controls' }, openBtn, observeBtn, closeBtn)
+        el('div', { className: 'actions inline-controls' }, openBtn, statusBtn, observeBtn, closeBtn)
       ),
       frameMeta,
       canvasWrap,
+      el('div', { className: 'actions inline-controls desktop-shortcuts', 'aria-label': t('desktopShortcutsLabel') }, ...shortcutBtns),
       el('p', { className: 'muted small-meta', textContent: t('desktopClickHint') }),
       el('div', { className: 'grid-two' },
         el('div', { className: 'actions inline-controls' }, textInput, sendTextBtn),

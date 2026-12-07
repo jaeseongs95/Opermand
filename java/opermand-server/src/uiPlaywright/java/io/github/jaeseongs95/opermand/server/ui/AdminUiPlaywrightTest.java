@@ -397,6 +397,57 @@ class AdminUiPlaywrightTest {
                 assertThat(page.locator("#servers-tab-agent-cli").count()).isZero();
                 assertThat(page.locator("#servers-panel-agent-cli").count()).isZero();
 
+                // Exercise Remote Desktop open/status/observe/keydown/close and active-session locks in Chromium
+                java.util.List<String> desktopCalls = new java.util.concurrent.CopyOnWriteArrayList<>();
+                java.util.List<String> desktopInputBodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+                String tinyPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+                String observeDetail = "{\"frameId\":\"f1\",\"width\":800,\"height\":600,\"geometryRevision\":1,\"nextInputSequence\":1,\"mimeType\":\"image/png\",\"data\":\"" + tinyPngBase64 + "\"}";
+                page.route("**/api/desktop/*", route -> {
+                    String url = route.request().url();
+                    String action = url.substring(url.lastIndexOf('/') + 1);
+                    desktopCalls.add(action);
+                    if ("input".equals(action)) {
+                        desktopInputBodies.add(route.request().postData());
+                    }
+                    String body = switch (action) {
+                        case "open", "status" -> "{\"sessionId\":\"pw-desk\",\"epoch\":1,\"state\":\"active\",\"detail\":\"ready\"}";
+                        case "observe" -> "{\"sessionId\":\"pw-desk\",\"epoch\":1,\"state\":\"active\",\"detail\":" + "\"" + observeDetail.replace("\"", "\\\"") + "\"}";
+                        case "input" -> "{\"sessionId\":\"pw-desk\",\"epoch\":1,\"state\":\"active\",\"detail\":\"{\\\"sequence\\\":1,\\\"state\\\":\\\"accepted\\\"}\"}";
+                        case "close" -> "{\"sessionId\":\"pw-desk\",\"epoch\":1,\"state\":\"closed\",\"detail\":\"{}\"}";
+                        default -> "{}";
+                    };
+                    route.fulfill(new com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("application/json")
+                        .setBody(body));
+                });
+                Locator deskPanel = page.locator("#servers-panel-desktop");
+                Locator deskTarget = deskPanel.locator("select").first();
+                Locator deskOpenBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Open session"));
+                Locator deskStatusBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Check status"));
+                Locator deskObserveBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Refresh frame"));
+                Locator deskCloseBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Close session"));
+                deskOpenBtn.click();
+                page.waitForCondition(() -> Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                assertThat(deskTarget.isDisabled()).isTrue();
+                assertThat(deskOpenBtn.isDisabled()).isTrue();
+                assertThat(deskStatusBtn.isDisabled()).isFalse();
+                deskStatusBtn.click();
+                page.waitForCondition(() -> desktopCalls.contains("status"));
+                assertThat(deskPanel.textContent()).contains("ready");
+                deskObserveBtn.click();
+                Locator deskCanvas = deskPanel.locator(".desktop-canvas-wrap");
+                deskCanvas.waitFor();
+                deskCanvas.focus();
+                page.keyboard().press("Control+c");
+                page.waitForCondition(() -> !desktopInputBodies.isEmpty());
+                assertThat(desktopInputBodies.get(0)).contains("\"type\":\"key\"").contains("65507");
+                deskCloseBtn.click();
+                page.waitForCondition(() -> !Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                assertThat(deskTarget.isDisabled()).isFalse();
+                assertThat(deskOpenBtn.isDisabled()).isFalse();
+                page.unroute("**/api/desktop/*");
+
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
                 page.locator("h2.env-section-title", new Page.LocatorOptions().setHasText("Editable Settings")).waitFor();
@@ -885,7 +936,7 @@ class AdminUiPlaywrightTest {
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker() {
             return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "4.3.4",
+                "4.3.5",
                 "4.4.0",
                 true,
                 "update_available",
@@ -909,7 +960,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "4.3.4", "4.4.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "4.3.5", "4.4.0", "Update staged cleanly", true);
                 }
             };
         }

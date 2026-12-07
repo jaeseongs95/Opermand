@@ -33,6 +33,11 @@ class FakeElement {
       await fn({ preventDefault: () => {} });
     }
   }
+  async dispatch(type, ev = {}) {
+    for (const fn of this.listeners.get(type) || []) {
+      await fn({ preventDefault: () => {}, ...ev });
+    }
+  }
   append(...nodes) {
     this.children.push(...nodes);
     if (this.tagName === 'SELECT' && !this.value) {
@@ -267,4 +272,158 @@ test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate witho
   assert.equal(postedUrls.filter(u => u === '/api/desktop/open').length, 2);
   assert.equal(postedUrls.filter(u => u === '/api/desktop/authenticate').length, 2);
   assert.equal(postedUrls.filter(u => u === '/api/session/reauth').length, 2);
+});
+
+test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and active-session target/open/language locks', async () => {
+  const topbarLang = new FakeElement('select');
+  topbarLang.setAttribute('id', 'topbar-lang');
+  const prevGetById = globalThis.document.getElementById;
+  globalThis.document.getElementById = id => (id === 'topbar-lang' ? topbarLang : null);
+
+  let statusCount = 0;
+  const inputPayloads = [];
+  let cleanupFn = null;
+  const frameDetail = JSON.stringify({
+    frameId: 'f1',
+    width: 1280,
+    height: 720,
+    geometryRevision: 2,
+    nextInputSequence: 1,
+    mimeType: 'image/png',
+    data: 'AAAA',
+  });
+
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/targets') {
+        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+      }
+      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+      if (url === '/api/capacity') return jsonResponse({ targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      if (url === '/api/desktop/open') {
+        return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'active', detail: 'ready' });
+      }
+      if (url === '/api/desktop/status') {
+        statusCount += 1;
+        if (statusCount === 1) {
+          return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'active', detail: 'ready' });
+        }
+        return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'expired', detail: 'expired' });
+      }
+      if (url === '/api/desktop/observe') {
+        return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'active', detail: frameDetail });
+      }
+      if (url === '/api/desktop/input') {
+        inputPayloads.push(JSON.parse(opts.body));
+        return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'active', detail: '{"sequence":1,"state":"accepted"}' });
+      }
+      if (url === '/api/desktop/close') {
+        return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'closed', detail: '{}' });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const root = new FakeElement('div');
+    await renderServersView(root, {
+      registerCleanup: fn => { cleanupFn = fn; },
+      isStale: () => false,
+      initialTab: 'desktop',
+    });
+
+    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+    const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
+    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+    const observeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh frame')[0];
+    const closeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Close session')[0];
+    const escBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Esc')[0];
+    const canvasWrap = deskPanel.queryAll(n => n.className.includes('desktop-canvas-wrap'))[0];
+
+    // Before open: unlocked, status disabled
+    assert.equal(targetSelect.disabled, false);
+    assert.equal(openBtn.disabled, false);
+    assert.equal(statusBtn.disabled, true);
+    assert.equal(topbarLang.disabled, false);
+
+    // Open session -> locks target, openBtn, and #topbar-lang
+    await openBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(targetSelect.disabled, true);
+    assert.equal(openBtn.disabled, true);
+    assert.equal(statusBtn.disabled, false);
+    assert.equal(topbarLang.disabled, true);
+    assert.equal(topbarLang.getAttribute('aria-disabled'), 'true');
+
+    // Observe to obtain frame
+    await observeBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(canvasWrap.hidden, false);
+
+    // Check status -> calls /api/desktop/status and preserves active frame + locks
+    await statusBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(statusCount, 1);
+    assert.equal(canvasWrap.hidden, false);
+    assert.equal(topbarLang.disabled, true);
+    assert.match(deskPanel.fullText(), /ready/);
+
+    // IME composing keydown is ignored
+    await canvasWrap.dispatch('keydown', { key: 'a', isComposing: true });
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(inputPayloads.length, 0);
+
+    // Modifier-only keydown is ignored
+    await canvasWrap.dispatch('keydown', { key: 'Control', ctrlKey: true });
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(inputPayloads.length, 0);
+
+    // Ctrl+C shortcut via canvas keydown sends modifier + key press/release actions
+    let prevented = false;
+    await canvasWrap.dispatch('keydown', { key: 'c', ctrlKey: true, preventDefault: () => { prevented = true; } });
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(prevented, true);
+    assert.equal(inputPayloads.length, 1);
+    assert.deepEqual(inputPayloads[0].actions, [
+      { type: 'key', keysym: 0xffe3, down: true },
+      { type: 'key', keysym: 0x0063, down: true },
+      { type: 'key', keysym: 0x0063, down: false },
+      { type: 'key', keysym: 0xffe3, down: false },
+    ]);
+
+    // Quick shortcut button (Esc) sends Escape keysym
+    await escBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(inputPayloads.length, 2);
+    assert.deepEqual(inputPayloads[1].actions, [
+      { type: 'key', keysym: 0xff1b, down: true },
+      { type: 'key', keysym: 0xff1b, down: false },
+    ]);
+
+    // Expired status response automatically clears session and unlocks target/open/language
+    await statusBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(statusCount, 2);
+    assert.equal(targetSelect.disabled, false);
+    assert.equal(openBtn.disabled, false);
+    assert.equal(statusBtn.disabled, true);
+    assert.equal(topbarLang.disabled, false);
+    assert.equal(topbarLang.getAttribute('aria-disabled'), null);
+
+    // Re-open then verify route cleanup unlocks #topbar-lang even without close click
+    await openBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(topbarLang.disabled, true);
+    assert.equal(typeof cleanupFn, 'function');
+    cleanupFn();
+    assert.equal(topbarLang.disabled, false);
+
+    // Close also keeps controls unlocked cleanly
+    await closeBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(targetSelect.disabled, false);
+    assert.equal(openBtn.disabled, false);
+  } finally {
+    globalThis.document.getElementById = prevGetById;
+  }
 });

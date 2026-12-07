@@ -1148,6 +1148,16 @@ tbody tr:hover {
   overflow: auto;
 }
 
+.desktop-canvas-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.desktop-shortcuts {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
 .desktop-frame {
   display: block;
   max-width: 100%;
