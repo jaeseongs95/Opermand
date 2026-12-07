@@ -265,5 +265,48 @@ class HookLauncherTest {
             .isInstanceOf(UncheckedIOException.class);
         assertThatThrownBy(() -> launcher.ensureResident(config, fileAsParent.resolve("w.pid")))
             .isInstanceOf(UncheckedIOException.class);
+
+        // Real cross-process OS kernel FileLock blocks both tryAcquireWatcherAliveLock and ensureResident
+        Path crossPidFile = tempDir.resolve("cross-proc/watch.pid");
+        Path crossLockPath = HookLauncher.aliveLockPath(crossPidFile);
+        Process holder = new ProcessBuilder(
+            currentCmd.toString(),
+            "-cp",
+            System.getProperty("java.class.path"),
+            CrossProcessAliveLockHolder.class.getName(),
+            crossLockPath.toString()
+        ).redirectErrorStream(true).start();
+        try {
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(holder.getInputStream(), StandardCharsets.UTF_8)
+            )) {
+                assertThat(reader.readLine()).isEqualTo("LOCKED");
+                assertThat(HookLauncher.tryAcquireWatcherAliveLock(crossLockPath)).isEmpty();
+                int spawnsBeforeCross = defaultSpawns.get();
+                HookLauncher.LaunchOutcome blockedByOtherProcess = prodLauncher.ensureResident(config, crossPidFile);
+                assertThat(blockedByOtherProcess.startedNew()).isFalse();
+                assertThat(defaultSpawns.get()).isEqualTo(spawnsBeforeCross);
+                holder.getOutputStream().write("RELEASE\n".getBytes(StandardCharsets.UTF_8));
+                holder.getOutputStream().flush();
+            }
+            assertThat(holder.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(holder.exitValue()).isZero();
+        } finally {
+            holder.destroyForcibly();
+        }
+        HookLauncher.LaunchOutcome afterCrossRelease = prodLauncher.ensureResident(config, crossPidFile);
+        assertThat(afterCrossRelease.startedNew()).isTrue();
+    }
+
+    public static final class CrossProcessAliveLockHolder {
+        public static void main(String[] args) throws Exception {
+            Path lockPath = Path.of(args[0]);
+            try (HookLauncher.WatcherLock lock = HookLauncher.tryAcquireWatcherAliveLock(lockPath).orElseThrow()) {
+                assertThat(lock).isNotNull();
+                System.out.println("LOCKED");
+                System.out.flush();
+                System.in.read();
+            }
+        }
     }
 }

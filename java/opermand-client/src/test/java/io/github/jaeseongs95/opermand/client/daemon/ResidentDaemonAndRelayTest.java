@@ -1951,16 +1951,20 @@ class ResidentDaemonAndRelayTest {
             assertThat(reopened.currentSeq()).isZero();
         }
 
-        // 2. Transient RuntimeException in acceptLoop executor.execute(clientHandler) must close client socket, release permit, and keep acceptLoop alive.
+        // 2. Transient RuntimeException in acceptLoop executor.execute(clientHandler) must close client socket, release permit idempotently, and keep acceptLoop alive.
         Path surviveDir = dir.resolve("survive-dispatch-reject");
-        SimpleAsyncTaskExecutor realExec = new SimpleAsyncTaskExecutor("ipc-survive-");
+        java.util.concurrent.ExecutorService realPool = java.util.concurrent.Executors.newCachedThreadPool();
         AtomicInteger callIndex = new AtomicInteger();
         org.springframework.core.task.TaskExecutor rejectSecondTaskExec = task -> {
             int n = callIndex.incrementAndGet();
             if (n == 2) {
                 throw new java.util.concurrent.RejectedExecutionException("simulated transient client handler rejection");
             }
-            realExec.execute(task);
+            if (n == 3) {
+                task.run();
+                throw new IllegalStateException("simulated post-execution throw to verify idempotent permit release");
+            }
+            realPool.execute(task);
         };
         try (DaemonIpcServer ipc = new DaemonIpcServer(
             surviveDir,
@@ -1973,7 +1977,7 @@ class ResidentDaemonAndRelayTest {
             DaemonIpcClient client = new DaemonIpcClient(surviveDir, JSON, fs);
             // First client request triggers n==2 rejection -> returns empty without crashing acceptLoop or leaking permit.
             assertThat(client.send("ping", Map.of())).isEmpty();
-            // Subsequent requests succeed cleanly and verify no permanent acceptLoop death or permit exhaustion.
+            // Subsequent requests (including n==3 post-run throw) succeed cleanly without acceptLoop death or permit corruption.
             for (int i = 0; i < 4; i++) {
                 Optional<JsonNode> reply = client.send("ping", Map.of());
                 assertThat(reply).isPresent();
@@ -1981,6 +1985,34 @@ class ResidentDaemonAndRelayTest {
                 assertThat(reply.orElseThrow().path("echo").asString()).isEqualTo("ping");
             }
             assertThat(callIndex.get()).isGreaterThanOrEqualTo(6);
+        } finally {
+            realPool.shutdown();
+            assertThat(realPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+
+        // 3. Hostile directory occupying AF_UNIX d.sock path is never deleted and safely falls back to hardened loopback.
+        Path shortFallbackDir = Files.createTempDirectory("op-ipc-fb-");
+        java.util.concurrent.ExecutorService fbPool = java.util.concurrent.Executors.newCachedThreadPool();
+        try {
+            Path hostileSockDir = shortFallbackDir.resolve("d.sock");
+            Files.createDirectories(hostileSockDir);
+            try (DaemonIpcServer fbIpc = new DaemonIpcServer(
+                shortFallbackDir,
+                JSON,
+                fs,
+                fbPool::execute,
+                req -> Map.of("ok", true)
+            )) {
+                assertThat(fbIpc.transport()).isEqualTo("loopback");
+                assertThat(Files.isDirectory(hostileSockDir)).isTrue();
+                assertThat(new DaemonIpcClient(shortFallbackDir, JSON, fs).send("ping", Map.of())).isPresent();
+            }
+        } finally {
+            fbPool.shutdown();
+            assertThat(fbPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            Files.deleteIfExists(shortFallbackDir.resolve("daemon.endpoint"));
+            Files.deleteIfExists(shortFallbackDir.resolve("d.sock"));
+            Files.deleteIfExists(shortFallbackDir);
         }
     }
 
@@ -2067,6 +2099,31 @@ class ResidentDaemonAndRelayTest {
             io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile);
         assertThat(reacquired).isPresent();
         reacquired.orElseThrow().close();
+
+        // Unwritable last-wake.json (occupied by directory) is best-effort and must not break watch exit 0.
+        Files.deleteIfExists(lastWake);
+        Files.createDirectories(lastWake);
+        ByteArrayOutputStream outBuf2 = new ByteArrayOutputStream();
+        ClientCommand bestEffortWatch = new ClientCommand(
+            env, JSON, Clock.systemUTC(),
+            new PrintStream(outBuf2, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            java.io.InputStream.nullInputStream(),
+            nullUploadTransport(),
+            terminalObserver,
+            new Sha256Digester(),
+            wakeRunner,
+            Thread::sleep
+        );
+        int code2 = bestEffortWatch.run(new String[] {
+            "watch", "b".repeat(48),
+            "--host", "claude-code",
+            "--session", CLAUDE_SESSION,
+            "--origin", "https://example.test",
+            "--inbox", inboxFile.toString()
+        });
+        assertThat(code2).isZero();
+        assertThat(Files.isDirectory(lastWake)).isTrue();
     }
 
     private static UploadTransport nullUploadTransport() {
