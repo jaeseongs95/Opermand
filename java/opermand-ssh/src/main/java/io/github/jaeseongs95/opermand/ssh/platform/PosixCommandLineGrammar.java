@@ -183,6 +183,158 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         return TargetOs.LINUX;
     }
 
+    static boolean isUnsafeFindArgs(List<String> args) {
+        for (String arg : args) {
+            String lower = arg.toLowerCase(java.util.Locale.ROOT);
+            if (FIND_MUTATING_FLAGS.contains(lower) || FIND_EXEC_FLAGS.contains(lower)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isUnsafeSedArgs(List<String> args) {
+        return evaluateSedArgs(args).unsafeEffect();
+    }
+
+    static boolean isUnsafeAwkArgs(List<String> args) {
+        return evaluateAwkArgs(args).unsafeEffect();
+    }
+
+    private record ArgCheck(boolean unsafeEffect, boolean usesSudo) {
+    }
+
+    private static ArgCheck evaluateSedArgs(List<String> args) {
+        SedScanState state = new SedScanState();
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (!state.endOfFlags && "--".equals(arg)) {
+                state.endOfFlags = true;
+                continue;
+            }
+            if (!state.endOfFlags && arg.startsWith("-") && arg.length() > 1) {
+                i = scanSedOption(args, i, arg, state);
+                continue;
+            }
+            if (!state.hasExplicitExpression && !state.positionalScriptChecked) {
+                state.positionalScriptChecked = true;
+                state.inspectScript(arg);
+            }
+        }
+        return new ArgCheck(state.unsafe, state.sudo);
+    }
+
+    private static int scanSedOption(List<String> args, int index, String arg, SedScanState state) {
+        if ("--expression".equals(arg)) {
+            state.hasExplicitExpression = true;
+            if (index + 1 < args.size()) {
+                state.inspectScript(args.get(index + 1));
+                return index + 1;
+            }
+            return index;
+        }
+        if (arg.startsWith("--expression=")) {
+            state.hasExplicitExpression = true;
+            state.inspectScript(arg.substring("--expression=".length()));
+            return index;
+        }
+        if (arg.startsWith("--")) {
+            if (!SED_SAFE_LONG_FLAGS.contains(arg)) {
+                state.unsafe = true;
+            }
+            return index;
+        }
+        if (arg.indexOf('e') >= 0) {
+            state.hasExplicitExpression = true;
+        }
+        return scanSedShortFlags(args, index, arg, state);
+    }
+
+    private static int scanSedShortFlags(List<String> args, int index, String arg, SedScanState state) {
+        for (int k = 1; k < arg.length(); k++) {
+            char flag = arg.charAt(k);
+            if (flag == 'i' || flag == 'I' || flag == 'f') {
+                state.unsafe = true;
+                if (flag == 'f' && k + 1 == arg.length() && index + 1 < args.size()) {
+                    state.sudo |= Reader.containsPrivilegeWrapper(args.get(index + 1));
+                    return index + 1;
+                }
+                return index;
+            }
+            if (flag == 'e') {
+                if (k + 1 < arg.length()) {
+                    state.inspectScript(arg.substring(k + 1));
+                    return index;
+                }
+                if (index + 1 < args.size()) {
+                    state.inspectScript(args.get(index + 1));
+                    return index + 1;
+                }
+                return index;
+            }
+            if (flag == 'l') {
+                return (k + 1 == arg.length() && index + 1 < args.size()) ? index + 1 : index;
+            }
+        }
+        return index;
+    }
+
+    private static final class SedScanState {
+        boolean unsafe;
+        boolean sudo;
+        boolean hasExplicitExpression;
+        boolean endOfFlags;
+        boolean positionalScriptChecked;
+
+        void inspectScript(String script) {
+            if (Reader.isDangerousSedScript(script)) {
+                unsafe = true;
+                sudo |= Reader.containsPrivilegeWrapper(script);
+            }
+        }
+    }
+
+    private static ArgCheck evaluateAwkArgs(List<String> args) {
+        boolean unsafe = false;
+        boolean sudo = false;
+        boolean endOfFlags = false;
+        for (String arg : args) {
+            if (!endOfFlags && "--".equals(arg)) {
+                endOfFlags = true;
+                continue;
+            }
+            if (!endOfFlags && arg.startsWith("--")) {
+                if (!Reader.isAllowedLongFlag(arg, AWK_SAFE_LONG_FLAGS, AWK_SAFE_LONG_VALUE_PREFIXES)) {
+                    unsafe = true;
+                }
+            } else if (!endOfFlags && arg.startsWith("-") && arg.length() > 1 && hasUnsafeAwkShortFlag(arg)) {
+                unsafe = true;
+            }
+            if (arg.contains("@load") || arg.contains("@include") || arg.contains("system")
+                || arg.contains("getline") || arg.contains(">") || arg.contains("|")) {
+                unsafe = true;
+            }
+            if (Reader.containsPrivilegeWrapper(arg)) {
+                sudo = true;
+            }
+        }
+        return new ArgCheck(unsafe, sudo);
+    }
+
+    private static boolean hasUnsafeAwkShortFlag(String arg) {
+        for (int k = 1; k < arg.length(); k++) {
+            char flag = arg.charAt(k);
+            if (flag == 'v' || flag == 'F') {
+                return false;
+            }
+            if (flag == 'f' || flag == 'i' || flag == 'E' || flag == 'l' || flag == 'o' || flag == 'p'
+                || flag == 'W' || flag == 'd' || flag == 'D') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean isUnsafeWgetArgs(List<String> args) {
         boolean explicitNoWrite = false;
         for (int i = 0; i < args.size(); i++) {
@@ -974,114 +1126,15 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         }
 
         private void inspectSedFlags(List<Word> words) {
-            boolean hasExplicitExpression = false;
-            boolean endOfFlags = false;
-            boolean positionalScriptChecked = false;
-            for (int i = 1; i < words.size(); i++) {
-                String arg = words.get(i).text();
-                if (!endOfFlags && "--".equals(arg)) {
-                    endOfFlags = true;
-                    continue;
-                }
-                if (!endOfFlags && arg.startsWith("-") && arg.length() > 1) {
-                    if ("--expression".equals(arg)) {
-                        hasExplicitExpression = true;
-                        if (i + 1 < words.size()) {
-                            inspectSedScript(words.get(++i).text());
-                        }
-                        continue;
-                    }
-                    if (arg.startsWith("--expression=")) {
-                        hasExplicitExpression = true;
-                        inspectSedScript(arg.substring("--expression=".length()));
-                        continue;
-                    }
-                    if (arg.startsWith("--")) {
-                        if (!SED_SAFE_LONG_FLAGS.contains(arg)) {
-                            unsafeEffect = true;
-                        }
-                        continue;
-                    }
-                    i = inspectSedShortFlags(words, i, arg);
-                    if (containsChar(arg, 'e')) {
-                        hasExplicitExpression = true;
-                    }
-                    continue;
-                }
-                if (!hasExplicitExpression && !positionalScriptChecked) {
-                    positionalScriptChecked = true;
-                    inspectSedScript(arg);
-                }
-            }
-        }
-
-        private int inspectSedShortFlags(List<Word> words, int indexArg, String arg) {
-            int i = indexArg;
-            for (int k = 1; k < arg.length(); k++) {
-                char flag = arg.charAt(k);
-                if (flag == 'i' || flag == 'I' || flag == 'f') {
-                    unsafeEffect = true;
-                    if (flag == 'f' && k + 1 == arg.length() && i + 1 < words.size() && containsPrivilegeWrapper(words.get(++i).text())) {
-                        usesSudo = true;
-                    }
-                    return i;
-                }
-                if (flag == 'e') {
-                    String expr = k + 1 < arg.length() ? arg.substring(k + 1) : (i + 1 < words.size() ? words.get(++i).text() : "");
-                    inspectSedScript(expr);
-                    return i;
-                }
-                if (flag == 'l') {
-                    if (k + 1 == arg.length() && i + 1 < words.size()) {
-                        i++;
-                    }
-                    return i;
-                }
-            }
-            return i;
-        }
-
-        private static boolean containsChar(String text, char target) {
-            return text.indexOf(target) >= 0;
+            ArgCheck result = evaluateSedArgs(extractArgTexts(words));
+            unsafeEffect |= result.unsafeEffect();
+            usesSudo |= result.usesSudo();
         }
 
         private void inspectAwkFlags(List<Word> words) {
-            boolean endOfFlags = false;
-            for (int i = 1; i < words.size(); i++) {
-                String arg = words.get(i).text();
-                if (!endOfFlags && "--".equals(arg)) {
-                    endOfFlags = true;
-                    continue;
-                }
-                if (!endOfFlags && arg.startsWith("--")) {
-                    if (!isAllowedLongFlag(arg, AWK_SAFE_LONG_FLAGS, AWK_SAFE_LONG_VALUE_PREFIXES)) {
-                        unsafeEffect = true;
-                    }
-                } else if (!endOfFlags && arg.startsWith("-") && arg.length() > 1) {
-                    checkAwkShortFlags(arg);
-                }
-                if (arg.contains("@load") || arg.contains("@include") || arg.contains("system")
-                    || arg.contains("getline") || arg.contains(">") || arg.contains("|")) {
-                    unsafeEffect = true;
-                }
-                if (containsPrivilegeWrapper(arg)) {
-                    usesSudo = true;
-                }
-            }
-        }
-
-        private void checkAwkShortFlags(String arg) {
-            for (int k = 1; k < arg.length(); k++) {
-                char flag = arg.charAt(k);
-                if (flag == 'v' || flag == 'F') {
-                    return;
-                }
-                if (flag == 'f' || flag == 'i' || flag == 'E' || flag == 'l' || flag == 'o' || flag == 'p'
-                    || flag == 'W' || flag == 'd' || flag == 'D') {
-                    unsafeEffect = true;
-                    return;
-                }
-            }
+            ArgCheck result = evaluateAwkArgs(extractArgTexts(words));
+            unsafeEffect |= result.unsafeEffect();
+            usesSudo |= result.usesSudo();
         }
 
         private void checkUtilityFlags(List<Word> words, Set<String> unsafeFlags, Set<String> safeLongFlags, Set<String> safeLongPrefixes) {
@@ -1093,19 +1146,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         private void inspectWgetFlags(List<Word> words) {
             if (isUnsafeWgetArgs(extractArgTexts(words))) {
                 unsafeEffect = true;
-            }
-        }
-
-        /**
-         * Inspects a sed script expression for GNU sed arbitrary command execution ({@code e}, {@code s/.../.../e}) and file-write commands
-         * ({@code w}, {@code W}, {@code s/.../.../w}), flagging {@code unsafeEffect} and {@code usesSudo} when a privilege wrapper appears inside.
-         */
-        private void inspectSedScript(String script) {
-            if (isDangerousSedScript(script)) {
-                unsafeEffect = true;
-                if (containsPrivilegeWrapper(script)) {
-                    usesSudo = true;
-                }
             }
         }
 

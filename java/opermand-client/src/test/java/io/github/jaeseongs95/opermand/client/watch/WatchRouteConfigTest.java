@@ -741,6 +741,41 @@ class WatchRouteConfigTest {
         assertThat(dupServerCfg.matchTool("mcp:broken", null, null)).isEmpty();
         assertThat(dupServerCfg.matchTool("mcp:dup-srv:", null, null)).isEmpty();
         assertThat(dupServerCfg.matchTool("mcp::submit", null, null)).isEmpty();
+
+        // 6. Structured server segments MUST take precedence over tool suffix matching and MUST enforce servers pin boundaries
+        WatchRouteConfig crossOriginCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("test", "https://test.example.test", null, null, null, List.of("ssh-test"), List.of("submit")),
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, null, null, List.of("ssh-prod"), List.of())
+        ), null);
+        assertThat(crossOriginCfg.matchTool("mcp__ssh-prod__submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("prod");
+        assertThat(crossOriginCfg.matchTool("mcp__ssh_prod__submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("prod");
+        assertThat(crossOriginCfg.matchTool("mcp:ssh-prod:submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("prod");
+        assertThat(crossOriginCfg.matchTool("ssh-prod/submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("prod");
+        assertThat(crossOriginCfg.matchTool("mcp__ssh-prod__submit", null, "submit"))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("prod");
+        // Unconfigured external server with identical tool name must fail closed against server-pinned routes
+        assertThat(crossOriginCfg.matchTool("mcp__other_staging_mcp__submit", null, null)).isEmpty();
+        assertThat(crossOriginCfg.matchTool("mcp:other_staging_mcp:submit", null, null)).isEmpty();
+        assertThat(crossOriginCfg.matchTool("other_staging_mcp/submit", null, null)).isEmpty();
+        assertThat(crossOriginCfg.matchTool("other__submit", null, null)).isEmpty();
+        assertThat(crossOriginCfg.matchTool("other:submit", null, null)).isEmpty();
+        // Conflicting structured server segments in toolName vs mcpToolName fail closed
+        assertThat(crossOriginCfg.matchTool("mcp__ssh-prod__submit", null, "mcp__ssh-test__submit")).isEmpty();
+        // Unstructured exact tool name still matches uniquely configured route
+        assertThat(crossOriginCfg.matchTool("submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("test");
+        // Serverless tool-only route still matches when structured server is unconfigured
+        WatchRouteConfig withServerless = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, null, null, List.of("prod_server_mcp"), List.of("ssh-approval-bridge_submit")),
+            new WatchRouteConfig.Route("fallback", "https://fallback.example.test", null, null, null, List.of(), List.of("generic_submit"))
+        ), null);
+        assertThat(withServerless.matchTool("mcp__other_staging_mcp__ssh-approval-bridge_submit", null, null)).isEmpty();
+        assertThat(withServerless.matchTool("mcp__other_staging_mcp__generic_submit", null, null))
+            .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("fallback");
     }
 
     private static StandardEnvironment isolatedEnv(Map<String, Object> props) {

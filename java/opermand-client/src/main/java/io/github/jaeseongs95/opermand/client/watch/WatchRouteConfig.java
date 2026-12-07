@@ -150,37 +150,36 @@ public final class WatchRouteConfig {
 
         // 1. Explicit host-reported mcpServerName (exact first, then hyphen/underscore-normalized, fail-closed on collision).
         if (serverLower != null) {
-            MatchResult exact = matchRoutes(r -> routeContainsServer(r, serverLower, false));
-            if (exact.decided()) {
-                return exact.toOptional();
-            }
-            String serverNorm = serverLower.replace('-', '_');
-            MatchResult norm = matchRoutes(r -> routeContainsServer(r, serverNorm, true));
-            if (norm.decided()) {
-                return norm.toOptional();
-            }
-            // If host reported a specific server name that matched no route's server list, only allow
-            // exact tool match on routes that do not pin a different server list.
-            return matchRoutes(r -> r.servers().isEmpty() && routeMatchesTool(r, candidates)).toOptional();
+            return matchByServerIdentifier(List.of(serverLower), candidates);
         }
 
-        // 2. Exact configured tool name match (when no explicit host server name was supplied).
-        MatchResult exactTool = matchRoutes(r -> routeMatchesTool(r, candidates));
-        if (exactTool.decided()) {
-            return exactTool.toOptional();
-        }
-
-        // 3. Unambiguous structured server segment extraction (mcp__<server>__<tool> or mcp:<server>:<tool>).
+        // 2. Unambiguous structured server segment extraction (mcp__<server>__<tool>, mcp:<server>:<tool>, <server>/<tool>)
+        //    MUST be evaluated before tool-name matching and MUST enforce r.servers() pinning boundaries.
         List<String> extractedServers = extractStructuredServers(candidates);
         if (!extractedServers.isEmpty()) {
-            MatchResult exactExtracted = matchRoutes(r -> routeMatchesAnyExtractedServer(r, extractedServers, false));
-            if (exactExtracted.decided()) {
-                return exactExtracted.toOptional();
+            if (extractedServers.size() > 1) {
+                return Optional.empty();
             }
-            // 4. Codex CDX-14 hyphen->underscore fallback on full extracted server segment (fail-closed on collision).
-            return matchRoutes(r -> routeMatchesAnyExtractedServer(r, extractedServers, true)).toOptional();
+            return matchByServerIdentifier(extractedServers, candidates);
         }
-        return Optional.empty();
+
+        // 3. Unstructured tool name fallback (no explicit or structured server identifier):
+        //    only exact tool name match is allowed so server-pinned routes cannot be hijacked by suffixed tool names.
+        return matchRoutes(r -> routeMatchesExactTool(r, candidates)).toOptional();
+    }
+
+    private Optional<Route> matchByServerIdentifier(List<String> servers, List<String> candidates) {
+        MatchResult exact = matchRoutes(r -> routeMatchesAnyExtractedServer(r, servers, false));
+        if (exact.decided()) {
+            return exact.toOptional();
+        }
+        MatchResult norm = matchRoutes(r -> routeMatchesAnyExtractedServer(r, servers, true));
+        if (norm.decided()) {
+            return norm.toOptional();
+        }
+        // If a specific server identifier matched no route's server list, only allow tool matching
+        // on routes that do not pin a different server list (fail-closed across origin boundaries).
+        return matchRoutes(r -> r.servers().isEmpty() && routeMatchesTool(r, candidates)).toOptional();
     }
 
     private MatchResult matchRoutes(java.util.function.Predicate<Route> predicate) {
@@ -212,6 +211,18 @@ public final class WatchRouteConfig {
             String target = normalizeHyphens ? lower.replace('-', '_') : lower;
             if (needle.equals(target)) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean routeMatchesExactTool(Route route, List<String> candidates) {
+        for (String configuredTool : route.tools()) {
+            String lower = configuredTool.toLowerCase(Locale.ROOT);
+            for (String candidate : candidates) {
+                if (candidate.equals(lower)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -255,8 +266,8 @@ public final class WatchRouteConfig {
 
     /**
      * Extracts the server identifier strictly from unambiguous structured MCP tool names
-     * ({@code mcp__<server>__<tool>} or {@code mcp:<server>:<tool>}) without falling back to
-     * ambiguous single-underscore prefixes.
+     * ({@code mcp__<server>__<tool>}, {@code mcp:<server>:<tool>}, or {@code <server>/<tool>})
+     * without falling back to ambiguous single-underscore prefixes.
      */
     private static String extractServerSegment(String candidate) {
         if (candidate.startsWith("mcp__")) {
@@ -272,6 +283,10 @@ public final class WatchRouteConfig {
                 return candidate.substring(4, nextSep);
             }
             return null;
+        }
+        int slash = candidate.indexOf('/');
+        if (slash > 0 && slash + 1 < candidate.length()) {
+            return candidate.substring(0, slash);
         }
         return null;
     }

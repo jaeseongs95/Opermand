@@ -80,6 +80,12 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> WINDOWS_SHELL_EXES = Set.of(
         "powershell.exe", "pwsh.exe", "powershell_ise.exe", "cmd.exe"
     );
+    private static final Set<String> WINDOWS_AWK_EXES = Set.of(
+        "awk.exe", "gawk.exe", "mawk.exe", "nawk.exe"
+    );
+    private static final Set<String> WINDOWS_WEB_CMDLETS = Set.of(
+        "invoke-webrequest", "invoke-restmethod"
+    );
     private static final Set<String> SAFE_SHELL_INFO_FLAGS = Set.of(
         "-?", "/?", "-h", "-help", "--help", "-v", "-version", "--version"
     );
@@ -314,15 +320,10 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     throw new Unknown();
                 }
             }
-            if ("wget.exe".equals(exe) && PosixCommandLineGrammar.isUnsafeWgetArgs(argTexts(args))) {
+            if (isUnsafePortedUtility(exe, args)) {
                 throw new Unknown();
             }
-            if ("rsync.exe".equals(exe) && PosixCommandLineGrammar.isUnsafeRsyncArgs(argTexts(args))) {
-                throw new Unknown();
-            }
-            if ("uniq.exe".equals(exe) && PosixCommandLineGrammar.isUnsafeUniqArgs(argTexts(args))) {
-                throw new Unknown();
-            }
+            boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
                 String lower = raw.toLowerCase(Locale.ROOT);
@@ -330,14 +331,30 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 if (WINDOWS_SHELL_EXES.contains(exe) && !SAFE_SHELL_INFO_FLAGS.contains(lower)) {
                     throw new Unknown();
                 }
-                if (isUnsafePowerShellFlag(flagHead)) {
+                if (isUnsafePowerShellFlag(flagHead)
+                    || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestFlag(flagHead))
+                    || ("sort.exe".equals(exe) && flagHead.startsWith("/o"))) {
                     throw new Unknown();
                 }
-                if ("--".equals(raw)) {
-                    break;
+                if (!optionsEnded && "--".equals(raw)) {
+                    optionsEnded = true;
+                    continue;
                 }
-                checkExecutableFlag(exe, raw, flagHead);
+                if (!optionsEnded) {
+                    checkExecutableFlag(exe, raw, flagHead);
+                }
             }
+        }
+
+        private static boolean isUnsafePortedUtility(String exe, List<Word> args) {
+            return switch (exe) {
+                case "wget.exe" -> PosixCommandLineGrammar.isUnsafeWgetArgs(argTexts(args));
+                case "rsync.exe" -> PosixCommandLineGrammar.isUnsafeRsyncArgs(argTexts(args));
+                case "uniq.exe" -> PosixCommandLineGrammar.isUnsafeUniqArgs(argTexts(args));
+                case "sed.exe" -> PosixCommandLineGrammar.isUnsafeSedArgs(argTexts(args));
+                case "find.exe" -> PosixCommandLineGrammar.isUnsafeFindArgs(argTexts(args));
+                default -> WINDOWS_AWK_EXES.contains(exe) && PosixCommandLineGrammar.isUnsafeAwkArgs(argTexts(args));
+            };
         }
 
         private static void checkExecutableFlag(String exe, String raw, String flagHead) {
@@ -345,12 +362,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 case "git.exe" -> failIfUnsafe(raw, GIT_UNSAFE_FLAGS, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_PREFIXES);
                 case "curl.exe" -> failIfUnsafe(raw, CURL_UNSAFE_FLAGS, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_PREFIXES);
                 case "tar.exe" -> failIfUnsafe(raw, TAR_UNSAFE_FLAGS, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_PREFIXES);
-                case "sort.exe" -> {
-                    if ("/o".equals(flagHead)) {
-                        throw new Unknown();
-                    }
-                    failIfUnsafe(raw, SORT_UNSAFE_FLAGS, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_PREFIXES);
-                }
+                case "sort.exe" -> failIfUnsafe(raw, SORT_UNSAFE_FLAGS, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_PREFIXES);
                 case "certutil.exe" -> {
                     if (CERTUTIL_UNSAFE_FLAGS.contains(flagHead)) {
                         throw new Unknown();
@@ -408,6 +420,13 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 || matchesPrefix(flagHead, "-filepath", 6)
                 || matchesPrefix(flagHead, "-scriptblock", 7)
                 || matchesPrefix(flagHead, "-encodedcommand", 4);
+        }
+
+        private static boolean isUnsafeWebRequestFlag(String flagHead) {
+            return matchesPrefix(flagHead, "-method", 3)
+                || matchesPrefix(flagHead, "-infile", 3)
+                || matchesPrefix(flagHead, "-body", 2)
+                || matchesPrefix(flagHead, "-form", 3);
         }
 
         private static boolean matchesPrefix(String flagHead, String canonicalFlag, int minLength) {

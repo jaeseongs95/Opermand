@@ -89,7 +89,13 @@ public final class DaemonStateStore implements Closeable {
         this.fs = fs;
         this.lockChannel = lockChannel;
         this.daemonLock = daemonLock;
-        recover();
+        try {
+            recover();
+        } catch (IOException | RuntimeException | Error ex) {
+            closeChannelQuietly(this.walChannel, ex);
+            this.walChannel = null;
+            throw ex;
+        }
     }
 
     /**
@@ -104,23 +110,53 @@ public final class DaemonStateStore implements Closeable {
         Path dir = fs.ensureOwnerDirectory(stateDir);
         Path lockFile = dir.resolve("daemon.lock");
         fs.rejectReparsePoint(lockFile, false);
+        FileChannel ch = null;
+        FileLock lock = null;
         try {
-            FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             fs.applyOwnerFilePermissions(lockFile);
-            FileLock lock;
             try {
                 lock = ch.tryLock();
             } catch (OverlappingFileLockException ex) {
-                ch.close();
+                closeLockAndChannelQuietly(null, ch, null);
                 return Optional.empty();
             }
             if (lock == null) {
-                ch.close();
+                closeLockAndChannelQuietly(null, ch, null);
                 return Optional.empty();
             }
             return Optional.of(new DaemonStateStore(dir, jsonMapper, clock, fs, ch, lock));
         } catch (IOException ex) {
+            closeLockAndChannelQuietly(lock, ch, ex);
             throw new UncheckedIOException("Failed opening daemon state store in " + dir, ex);
+        } catch (RuntimeException | Error ex) {
+            closeLockAndChannelQuietly(lock, ch, ex);
+            throw ex;
+        }
+    }
+
+    private static void closeLockAndChannelQuietly(FileLock lock, FileChannel channel, Throwable primary) {
+        if (lock != null && lock.isValid()) {
+            try {
+                lock.release();
+            } catch (IOException ex) {
+                if (primary != null) {
+                    primary.addSuppressed(ex);
+                }
+            }
+        }
+        closeChannelQuietly(channel, primary);
+    }
+
+    private static void closeChannelQuietly(FileChannel channel, Throwable primary) {
+        if (channel != null) {
+            try {
+                channel.close();
+            } catch (IOException ex) {
+                if (primary != null) {
+                    primary.addSuppressed(ex);
+                }
+            }
         }
     }
 
@@ -332,7 +368,7 @@ public final class DaemonStateStore implements Closeable {
         synchronized (monitor) {
             while (true) {
                 List<NoticeEntry> ready = listPending(host, sessionId, afterSeq);
-                if (!ready.isEmpty() || closed) {
+                if (!ready.isEmpty() || closed || (afterSeq > 0L && nextSeq < afterSeq)) {
                     return ready;
                 }
                 long remainingNanos = deadlineNanos - System.nanoTime();
