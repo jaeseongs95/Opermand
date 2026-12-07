@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.3.3}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.3.4}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Mon Dec 07 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.4-1
+- Stabilize mobile Admin UI approvals and denials: exclude static assets, source-offer, download capability, and login/OIDC routes from persistent cookie rotation, align iOS AppleWebKit standalone/WebView fingerprinting with iOS Safari, add bounded single-retry CSRF recovery, proxy HTML-intercept detection, bfcache/background session sync, inline per-card step-up/re-login prompts, mutual approve/deny locking, and 44px mobile touch targets.
+
 * Mon Dec 07 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.3-1
 - Add dedicated /updates Admin UI menu and SVG/ICO favicons, consolidate duplicate capacity/session/theme controls into single sources of truth, harden cross-origin MCP route pinning, Windows command-grammar guards, embedded database path protection, and resident daemon lock/waiter lifecycle reliability.
 

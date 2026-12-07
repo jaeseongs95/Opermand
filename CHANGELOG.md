@@ -8,6 +8,17 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.3.4] - 2026-12-07
+
+> Detailed EN/KO release notes for `v4.3.4` are available in [docs/releases/v4.3.4.md](docs/releases/v4.3.4.md) ([한국어](docs/releases/v4.3.4.ko.md)).
+
+### Changed
+- **Mobile Inline Card Feedback, Touch Targets & Lifecycle Sync**: Added inline per-card step-up re-authentication, session-expiry sign-in, and reload prompts directly above pending Approve/Deny buttons with automatic `scrollIntoView` and toast notifications (plus improved step-up/error visibility on `/sessions`, `/devices`, and `/reconciliation`), enlarged mobile pending action buttons to `>= 44px` with `touch-action: manipulation`, and added `pageshow` (bfcache) and background-return `visibilitychange` session/CSRF synchronization.
+
+### Fixed
+- **Persistent Session Rotation Races & iOS WebKit Classification**: Excluded public static assets, `/api/source-offer`, capability downloads, and login/OIDC endpoints from persistent cookie rotation so mobile page loads and OIDC step-up callbacks never trigger false rotation collisions or invalidate pre-authentication sessions, and classified iOS `AppleWebKit/` standalone/WebView clients consistently with iOS Safari (`Safari / iOS`).
+- **Bounded CSRF Recovery, Proxy HTML Detection & Interaction Locking**: Added bounded single-retry CSRF recovery via `GET /api/session` on `403 CSRF_REJECTED` mutations (normalizing expired sessions to `401 UNAUTHENTICATED`), detected `200 text/html` proxy login intercepts on `/api/*`, mutually locked pending Approve/Deny buttons while a decision is in flight, updated the CSRF token after inline token re-authentication, and paused 10-second auto-refresh while an inline card prompt is open.
+
 ## [4.3.3] - 2026-12-07
 
 > Detailed EN/KO release notes for `v4.3.3` are available in [docs/releases/v4.3.3.md](docs/releases/v4.3.3.md) ([한국어](docs/releases/v4.3.3.ko.md)).

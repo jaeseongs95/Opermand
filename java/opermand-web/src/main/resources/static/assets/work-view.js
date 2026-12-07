@@ -1,4 +1,4 @@
-import { apiRequest, probeSession } from './api.js';
+import { apiRequest, probeSession, setCsrfToken } from './api.js';
 import {
   alertBox,
   createEmptyState,
@@ -9,12 +9,23 @@ import {
   makeStatusPill,
   metricBox,
   mountInspectorPanel,
+  mountStepUpPrompt,
   runLocked,
   showToast,
 } from './dom.js';
 import { formatBytes, formatDateTime, formatNumber, formatOpKind, formatOpState, t } from './i18n.js';
 
-export async function renderWorkView(root, { onRefreshBanner, onPendingCountChange, registerCleanup, isStale = () => false } = {}) {
+export async function renderWorkView(
+  root,
+  {
+    session = null,
+    onSessionUpdated = null,
+    onRefreshBanner,
+    onPendingCountChange,
+    registerCleanup,
+    isStale = () => false,
+  } = {}
+) {
   const statusSlot = el('div', { 'aria-live': 'polite' });
   const metricsSlot = el('div', { className: 'metrics-row' });
   const pendingSlot = el('div', {}, createLoadingState());
@@ -26,12 +37,16 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
   const autoRefreshCheck = el('input', { type: 'checkbox', id: 'work-auto-refresh' });
   const refreshBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('refresh') });
   const lastUpdatedEl = el('span', { className: 'muted small-meta' });
-  refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, load));
+  refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, () => {
+    hasActivePrompt = false;
+    return load();
+  }));
 
   let autoTimer = null;
   let loadSeq = 0;
   let closeInspector = null;
   let lastTargetKey = '';
+  let hasActivePrompt = false;
 
   function cleanupView() {
     if (autoTimer) {
@@ -49,7 +64,7 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
     }
     if (autoRefreshCheck.checked) {
       autoTimer = globalThis.setInterval(() => {
-        if (!document.hidden && root.isConnected && !isStale()) {
+        if (!document.hidden && root.isConnected && !isStale() && !hasActivePrompt) {
           void load();
         }
       }, 10000);
@@ -113,13 +128,93 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
     } catch (err) {
       if (!isStale()) {
         statusSlot.replaceChildren(alertBox('error', err.message));
+        showToast(err.message, 'error', 4500);
       }
     }
+  }
+
+  async function runDecisionLocked(activeBtn, siblingBtn, actionFn) {
+    if (!activeBtn || activeBtn.disabled || siblingBtn?.disabled) {
+      return;
+    }
+    if (siblingBtn) {
+      siblingBtn.disabled = true;
+    }
+    try {
+      await runLocked(activeBtn, actionFn);
+    } finally {
+      if (siblingBtn && siblingBtn.isConnected) {
+        siblingBtn.disabled = false;
+      }
+    }
+  }
+
+  function renderInlineActionAlert(targetSlot, message, actionEl) {
+    targetSlot.replaceChildren(
+      el('div', { className: 'alert error', role: 'alert' },
+        el('p', { textContent: message }),
+        el('div', { className: 'actions inline-controls' }, actionEl)
+      )
+    );
+    targetSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    showToast(message, 'error', 4500);
+  }
+
+  function makeReloadButton() {
+    return el('button', {
+      type: 'button',
+      className: 'btn small',
+      textContent: t('reloadPageAction'),
+      onClick: () => globalThis.location?.reload?.(),
+    });
+  }
+
+  async function handleDecisionError(err, opId, shortId, decisionAction, cardFeedbackSlot) {
+    const targetSlot = cardFeedbackSlot || statusSlot;
+    if (err.code === 'OWNER_REAUTH_REQUIRED') {
+      await showStepUpPrompt(opId, shortId, decisionAction, targetSlot);
+      return;
+    }
+    if (err.code === 'SESSION_RELOAD_REQUIRED') {
+      hasActivePrompt = true;
+      renderInlineActionAlert(targetSlot, t('sessionReloadHint'), makeReloadButton());
+      return;
+    }
+    if (err.code === 'UNAUTHENTICATED' || err.status === 401) {
+      hasActivePrompt = true;
+      const refreshed = err.payload && typeof err.payload.authenticated === 'boolean'
+        ? err.payload
+        : await probeSession().catch(() => ({ mode: session?.mode || 'token', authenticated: false }));
+      if (isStale()) return;
+      onSessionUpdated?.(refreshed);
+      if (refreshed?.authenticated) {
+        renderInlineActionAlert(targetSlot, t('sessionReloadHint'), makeReloadButton());
+        return;
+      }
+      const authMode = refreshed?.mode || session?.mode || 'token';
+      const loginHref = authMode === 'oidc' ? '/oauth2/authorization/oidc' : '/login';
+      renderInlineActionAlert(
+        targetSlot,
+        t('sessionExpiredHint'),
+        el('a', { className: 'btn small', href: loginHref, textContent: t('signInAgain') })
+      );
+      return;
+    }
+    if (err.code === 'CSRF_REJECTED') {
+      hasActivePrompt = true;
+      renderInlineActionAlert(targetSlot, t('csrfRefusedHint'), makeReloadButton());
+      return;
+    }
+    const msg = err?.message || String(err);
+    targetSlot.replaceChildren(alertBox('error', msg));
+    targetSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    showToast(msg, 'error', 4500);
   }
 
   function renderPendingList(items) {
     onPendingCountChange?.(items?.length ?? 0);
     if (!items?.length) {
+      hasActivePrompt = false;
       pendingSlot.replaceChildren(createEmptyState({
         title: t('noPending'),
         description: t('noPendingHint'),
@@ -129,6 +224,7 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
     const list = el('div');
     for (const op of items) {
       const shortId = op.id.slice(0, 12);
+      const cardFeedbackSlot = el('div', { className: 'card-feedback', 'aria-live': 'polite' });
       const approveBtn = el('button', {
         type: 'button',
         className: 'btn small',
@@ -141,37 +237,33 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
         textContent: t('deny'),
         'aria-label': `${t('deny')} ${shortId}`,
       });
-      approveBtn.addEventListener('click', () => void runLocked(approveBtn, async () => {
+      approveBtn.addEventListener('click', () => void runDecisionLocked(approveBtn, denyBtn, async () => {
         statusSlot.replaceChildren();
+        cardFeedbackSlot.replaceChildren();
         try {
           await apiRequest(`/api/${op.id}/approve`, { method: 'POST' });
           if (isStale()) return;
+          hasActivePrompt = false;
           showToast(t('approveSuccess', { id: shortId }), 'success');
           await load();
         } catch (err) {
           if (!isStale()) {
-            if (err.code === 'OWNER_REAUTH_REQUIRED') {
-              await showStepUpPrompt(op.id, shortId, 'approve');
-            } else {
-              statusSlot.replaceChildren(alertBox('error', err.message));
-            }
+            await handleDecisionError(err, op.id, shortId, 'approve', cardFeedbackSlot);
           }
         }
       }));
-      denyBtn.addEventListener('click', () => void runLocked(denyBtn, async () => {
+      denyBtn.addEventListener('click', () => void runDecisionLocked(denyBtn, approveBtn, async () => {
         statusSlot.replaceChildren();
+        cardFeedbackSlot.replaceChildren();
         try {
           await apiRequest(`/api/${op.id}/deny`, { method: 'POST' });
           if (isStale()) return;
+          hasActivePrompt = false;
           showToast(t('denySuccess', { id: shortId }), 'warn');
           await load();
         } catch (err) {
           if (!isStale()) {
-            if (err.code === 'OWNER_REAUTH_REQUIRED') {
-              await showStepUpPrompt(op.id, shortId, 'deny');
-            } else {
-              statusSlot.replaceChildren(alertBox('error', err.message));
-            }
+            await handleDecisionError(err, op.id, shortId, 'deny', cardFeedbackSlot);
           }
         }
       }));
@@ -194,7 +286,8 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
         ),
         el('p', { className: 'muted small-meta', textContent: `${shortId}... · ${t('createdAtLabel', { time: formatDateTime(op.createdAt) })}` }),
         el('pre', { className: 'code-block', textContent: payloadText }),
-        el('div', { className: 'actions' },
+        cardFeedbackSlot,
+        el('div', { className: 'actions pending-card-actions' },
           approveBtn,
           denyBtn,
           op.command ? makeCopyButton(() => op.command, { ariaLabel: `${t('copyText')} ${shortId}` }) : null,
@@ -205,52 +298,32 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
     pendingSlot.replaceChildren(list);
   }
 
-  async function showStepUpPrompt(opId, shortId, action = 'approve') {
+  async function showStepUpPrompt(opId, shortId, action = 'approve', feedbackSlot = statusSlot) {
+    hasActivePrompt = true;
     const decisionAction = action === 'deny' ? 'deny' : 'approve';
-    const session = await probeSession().catch(() => null);
+    const liveSession = await probeSession().catch(() => null);
     if (isStale()) return;
-    if (session?.mode === 'oidc') {
-      statusSlot.replaceChildren(
-        el('div', { className: 'alert error', role: 'alert' },
-          el('p', { textContent: t('stepUpOidcHint') }),
-          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction') })
-        )
-      );
-      return;
-    }
-    const tokenInput = el('input', {
-      type: 'password',
-      placeholder: t('stepUpTokenPlaceholder'),
-      'aria-label': t('stepUpTokenPlaceholder'),
+    const authMode = liveSession?.mode || session?.mode || 'token';
+    showToast(t('stepUpToast'), 'warn', 4500);
+    mountStepUpPrompt(feedbackSlot, {
+      authMode,
+      reauth: async token => {
+        const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token } });
+        if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
+      },
+      retryFn: async () => {
+        await apiRequest(`/api/${opId}/${decisionAction}`, { method: 'POST' });
+        if (isStale()) return;
+        hasActivePrompt = false;
+        showToast(
+          t(decisionAction === 'deny' ? 'denySuccess' : 'approveSuccess', { id: shortId }),
+          decisionAction === 'deny' ? 'warn' : 'success'
+        );
+        statusSlot.replaceChildren(alertBox('success', t('stepUpVerified')));
+        await load();
+      },
+      isStale,
     });
-    const verifyBtn = el('button', {
-      type: 'button',
-      className: 'btn small',
-      textContent: t('stepUpVerifyBtn'),
-      onClick: () => void runLocked(verifyBtn, async () => {
-        try {
-          await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
-          await apiRequest(`/api/${opId}/${decisionAction}`, { method: 'POST' });
-          if (isStale()) return;
-          showToast(
-            t(decisionAction === 'deny' ? 'denySuccess' : 'approveSuccess', { id: shortId }),
-            decisionAction === 'deny' ? 'warn' : 'success'
-          );
-          statusSlot.replaceChildren(alertBox('success', t('stepUpVerified')));
-          await load();
-        } catch (reauthErr) {
-          if (!isStale()) {
-            statusSlot.replaceChildren(alertBox('error', reauthErr.message));
-          }
-        }
-      }),
-    });
-    statusSlot.replaceChildren(
-      el('div', { className: 'alert error', role: 'alert' },
-        el('p', { textContent: t('stepUpRequiredHint') }),
-        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
-      )
-    );
   }
 
   async function load() {
@@ -286,10 +359,14 @@ export async function renderWorkView(root, { onRefreshBanner, onPendingCountChan
     } catch (err) {
       if (!isStale() && seq === loadSeq) {
         statusSlot.replaceChildren(alertBox('error', err.message));
+        showToast(err.message, 'error', 4500);
       }
     }
   }
 
-  targetSelect.addEventListener('change', () => void load());
+  targetSelect.addEventListener('change', () => {
+    hasActivePrompt = false;
+    void load();
+  });
   await load();
 }

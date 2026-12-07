@@ -36,6 +36,7 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
 import com.microsoft.playwright.options.AriaRole;
+import com.microsoft.playwright.options.BoundingBox;
 import com.microsoft.playwright.options.ColorScheme;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -57,6 +58,9 @@ import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
@@ -705,6 +709,137 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @Test
+    @DisplayName("handles mobile touch approve/deny, transparent CSRF recovery, inline step-up reauth, and session expiry CTA in real Chromium")
+    void exercisesMobileTouchApproveDenyCsrfRecoveryStepUpAndSessionExpiry(@TempDir Path root) throws Exception {
+        Path dataDir = root.resolve("data-mobile");
+        Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
+
+        try (LoopbackTlsProxy proxy = LoopbackTlsProxy.start(root.resolve("proxy-mobile.p12"));
+             PortalServerApplication.RunningPortal portal = new PortalServerApplication().start(
+                 new String[0],
+                 baseProps(dataDir, profiles, "token", proxy.origin(), CUSTOM_SOURCE_URL, "ui_mob_" + System.nanoTime()),
+                 Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                 Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                 new Class<?>[0],
+                 new Class<?>[0]
+             )) {
+            proxy.forwardTo(portal.adminPort());
+
+            OperationIntake intake = portal.parent().getBean(OperationIntake.class);
+            Digester digester = portal.parent().getBean(Digester.class);
+            Clock clock = portal.parent().getBean(Clock.class);
+            AdminSessionStore sessionStore = portal.parent().getBean(AdminSessionStore.class);
+            ConfiguredTargets configuredTargets = portal.parent().getBean(ConfiguredTargets.class);
+            TargetSource targetSource = portal.parent().getBean(TargetSource.class);
+            ResolvedTarget resolved = ((TargetLookup.Found) targetSource.lookup(configuredTargets.entries().getFirst().id())).target();
+
+            submitPendingCommand(intake, digester, resolved, "mobile-op-deny-0001", "echo deny-me");
+            submitPendingCommand(intake, digester, resolved, "mobile-op-approve-0002", "uname -a");
+            submitPendingCommand(intake, digester, resolved, "mobile-op-stepup-0003", "rm -rf /tmp/mobile-stepup-test");
+            submitPendingCommand(intake, digester, resolved, "mobile-op-unauth-0004", "hostname");
+
+            try (Playwright playwright = Playwright.create();
+                 Browser browser = launchChromium(playwright);
+                 BrowserContext context = browser.newContext(new Browser.NewContextOptions()
+                     .setIgnoreHTTPSErrors(true)
+                     .setLocale("ko-KR")
+                     .setViewportSize(390, 844)
+                     .setIsMobile(true)
+                     .setHasTouch(true)
+                     .setUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"));
+                 Page page = context.newPage()) {
+                List<String> pageErrors = new ArrayList<>();
+                List<String> csrfRejectedPaths = new ArrayList<>();
+                page.onPageError(pageErrors::add);
+                page.onResponse(res -> {
+                    String path = URI.create(res.url()).getPath();
+                    if (res.status() == 403 && path.startsWith("/api/") && (path.endsWith("/approve") || path.endsWith("/deny"))) {
+                        csrfRejectedPaths.add(path);
+                    }
+                });
+
+                page.navigate(proxy.origin() + "/");
+                page.locator("#login-token-input").fill(ADMIN_TOKEN);
+                page.locator("#token-login-submit").tap();
+                page.locator("h1", new Page.LocatorOptions().setHasText("작업 및 승인")).waitFor();
+                page.locator("#view-root article.nested-card").nth(3).waitFor();
+
+                // Verify mobile touch target size (>= 44px) and zero horizontal overflow
+                Boolean noOverflow = (Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth");
+                assertThat(noOverflow).as("mobile work view has zero horizontal overflow").isTrue();
+                BoundingBox approveBox = page.locator("#view-root article.nested-card .pending-card-actions button").first().boundingBox();
+                assertThat(approveBox).isNotNull();
+                assertThat(approveBox.height).as("mobile pending action button height >= 44px").isGreaterThanOrEqualTo(44.0);
+
+                // 1. Mobile tap Deny on echo deny-me -> succeeds and removes card
+                Locator denyCard = page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("echo deny-me"));
+                denyCard.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("거부")).tap();
+                page.waitForCondition(() -> page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("echo deny-me")).count() == 0);
+                assertThat(page.locator("#toast-region .toast.warn").count()).isGreaterThan(0);
+
+                // 2. Real stale CSRF recovery: rotate session family in a second tab so Page 1 holds an outdated CSRF token,
+                // then tap Approve on uname -a -> 403 CSRF_REJECTED recovers transparently via /api/session and succeeds!
+                try (Page reauthTab = context.newPage()) {
+                    reauthTab.navigate(proxy.origin() + "/signed-out");
+                    Boolean relogged = (Boolean) reauthTab.evaluate("""
+                        async token => {
+                          const res = await fetch('/login/token', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: new URLSearchParams({ token }),
+                            redirect: 'manual',
+                          });
+                          return res.type === 'opaqueredirect' || (res.status >= 200 && res.status < 400);
+                        }
+                        """, ADMIN_TOKEN);
+                    assertThat(relogged).isTrue();
+                }
+                Locator approveCard = page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("uname -a"));
+                approveCard.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("승인")).tap();
+                page.waitForCondition(() -> page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("uname -a")).count() == 0);
+                assertThat(csrfRejectedPaths).as("first POST with stale CSRF hit 403 before automatic recovery").hasSize(1);
+                assertThat(page.locator("#toast-region .toast.success").count()).isGreaterThan(0);
+
+                // 3. Mobile inline step-up prompt (OWNER_REAUTH_REQUIRED): age authTime to Instant.EPOCH, tap Approve on rm -rf
+                Instant now = clock.instant();
+                List<AdminSessionFamily> liveFamilies = sessionStore.findLiveFamilies(now);
+                assertThat(liveFamilies).isNotEmpty();
+                for (AdminSessionFamily fam : liveFamilies) {
+                    sessionStore.updateAuthTime(fam.familyId(), Instant.EPOCH, now);
+                }
+                Locator stepUpCard = page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("rm -rf /tmp/mobile-stepup-test"));
+                stepUpCard.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("승인")).tap();
+                Locator inlineAlert = stepUpCard.locator(".card-feedback [role='alert']");
+                inlineAlert.waitFor();
+                assertThat(inlineAlert.isVisible()).isTrue();
+                page.waitForCondition(() -> {
+                    BoundingBox box = inlineAlert.boundingBox();
+                    return box != null && box.y >= 0.0 && box.y + box.height <= 844.0;
+                });
+
+                inlineAlert.locator("input[type='password']").fill(ADMIN_TOKEN);
+                inlineAlert.locator("button").tap();
+                page.waitForCondition(() -> page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("rm -rf /tmp/mobile-stepup-test")).count() == 0);
+
+                // 4. Mobile session revocation while tab stays open -> inline Sign-in CTA + topbar sync to 로그인 필요
+                for (AdminSessionFamily fam : sessionStore.findLiveFamilies(clock.instant())) {
+                    sessionStore.revokeFamily(fam.familyId(), clock.instant(), AdminSessionRevocationReason.REVOKED);
+                }
+                Locator unauthCard = page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("hostname"));
+                unauthCard.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("거부")).tap();
+                Locator signInLink = unauthCard.locator(".card-feedback [role='alert'] a[href='/login']");
+                signInLink.waitFor();
+                assertThat(signInLink.isVisible()).isTrue();
+                assertThat(page.locator("#connection-status").textContent()).contains("로그인 필요");
+                assertThat(page.locator("#toast-region .toast.error").count()).isGreaterThan(0);
+
+                assertThat(pageErrors).isEmpty();
+            }
+        }
+    }
+
     static final class StubUpdateRecorder {
         private final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -728,7 +863,7 @@ class AdminUiPlaywrightTest {
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker() {
             return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "4.3.3",
+                "4.3.4",
                 "4.4.0",
                 true,
                 "update_available",
@@ -752,7 +887,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "4.3.3", "4.4.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "4.3.4", "4.4.0", "Update staged cleanly", true);
                 }
             };
         }

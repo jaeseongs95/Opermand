@@ -8,6 +8,17 @@
 
 ## [미발행]
 
+## [4.3.4] - 2026-12-07
+
+> `v4.3.4` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.4.ko.md](docs/releases/v4.3.4.ko.md)([English](docs/releases/v4.3.4.md))에서 확인할 수 있습니다.
+
+### 변경사항
+- **모바일 카드 인라인 피드백·터치 타깃 및 브라우저 수명주기 동기화**: 대기 카드의 승인·거부 버튼 바로 위에 단계적 재인증(토큰·OIDC `?stepUp=1`), 세션 만료 재로그인, 페이지 새로고침 안내를 인라인으로 배치해 자동 스크롤과 토스트 알림을 제공하고(`/sessions`, `/devices`, `/reconciliation` 가시성 포함), 모바일 승인·거부 버튼을 `44px` 이상(`touch-action: manipulation`)으로 확대했으며, `pageshow`(bfcache) 및 백그라운드 복귀(`visibilitychange`) 세션·CSRF 동기화를 추가했습니다.
+
+### 버그 수정
+- **영속 세션 회전 경합 제거 및 iOS WebKit 일관 분류**: 정적 자산, `/api/source-offer`, 다운로드 capability, 로그인/OIDC 엔드포인트에서 영속 쿠키 회전을 제외해 모바일 로드 중 회전 경합과 OIDC 콜백 사전 인증 세션 유실을 방지하고, iOS `AppleWebKit/` standalone/WebView 클라이언트를 `Safari / iOS`로 일관 분류했습니다.
+- **유한 1회 CSRF 복구·프록시 HTML 가로채기 감지 및 상호 잠금**: 변경 요청의 `403 CSRF_REJECTED` 시 `GET /api/session` 재조회 후 최대 1회 자동 재시도(만료 세션은 `401 UNAUTHENTICATED`로 정규화 및 상단 배지 동기화)하고, `/api/*`의 `200 text/html` 프록시 로그인 가로채기를 감지했으며, 승인·거부 형제 버튼 상호 잠금, 인라인 토큰 재인증 후 CSRF 갱신, 프롬프트 표시 중 10초 자동 새로고침 일시 정지를 적용했습니다.
+
 ## [4.3.3] - 2026-12-07
 
 > `v4.3.3` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.3.ko.md](docs/releases/v4.3.3.ko.md)([English](docs/releases/v4.3.3.md))에서 확인할 수 있습니다.

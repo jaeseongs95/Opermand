@@ -241,6 +241,8 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
               } catch (err) {
                 if (!isStale()) {
                   feedbackSlot.replaceChildren(alertBox('error', err.message));
+                  feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+                  showToast(err.message, 'error', 4500);
                 }
               }
             }));
@@ -304,6 +306,8 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
       } catch (err) {
         if (!isStale()) {
           statusSlot.replaceChildren(alertBox('error', err.message));
+          statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+          showToast(err.message, 'error', 4500);
         }
       }
     });

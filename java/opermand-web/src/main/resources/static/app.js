@@ -412,6 +412,8 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       break;
     default:
       await renderWorkView(viewRoot, {
+        session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
         onRefreshBanner: refreshReconciliationBanner,
         onPendingCountChange: updatePendingBadge,
         registerCleanup,
@@ -452,6 +454,32 @@ globalThis.addEventListener('languagechange', () => {
   if (getLangPreference() === 'auto') {
     void renderCurrentRoute({ moveFocus: false });
   }
+});
+
+let lastHiddenAt = 0;
+globalThis.addEventListener('pageshow', ev => {
+  if (ev.persisted) {
+    void bootstrap();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    lastHiddenAt = Date.now();
+    return;
+  }
+  if (!currentSession?.authenticated || !lastHiddenAt || Date.now() - lastHiddenAt < 30000) {
+    return;
+  }
+  lastHiddenAt = 0;
+  void probeSession()
+    .then(refreshed => {
+      const wasAuthed = Boolean(currentSession?.authenticated);
+      updateChrome(refreshed);
+      if (wasAuthed && !refreshed?.authenticated) {
+        void renderCurrentRoute({ moveFocus: false });
+      }
+    })
+    .catch(() => {});
 });
 
 if (topbarLang) {

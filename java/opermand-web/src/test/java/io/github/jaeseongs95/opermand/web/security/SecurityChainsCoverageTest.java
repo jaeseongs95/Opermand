@@ -385,6 +385,34 @@ class SecurityChainsCoverageTest {
             // Persistent cookie restores authentication without HttpSession, rotates cookie, and rejects invalid/compromised cookies with 401
             jakarta.servlet.http.Cookie persistentCookie = reauthLogin.getResponse().getCookie(BrowserSessionAdapter.COOKIE_NAME);
             assertThat(persistentCookie).isNotNull();
+
+            // Public static resources, /api/source-offer, download capability, and login endpoints must NOT rotate persistent cookies or destroy pre-auth sessions
+            MvcResult staticHit = mvc.perform(get("/assets/app.js").servletPath("/assets/app.js")
+                    .cookie(persistentCookie))
+                .andExpect(status().isOk())
+                .andReturn();
+            assertThat(staticHit.getResponse().getHeader(HttpHeaders.SET_COOKIE)).isNull();
+            MvcResult sourceOfferHit = mvc.perform(get("/api/source-offer").servletPath("/api/source-offer")
+                    .cookie(persistentCookie))
+                .andExpect(status().isOk())
+                .andReturn();
+            assertThat(sourceOfferHit.getResponse().getHeader(HttpHeaders.SET_COOKIE)).isNull();
+            MvcResult downloadHit = mvc.perform(get("/downloads/" + "a".repeat(48) + "/" + "b".repeat(32))
+                    .servletPath("/downloads/" + "a".repeat(48) + "/" + "b".repeat(32))
+                    .cookie(persistentCookie))
+                .andExpect(status().isOk())
+                .andReturn();
+            assertThat(downloadHit.getResponse().getHeader(HttpHeaders.SET_COOKIE)).isNull();
+
+            MockHttpSession preservedOauthPreAuth = new MockHttpSession();
+            preservedOauthPreAuth.setAttribute("oauth2.state", "mobile-state-1");
+            mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH).servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                    .session(preservedOauthPreAuth)
+                    .cookie(new jakarta.servlet.http.Cookie(BrowserSessionAdapter.COOKIE_NAME, "stale-bad-cookie")))
+                .andExpect(status().isOk());
+            assertThat(preservedOauthPreAuth.isInvalid()).isFalse();
+            assertThat(preservedOauthPreAuth.getAttribute("oauth2.state")).isEqualTo("mobile-state-1");
+
             MvcResult cookieRestore = mvc.perform(get("/api/capacity").servletPath("/api/capacity")
                     .cookie(persistentCookie))
                 .andExpect(status().isOk())
@@ -485,7 +513,7 @@ class SecurityChainsCoverageTest {
 
     @RestController
     static class DummyProtectedController {
-        @GetMapping({"/api/maintenance/status", "/api/capacity", "/api/targets", "/api/environment", "/assets/app.js", "/downloads/{id}/{nonce}"})
+        @GetMapping({"/api/maintenance/status", "/api/capacity", "/api/targets", "/api/environment", "/api/source-offer", "/assets/app.js", "/downloads/{id}/{nonce}", "/login/oauth2/code/oidc"})
         String okGet() {
             return "ok";
         }

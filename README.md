@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.3.3 .
+docker build -f docker/Dockerfile.java -t opermand:4.3.4 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.3.3
+  opermand:4.3.4
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 4.3.3:
+Core environment variables supported by Opermand 4.3.4:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -139,7 +139,8 @@ Core environment variables supported by Opermand 4.3.3:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v4.3.3 Release Notes](docs/releases/v4.3.3.md) | Latest 4.3.3 dedicated `/updates` Admin UI menu, duplicate option SSOT consolidation, SVG/ICO favicons, cross-origin MCP route pinning, Windows command-grammar & embedded DB path hardening, and kernel-backed daemon lock/waiter fixes ([한국어](docs/releases/v4.3.3.ko.md)) |
+| [v4.3.4 Release Notes](docs/releases/v4.3.4.md) | Latest 4.3.4 mobile approval/denial stability: race-free static-asset persistent session handling, iOS WebKit fingerprint alignment, bounded CSRF recovery, proxy HTML-intercept detection, bfcache/background sync, and inline per-card step-up/re-login prompts with 44px touch targets ([한국어](docs/releases/v4.3.4.ko.md)) |
+| [v4.3.3 Release Notes](docs/releases/v4.3.3.md) | 4.3.3 dedicated `/updates` Admin UI menu, duplicate option SSOT consolidation, SVG/ICO favicons, cross-origin MCP route pinning, Windows command-grammar & embedded DB path hardening, and kernel-backed daemon lock/waiter fixes ([한국어](docs/releases/v4.3.3.ko.md)) |
 | [v4.3.2 Release Notes](docs/releases/v4.3.2.md) | 4.3.2 command/path/environment and filesystem boundary hardening, atomic watch slots and multi-chunk polling fairness, and bounded daemon IPC, strict route matching, and cross-host wake lifecycle fixes ([한국어](docs/releases/v4.3.2.ko.md)) |
 | [v4.3.1 Release Notes](docs/releases/v4.3.1.md) | 4.3.1 long-polling Antigravity sidecar relay, headless daemon lifecycle (`SessionStart` & `daemon --stop`), multi-slice Claude `--wait` & `mcp_server` matching, Codex server normalization, and daemon route credential isolation ([한국어](docs/releases/v4.3.1.ko.md)) |
 | [v4.3.0 Release Notes](docs/releases/v4.3.0.md) | 4.3.0 async multiplexed `POST /api/operations/watch`, resident completion daemon & Antigravity sidecar relay, per-tool 24-tool MCP SHA-256 gate, and security/reliability hardening ([한국어](docs/releases/v4.3.0.ko.md)) |
