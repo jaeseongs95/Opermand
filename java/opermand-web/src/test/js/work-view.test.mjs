@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+const rawSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...args) => {
+  const handle = rawSetTimeout(fn, ms, ...args);
+  if (typeof ms === 'number' && ms >= 1000) {
+    handle.unref?.();
+  }
+  return handle;
+};
+
 class FakeElement {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
     this.children = [];
+    this.parentNode = null;
     this.attributes = new Map();
     this.dataset = {};
     this.disabled = false;
+    this.checked = false;
     this.isConnected = true;
     this.listeners = new Map();
     this.value = '';
@@ -15,7 +26,11 @@ class FakeElement {
     this.className = '';
     this.href = '';
     this.type = '';
+    this.scrollCalls = [];
   }
+
+  get childElementCount() { return this.children.length; }
+  get firstElementChild() { return this.children[0] ?? null; }
 
   setAttribute(k, v) {
     this.attributes.set(k, String(v));
@@ -29,13 +44,43 @@ class FakeElement {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(fn);
   }
+  dispatch(type, ev = {}) {
+    for (const fn of this.listeners.get(type) || []) {
+      fn({ preventDefault: () => {}, ...ev });
+    }
+  }
   async click() {
+    if (this.disabled) {
+      return;
+    }
     for (const fn of this.listeners.get('click') || []) {
       await fn({ preventDefault: () => {} });
     }
   }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
+  scrollIntoView(opts) {
+    this.scrollCalls.push(opts ?? {});
+  }
+  remove() {
+    if (this.parentNode) {
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
+    this.isConnected = false;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node instanceof FakeElement) node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const prev of this.children) {
+      if (prev instanceof FakeElement) prev.parentNode = null;
+    }
+    this.children = [];
+    this.append(...nodes);
+  }
   queryAll(pred) {
     const out = [];
     const walk = node => {
@@ -48,13 +93,16 @@ class FakeElement {
   }
 }
 
+const toastRegion = new FakeElement('div');
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
 globalThis.document = {
+  hidden: false,
   createElement: tag => new FakeElement(tag),
   createTextNode: text => ({ textContent: String(text) }),
-  getElementById: () => null,
+  getElementById: id => id === 'toast-region' ? toastRegion : null,
 };
 
+const { setCsrfToken } = await import('../../main/resources/static/assets/api.js');
 const { renderWorkView } = await import('../../main/resources/static/assets/work-view.js');
 
 function jsonResponse(obj, status = 200) {
@@ -67,18 +115,30 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('work view retries /deny after step-up reauth when Deny triggered OWNER_REAUTH_REQUIRED', async () => {
+function htmlResponse(html, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: k => k.toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : null },
+    async json() { throw new SyntaxError('Unexpected token <'); },
+    async text() { return html; },
+  };
+}
+
+test('work view retries /deny after step-up reauth inline in card and updates CSRF token', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('initial-csrf-token');
   const opId = 'c'.repeat(48);
-  const postedPaths = [];
+  const postedRequests = [];
   let stepUpRefreshed = false;
 
   globalThis.fetch = async (url, opts) => {
     const method = opts?.method || 'GET';
     if (method === 'POST') {
-      postedPaths.push(url);
+      postedRequests.push({ url, csrf: opts?.headers?.['X-CSRF-TOKEN'] ?? null });
     }
     if (url === '/api/session') {
-      return jsonResponse({ mode: 'token', authenticated: true });
+      return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'initial-csrf-token' });
     }
     if (url === '/api/targets') {
       return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
@@ -104,7 +164,7 @@ test('work view retries /deny after step-up reauth when Deny triggered OWNER_REA
     }
     if (url === '/api/session/reauth' && method === 'POST') {
       stepUpRefreshed = true;
-      return jsonResponse({ mode: 'token', authenticated: true, stepUpFresh: true });
+      return jsonResponse({ mode: 'token', authenticated: true, stepUpFresh: true, csrfToken: 'rotated-stepup-csrf' });
     }
     if (url === `/api/${opId}/approve`) {
       throw new Error('Must NOT call /approve when retrying a Deny step-up!');
@@ -118,27 +178,34 @@ test('work view retries /deny after step-up reauth when Deny triggered OWNER_REA
   const denyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Deny')[0];
   assert.ok(denyBtn, 'Expected Deny button for pending op');
   await denyBtn.click();
-  await new Promise(r => setTimeout(r, 10));
+  await new Promise(r => setTimeout(r, 15));
 
-  const pwInput = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
-  const verifyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
-  assert.ok(pwInput && verifyBtn, 'Expected step-up prompt controls after 403 OWNER_REAUTH_REQUIRED');
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  assert.ok(cardFeedback, 'Expected inline .card-feedback slot inside pending card');
+  assert.ok(cardFeedback.scrollCalls.length > 0, 'Expected inline card feedback to scroll into view');
+  assert.ok(toastRegion.children.some(t => t.className.includes('warn')), 'Expected warning toast for step-up reauth');
+
+  const pwInput = cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
+  const verifyBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(pwInput && verifyBtn, 'Expected step-up prompt controls inline inside pending card');
   pwInput.value = 'admin-token-0123456789';
   await verifyBtn.click();
-  await new Promise(r => setTimeout(r, 10));
+  await new Promise(r => setTimeout(r, 15));
 
-  assert.deepEqual(postedPaths, [
-    `/api/${opId}/deny`,
-    '/api/session/reauth',
-    `/api/${opId}/deny`,
+  assert.deepEqual(postedRequests, [
+    { url: `/api/${opId}/deny`, csrf: 'initial-csrf-token' },
+    { url: '/api/session/reauth', csrf: 'initial-csrf-token' },
+    { url: `/api/${opId}/deny`, csrf: 'rotated-stepup-csrf' },
   ]);
 });
 
-test('work view step-up prompt uses ?stepUp=1 for OIDC mode', async () => {
+test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oidc-csrf');
   const opId = 'd'.repeat(48);
   globalThis.fetch = async (url, opts) => {
     const method = opts?.method || 'GET';
-    if (url === '/api/session') return jsonResponse({ mode: 'oidc', authenticated: true });
+    if (url === '/api/session') return jsonResponse({ mode: 'oidc', authenticated: true, csrfToken: 'oidc-csrf' });
     if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
     if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 1 });
     if (url.startsWith('/api/pending')) {
@@ -156,9 +223,267 @@ test('work view step-up prompt uses ?stepUp=1 for OIDC mode', async () => {
   await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
   const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
   await approveBtn.click();
-  await new Promise(r => setTimeout(r, 10));
+  await new Promise(r => setTimeout(r, 15));
 
-  const oidcLink = root.queryAll(n => n.tagName === 'A' && (n.href || '').includes('/oauth2/authorization/oidc'))[0];
-  assert.ok(oidcLink, 'Expected OIDC step-up link');
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const oidcLink = cardFeedback.queryAll(n => n.tagName === 'A' && (n.href || '').includes('/oauth2/authorization/oidc'))[0];
+  assert.ok(oidcLink, 'Expected OIDC step-up link inside pending card');
   assert.equal(oidcLink.href, '/oauth2/authorization/oidc?stepUp=1');
+  assert.ok(cardFeedback.scrollCalls.length > 0, 'Expected cardFeedback.scrollIntoView on OIDC step-up');
+  assert.ok(toastRegion.children.some(t => t.className.includes('warn')), 'Expected step-up warning toast');
+});
+
+test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bounds retries', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('stale-csrf-1');
+  const opApprove = '1'.repeat(48);
+  const opDeny = '2'.repeat(48);
+  const opAlwaysFail = '3'.repeat(48);
+  let activeCsrf = 'fresh-csrf-2';
+  let remaining = [
+    { id: opApprove, targetId: 'alpha', kind: 'command', state: 'pending', command: 'uname -a', createdAt: '2026-12-02T00:00:00Z' },
+    { id: opDeny, targetId: 'alpha', kind: 'command', state: 'pending', command: 'id', createdAt: '2026-12-02T00:00:00Z' },
+    { id: opAlwaysFail, targetId: 'alpha', kind: 'command', state: 'pending', command: 'uptime', createdAt: '2026-12-02T00:00:00Z' },
+  ];
+  const mutationCalls = [];
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    const sentCsrf = opts?.headers?.['X-CSRF-TOKEN'] ?? null;
+    if (url === '/api/session') {
+      return jsonResponse({ mode: 'oidc', authenticated: true, csrfToken: activeCsrf });
+    }
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: remaining.length });
+    if (url.startsWith('/api/pending')) return jsonResponse(remaining);
+    if (method === 'POST') {
+      mutationCalls.push({ url, sentCsrf });
+      if (url === `/api/${opAlwaysFail}/approve`) {
+        activeCsrf = 'fresh-csrf-always-fail';
+        return jsonResponse({ code: 'CSRF_REJECTED' }, 403);
+      }
+      if (sentCsrf !== activeCsrf) {
+        return jsonResponse({ code: 'CSRF_REJECTED' }, 403);
+      }
+      const targetId = url.split('/')[2];
+      remaining = remaining.filter(item => item.id !== targetId);
+      return jsonResponse({ id: targetId, state: url.endsWith('/deny') ? 'denied' : 'queued' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
+
+  // 1. Approve recovers from stale-csrf-1 -> fresh-csrf-2
+  const approve1 = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  await approve1.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(remaining.length, 2);
+
+  // 2. Deny recovers from fresh-csrf-2 -> fresh-csrf-3
+  activeCsrf = 'fresh-csrf-3';
+  const deny2 = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Deny')[0];
+  await deny2.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(remaining.length, 1);
+
+  // 3. Persistent 403 CSRF_REJECTED stops after 1 bounded retry and shows inline reload prompt
+  toastRegion.replaceChildren();
+  const approve3 = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  await approve3.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  const alwaysFailCalls = mutationCalls.filter(c => c.url === `/api/${opAlwaysFail}/approve`);
+  assert.equal(alwaysFailCalls.length, 2, 'Must retry CSRF recovery at most once');
+  assert.equal(alwaysFailCalls[0].sentCsrf, 'fresh-csrf-3');
+  assert.equal(alwaysFailCalls[1].sentCsrf, 'fresh-csrf-always-fail');
+
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const reloadBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page')[0];
+  assert.ok(reloadBtn, 'Expected inline Reload page CTA after bounded CSRF refusal');
+  assert.ok(toastRegion.children.some(t => t.className.includes('error')), 'Expected error toast on CSRF refusal');
+});
+
+test('403 CSRF_REJECTED on expired session converts to UNAUTHENTICATED and renders inline OIDC sign-in CTA', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('expired-csrf');
+  const opId = '4'.repeat(48);
+  const sessionUpdates = [];
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    if (url === '/api/session') return jsonResponse({ mode: 'oidc', authenticated: false });
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 1 });
+    if (url.startsWith('/api/pending')) {
+      return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'ls', createdAt: '2026-12-02T00:00:00Z' }]);
+    }
+    if (url === `/api/${opId}/deny` && method === 'POST') {
+      return jsonResponse({ code: 'CSRF_REJECTED' }, 403);
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderWorkView(root, {
+    session: { mode: 'oidc', authenticated: true },
+    onSessionUpdated: updated => sessionUpdates.push(updated),
+    registerCleanup: () => {},
+    isStale: () => false,
+  });
+
+  const denyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Deny')[0];
+  await denyBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(sessionUpdates.length, 1);
+  assert.equal(sessionUpdates[0].authenticated, false);
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const signInLink = cardFeedback.queryAll(n => n.tagName === 'A' && n.textContent === 'Sign in again')[0];
+  assert.ok(signInLink, 'Expected inline Sign in again CTA');
+  assert.equal(signInLink.href, '/oauth2/authorization/oidc');
+  assert.ok(cardFeedback.scrollCalls.length > 0);
+  assert.ok(toastRegion.children.some(t => t.className.includes('error')));
+});
+
+test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED and never shows success', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('live-csrf');
+  const opId = '5'.repeat(48);
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 1 });
+    if (url.startsWith('/api/pending')) {
+      return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'uptime', createdAt: '2026-12-02T00:00:00Z' }]);
+    }
+    if (url === `/api/${opId}/approve` && method === 'POST') {
+      return htmlResponse('<!doctype html><html><body>Access Login</body></html>', 200);
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  await approveBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(toastRegion.children.some(t => t.className.includes('success')), false, 'Must never emit success toast on HTML intercept');
+  assert.equal(toastRegion.children.some(t => t.className.includes('error')), true, 'Expected error toast on HTML intercept');
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const reloadBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page')[0];
+  assert.ok(reloadBtn, 'Expected inline Reload page button');
+});
+
+test('pending Approve and Deny buttons mutually lock while a decision is in flight', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('lock-csrf');
+  const opId = '6'.repeat(48);
+  let resolveApprove;
+  let approveCount = 0;
+  let denyCount = 0;
+  let done = false;
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: done ? 0 : 1 });
+    if (url.startsWith('/api/pending')) {
+      return jsonResponse(done ? [] : [{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'ls', createdAt: '2026-12-02T00:00:00Z' }]);
+    }
+    if (url === `/api/${opId}/approve` && method === 'POST') {
+      approveCount++;
+      return new Promise(resolve => {
+        resolveApprove = () => {
+          done = true;
+          resolve(jsonResponse({ id: opId, state: 'queued' }));
+        };
+      });
+    }
+    if (url === `/api/${opId}/deny` && method === 'POST') {
+      denyCount++;
+      return jsonResponse({ id: opId, state: 'denied' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  const denyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Deny')[0];
+
+  const firstClick = approveBtn.click();
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(approveBtn.disabled, true);
+  assert.equal(denyBtn.disabled, true, 'Sibling Deny button must be locked while Approve is in flight');
+
+  await denyBtn.click();
+  assert.equal(denyCount, 0, 'Locked Deny button must not dispatch /deny while Approve is in flight');
+
+  resolveApprove();
+  await firstClick;
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(approveCount, 1);
+  assert.equal(denyCount, 0);
+});
+
+test('auto-refresh pauses while an inline card prompt is active so user input is preserved', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('auto-csrf');
+  const opId = '7'.repeat(48);
+  let pendingFetchCount = 0;
+  let capturedIntervalFn = null;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = fn => {
+    capturedIntervalFn = fn;
+    return 999;
+  };
+  globalThis.clearInterval = () => {
+    capturedIntervalFn = null;
+  };
+
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const method = opts?.method || 'GET';
+      if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'auto-csrf' });
+      if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 1 });
+      if (url.startsWith('/api/pending')) {
+        pendingFetchCount++;
+        return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'rm -rf /tmp/x', createdAt: '2026-12-02T00:00:00Z' }]);
+      }
+      if (url === `/api/${opId}/approve` && method === 'POST') {
+        return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      }
+      return jsonResponse({}, 404);
+    };
+
+    let cleanup;
+    const root = new FakeElement('div');
+    await renderWorkView(root, { registerCleanup: fn => { cleanup = fn; }, isStale: () => false });
+    const autoCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox')[0];
+    autoCheck.checked = true;
+    autoCheck.dispatch('change');
+    assert.ok(capturedIntervalFn, 'Expected auto-refresh interval to be registered');
+
+    const countBeforeError = pendingFetchCount;
+    const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+    await approveBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+
+    // Fire auto-refresh tick while step-up prompt is open -> must NOT reload and wipe prompt
+    capturedIntervalFn();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(pendingFetchCount, countBeforeError, 'Auto-refresh must pause while inline prompt is open');
+    const pwInput = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
+    assert.ok(pwInput, 'Step-up password input must stay mounted across auto-refresh tick');
+    cleanup?.();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+  }
 });

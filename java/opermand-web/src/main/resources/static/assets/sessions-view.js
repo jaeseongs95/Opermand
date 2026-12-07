@@ -200,6 +200,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
 
   function showStepUpForSession(retryFn) {
     const authMode = session?.mode || 'token';
+    showToast(t('stepUpToast', {}, activeLang), 'warn', 4500);
     if (authMode === 'oidc') {
       feedbackSlot.replaceChildren(
         el('div', { className: 'alert error', role: 'alert' },
@@ -207,6 +208,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
           el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction', {}, activeLang) })
         )
       );
+      feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       return;
     }
     const tokenInput = el('input', {
@@ -238,6 +240,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
         el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
       )
     );
+    feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }
 
   const metaSlot = el('div', { id: 'session-policy-meta', className: 'session-policy-meta' });

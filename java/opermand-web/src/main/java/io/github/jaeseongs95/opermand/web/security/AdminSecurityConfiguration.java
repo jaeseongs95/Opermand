@@ -255,7 +255,7 @@ public class AdminSecurityConfiguration {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-            if (persistentSessionService == null) {
+            if (persistentSessionService == null || shouldSkipPersistentSessionAuth(request)) {
                 filterChain.doFilter(request, response);
                 return;
             }
@@ -291,15 +291,19 @@ public class AdminSecurityConfiguration {
                     preAuthSessionGuard.release(existing.getId());
                     existing.invalidate();
                 }
-                if (!routes.sessionProbe().matches(request)
-                    && !routes.staticResources().matches(request)
-                    && !routes.loginEndpoints().matches(request)
-                    && !routes.downloadCapability().matches(request)) {
+                if (!routes.sessionProbe().matches(request)) {
                     securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
                     return;
                 }
             }
             filterChain.doFilter(request, response);
+        }
+
+        private boolean shouldSkipPersistentSessionAuth(HttpServletRequest request) {
+            return routes.staticResources().matches(request)
+                || routes.downloadCapability().matches(request)
+                || routes.loginEndpoints().matches(request)
+                || ("GET".equalsIgnoreCase(request.getMethod()) && "/api/source-offer".equals(routes.pathOf(request)));
         }
     }
 

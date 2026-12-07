@@ -631,6 +631,7 @@ body.is-unauthenticated .view-root {
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
+  touch-action: manipulation;
   transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 }
 
@@ -863,6 +864,14 @@ tbody tr:hover {
   border-radius: var(--radius);
   background: var(--surface-2);
   box-shadow: none;
+}
+
+.card-feedback:not(:empty) {
+  margin-top: 10px;
+}
+
+.card-feedback .alert {
+  margin-bottom: 0;
 }
 
 .inspector-panel {
@@ -1869,6 +1878,13 @@ tbody tr:hover {
 
   .pagination-bar .actions .btn {
     flex: 1 1 0;
+  }
+
+  .pending-card-actions .btn {
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 14px;
+    flex: 1 1 calc(50% - 4px);
   }
 
   .toast-region {

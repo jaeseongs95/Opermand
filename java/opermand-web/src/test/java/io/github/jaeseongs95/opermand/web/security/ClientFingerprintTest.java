@@ -34,6 +34,26 @@ class ClientFingerprintTest {
             .isEqualTo("Firefox / Linux");
         assertThat(ClientFingerprint.classifyUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1"))
             .isEqualTo("Safari / iOS");
+        assertThat(ClientFingerprint.classifyUserAgent(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"))
+            .isEqualTo("Safari / iOS");
+        assertThat(ClientFingerprint.classifyUserAgent(
+            "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"))
+            .isEqualTo("Safari / iOS");
+        assertThat(ClientFingerprint.classifyUserAgent(
+            "Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"))
+            .isEqualTo("Safari / iOS");
+        assertThat(ClientFingerprint.classifyUserAgent("CustomClient/1.0 (iPhone)"))
+            .isEqualTo("Other / iOS");
+        assertThat(ClientFingerprint.classifyUserAgent(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1"))
+            .isEqualTo("Chrome / iOS");
+        assertThat(ClientFingerprint.classifyUserAgent(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/130.0 Mobile/15E148 Safari/605.1.15"))
+            .isEqualTo("Firefox / iOS");
+        assertThat(ClientFingerprint.classifyUserAgent(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/131.0 Mobile/15E148 Safari/605.1.15"))
+            .isEqualTo("Edge / iOS");
         assertThat(ClientFingerprint.classifyUserAgent("Mozilla/5.0 (Linux; Android 14) OPR/80.0 Chrome/125.0"))
             .isEqualTo("Opera / Android");
         assertThat(ClientFingerprint.classifyUserAgent("Java-http-client/25")).isEqualTo("Java-HttpClient / Other");

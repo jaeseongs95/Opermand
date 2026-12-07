@@ -51,6 +51,10 @@ public record ClientFingerprint(String family) {
         if (lower.contains("safari/") && !lower.contains("chrome/")) {
             return "Safari";
         }
+        if ((lower.contains("iphone") || lower.contains("ipad") || lower.contains("ipod"))
+            && lower.contains("applewebkit/")) {
+            return "Safari";
+        }
         if (lower.contains("java-http-client")) {
             return "Java-HttpClient";
         }

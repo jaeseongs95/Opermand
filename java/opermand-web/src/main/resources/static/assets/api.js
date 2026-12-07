@@ -12,7 +12,7 @@ export function getCsrfToken() {
   return state.csrfToken;
 }
 
-export async function apiRequest(path, { method = 'GET', body = undefined, headers = {} } = {}) {
+export async function apiRequest(path, { method = 'GET', body = undefined, headers = {}, _retriedCsrf = false } = {}) {
   const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };
   if (!reqHeaders['Accept-Language']) {
@@ -20,6 +20,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
   }
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(upperMethod);
 
+  const sentCsrf = reqHeaders['X-CSRF-TOKEN'] || state.csrfToken || null;
   if (isMutation && state.csrfToken && !reqHeaders['X-CSRF-TOKEN']) {
     reqHeaders['X-CSRF-TOKEN'] = state.csrfToken;
   }
@@ -45,12 +46,33 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
 
   if (!response.ok) {
     const code = parsed?.code || parsed?.title || `HTTP_${response.status}`;
+    if (isMutation && !_retriedCsrf && response.status === 403 && code === 'CSRF_REJECTED') {
+      const refreshed = await probeSession().catch(() => null);
+      if (refreshed?.authenticated && refreshed?.csrfToken && refreshed.csrfToken !== sentCsrf) {
+        const retryHeaders = { ...headers, 'X-CSRF-TOKEN': refreshed.csrfToken };
+        return apiRequest(path, { method: upperMethod, body, headers: retryHeaders, _retriedCsrf: true });
+      }
+      if (refreshed && refreshed.authenticated === false) {
+        const unauthErr = new Error('UNAUTHENTICATED');
+        unauthErr.status = 401;
+        unauthErr.code = 'UNAUTHENTICATED';
+        unauthErr.payload = refreshed;
+        throw unauthErr;
+      }
+    }
     const detail = parsed?.detail || parsed?.message || '';
     const err = new Error(detail ? `${code}: ${detail}` : code);
     err.status = response.status;
     err.code = code;
     err.payload = parsed;
     throw err;
+  }
+
+  if (typeof path === 'string' && path.startsWith('/api/') && contentType.toLowerCase().includes('text/html')) {
+    const reloadErr = new Error('SESSION_RELOAD_REQUIRED');
+    reloadErr.status = 401;
+    reloadErr.code = 'SESSION_RELOAD_REQUIRED';
+    throw reloadErr;
   }
 
   return parsed;
