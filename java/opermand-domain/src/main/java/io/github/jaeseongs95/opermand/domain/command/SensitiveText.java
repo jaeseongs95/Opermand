@@ -251,14 +251,15 @@ public record SensitiveText(String value) {
         }
         if (candidate.indexOf('%') >= 0) {
             String decoded = percentDecodeBounded(candidate).replace('\\', '/');
-            if (!decoded.equals(candidate) && isSensitiveSingleOrUri(decoded)) {
+            if (!decoded.equals(candidate) && isSensitivePathOrColonList(decoded)) {
                 return true;
             }
         }
-        if (candidate.indexOf(':') < 0 || candidate.contains("://")) {
-            return false;
-        }
-        return hasSensitiveColonPart(candidate);
+        return isSensitiveColonList(candidate);
+    }
+
+    private static boolean isSensitivePathOrColonList(String candidate) {
+        return isSensitiveSingleOrUri(candidate) || isSensitiveColonList(candidate);
     }
 
     private static boolean isSensitiveSingleOrUri(String candidate) {
@@ -268,7 +269,10 @@ public record SensitiveText(String value) {
         return hasSensitiveUriPath(candidate);
     }
 
-    private static boolean hasSensitiveColonPart(String candidate) {
+    private static boolean isSensitiveColonList(String candidate) {
+        if (candidate.indexOf(':') < 0 || candidate.contains("://")) {
+            return false;
+        }
         int start = 0;
         while (start < candidate.length()) {
             int colon = candidate.indexOf(':', start);
@@ -277,12 +281,6 @@ public record SensitiveText(String value) {
                 String part = candidate.substring(start, end);
                 if (isSensitiveNormalizedPath(collapsePosixPath(part), part.indexOf('/') >= 0)) {
                     return true;
-                }
-                if (part.indexOf('%') >= 0) {
-                    String decoded = percentDecodeBounded(part).replace('\\', '/');
-                    if (isSensitiveNormalizedPath(collapsePosixPath(decoded), decoded.indexOf('/') >= 0)) {
-                        return true;
-                    }
                 }
             }
             if (colon < 0) {
@@ -299,9 +297,6 @@ public record SensitiveText(String value) {
             String rest = candidate.substring(schemeSep + 3);
             if (rest.startsWith("/")) {
                 return isSensitiveUriExtractedPath(rest);
-            }
-            if (isDriveLetterPrefix(rest) && isSensitiveUriExtractedPath(rest)) {
-                return true;
             }
             int pathSlash = rest.indexOf('/');
             return pathSlash >= 0 && isSensitiveUriExtractedPath(rest.substring(pathSlash));
@@ -326,32 +321,22 @@ public record SensitiveText(String value) {
         return true;
     }
 
-    private static boolean isDriveLetterPrefix(String text) {
-        return text.length() >= 3 && Character.isLetter(text.charAt(0)) && text.charAt(1) == ':' && text.charAt(2) == '/';
-    }
-
     private static boolean isSensitiveUriExtractedPath(String rawPath) {
         if (isSensitiveNormalizedPath(collapsePosixPath(rawPath), true)) {
             return true;
         }
-        String stripped = stripQueryAndFragment(rawPath);
-        if (!stripped.equals(rawPath) && isSensitiveNormalizedPath(collapsePosixPath(stripped), true)) {
+        int hash = rawPath.indexOf('#');
+        String stripped = hash >= 0 ? rawPath.substring(0, hash) : rawPath;
+        if (hash >= 0 && isSensitiveNormalizedPath(collapsePosixPath(stripped), true)) {
             return true;
         }
         if (stripped.indexOf('%') >= 0) {
             String decoded = percentDecodeBounded(stripped).replace('\\', '/');
-            if (isSensitiveNormalizedPath(collapsePosixPath(decoded), decoded.indexOf('/') >= 0)) {
+            if (isSensitiveNormalizedPath(collapsePosixPath(decoded), true)) {
                 return true;
             }
         }
         return false;
-    }
-
-    private static String stripQueryAndFragment(String path) {
-        int q = path.indexOf('?');
-        int h = path.indexOf('#');
-        int cut = q >= 0 && h >= 0 ? Math.min(q, h) : Math.max(q, h);
-        return cut >= 0 ? path.substring(0, cut) : path;
     }
 
     private static String percentDecodeBounded(String input) {
