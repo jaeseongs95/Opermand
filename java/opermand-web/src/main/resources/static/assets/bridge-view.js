@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, setCsrfToken } from './api.js';
+import { apiRequest, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -7,7 +7,7 @@ import {
   el,
   makePageHeader,
   makeStatusPill,
-  mountStepUpPrompt,
+  mountLiveStepUp,
   runLocked,
   showToast,
 } from './dom.js';
@@ -108,7 +108,7 @@ function defaultPlaceholder(meta) {
 
 export async function renderBridgeView(
   root,
-  { registerCleanup, isStale = () => false, session = null, initialTab = null } = {}
+  { registerCleanup, isStale = () => false, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const editorSlot = el('div', {}, createLoadingState());
@@ -131,12 +131,11 @@ export async function renderBridgeView(
   );
 
   function showStepUpPrompt(retryFn) {
-    mountStepUpPrompt(feedbackSlot, {
-      authMode: session?.mode || 'token',
-      reauth: async token => {
-        const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token } });
-        if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-      },
+    void mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
       retryFn,
       isStale,
     });

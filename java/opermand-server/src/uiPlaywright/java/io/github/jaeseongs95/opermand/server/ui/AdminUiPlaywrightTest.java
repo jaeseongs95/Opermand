@@ -389,6 +389,8 @@ class AdminUiPlaywrightTest {
                 page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Capacity")).click();
                 assertThat(page.locator("#servers-panel-capacity").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+                page.locator("#servers-panel-capacity .capacity-live-cell", new Page.LocatorOptions().setHasText("Queued")).first().waitFor();
+                assertThat(page.locator("#servers-panel-capacity").textContent()).contains("Running");
                 page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Remote Desktop")).click();
                 assertThat(page.locator("#servers-panel-desktop").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
@@ -819,11 +821,28 @@ class AdminUiPlaywrightTest {
                     return box != null && box.y >= 0.0 && box.y + box.height <= 844.0;
                 });
 
-                inlineAlert.locator("input[type='password']").fill(ADMIN_TOKEN);
-                inlineAlert.locator("button").tap();
+                Locator stepUpInput = inlineAlert.locator("input[type='password']");
+                Locator stepUpVerifyBtn = inlineAlert.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("확인 후 재시도"));
+                BoundingBox stepUpInputBox = stepUpInput.boundingBox();
+                BoundingBox stepUpBtnBox = stepUpVerifyBtn.boundingBox();
+                assertThat(stepUpInputBox).isNotNull();
+                assertThat(stepUpBtnBox).isNotNull();
+                assertThat(stepUpInputBox.height).as("mobile inline step-up input height >= 44px").isGreaterThanOrEqualTo(44.0);
+                assertThat(stepUpBtnBox.height).as("mobile inline step-up button height >= 44px").isGreaterThanOrEqualTo(44.0);
+
+                // Wrong token must preserve inline step-up input and button while displaying inline error
+                stepUpInput.fill("wrong-token-value");
+                stepUpVerifyBtn.tap();
+                inlineAlert.locator(".step-up-error [role='alert']").waitFor();
+                assertThat(stepUpInput.isVisible()).isTrue();
+                assertThat(stepUpVerifyBtn.isVisible()).isTrue();
+
+                // Correct token succeeds on retry
+                stepUpInput.fill(ADMIN_TOKEN);
+                stepUpVerifyBtn.tap();
                 page.waitForCondition(() -> page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("rm -rf /tmp/mobile-stepup-test")).count() == 0);
 
-                // 4. Mobile session revocation while tab stays open -> inline Sign-in CTA + topbar sync to 로그인 필요
+                // 4. Mobile session revocation while tab stays open -> inline Sign-in CTA (>= 44px) + topbar sync to 로그인 필요
                 for (AdminSessionFamily fam : sessionStore.findLiveFamilies(clock.instant())) {
                     sessionStore.revokeFamily(fam.familyId(), clock.instant(), AdminSessionRevocationReason.REVOKED);
                 }
@@ -832,6 +851,9 @@ class AdminUiPlaywrightTest {
                 Locator signInLink = unauthCard.locator(".card-feedback [role='alert'] a[href='/login']");
                 signInLink.waitFor();
                 assertThat(signInLink.isVisible()).isTrue();
+                BoundingBox signInLinkBox = signInLink.boundingBox();
+                assertThat(signInLinkBox).isNotNull();
+                assertThat(signInLinkBox.height).as("mobile inline recovery CTA height >= 44px").isGreaterThanOrEqualTo(44.0);
                 assertThat(page.locator("#connection-status").textContent()).contains("로그인 필요");
                 assertThat(page.locator("#toast-region .toast.error").count()).isGreaterThan(0);
 

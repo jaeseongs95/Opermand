@@ -1,10 +1,11 @@
-import { apiRequest, setCsrfToken } from './api.js';
+import { apiRequest, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
   el,
   makeStatusPill,
+  mountLiveStepUp,
   runLocked,
   showToast,
 } from './dom.js';
@@ -185,7 +186,14 @@ export function buildTogglePayload(targetView, expectedVersion) {
 
 export async function renderManagedTargetsPanel(
   container,
-  { isStale = () => false, session = null, onTargetsChanged = async () => {}, onOpenCapacityTab = null, loadFallbackTargets = null } = {}
+  {
+    isStale = () => false,
+    session = null,
+    onSessionUpdated = null,
+    onTargetsChanged = async () => {},
+    onOpenCapacityTab = null,
+    loadFallbackTargets = null,
+  } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const formSlot = el('div');
@@ -195,44 +203,14 @@ export async function renderManagedTargetsPanel(
   const testResults = new Map();
 
   function showStepUpPrompt(retryFn) {
-    const authMode = session?.mode || 'token';
-    if (authMode === 'oidc') {
-      feedbackSlot.replaceChildren(
-        el('div', { className: 'alert error', role: 'alert' },
-          el('p', { textContent: t('stepUpOidcHint') }),
-          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction') })
-        )
-      );
-      return;
-    }
-    const tokenInput = el('input', {
-      type: 'password',
-      placeholder: t('stepUpTokenPlaceholder'),
-      'aria-label': t('stepUpTokenPlaceholder'),
+    void mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
+      retryFn,
+      isStale,
     });
-    const verifyBtn = el('button', {
-      type: 'button',
-      className: 'btn small',
-      textContent: t('stepUpVerifyBtn'),
-      onClick: () => void runLocked(verifyBtn, async () => {
-        try {
-          const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
-          if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-          await retryFn();
-        } catch (reauthErr) {
-          if (!isStale()) {
-            feedbackSlot.replaceChildren(alertBox('error', reauthErr.message));
-          }
-        }
-      }),
-    });
-    attachImeSafeEnter(tokenInput, () => verifyBtn.click());
-    feedbackSlot.replaceChildren(
-      el('div', { className: 'alert error', role: 'alert' },
-        el('p', { textContent: t('stepUpRequiredHint') }),
-        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
-      )
-    );
   }
 
   function renderForm(editingTarget) {

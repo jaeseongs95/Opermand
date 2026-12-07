@@ -1,4 +1,4 @@
-import { apiRequest, submitTokenLogin } from './api.js';
+import { apiRequest, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -9,6 +9,7 @@ import {
   makeCopyButton,
   makePageHeader,
   makeStatusPill,
+  mountLiveStepUp,
   runLocked,
   showToast,
 } from './dom.js';
@@ -130,7 +131,7 @@ export async function renderHistoryView(root, options = {}) {
   return renderHistoryViewModule(root, options);
 }
 
-export async function renderDevicesView(root, { isStale = () => false } = {}) {
+export async function renderDevicesView(root, { isStale = () => false, session = null, onSessionUpdated = null } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const issuedSlot = el('div');
   const tableSlot = el('div', {}, createLoadingState());
@@ -144,6 +145,44 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
 
   attachImeSafeEnter(nameInput);
 
+  function showDeviceError(message) {
+    feedbackSlot.replaceChildren(alertBox('error', message));
+    feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    showToast(message, 'error', 4500);
+  }
+
+  async function issueDevice(trimmed) {
+    try {
+      const created = await apiRequest('/api/devices', { method: 'POST', body: { name: trimmed } });
+      if (isStale()) return;
+      nameInput.value = '';
+      feedbackSlot.replaceChildren();
+      const revealBox = el('div', { className: 'token-reveal', id: 'issued-device-token', role: 'status' },
+        el('div', { className: 'token-reveal-header' },
+          el('strong', { textContent: t('copyDeviceTokenOnce') }),
+          makeCopyButton(() => created.token, { label: t('copyToken'), ariaLabel: `${t('copyToken')}: ${created.name || trimmed}` })
+        ),
+        el('code', { textContent: created.token })
+      );
+      issuedSlot.replaceChildren(revealBox);
+      await loadDevices();
+    } catch (err) {
+      if (isStale()) return;
+      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+        await mountLiveStepUp(feedbackSlot, {
+          session,
+          onSessionUpdated,
+          probeSession,
+          reauth: reauthWithToken,
+          retryFn: () => issueDevice(trimmed),
+          isStale,
+        });
+      } else {
+        showDeviceError(err.message);
+      }
+    }
+  }
+
   const form = el('form', {
     onSubmit: async ev => {
       ev.preventDefault();
@@ -154,26 +193,7 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
         nameInput.focus();
         return;
       }
-      await runLocked(issueBtn, async () => {
-        try {
-          const created = await apiRequest('/api/devices', { method: 'POST', body: { name: trimmed } });
-          if (isStale()) return;
-          nameInput.value = '';
-          const revealBox = el('div', { className: 'token-reveal', id: 'issued-device-token', role: 'status' },
-            el('div', { className: 'token-reveal-header' },
-              el('strong', { textContent: t('copyDeviceTokenOnce') }),
-              makeCopyButton(() => created.token, { label: t('copyToken'), ariaLabel: `${t('copyToken')}: ${created.name || trimmed}` })
-            ),
-            el('code', { textContent: created.token })
-          );
-          issuedSlot.replaceChildren(revealBox);
-          await loadDevices();
-        } catch (err) {
-          if (!isStale()) {
-            feedbackSlot.replaceChildren(alertBox('error', err.message));
-          }
-        }
-      });
+      await runLocked(issueBtn, () => issueDevice(trimmed));
     },
   },
   el('label', { className: 'field', for: 'device-name-input' }, t('deviceName'), nameInput),
@@ -231,7 +251,7 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
             'aria-label': `${t('revoke')} ${dev.name}`,
           });
           if (revokeBtn) {
-            revokeBtn.addEventListener('click', () => void runLocked(revokeBtn, async () => {
+            async function revokeDevice() {
               feedbackSlot.replaceChildren();
               try {
                 await apiRequest(`/api/devices/${dev.id}/revoke`, { method: 'POST' });
@@ -239,13 +259,22 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
                 showToast(t('deviceRevokedSuccess', { name: dev.name }), 'success');
                 await loadDevices();
               } catch (err) {
-                if (!isStale()) {
-                  feedbackSlot.replaceChildren(alertBox('error', err.message));
-                  feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-                  showToast(err.message, 'error', 4500);
+                if (isStale()) return;
+                if (err.code === 'OWNER_REAUTH_REQUIRED') {
+                  await mountLiveStepUp(feedbackSlot, {
+                    session,
+                    onSessionUpdated,
+                    probeSession,
+                    reauth: reauthWithToken,
+                    retryFn: revokeDevice,
+                    isStale,
+                  });
+                } else {
+                  showDeviceError(err.message);
                 }
               }
-            }));
+            }
+            revokeBtn.addEventListener('click', () => void runLocked(revokeBtn, revokeDevice));
           }
           return el('tr', {},
             el('td', { 'data-label': t('colName'), textContent: dev.name }),

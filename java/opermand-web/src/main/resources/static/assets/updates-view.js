@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, setCsrfToken } from './api.js';
+import { apiRequest, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   createLoadingState,
@@ -6,7 +6,7 @@ import {
   el,
   makePageHeader,
   makeStatusPill,
-  mountStepUpPrompt,
+  mountLiveStepUp,
   runLocked,
 } from './dom.js';
 import { formatDateTime, t } from './i18n.js';
@@ -36,8 +36,9 @@ function unsupportedReasonText(reason) {
 
 export async function renderUpdatesView(
   root,
-  { registerCleanup, isStale = () => false, session = null, onVersionUpdated = null } = {}
+  { registerCleanup, isStale = () => false, session = null, onSessionUpdated = null, onVersionUpdated = null } = {}
 ) {
+  let loadSeq = 0;
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const statusCardSlot = el('div', {}, createLoadingState());
   const poller = createReadinessPoller({
@@ -82,21 +83,21 @@ export async function renderUpdatesView(
   );
 
   function showStepUpPrompt(retryFn) {
-    mountStepUpPrompt(feedbackSlot, {
-      authMode: session?.mode || 'token',
-      reauth: async token => {
-        const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token } });
-        if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-      },
+    void mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
       retryFn,
       isStale,
     });
   }
 
   async function loadVersion(refresh = false) {
+    const seq = ++loadSeq;
     try {
       const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`);
-      if (isStale()) return;
+      if (isStale() || seq !== loadSeq) return;
       onVersionUpdated?.(v);
 
       const summary = v.updateAvailable && v.latestVersion
@@ -220,7 +221,7 @@ export async function renderUpdatesView(
         )
       );
     } catch {
-      if (!isStale()) {
+      if (!isStale() && seq === loadSeq) {
         onVersionUpdated?.({ __error: true });
         statusCardSlot.replaceChildren(
           el('section', { className: 'card' }, alertBox('error', t('versionUnavailable')))

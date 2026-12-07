@@ -1,5 +1,5 @@
-import { apiRequest, probeSession, signOut } from './assets/api.js';
-import { clearToasts, createLoadingState, el, runLocked } from './assets/dom.js';
+import { apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
+import { clearToasts, createLoadingState, el, makeReloadButton, runLocked } from './assets/dom.js';
 import {
   detectBrowserLang,
   getLang,
@@ -235,7 +235,9 @@ function localizedAuthMode(mode, lang = getLang()) {
 
 function updateChrome(session) {
   currentSession = session;
-  document.body.dataset.authMode = session?.mode || 'token';
+  if (session?.mode) {
+    document.body.dataset.authMode = session.mode;
+  }
   brandName.textContent = session?.bridgeDisplayName || 'Opermand';
   brandTarget.textContent = session?.targetDisplayName || '';
   if (session?.sourceUrl) {
@@ -341,8 +343,9 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
     renderLoginView(viewRoot, currentSession, {
       hasError: search.has('error'),
       onAuthenticated: async () => {
-        const refreshed = await probeSession();
-        if (isStale()) {
+        const authSeq = getSessionSeq();
+        const refreshed = await probeSession({ force: true });
+        if (isStale() || authSeq !== getSessionSeq()) {
           return;
         }
         updateChrome(refreshed);
@@ -374,7 +377,11 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       await renderHistoryView(viewRoot, { navigate, registerCleanup, isStale });
       break;
     case '/devices':
-      await renderDevicesView(viewRoot, { isStale });
+      await renderDevicesView(viewRoot, {
+        session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
+        isStale,
+      });
       break;
     case '/sessions':
       await renderSessionsView(viewRoot, {
@@ -388,16 +395,28 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       break;
     case '/servers':
     case '/settings':
-      await renderServersView(viewRoot, { isStale, session: currentSession, initialTab: search.get('tab') });
+      await renderServersView(viewRoot, {
+        isStale,
+        session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
+        initialTab: search.get('tab'),
+      });
       break;
     case '/bridge':
-      await renderBridgeView(viewRoot, { registerCleanup, isStale, session: currentSession, initialTab: search.get('tab') });
+      await renderBridgeView(viewRoot, {
+        registerCleanup,
+        isStale,
+        session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
+        initialTab: search.get('tab'),
+      });
       break;
     case '/updates':
       await renderUpdatesView(viewRoot, {
         registerCleanup,
         isStale,
         session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
         onVersionUpdated: ver => {
           lastVersionData = ver;
           renderVersionBadge(ver);
@@ -459,6 +478,7 @@ globalThis.addEventListener('languagechange', () => {
 let lastHiddenAt = 0;
 globalThis.addEventListener('pageshow', ev => {
   if (ev.persisted) {
+    lastHiddenAt = 0;
     void bootstrap();
   }
 });
@@ -471,8 +491,12 @@ document.addEventListener('visibilitychange', () => {
     return;
   }
   lastHiddenAt = 0;
+  const seq = getSessionSeq();
   void probeSession()
     .then(refreshed => {
+      if (seq !== getSessionSeq()) {
+        return;
+      }
       const wasAuthed = Boolean(currentSession?.authenticated);
       updateChrome(refreshed);
       if (wasAuthed && !refreshed?.authenticated) {
@@ -492,8 +516,13 @@ if (topbarLang) {
 
 async function handleSignOut(triggerBtn) {
   await runLocked(triggerBtn, async () => {
+    const preservedMode = currentSession?.mode || document.body?.dataset?.authMode || 'token';
     await signOut();
-    const refreshed = await probeSession().catch(() => ({ mode: currentSession?.mode || 'token', authenticated: false }));
+    const postOutSeq = getSessionSeq();
+    const refreshed = await probeSession({ force: true }).catch(() => ({ mode: preservedMode, authenticated: false }));
+    if (postOutSeq !== getSessionSeq()) {
+      return;
+    }
     updateChrome(refreshed);
     navigate('/signed-out', { moveFocus: true });
   });
@@ -502,19 +531,52 @@ async function handleSignOut(triggerBtn) {
 logoutBtn?.addEventListener('click', () => void handleSignOut(logoutBtn));
 logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMobile));
 
+function renderReloadRequiredView(root) {
+  root.replaceChildren(
+    el('section', { className: 'card auth-card' },
+      el('div', { className: 'auth-header' },
+        el('h1', { textContent: t('signInTitle') })
+      ),
+      el('div', { className: 'alert error', role: 'alert' },
+        el('p', { textContent: t('sessionReloadHint') }),
+        el('div', { className: 'actions inline-controls' }, makeReloadButton())
+      )
+    )
+  );
+}
+
 async function bootstrap() {
+  const seq = getSessionSeq();
   applyPreferences();
   try {
     const [session, offer] = await Promise.all([
       probeSession(),
       apiRequest('/api/source-offer').catch(() => null),
     ]);
+    if (seq !== getSessionSeq()) {
+      return;
+    }
     updateChrome(offer?.url ? { ...session, sourceUrl: offer.url } : session);
     if (session?.authenticated) {
       void refreshVersion(false);
     }
-  } catch {
-    updateChrome({ mode: 'token', authenticated: false });
+  } catch (err) {
+    if (seq !== getSessionSeq()) {
+      return;
+    }
+    const knownMode = currentSession?.mode || document.body?.dataset?.authMode || null;
+    updateChrome({
+      mode: knownMode,
+      authenticated: false,
+      bridgeDisplayName: currentSession?.bridgeDisplayName,
+      targetDisplayName: currentSession?.targetDisplayName,
+      sourceUrl: currentSession?.sourceUrl,
+    });
+    if (err?.code === 'SESSION_RELOAD_REQUIRED' || !knownMode) {
+      document.body.classList.add('is-unauthenticated');
+      renderReloadRequiredView(viewRoot);
+      return;
+    }
   }
   await renderCurrentRoute({ moveFocus: false });
 }

@@ -481,9 +481,184 @@ test('auto-refresh pauses while an inline card prompt is active so user input is
     assert.equal(pendingFetchCount, countBeforeError, 'Auto-refresh must pause while inline prompt is open');
     const pwInput = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
     assert.ok(pwInput, 'Step-up password input must stay mounted across auto-refresh tick');
+
+    // Clicking Cancel clears the inline prompt and resumes auto-refresh
+    const cancelBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Cancel')[0];
+    assert.ok(cancelBtn, 'Expected Cancel button inside inline step-up prompt');
+    await cancelBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    capturedIntervalFn();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(pendingFetchCount, countBeforeError + 1, 'Auto-refresh must resume after cancelling inline prompt');
     cleanup?.();
   } finally {
     globalThis.setInterval = origSetInterval;
     globalThis.clearInterval = origClearInterval;
   }
+});
+
+test('step-up wrong token and 429 throttle preserve input/buttons, while expired 401 and SESSION_RELOAD_REQUIRED recover cleanly', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('stepup-err-csrf');
+  const opId = '8'.repeat(48);
+  let reauthMode = 'wrong-token';
+  let sessionAlive = true;
+  const sessionUpdates = [];
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    if (url === '/api/session') {
+      return jsonResponse({ mode: 'token', authenticated: sessionAlive, csrfToken: sessionAlive ? 'stepup-err-csrf' : null });
+    }
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 1 });
+    if (url.startsWith('/api/pending')) {
+      return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'whoami', createdAt: '2026-12-02T00:00:00Z' }]);
+    }
+    if (url === `/api/${opId}/approve` && method === 'POST') {
+      return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+    }
+    if (url === '/api/session/reauth' && method === 'POST') {
+      if (reauthMode === 'wrong-token') {
+        return jsonResponse({ code: 'UNAUTHENTICATED', detail: 'Invalid admin token' }, 401);
+      }
+      if (reauthMode === 'throttle') {
+        return jsonResponse({ code: 'TOO_MANY_REQUESTS', detail: 'Try again later' }, 429);
+      }
+      if (reauthMode === 'expired') {
+        sessionAlive = false;
+        return jsonResponse({ code: 'UNAUTHENTICATED', detail: 'Session expired' }, 401);
+      }
+      return htmlResponse('<!doctype html><html><body>Proxy Login</body></html>', 200);
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderWorkView(root, {
+    session: { mode: 'token', authenticated: true },
+    onSessionUpdated: s => sessionUpdates.push(s),
+    registerCleanup: () => {},
+    isStale: () => false,
+  });
+
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  await approveBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const pwInput = cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
+  const verifyBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(pwInput && verifyBtn);
+
+  // 1. Wrong token (401 with session still alive) preserves prompt controls and renders inline error + toast
+  pwInput.value = 'wrong-token';
+  await verifyBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password').length, 1, 'Wrong token must preserve password input');
+  assert.equal(cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry').length, 1, 'Wrong token must preserve Verify button');
+  assert.ok(cardFeedback.queryAll(n => n.className.includes('step-up-error'))[0].children.length > 0);
+  assert.ok(toastRegion.children.some(n => n.className.includes('error')));
+
+  // 2. 429 throttle also preserves prompt controls
+  toastRegion.replaceChildren();
+  reauthMode = 'throttle';
+  await verifyBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password').length, 1, '429 throttle must preserve password input');
+  assert.ok(toastRegion.children.some(n => n.className.includes('error')));
+
+  // 3. 401 with expired session tears down prompt, syncs session chrome, and renders Sign-in CTA
+  reauthMode = 'expired';
+  await verifyBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password').length, 0);
+  assert.equal(cardFeedback.queryAll(n => n.tagName === 'A' && n.textContent === 'Sign in again').length, 1);
+  assert.equal(sessionUpdates.at(-1)?.authenticated, false);
+
+  // 4. SESSION_RELOAD_REQUIRED during reauth tears down prompt and renders Reload page CTA
+  sessionAlive = true;
+  reauthMode = 'reload';
+  await approveBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  const verifyBtn2 = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  await verifyBtn2.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page').length, 1);
+});
+
+test('work view step-up checks live session expiry before mounting prompt and mutually locks Approve/Deny during Verify', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('live-stepup-csrf');
+  const opId = '9'.repeat(48);
+  let sessionAuthenticated = false;
+  let resolveReauth;
+  const sessionUpdates = [];
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    if (url === '/api/session') {
+      return jsonResponse({ mode: 'oidc', authenticated: sessionAuthenticated, csrfToken: sessionAuthenticated ? 'live-stepup-csrf' : null });
+    }
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 1 });
+    if (url.startsWith('/api/pending')) {
+      return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'id', createdAt: '2026-12-02T00:00:00Z' }]);
+    }
+    if (url === `/api/${opId}/approve` && method === 'POST') {
+      return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+    }
+    if (url === '/api/session/reauth' && method === 'POST') {
+      return new Promise(resolve => {
+        resolveReauth = () => resolve(jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'new-csrf' }));
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderWorkView(root, {
+    session: { mode: 'token', authenticated: true },
+    onSessionUpdated: s => sessionUpdates.push(s),
+    registerCleanup: () => {},
+    isStale: () => false,
+  });
+
+  // Case A: live probeSession reports authenticated=false -> skips Step-Up input and renders OIDC Sign-in CTA
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  const denyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Deny')[0];
+  await approveBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  assert.equal(cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password').length, 0);
+  const signInLink = cardFeedback.queryAll(n => n.tagName === 'A' && n.textContent === 'Sign in again')[0];
+  assert.ok(signInLink && signInLink.href === '/oauth2/authorization/oidc');
+  assert.equal(sessionUpdates.at(-1)?.authenticated, false);
+
+  // Case B: live session alive (token mode) -> clicking Verify & Retry mutually disables Approve and Deny while in flight
+  sessionAuthenticated = true;
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'live-stepup-csrf' });
+    if (url === `/api/${opId}/approve` && method === 'POST') return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+    if (url === '/api/session/reauth' && method === 'POST') {
+      return new Promise(resolve => {
+        resolveReauth = () => resolve(jsonResponse({ code: 'UNAUTHENTICATED' }, 401));
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+  await approveBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  const verifyBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(verifyBtn);
+  const clickPromise = verifyBtn.click();
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(approveBtn.disabled, true, 'Approve must be disabled while Verify & Retry is in flight');
+  assert.equal(denyBtn.disabled, true, 'Deny must be disabled while Verify & Retry is in flight');
+  resolveReauth();
+  await clickPromise;
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(approveBtn.disabled, false);
+  assert.equal(denyBtn.disabled, false);
 });

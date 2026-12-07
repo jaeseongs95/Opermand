@@ -269,6 +269,9 @@ export const STRINGS = {
     targetOverrideInherit: 'Inherit global',
     saveCapacity: 'Save capacity',
     capacityUpdated: 'Capacity updated (version {version}).',
+    capacityLiveCol: 'Live usage / Effective limits',
+    capacityLiveCounts: 'Queued {queued}/{queueLimit} · Running {running}/{concurrencyLimit}',
+    capacityRefreshLive: 'Refresh live counts',
 
     commandPolicyTitle: 'Command Policy',
     commandPolicyRevision: 'Policy revision: {revision}',
@@ -779,6 +782,9 @@ export const STRINGS = {
     targetOverrideInherit: '전역 상속',
     saveCapacity: '용량 저장',
     capacityUpdated: '용량이 저장되었습니다 (버전 {version}).',
+    capacityLiveCol: '실시간 사용량 / 적용 한도',
+    capacityLiveCounts: '대기 {queued}/{queueLimit} · 실행 {running}/{concurrencyLimit}',
+    capacityRefreshLive: '실시간 지표 새로고침',
 
     commandPolicyTitle: '명령 정책',
     commandPolicyRevision: '정책 리비전: {revision}',

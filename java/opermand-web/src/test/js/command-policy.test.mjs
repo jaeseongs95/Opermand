@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+const rawSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...args) => {
+  const handle = rawSetTimeout(fn, ms, ...args);
+  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
+  return handle;
+};
+
 class FakeElement {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
@@ -15,18 +22,37 @@ class FakeElement {
     this.open = false;
     this.textContent = '';
     this.className = '';
+    this.type = '';
+    this.scrollCalls = [];
   }
 
-  setAttribute(k, v) { this.attributes.set(k, String(v)); }
+  setAttribute(k, v) {
+    this.attributes.set(k, String(v));
+    if (k === 'type') this.type = String(v);
+    if (k === 'value') this.value = String(v);
+  }
   getAttribute(k) { return this.attributes.get(k) ?? null; }
   removeAttribute(k) { this.attributes.delete(k); }
   addEventListener(type, fn) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(fn);
   }
+  async click() {
+    if (this.disabled) return;
+    for (const fn of this.listeners.get('click') || []) {
+      await fn({ preventDefault: () => {} });
+    }
+  }
+  async dispatch(type, ev = {}) {
+    for (const fn of this.listeners.get(type) || []) {
+      await fn({ preventDefault: () => {}, ...ev });
+    }
+  }
+  remove() { this.isConnected = false; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = [...nodes]; }
   focus() {}
+  scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
   queryAll(pred) {
     const out = [];
     const walk = node => {
@@ -45,10 +71,12 @@ globalThis.sessionStorage = {
   setItem: (k, v) => storage.set(k, String(v)),
   removeItem: k => storage.delete(k),
 };
+const toastRegion = new FakeElement('div');
+globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
 globalThis.document = {
   createElement: tag => new FakeElement(tag),
   createTextNode: text => ({ textContent: String(text) }),
-  getElementById: () => null,
+  getElementById: id => (id === 'toast-region' ? toastRegion : null),
   addEventListener: () => {},
   removeEventListener: () => {},
 };
@@ -80,4 +108,78 @@ test('renderVisualForm processes pending import draft before building target sel
 
   const details = root.queryAll(n => n.tagName === 'DETAILS' && n.open === true);
   assert.ok(details.length >= 1, 'Command importer details should open automatically');
+});
+
+test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-retry and shows error toast on failure', async () => {
+  toastRegion.replaceChildren();
+  let stepUpDone = false;
+  let forceError = false;
+  const posted = [];
+  const jsonRes = (obj, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: k => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    async json() { return obj; },
+    async text() { return JSON.stringify(obj); },
+  });
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (method === 'POST') posted.push(url);
+    if (url === '/api/session') return jsonRes({ mode: 'token', authenticated: true, csrfToken: 'pol-csrf' });
+    if (url === '/api/command-policy/review' && method === 'POST') {
+      return jsonRes({ reviewToken: 'rev-tok-1', policy: { targets: [] }, addedTargets: [], removedTargets: [], changedTargets: [] });
+    }
+    if (url === '/api/command-policy' && method === 'POST') {
+      if (forceError) return jsonRes({ code: 'INVALID_POLICY', detail: 'bad rule' }, 400);
+      if (!stepUpDone) return jsonRes({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      return jsonRes({ revision: 2, policy: { targets: [] } });
+    }
+    if (url === '/api/session/reauth' && method === 'POST') {
+      stepUpDone = true;
+      return jsonRes({ authenticated: true, csrfToken: 'pol-csrf-2' });
+    }
+    return jsonRes({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  renderCommandPolicyPanel(root, {
+    targets: [{ id: 'alpha', platform: 'linux' }],
+    policySnapshot: { revision: 1, policy: { targets: [] } },
+    session: { mode: 'token', authenticated: true },
+  });
+
+  // Step 1: Preview impact & acknowledge
+  const reviewBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === '1. Preview impact')[0];
+  assert.ok(reviewBtn);
+  await reviewBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  const ackCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox').at(-1);
+  ackCheck.checked = true;
+  await ackCheck.dispatch('change');
+
+  // Step 2: Submit form -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> auto-retry succeeds
+  const form = root.queryAll(n => n.tagName === 'FORM')[0];
+  await form.dispatch('submit');
+  await new Promise(r => setTimeout(r, 20));
+
+  const pwInput = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
+  const verifyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(pwInput && verifyBtn, 'Expected Step-Up prompt on POST /api/command-policy');
+  pwInput.value = 'admin-secret';
+  await verifyBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.deepEqual(posted, ['/api/command-policy/review', '/api/command-policy', '/api/session/reauth', '/api/command-policy']);
+
+  // Error path emits error toast and scrolls feedback into view
+  toastRegion.replaceChildren();
+  forceError = true;
+  await reviewBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  ackCheck.checked = true;
+  await ackCheck.dispatch('change');
+  await form.dispatch('submit');
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(toastRegion.children.some(n => n.className.includes('error')));
 });

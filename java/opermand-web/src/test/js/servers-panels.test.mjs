@@ -19,6 +19,8 @@ class FakeElement {
   setAttribute(k, v) {
     this.attributes.set(k, String(v));
     if (k === 'value') this.value = String(v);
+    if (k === 'type') this.type = String(v);
+    if (k === 'href') this.href = String(v);
   }
   getAttribute(k) { return this.attributes.get(k) ?? null; }
   removeAttribute(k) { this.attributes.delete(k); }
@@ -41,6 +43,15 @@ class FakeElement {
   replaceChildren(...nodes) { this.children = [...nodes]; }
   get lastElementChild() { return this.children.at(-1) ?? null; }
   focus() {}
+  scrollIntoView() {}
+  fullText() {
+    let out = this.textContent || '';
+    for (const ch of this.children) {
+      if (ch instanceof FakeElement) out += ' ' + ch.fullText();
+      else if (ch && typeof ch.textContent === 'string') out += ' ' + ch.textContent;
+    }
+    return out.trim();
+  }
   queryAll(pred) {
     const out = [];
     const walk = node => {
@@ -153,4 +164,107 @@ test('renderServersView supports initialTab=capacity deep link and SPA link to /
   const globalLink = root.queryAll(n => n.tagName === 'A' && n.getAttribute('href') === '/bridge?tab=capacity')[0];
   assert.ok(globalLink);
   assert.equal(globalLink.getAttribute('data-nav-path'), '/bridge?tab=capacity');
+});
+
+test('capacity panel displays live per-target queued/running metrics and updates on Refresh', async () => {
+  let metricsRound = 0;
+  const metricUrls = [];
+  globalThis.fetch = async url => {
+    if (url === '/api/targets') {
+      return jsonResponse({ targets: [{ id: 'alpha', os: 'linux', revision: 'r'.repeat(64) }] });
+    }
+    if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+    if (url === '/api/capacity') {
+      return jsonResponse({
+        version: 2,
+        queueCapacity: 20,
+        maxConcurrency: 2,
+        targets: [{ targetId: 'alpha', queueCapacity: 10, maxConcurrency: 1 }],
+      });
+    }
+    if (url.startsWith('/api/automation-metrics')) {
+      metricUrls.push(url);
+      metricsRound += 1;
+      return jsonResponse(metricsRound === 1 ? { queued: 3, running: 1 } : { queued: 5, running: 2 });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderServersView(root, { isStale: () => false, initialTab: 'capacity' });
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.equal(metricUrls[0], '/api/automation-metrics?target=alpha');
+  const capPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-capacity')[0];
+  assert.match(capPanel.fullText(), /Queued 3\/10 · Running 1\/1/);
+
+  const refreshBtn = capPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh live counts')[0];
+  assert.ok(refreshBtn, 'Expected Refresh live counts button in Capacity panel');
+  await refreshBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.match(capPanel.fullText(), /Queued 5\/10 · Running 2\/1/);
+});
+
+test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate without session shadowing', async () => {
+  const frameDetail = JSON.stringify({ frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, data: '' });
+  let openNeedsStepUp = true;
+  let authNeedsStepUp = true;
+  const postedUrls = [];
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (method === 'POST') postedUrls.push(url);
+    if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'desktop-csrf' });
+    if (url === '/api/targets') {
+      return jsonResponse({ targets: [{ id: 'alpha', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+    }
+    if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+    if (url === '/api/capacity') return jsonResponse({ targets: [] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+    if (url === '/api/desktop/open' && method === 'POST') {
+      if (openNeedsStepUp) return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      return jsonResponse({ sessionId: 'desk-1', epoch: 1, state: 'active', detail: frameDetail });
+    }
+    if (url === '/api/desktop/observe') {
+      return jsonResponse({ sessionId: 'desk-1', epoch: 1, state: 'active', detail: frameDetail });
+    }
+    if (url === '/api/desktop/authenticate' && method === 'POST') {
+      if (authNeedsStepUp) return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      return jsonResponse({ sessionId: 'desk-1', epoch: 1, state: 'active', detail: frameDetail });
+    }
+    if (url === '/api/session/reauth' && method === 'POST') {
+      if (openNeedsStepUp) openNeedsStepUp = false;
+      else authNeedsStepUp = false;
+      return jsonResponse({ authenticated: true, csrfToken: 'desktop-stepup-csrf' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderServersView(root, { isStale: () => false, session: { mode: 'token', authenticated: true } });
+
+  // Open desktop -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> retries /api/desktop/open
+  const openBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+  await openBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+  let stepUpBox = deskPanel.queryAll(n => n.className.includes('step-up-prompt'))[0];
+  assert.ok(stepUpBox, 'Expected Step-Up prompt on desktop open');
+  stepUpBox.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
+  await stepUpBox.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
+  await new Promise(r => setTimeout(r, 20));
+
+  // Send SAS -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> retries /api/desktop/authenticate
+  const sasBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Send Ctrl+Alt+Del')[0];
+  await sasBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  stepUpBox = deskPanel.queryAll(n => n.className.includes('step-up-prompt'))[0];
+  assert.ok(stepUpBox, 'Expected Step-Up prompt on desktop authenticate');
+  stepUpBox.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
+  await stepUpBox.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.equal(postedUrls.filter(u => u === '/api/desktop/open').length, 2);
+  assert.equal(postedUrls.filter(u => u === '/api/desktop/authenticate').length, 2);
+  assert.equal(postedUrls.filter(u => u === '/api/session/reauth').length, 2);
 });

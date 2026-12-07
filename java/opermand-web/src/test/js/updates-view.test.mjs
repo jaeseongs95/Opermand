@@ -182,3 +182,55 @@ test('renderUpdatesView explains unsupported self-update environments, blocks un
   assert.equal(errNotified, true);
   assert.equal(root.queryAll(n => (n.textContent || '').includes('Version unavailable')).length > 0, true);
 });
+
+test('renderUpdatesView ignores stale out-of-order version responses and errors after manual refresh', async () => {
+  let resolveSlowInitial;
+  const updates = [];
+  globalThis.fetch = async url => {
+    if (url === '/api/version') {
+      return new Promise(resolve => {
+        resolveSlowInitial = resolve;
+      });
+    }
+    if (url === '/api/version?refresh=1') {
+      return jsonResponse({
+        currentVersion: '4.3.4',
+        latestVersion: '4.5.0',
+        updateAvailable: true,
+        status: 'update_available',
+        releaseUrl: 'https://github.com/jaeseongs95/Opermand/releases/tag/v4.5.0',
+        checkedAt: '2026-12-07T12:00:00Z',
+        selfUpdateSupported: true,
+        selfUpdateReason: null,
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  const initialRender = renderUpdatesView(root, { onVersionUpdated: v => updates.push(v) });
+  await new Promise(r => setTimeout(r, 5));
+
+  // Trigger manual refresh before the slow initial cached fetch settles
+  const checkBtn = root.queryAll(n => n.id === 'updates-check-btn')[0];
+  assert.ok(checkBtn);
+  await checkBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(updates.at(-1)?.latestVersion, '4.5.0');
+  assert.equal(root.queryAll(n => n.id === 'updates-apply-btn').length, 1);
+
+  // Now the stale initial response resolves with older "up_to_date" data -> must be ignored
+  resolveSlowInitial(jsonResponse({
+    currentVersion: '4.3.4',
+    latestVersion: '4.3.4',
+    updateAvailable: false,
+    status: 'up_to_date',
+    checkedAt: '2026-12-07T11:00:00Z',
+    selfUpdateSupported: true,
+  }));
+  await initialRender;
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(updates.at(-1)?.latestVersion, '4.5.0', 'Stale initial response must not overwrite newer onVersionUpdated');
+  assert.equal(root.queryAll(n => n.id === 'updates-apply-btn').length, 1, 'Stale initial response must not remove apply button');
+});

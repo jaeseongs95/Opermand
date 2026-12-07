@@ -1,6 +1,6 @@
-import { apiRequest } from './api.js';
+import { apiRequest, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY, createCommandLineImport } from './command-line-import.js';
-import { alertBox, el, runLocked, showToast } from './dom.js';
+import { alertBox, el, mountLiveStepUp, runLocked, showToast } from './dom.js';
 import { t } from './i18n.js';
 
 function linesToArray(text) {
@@ -25,7 +25,10 @@ function consumeImportDraft() {
   return null;
 }
 
-export function renderCommandPolicyPanel(container, { targets = [], policySnapshot }) {
+export function renderCommandPolicyPanel(
+  container,
+  { targets = [], policySnapshot, session = null, onSessionUpdated = null, isStale = () => false } = {}
+) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const reviewSlot = el('div');
   const formHost = el('div');
@@ -314,6 +317,46 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
   jsonArea.addEventListener('input', invalidateReview);
   ackCheck.addEventListener('change', syncSaveAvailability);
 
+  async function submitPolicySave() {
+    try {
+      const parsed = JSON.parse(jsonArea.value);
+      const saved = await apiRequest('/api/command-policy', {
+        method: 'POST',
+        body: { policy: parsed, expectedRevision: revision, reviewToken, acknowledged: ackCheck.checked },
+      });
+      if (isStale()) return;
+      revision = saved.revision;
+      draftDoc = saved.policy;
+      ackCheck.checked = false;
+      confirmingRemoveIdx = -1;
+      syncRevisionText();
+      invalidateReview();
+      syncJsonFromDraft();
+      renderVisualForm();
+      const msg = t('commandPolicySaved', { revision: saved.revision });
+      feedbackSlot.replaceChildren(alertBox('success', msg));
+      showToast(msg, 'success');
+    } catch (err) {
+      if (isStale()) return;
+      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+        await mountLiveStepUp(feedbackSlot, {
+          session,
+          onSessionUpdated,
+          probeSession,
+          reauth: reauthWithToken,
+          retryFn: submitPolicySave,
+          isStale,
+        });
+      } else {
+        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        showToast(err.message, 'error', 4500);
+      }
+    } finally {
+      syncSaveAvailability();
+    }
+  }
+
   const policyForm = el('form', {
     onSubmit: async ev => {
       ev.preventDefault();
@@ -322,30 +365,7 @@ export function renderCommandPolicyPanel(container, { targets = [], policySnapsh
         feedbackSlot.replaceChildren(alertBox('error', t('policyReviewFirstError')));
         return;
       }
-      await runLocked(saveBtn, async () => {
-        try {
-          const parsed = JSON.parse(jsonArea.value);
-          const saved = await apiRequest('/api/command-policy', {
-            method: 'POST',
-            body: { policy: parsed, expectedRevision: revision, reviewToken, acknowledged: ackCheck.checked },
-          });
-          revision = saved.revision;
-          draftDoc = saved.policy;
-          ackCheck.checked = false;
-          confirmingRemoveIdx = -1;
-          syncRevisionText();
-          invalidateReview();
-          syncJsonFromDraft();
-          renderVisualForm();
-          const msg = t('commandPolicySaved', { revision: saved.revision });
-          feedbackSlot.replaceChildren(alertBox('success', msg));
-          showToast(msg, 'success');
-        } catch (err) {
-          feedbackSlot.replaceChildren(alertBox('error', err.message));
-        } finally {
-          syncSaveAvailability();
-        }
-      }, { syncDisabled: syncSaveAvailability });
+      await runLocked(saveBtn, submitPolicySave, { syncDisabled: syncSaveAvailability });
     },
   },
   revisionMeta,

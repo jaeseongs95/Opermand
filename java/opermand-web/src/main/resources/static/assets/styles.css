@@ -1880,10 +1880,17 @@ tbody tr:hover {
     flex: 1 1 0;
   }
 
-  .pending-card-actions .btn {
+  .pending-card-actions .btn,
+  .card-feedback .btn,
+  .card-feedback input,
+  .step-up-prompt .btn,
+  .step-up-prompt input {
     min-height: 44px;
     padding: 10px 14px;
     font-size: 14px;
+  }
+
+  .pending-card-actions .btn {
     flex: 1 1 calc(50% - 4px);
   }
 
@@ -1946,6 +1953,15 @@ tbody tr:hover {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+}
+
+.step-up-error {
+  margin-top: 8px;
+}
+
+.capacity-live-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .advanced-box > summary {
