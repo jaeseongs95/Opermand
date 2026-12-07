@@ -352,6 +352,14 @@ public final class CompletionInbox {
         return normalized;
     }
 
+    public static boolean isUnsafeUncOrDriveRelative(String raw) {
+        return raw.startsWith("\\\\")
+            || raw.startsWith("//")
+            || raw.startsWith("\\/")
+            || raw.startsWith("/\\")
+            || DRIVE_RELATIVE_PATH.matcher(raw).matches();
+    }
+
     private static void rejectUncOrMixedPrefix(String raw) {
         if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
             throw new IllegalArgumentException("UNC or device inbox paths are forbidden: " + raw);

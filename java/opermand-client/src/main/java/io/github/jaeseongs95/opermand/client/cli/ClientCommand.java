@@ -834,8 +834,7 @@ public final class ClientCommand {
             return null;
         }
         if (base.getParent() == null) {
-            String raw = base.toString();
-            return (raw.startsWith("\\\\") || raw.startsWith("//")) ? null : base;
+            return CompletionInbox.isUnsafeUncOrDriveRelative(base.toString()) ? null : base;
         }
         Path safeBase = validateSafeExecutableFile(base.toString());
         if (safeBase == null) {

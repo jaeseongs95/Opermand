@@ -7,15 +7,22 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserPrincipal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -25,6 +32,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiPredicate;
 import java.util.function.LongUnaryOperator;
@@ -49,10 +58,22 @@ public final class HookLauncher {
 
     private static final Logger LOG = LoggerFactory.getLogger(HookLauncher.class);
     private static final ConcurrentHashMap<Path, ReentrantLock> IN_PROCESS_LOCKS = new ConcurrentHashMap<>();
+    private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
+    private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
+    private static final Set<PosixFilePermission> OWNER_DIR_PERMS = EnumSet.of(
+        PosixFilePermission.OWNER_READ,
+        PosixFilePermission.OWNER_WRITE,
+        PosixFilePermission.OWNER_EXECUTE
+    );
     private static final Set<PosixFilePermission> OWNER_FILE_PERMS = EnumSet.of(
         PosixFilePermission.OWNER_READ,
         PosixFilePermission.OWNER_WRITE
     );
+
+    @FunctionalInterface
+    interface MoveOperation {
+        void move(Path source, Path target, boolean atomic) throws IOException;
+    }
 
     private final CommandRunner runner;
     private final BiPredicate<ResidentRecord, AutostartConfig> residentAliveCheck;
@@ -104,9 +125,10 @@ public final class HookLauncher {
         try {
             rejectSymlinkChain(normalized);
             Files.createDirectories(parent);
+            applyOwnerPermissions(parent, true);
             rejectLinkOrDirectory(normalized);
             channel = FileChannel.open(normalized, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-            applyPosixOwnerFilePerms(normalized);
+            applyOwnerPermissions(normalized, false);
             lock = channel.tryLock();
             if (lock == null) {
                 closeLockQuietly(null, channel);
@@ -156,12 +178,13 @@ public final class HookLauncher {
             rejectSymlinkChain(safePidFile);
             rejectSymlinkChain(safeWorkDir);
             Files.createDirectories(parent);
+            applyOwnerPermissions(parent, true);
             rejectLinkOrDirectory(aliveLock);
             rejectLinkOrDirectory(spawnLock);
             try (FileChannel spawnChannel = FileChannel.open(spawnLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
                 FileLock spawnFileLock = spawnChannel.lock();
                 try {
-                    applyPosixOwnerFilePerms(spawnLock);
+                    applyOwnerPermissions(spawnLock, false);
                     ResidentRecord existing = readResidentRecord(safePidFile);
                     if (isAliveLockHeld(aliveLock)) {
                         return new LaunchOutcome(false, existing != null ? existing.pid() : -1L);
@@ -220,7 +243,7 @@ public final class HookLauncher {
         byte[] bytes = (record.serialize() + "\n").getBytes(StandardCharsets.UTF_8);
         Path temp = Files.createTempFile(parent, safePidFile.getFileName().toString() + ".", ".tmp");
         try {
-            applyPosixOwnerFilePerms(temp);
+            applyOwnerPermissions(temp, false);
             try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
                 ByteBuffer buf = ByteBuffer.wrap(bytes);
                 while (buf.hasRemaining()) {
@@ -228,9 +251,47 @@ public final class HookLauncher {
                 }
                 ch.force(true);
             }
-            Files.move(temp, safePidFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            applyOwnerPermissions(temp, false);
+            moveAtomicallyWithRetry(temp, safePidFile, HookLauncher::performMove);
         } finally {
             Files.deleteIfExists(temp);
+        }
+    }
+
+    static void performMove(Path source, Path target, boolean atomic) throws IOException {
+        if (atomic) {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } else {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    static void moveAtomicallyWithRetry(Path source, Path target, MoveOperation mover) throws IOException {
+        IOException lastError = null;
+        for (int attempt = 1; attempt <= ATOMIC_MOVE_MAX_ATTEMPTS; attempt++) {
+            try {
+                mover.move(source, target, true);
+                return;
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                mover.move(source, target, false);
+                return;
+            } catch (IOException ex) {
+                lastError = ex;
+                if (attempt == ATOMIC_MOVE_MAX_ATTEMPTS) {
+                    break;
+                }
+                awaitMoveBackoff(attempt);
+            }
+        }
+        throw lastError;
+    }
+
+    private static void awaitMoveBackoff(int attempt) throws IOException {
+        try {
+            new CountDownLatch(1).await(ATOMIC_MOVE_RETRY_BASE_MS * attempt, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while retrying atomic move", ie);
         }
     }
 
@@ -260,11 +321,31 @@ public final class HookLauncher {
         }
     }
 
-    private static void applyPosixOwnerFilePerms(Path file) throws IOException {
-        PosixFileAttributeView posix = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+    private static void applyOwnerPermissions(Path path, boolean directory) throws IOException {
+        PosixFileAttributeView posix = Files.getFileAttributeView(path, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
         if (posix != null) {
-            posix.setPermissions(OWNER_FILE_PERMS);
+            posix.setPermissions(directory ? OWNER_DIR_PERMS : OWNER_FILE_PERMS);
+            return;
         }
+        applyAclOwnerPermissions(
+            Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),
+            directory
+        );
+    }
+
+    static void applyAclOwnerPermissions(AclFileAttributeView acl, boolean directory) throws IOException {
+        if (acl == null) {
+            return;
+        }
+        UserPrincipal owner = acl.getOwner();
+        AclEntry.Builder builder = AclEntry.newBuilder()
+            .setType(AclEntryType.ALLOW)
+            .setPrincipal(owner)
+            .setPermissions(EnumSet.allOf(AclEntryPermission.class));
+        if (directory) {
+            builder.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
+        }
+        acl.setAcl(List.of(builder.build()));
     }
 
     private static ResidentRecord readResidentRecord(Path pidFile) throws IOException {
@@ -312,16 +393,21 @@ public final class HookLauncher {
         return lower.endsWith(".exe") ? lower.substring(0, lower.length() - 4) : lower;
     }
 
-    private static void closeLockQuietly(FileLock lock, FileChannel channel) {
+    static void closeLockQuietly(FileLock lock, FileChannel channel) {
         try {
             if (lock != null) {
                 lock.release();
             }
-            if (channel != null) {
-                channel.close();
-            }
         } catch (IOException ex) {
-            LOG.debug("Ignoring watcher lock close failure during shutdown: {}", ex.getMessage());
+            LOG.debug("Ignoring watcher lock release failure during shutdown: {}", ex.getMessage());
+        } finally {
+            if (channel != null) {
+                try {
+                    channel.close();
+                } catch (IOException ex) {
+                    LOG.debug("Ignoring watcher lock channel close failure during shutdown: {}", ex.getMessage());
+                }
+            }
         }
     }
 

@@ -1178,6 +1178,26 @@ class ClientMainTest {
     }
 
     @Test
+    @DisplayName("selectBackgroundJavaBinary rejects mixed-slash UNC and drive-relative paths even when getParent() is null")
+    void selectBackgroundJavaBinaryRejectsUnsafeParentlessPaths() {
+        for (String unsafe : java.util.List.of("\\\\host\\share", "//host/share", "\\/host/share", "/\\host\\share", "C:java.exe", "d:javaw.exe")) {
+            Path parentless = (Path) java.lang.reflect.Proxy.newProxyInstance(
+                Path.class.getClassLoader(),
+                new Class<?>[] { Path.class },
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getParent" -> null;
+                    case "toString" -> unsafe;
+                    default -> throw new UnsupportedOperationException(method.getName());
+                }
+            );
+            assertThat(ClientCommand.selectBackgroundJavaBinary(parentless)).as(unsafe).isNull();
+            assertThat(ClientCommand.selectBackgroundJavaBinary(Path.of(unsafe))).as("real Path " + unsafe).isNull();
+        }
+        Path benignBare = Path.of("java");
+        assertThat(ClientCommand.selectBackgroundJavaBinary(benignBare)).isEqualTo(benignBare);
+    }
+
+    @Test
     @org.junit.jupiter.api.Tag("fs-links")
     @DisplayName("selectBackgroundJavaBinary rejects POSIX symlink ancestors and symlinked javaw")
     void selectBackgroundJavaBinaryRejectsPosixSymlinkAncestor(@TempDir Path tempDir) throws Exception {
