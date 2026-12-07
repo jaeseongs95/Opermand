@@ -185,7 +185,7 @@ export function buildTogglePayload(targetView, expectedVersion) {
 
 export async function renderManagedTargetsPanel(
   container,
-  { isStale = () => false, session = null, onTargetsChanged = async () => {}, loadFallbackTargets = null } = {}
+  { isStale = () => false, session = null, onTargetsChanged = async () => {}, onOpenCapacityTab = null, loadFallbackTargets = null } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const formSlot = el('div');
@@ -382,13 +382,11 @@ export async function renderManagedTargetsPanel(
     const readProfileSelect = el('select', { id: 'tm-read-profile' }, ...readOptions);
     const writeProfileSelect = el('select', { id: 'tm-write-profile' }, ...writeOptions);
 
-    // Platform & capacity fields
+    // Platform execution fields (per-target capacity overrides are managed centrally under Servers -> Capacity)
     const allowedRootInput = el('input', { id: 'tm-allowed-root', type: 'text', value: editingTarget?.allowedRoot || '', placeholder: '/srv/app' });
     const posixPythonInput = el('input', { id: 'tm-posix-python', type: 'text', value: editingTarget?.posixPython || '', placeholder: '/usr/bin/python3' });
     const winWorkdirInput = el('input', { id: 'tm-win-workdir', type: 'text', value: editingTarget?.windowsWorkdir || '', placeholder: 'C:\\Work' });
     const winPythonInput = el('input', { id: 'tm-win-python', type: 'text', value: editingTarget?.windowsPython || '', placeholder: 'C:\\Python312\\python.exe' });
-    const queueCapInput = el('input', { id: 'tm-qcap', type: 'number', min: 1, max: 1000, value: editingTarget?.queueCapacity != null ? String(editingTarget.queueCapacity) : '' });
-    const maxConcInput = el('input', { id: 'tm-mconc', type: 'number', min: 1, max: 1000, value: editingTarget?.maxConcurrency != null ? String(editingTarget.maxConcurrency) : '' });
 
     const keyGroup = el('div', { id: 'tm-auth-key-group' },
       el('label', { className: 'field' }, t('targetKeyRefLabel'), keyRefInput),
@@ -430,14 +428,16 @@ export async function renderManagedTargetsPanel(
         )
     );
 
+    const linuxDirectWorkdirField = el('label', { className: 'field' }, t('targetWorkdirLabel'), workdirInput);
+    const linuxDirectTtyField = el('label', { className: 'inline-check' }, ttyCheck, ` ${t('targetTtyLabel')}`);
     const linuxAdvancedBox = el('div', {},
       el('div', { className: 'grid-two' },
-        el('label', { className: 'field' }, t('targetWorkdirLabel'), workdirInput),
+        linuxDirectWorkdirField,
         el('label', { className: 'field' }, t('targetAllowedRootLabel'), allowedRootInput)
       ),
       el('div', { className: 'grid-two' },
         el('label', { className: 'field' }, t('targetPosixPythonLabel'), posixPythonInput),
-        el('label', { className: 'inline-check' }, ttyCheck, ` ${t('targetTtyLabel')}`)
+        linuxDirectTtyField
       )
     );
 
@@ -455,6 +455,8 @@ export async function renderManagedTargetsPanel(
       directBox.hidden = mode !== 'direct';
       existingBox.hidden = mode !== 'existing';
       linuxAdvancedBox.hidden = os !== 'linux';
+      linuxDirectWorkdirField.hidden = mode !== 'direct' || os !== 'linux';
+      linuxDirectTtyField.hidden = mode !== 'direct' || os !== 'linux';
       windowsAdvancedBox.hidden = os !== 'windows';
       keyGroup.hidden = auth !== 'key' && auth !== 'agent';
       pwGroup.hidden = auth !== 'password' && auth !== 'agent';
@@ -509,8 +511,8 @@ export async function renderManagedTargetsPanel(
         posixPython: posixPythonInput.value,
         windowsWorkdir: winWorkdirInput.value,
         windowsPython: winPythonInput.value,
-        queueCapacity: queueCapInput.value,
-        maxConcurrency: maxConcInput.value,
+        queueCapacity: editingTarget?.queueCapacity ?? null,
+        maxConcurrency: editingTarget?.maxConcurrency ?? null,
       };
       const check = validateTargetFormInput(values, { isEdit });
       if (!check.ok) {
@@ -548,6 +550,18 @@ export async function renderManagedTargetsPanel(
       }
     }
 
+    const capacityNote = el('div', { className: 'env-scope-note' },
+      el('span', { className: 'muted small-meta', textContent: t('targetCapacityManagedHint') }),
+      onOpenCapacityTab
+        ? el('button', {
+          type: 'button',
+          className: 'link-btn small-link',
+          textContent: t('targetCapacityOpenTabLink'),
+          onClick: () => onOpenCapacityTab(),
+        })
+        : null
+    );
+
     const form = el('form', {
       id: 'target-manage-form',
       className: 'target-manage-form card',
@@ -557,8 +571,7 @@ export async function renderManagedTargetsPanel(
       },
     },
     el('div', { className: 'section-header' },
-      el('h3', { textContent: isEdit ? t('targetEditTitle', { id: editingTarget.id }) : t('targetAddTitle') }),
-      cancelBtn
+      el('h3', { textContent: isEdit ? t('targetEditTitle', { id: editingTarget.id }) : t('targetAddTitle') })
     ),
     formErrorSlot,
     el('div', { className: 'grid-two' },
@@ -576,10 +589,7 @@ export async function renderManagedTargetsPanel(
       el('summary', { textContent: t('targetAdvancedSection') }),
       linuxAdvancedBox,
       windowsAdvancedBox,
-      el('div', { className: 'grid-two' },
-        el('label', { className: 'field' }, `${t('queueCapacity')} (${t('targetOverrideInherit')})`, queueCapInput),
-        el('label', { className: 'field' }, `${t('maxConcurrency')} (${t('targetOverrideInherit')})`, maxConcInput)
-      )
+      capacityNote
     ),
     el('div', { className: 'actions' }, saveBtn, cancelBtn));
 

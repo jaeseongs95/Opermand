@@ -120,6 +120,7 @@ import { renderHistoryView as renderHistoryViewModule } from './history-view.js'
 import { renderServersView as renderServersViewModule } from './servers-panels.js';
 import { renderBridgeView as renderBridgeViewModule } from './bridge-view.js';
 import { renderSessionsView as renderSessionsViewModule } from './sessions-view.js';
+import { renderUpdatesView as renderUpdatesViewModule } from './updates-view.js';
 
 export async function renderWorkView(root, options = {}) {
   return renderWorkViewModule(root, options);
@@ -386,6 +387,10 @@ export async function renderSessionsView(root, options = {}) {
   return renderSessionsViewModule(root, options);
 }
 
+export async function renderUpdatesView(root, options = {}) {
+  return renderUpdatesViewModule(root, options);
+}
+
 export async function renderPreferencesView(root, { onPreferenceChange } = {}) {
   const activeLang = getLang();
   const pref = getLangPreference();
@@ -414,27 +419,16 @@ export async function renderPreferencesView(root, { onPreferenceChange } = {}) {
   );
   themeSelect.value = currentTheme;
 
-  const themeRadios = ['system', 'light', 'dark'].map(themeValue => {
-    const labelText = themeValue === 'light'
-      ? t('themeLight', {}, activeLang)
-      : themeValue === 'dark'
-        ? t('themeDark', {}, activeLang)
-        : t('themeSystem', {}, activeLang);
-    const radio = el('input', {
-      type: 'radio',
-      name: 'pref-theme-card',
-      value: themeValue,
-      checked: currentTheme === themeValue ? true : null,
-    });
-    radio.addEventListener('change', () => {
-      if (!radio.checked) return;
-      themeSelect.value = themeValue;
-      localStorage.setItem('opermand.theme', themeValue);
-      onPreferenceChange?.();
-    });
-    return el('label', {
-      className: `pref-theme-card${currentTheme === themeValue ? ' is-selected' : ''}`,
-    }, radio, el('span', { textContent: labelText }));
+  const currentThemeName = currentTheme === 'light'
+    ? t('themeLight', {}, activeLang)
+    : currentTheme === 'dark'
+      ? t('themeDark', {}, activeLang)
+      : t('themeSystem', {}, activeLang);
+  const themeHint = el('p', {
+    className: 'muted small-meta',
+    textContent: currentTheme === 'system'
+      ? t('prefsThemeSystemHint', {}, activeLang)
+      : t('prefsThemeManualHint', { current: currentThemeName }, activeLang),
   });
 
   langSelect.addEventListener('change', () => {
@@ -455,7 +449,7 @@ export async function renderPreferencesView(root, { onPreferenceChange } = {}) {
       ),
       el('div', {},
         el('label', { className: 'field', for: 'pref-theme' }, t('prefsThemeLabel', {}, activeLang), themeSelect),
-        el('div', { className: 'pref-theme-options', role: 'group', 'aria-label': t('prefsThemeLabel', {}, activeLang) }, ...themeRadios)
+        themeHint
       )
     )
   );

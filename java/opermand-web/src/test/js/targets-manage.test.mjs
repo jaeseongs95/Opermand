@@ -305,3 +305,91 @@ test('renderManagedTargetsPanel lists servers, runs connection test, toggles ena
   assert.equal(calls.some(c => c.method === 'DELETE' && c.url.includes('expectedVersion=2')), true);
   assert.equal(refreshedCount, 2);
 });
+
+test('target edit form omits duplicate capacity inputs, preserves existing capacity overrides, hides direct-only fields in existing mode, and links to Capacity tab', async () => {
+  const putPayloads = [];
+  let openedCapacityTab = false;
+  const target = {
+    id: 'beta',
+    displayName: 'Beta Node',
+    origin: 'managed',
+    profileMode: 'existing',
+    enabled: true,
+    os: 'linux',
+    readProfile: 'beta_ro',
+    writeProfile: 'beta_rw',
+    credentialRevision: 'v1',
+    host: '10.0.0.11',
+    port: 22,
+    user: 'ops',
+    trustedHostKey: VALID_PIN,
+    via: null,
+    auth: 'key',
+    keyRef: null,
+    workdir: '/srv',
+    cert: false,
+    keychainEntry: null,
+    tty: false,
+    hasStoredKey: false,
+    hasStoredPassword: false,
+    hasStoredPassphrase: false,
+    allowedRoot: '/srv/app',
+    posixPython: '/usr/bin/python3',
+    windowsWorkdir: null,
+    windowsPython: null,
+    queueCapacity: 42,
+    maxConcurrency: 7,
+    updatedAt: '2026-12-06T00:00:00Z',
+  };
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    if (method === 'GET' && url === '/api/targets/manage') {
+      return jsonResponse({
+        version: 5,
+        updatedAt: '2026-12-06T00:00:00Z',
+        targets: [target],
+        profiles: [
+          { alias: 'beta_ro', user: 'ops', host: '10.0.0.11', port: 22, ownerTargetId: 'beta' },
+          { alias: 'beta_rw', user: 'ops', host: '10.0.0.11', port: 22, ownerTargetId: 'beta' },
+        ],
+      });
+    }
+    if (method === 'PUT' && url === '/api/targets/manage/beta') {
+      putPayloads.push(JSON.parse(opts.body));
+      return jsonResponse({ version: 6, target });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const container = new FakeElement('div');
+  await renderManagedTargetsPanel(container, {
+    onOpenCapacityTab: () => { openedCapacityTab = true; },
+  });
+
+  const editBtn = container.queryAll(n => n.getAttribute?.('data-target-action') === 'edit')[0];
+  await editBtn.click();
+
+  // Duplicate capacity inputs must not exist in target form
+  assert.equal(container.queryAll(n => n.id === 'tm-qcap' || n.id === 'tm-mconc').length, 0);
+
+  // Direct-only fields (workdir & tty) must be hidden when profileMode='existing'
+  const workdirLabel = container.queryAll(n => n.tagName === 'LABEL' && n.children.some(c => c?.id === 'tm-workdir'))[0];
+  const ttyLabel = container.queryAll(n => n.tagName === 'LABEL' && n.children.some(c => c?.id === 'tm-tty'))[0];
+  assert.equal(workdirLabel.hidden, true);
+  assert.equal(ttyLabel.hidden, true);
+
+  // Capacity tab link triggers callback
+  const capLinkBtn = container.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('link-btn'))[0];
+  assert.ok(capLinkBtn);
+  await capLinkBtn.click();
+  assert.equal(openedCapacityTab, true);
+
+  // Submitting target edit preserves existing queueCapacity/maxConcurrency overrides without wiping them
+  const form = container.queryAll(n => n.id === 'target-manage-form')[0];
+  await form.dispatch('submit');
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(putPayloads.length, 1);
+  assert.equal(putPayloads[0].queueCapacity, 42);
+  assert.equal(putPayloads[0].maxConcurrency, 7);
+});

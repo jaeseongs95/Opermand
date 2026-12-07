@@ -17,6 +17,7 @@ import {
   renderServersView,
   renderSessionsView,
   renderSignedOutView,
+  renderUpdatesView,
   renderWorkView,
 } from './assets/views.js';
 
@@ -32,9 +33,7 @@ const logoutBtn = document.getElementById('logout-btn');
 const logoutBtnMobile = document.getElementById('logout-btn-mobile');
 const sourceOfferLink = document.getElementById('source-offer-link');
 const versionBadge = document.getElementById('version-badge');
-const versionUpdateBtn = document.getElementById('version-update-btn');
-const versionRefreshBtn = document.getElementById('version-refresh-btn');
-const versionNotesLink = document.getElementById('version-notes-link');
+const navUpdateBadge = document.getElementById('nav-update-badge');
 const reconciliationBanner = document.getElementById('reconciliation-banner');
 const reconciliationBannerText = document.getElementById('reconciliation-banner-text');
 const navPendingBadge = document.getElementById('nav-pending-badge');
@@ -72,31 +71,37 @@ function syncLangSelect(selectEl) {
 }
 
 function renderVersionBadge(ver) {
+  const updatesLink = document.querySelector('.sidebar nav a[data-nav-path="/updates"]');
   if (!currentSession?.authenticated || !ver) {
+    if (navUpdateBadge) navUpdateBadge.hidden = true;
+    updatesLink?.removeAttribute('aria-label');
     return;
   }
   if (ver.__error) {
     versionBadge.textContent = t('versionUnavailable');
-    versionBadge.className = 'pill';
-    if (versionUpdateBtn) versionUpdateBtn.hidden = true;
+    versionBadge.className = 'pill version-badge-link';
+    if (navUpdateBadge) navUpdateBadge.hidden = true;
+    updatesLink?.removeAttribute('aria-label');
     return;
   }
   if (ver.updateAvailable && ver.latestVersion) {
     versionBadge.textContent = t('versionAvailable', { current: ver.currentVersion, latest: ver.latestVersion });
-    versionBadge.className = 'pill warn';
+    versionBadge.className = 'pill warn version-badge-link';
+    if (navUpdateBadge) {
+      navUpdateBadge.textContent = '1';
+      navUpdateBadge.hidden = false;
+    }
+    updatesLink?.setAttribute('aria-label', t('navUpdateAria', { latest: ver.latestVersion }));
   } else if (ver.status === 'unavailable') {
     versionBadge.textContent = t('versionUnavailableCheck', { current: ver.currentVersion });
-    versionBadge.className = 'pill';
+    versionBadge.className = 'pill version-badge-link';
+    if (navUpdateBadge) navUpdateBadge.hidden = true;
+    updatesLink?.removeAttribute('aria-label');
   } else {
     versionBadge.textContent = t('versionUpToDate', { current: ver.currentVersion });
-    versionBadge.className = 'pill ok';
-  }
-  if (versionUpdateBtn) {
-    versionUpdateBtn.hidden = !(ver.updateAvailable && ver.selfUpdateSupported);
-  }
-  if (ver.releaseUrl) {
-    versionNotesLink.href = ver.releaseUrl;
-    versionNotesLink.hidden = false;
+    versionBadge.className = 'pill ok version-badge-link';
+    if (navUpdateBadge) navUpdateBadge.hidden = true;
+    updatesLink?.removeAttribute('aria-label');
   }
 }
 
@@ -176,6 +181,7 @@ function routeTitleFor(pathname, authed) {
     case '/sessions': return t('sessionsTitle');
     case '/reconciliation': return t('reconciliationTitle');
     case '/bridge': return t('envTitle');
+    case '/updates': return t('updatesTitle');
     case '/preferences': return t('prefsTitle');
     default: return t('workTitle');
   }
@@ -239,7 +245,6 @@ function updateChrome(session) {
   document.body.classList.toggle('is-unauthenticated', !authed);
   sidebar.hidden = !authed;
   versionBadge.hidden = !authed;
-  versionRefreshBtn.hidden = !authed;
   connectionStatus.textContent = authed
     ? t('connectedMode', { mode: localizedAuthMode(session.mode) })
     : t('notSignedIn');
@@ -247,8 +252,7 @@ function updateChrome(session) {
   if (!authed) {
     lastReconciliationData = null;
     lastVersionData = null;
-    if (versionUpdateBtn) versionUpdateBtn.hidden = true;
-    versionNotesLink.hidden = true;
+    if (navUpdateBadge) navUpdateBadge.hidden = true;
     reconciliationBanner.hidden = true;
     updatePendingBadge(0);
     updateUnknownBadge(null);
@@ -289,7 +293,7 @@ async function refreshVersion(force = false) {
 
 function highlightNav(pathname) {
   const effective = pathname === '/settings' ? '/servers' : pathname;
-  for (const link of document.querySelectorAll('[data-nav-path]')) {
+  for (const link of document.querySelectorAll('.sidebar nav a[data-nav-path]')) {
     if (link.getAttribute('data-nav-path') === effective) {
       link.setAttribute('aria-current', 'page');
     } else {
@@ -384,10 +388,21 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       break;
     case '/servers':
     case '/settings':
-      await renderServersView(viewRoot, { isStale, session: currentSession });
+      await renderServersView(viewRoot, { isStale, session: currentSession, initialTab: search.get('tab') });
       break;
     case '/bridge':
-      await renderBridgeView(viewRoot, { registerCleanup, isStale, session: currentSession });
+      await renderBridgeView(viewRoot, { registerCleanup, isStale, session: currentSession, initialTab: search.get('tab') });
+      break;
+    case '/updates':
+      await renderUpdatesView(viewRoot, {
+        registerCleanup,
+        isStale,
+        session: currentSession,
+        onVersionUpdated: ver => {
+          lastVersionData = ver;
+          renderVersionBadge(ver);
+        },
+      });
       break;
     case '/preferences':
       await renderPreferencesView(viewRoot, {
@@ -410,7 +425,11 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
 }
 
 function navigate(path, { moveFocus = true } = {}) {
-  if (globalThis.location.pathname !== path || globalThis.location.search) {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) {
+    return;
+  }
+  const currentFull = `${globalThis.location.pathname}${globalThis.location.search}`;
+  if (currentFull !== path) {
     globalThis.history.pushState(null, '', path);
   }
   void renderCurrentRoute({ moveFocus });
@@ -454,14 +473,6 @@ async function handleSignOut(triggerBtn) {
 
 logoutBtn?.addEventListener('click', () => void handleSignOut(logoutBtn));
 logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMobile));
-
-versionRefreshBtn?.addEventListener('click', () => {
-  void runLocked(versionRefreshBtn, () => refreshVersion(true));
-});
-
-versionUpdateBtn?.addEventListener('click', () => {
-  navigate('/bridge', { moveFocus: true });
-});
 
 async function bootstrap() {
   applyPreferences();

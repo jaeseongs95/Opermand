@@ -3,13 +3,19 @@ import {
   alertBox,
   attachImeSafeEnter,
   createLoadingState,
+  createReadinessPoller,
   el,
   makePageHeader,
   makeStatusPill,
+  mountStepUpPrompt,
   runLocked,
   showToast,
 } from './dom.js';
-import { formatDateTime, t } from './i18n.js';
+import { t } from './i18n.js';
+
+const HIDDEN_DUPLICATE_KEYS = new Set([
+  'BRIDGE_ADMIN_SESSION_MAX_SECONDS',
+]);
 
 const ENV_GROUP_ORDER = [
   { id: 'general', titleKey: 'envGroupGeneral' },
@@ -30,7 +36,6 @@ const ENV_FIELD_META = {
   BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: 'strict' },
   BRIDGE_STEP_UP_WINDOW_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '900' },
   BRIDGE_ADMIN_SESSION_IDLE_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '1800' },
-  BRIDGE_ADMIN_SESSION_MAX_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '86400' },
 
   BRIDGE_TRANSFER_MAX_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '67108864' },
   BRIDGE_TRANSFER_BUDGET_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '536870912' },
@@ -101,257 +106,44 @@ function defaultPlaceholder(meta) {
   return t('envDefaultHint', { value: display });
 }
 
-function unsupportedReasonText(reason) {
-  switch (reason) {
-    case 'NO_SUPERVISOR':
-      return t('versionUpdateUnsupportedNoSupervisor');
-    case 'WINDOWS_SERVICE_MANUAL_UPDATE':
-      return t('versionUpdateUnsupportedWindows');
-    case 'TARGET_JAR_NOT_WRITABLE':
-      return t('versionUpdateUnsupportedNotWritable');
-    default:
-      return t('versionUpdateUnsupportedGeneric', { reason: reason || 'UNAVAILABLE' });
-  }
-}
-
-export async function renderBridgeView(root, { registerCleanup, isStale = () => false, session = null } = {}) {
+export async function renderBridgeView(
+  root,
+  { registerCleanup, isStale = () => false, session = null, initialTab = null } = {}
+) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
-  const versionSlot = el('div', {}, createLoadingState());
   const editorSlot = el('div', {}, createLoadingState());
-  let activeTabKey = 'general';
-  let pollTimer = null;
-  let pollInFlight = false;
-
-  function stopPolling() {
-    if (pollTimer) {
-      globalThis.clearInterval(pollTimer);
-      pollTimer = null;
-    }
-    pollInFlight = false;
-  }
-  registerCleanup?.(stopPolling);
+  let activeTabKey = initialTab || 'general';
+  const poller = createReadinessPoller({
+    root,
+    feedbackSlot,
+    probeSession,
+    onOnline: () => loadEnv(),
+    isStale,
+  });
+  registerCleanup?.(poller.stop);
 
   root.replaceChildren(
     el('section', { className: 'card' },
       makePageHeader({ title: t('envTitle'), subtitle: t('envSubtitle') }),
-      feedbackSlot,
-      versionSlot
+      feedbackSlot
     ),
     editorSlot
   );
 
   function showStepUpPrompt(retryFn) {
-    const authMode = session?.mode || 'token';
-    if (authMode === 'oidc') {
-      feedbackSlot.replaceChildren(
-        el('div', { className: 'alert error', role: 'alert' },
-          el('p', { textContent: t('stepUpOidcHint') }),
-          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction') })
-        )
-      );
-      feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-      return;
-    }
-    const tokenInput = el('input', {
-      type: 'password',
-      placeholder: t('stepUpTokenPlaceholder'),
-      'aria-label': t('stepUpTokenPlaceholder'),
+    mountStepUpPrompt(feedbackSlot, {
+      authMode: session?.mode || 'token',
+      reauth: async token => {
+        const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token } });
+        if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
+      },
+      retryFn,
+      isStale,
     });
-    attachImeSafeEnter(tokenInput);
-    const verifyBtn = el('button', {
-      type: 'button',
-      className: 'btn small',
-      textContent: t('stepUpVerifyBtn'),
-      onClick: () => void runLocked(verifyBtn, async () => {
-        try {
-          const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
-          if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-          await retryFn();
-        } catch (reauthErr) {
-          if (!isStale()) {
-            feedbackSlot.replaceChildren(alertBox('error', reauthErr.message));
-          }
-        }
-      }),
-    });
-    feedbackSlot.replaceChildren(
-      el('div', { className: 'alert error', role: 'alert' },
-        el('p', { textContent: t('stepUpRequiredHint') }),
-        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
-      )
-    );
-    feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }
 
-  async function loadVersion(refresh = false) {
-    try {
-      const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`);
-      if (isStale()) return;
-      const checkBtn = el('button', {
-        type: 'button',
-        className: 'btn secondary small',
-        textContent: t('versionCheckNow'),
-        onClick: () => void runLocked(checkBtn, () => loadVersion(true)),
-      });
-      const summary = v.updateAvailable && v.latestVersion
-        ? t('versionAvailable', { current: v.currentVersion, latest: v.latestVersion })
-        : v.status === 'unavailable'
-          ? t('versionUnavailableCheck', { current: v.currentVersion })
-          : t('versionUpToDate', { current: v.currentVersion });
-      const statusPill = v.updateAvailable
-        ? makeStatusPill('pending', summary)
-        : v.status === 'unavailable'
-          ? el('span', { className: 'pill', textContent: summary })
-          : makeStatusPill('completed', summary);
-
-      let updateControls = null;
-      let updateHint = null;
-      if (v.updateAvailable && v.latestVersion) {
-        if (v.selfUpdateSupported) {
-          let confirming = false;
-          const expectedTag = `v${v.latestVersion}`;
-          const cancelBtn = el('button', {
-            type: 'button',
-            className: 'btn secondary small',
-            textContent: t('cancelAction'),
-            hidden: true,
-            onClick: () => {
-              confirming = false;
-              updateBtn.textContent = t('versionUpdateNow');
-              cancelBtn.hidden = true;
-            },
-          });
-          async function performUpdate() {
-            feedbackSlot.replaceChildren(alertBox('info', t('versionUpdating')));
-            try {
-              const res = await apiRequest('/api/version/update', {
-                method: 'POST',
-                body: { acknowledged: true, expectedTag },
-              });
-              if (isStale()) return;
-              if (res?.restartScheduled) {
-                confirming = false;
-                updateBtn.textContent = t('versionUpdateNow');
-                cancelBtn.hidden = true;
-                startReadinessPoll({
-                  initialMessage: t('versionUpdateTriggered', { version: v.latestVersion }),
-                  onlineMessage: t('versionUpdateCompleted', { version: res.toVersion || v.latestVersion }),
-                });
-              } else {
-                feedbackSlot.replaceChildren(alertBox('info', res?.message || t('versionUpdating')));
-              }
-            } catch (err) {
-              if (isStale()) return;
-              if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performUpdate);
-              } else if (err.code === 'RESTART_BUSY') {
-                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateBusy')));
-              } else {
-                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateFailed', { error: err.message })));
-              }
-            }
-          }
-          const updateBtn = el('button', {
-            id: 'bridge-update-btn',
-            type: 'button',
-            className: 'btn small',
-            textContent: t('versionUpdateNow'),
-            onClick: () => {
-              if (!confirming) {
-                confirming = true;
-                updateBtn.textContent = t('versionUpdateConfirm', { version: v.latestVersion });
-                cancelBtn.hidden = false;
-                return;
-              }
-              void runLocked(updateBtn, performUpdate);
-            },
-          });
-          updateControls = [updateBtn, cancelBtn];
-        } else {
-          updateHint = el('p', {
-            className: 'muted small-meta',
-            textContent: unsupportedReasonText(v.selfUpdateReason),
-          });
-        }
-      }
-
-      versionSlot.replaceChildren(
-        el('div', { className: 'row env-version-row' },
-          el('div', {},
-            el('div', { className: 'actions inline-controls' },
-              el('strong', { textContent: t('versionCardTitle') }),
-              statusPill
-            ),
-            el('p', {
-              className: 'muted small-meta',
-              textContent: t('versionCheckedLabel', { time: formatDateTime(v.checkedAt) }),
-            }),
-            updateHint
-          ),
-          el('div', { className: 'actions inline-controls' },
-            ...(updateControls ?? []),
-            checkBtn,
-            v.releaseUrl ? el('a', {
-              className: 'link small-link',
-              href: v.releaseUrl,
-              target: '_blank',
-              rel: 'noopener noreferrer',
-              textContent: t('releaseNotes'),
-            }) : null
-          )
-        )
-      );
-    } catch {
-      if (!isStale()) {
-        versionSlot.replaceChildren(el('p', { className: 'muted', textContent: t('versionUnavailable') }));
-      }
-    }
-  }
-
-  function startReadinessPoll({ initialMessage = t('restartPolling'), onlineMessage = t('restartOnline') } = {}) {
-    stopPolling();
-    let attempts = 0;
-    const maxAttempts = 30;
-    const statusMsg = alertBox('info', initialMessage);
-    feedbackSlot.replaceChildren(statusMsg);
-
-    pollTimer = globalThis.setInterval(async () => {
-      if (pollInFlight) return;
-      attempts++;
-      if (!root.isConnected || isStale()) {
-        stopPolling();
-        return;
-      }
-      if (attempts > maxAttempts) {
-        stopPolling();
-        const retryBtn = el('button', {
-          type: 'button',
-          className: 'btn secondary small',
-          textContent: t('checkReadinessAgain'),
-          onClick: () => startReadinessPoll({ initialMessage, onlineMessage }),
-        });
-        feedbackSlot.replaceChildren(
-          alertBox('error', t('restartTimeout')),
-          el('div', { className: 'actions' }, retryBtn)
-        );
-        return;
-      }
-      statusMsg.textContent = t('readinessProgress', { attempt: attempts, max: maxAttempts });
-      pollInFlight = true;
-      try {
-        const s = await probeSession();
-        if (s && typeof s.authenticated === 'boolean' && !isStale()) {
-          stopPolling();
-          feedbackSlot.replaceChildren(alertBox('success', onlineMessage));
-          showToast(onlineMessage, 'success');
-          await Promise.all([loadVersion(false), loadEnv()]);
-        }
-      } catch {
-        // Still restarting; keep polling cleanly.
-      } finally {
-        pollInFlight = false;
-      }
-    }, 2000);
+  function startReadinessPoll(opts) {
+    poller.start(opts);
   }
 
   function buildControl(entry, meta) {
@@ -401,6 +193,9 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
       for (const entry of state.entries ?? []) {
         if (!entry.editable) {
           readonlyEntries.push(entry);
+          continue;
+        }
+        if (HIDDEN_DUPLICATE_KEYS.has(entry.key)) {
           continue;
         }
         const meta = ENV_FIELD_META[entry.key] ?? { group: 'other', kind: 'text', defaultVal: '' };
@@ -517,6 +312,29 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
           grid.append(card);
         }
 
+        let groupScopeNote = null;
+        if (group.id === 'security') {
+          groupScopeNote = el('div', { className: 'env-scope-note' },
+            el('span', { className: 'muted small-meta', textContent: t('envSessionMaxManagedBanner') }),
+            el('a', {
+              className: 'link small-link',
+              href: '/sessions',
+              'data-nav-path': '/sessions',
+              textContent: t('envOpenSessionsLink'),
+            })
+          );
+        } else if (group.id === 'capacity') {
+          groupScopeNote = el('div', { className: 'env-scope-note' },
+            el('span', { className: 'muted small-meta', textContent: t('envCapacityScopeBanner') }),
+            el('a', {
+              className: 'link small-link',
+              href: '/servers?tab=capacity',
+              'data-nav-path': '/servers?tab=capacity',
+              textContent: t('envOpenTargetCapacityLink'),
+            })
+          );
+        }
+
         const panel = el('div', {
           className: 'env-tabpanel',
           id: `env-panel-${group.id}`,
@@ -524,6 +342,7 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
           'aria-labelledby': `env-tab-${group.id}`,
         },
         el('h3', { className: 'env-panel-heading', textContent: t(group.titleKey) }),
+        groupScopeNote,
         grid);
 
         tabSpecs.push({
@@ -799,5 +618,5 @@ export async function renderBridgeView(root, { registerCleanup, isStale = () => 
     }
   }
 
-  await Promise.all([loadVersion(false), loadEnv()]);
+  await loadEnv();
 }

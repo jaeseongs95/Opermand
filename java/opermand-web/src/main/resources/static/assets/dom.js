@@ -281,3 +281,119 @@ export function mountInspectorPanel(slot, {
   heading.focus();
   return () => closePanel({ restoreFocus: false });
 }
+
+export function mountStepUpPrompt(feedbackSlot, {
+  authMode = 'token',
+  reauth,
+  retryFn,
+  isStale = () => false,
+} = {}) {
+  if (!feedbackSlot) return;
+  if (authMode === 'oidc') {
+    feedbackSlot.replaceChildren(
+      el('div', { className: 'alert error', role: 'alert' },
+        el('p', { textContent: t('stepUpOidcHint') }),
+        el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction') })
+      )
+    );
+    feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+  const tokenInput = el('input', {
+    type: 'password',
+    placeholder: t('stepUpTokenPlaceholder'),
+    'aria-label': t('stepUpTokenPlaceholder'),
+  });
+  const verifyBtn = el('button', {
+    type: 'button',
+    className: 'btn small',
+    textContent: t('stepUpVerifyBtn'),
+  });
+  const runVerify = () => void runLocked(verifyBtn, async () => {
+    try {
+      await reauth(tokenInput.value);
+      await retryFn();
+    } catch (reauthErr) {
+      if (!isStale()) {
+        feedbackSlot.replaceChildren(alertBox('error', reauthErr.message));
+      }
+    }
+  });
+  verifyBtn.addEventListener('click', runVerify);
+  attachImeSafeEnter(tokenInput, runVerify);
+  feedbackSlot.replaceChildren(
+    el('div', { className: 'alert error', role: 'alert' },
+      el('p', { textContent: t('stepUpRequiredHint') }),
+      el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
+    )
+  );
+  feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+}
+
+export function createReadinessPoller({
+  root,
+  feedbackSlot,
+  probeSession,
+  onOnline,
+  isStale = () => false,
+  intervalMs = 2000,
+  maxAttempts = 30,
+} = {}) {
+  let pollTimer = null;
+  let pollInFlight = false;
+
+  function stop() {
+    if (pollTimer) {
+      globalThis.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    pollInFlight = false;
+  }
+
+  function start({ initialMessage = t('restartPolling'), onlineMessage = t('restartOnline') } = {}) {
+    stop();
+    let attempts = 0;
+    const statusMsg = alertBox('info', initialMessage);
+    feedbackSlot.replaceChildren(statusMsg);
+
+    pollTimer = globalThis.setInterval(async () => {
+      if (pollInFlight) return;
+      attempts++;
+      if (!root.isConnected || isStale()) {
+        stop();
+        return;
+      }
+      if (attempts > maxAttempts) {
+        stop();
+        const retryBtn = el('button', {
+          type: 'button',
+          className: 'btn secondary small',
+          textContent: t('checkReadinessAgain'),
+          onClick: () => start({ initialMessage, onlineMessage }),
+        });
+        feedbackSlot.replaceChildren(
+          alertBox('error', t('restartTimeout')),
+          el('div', { className: 'actions' }, retryBtn)
+        );
+        return;
+      }
+      statusMsg.textContent = t('readinessProgress', { attempt: attempts, max: maxAttempts });
+      pollInFlight = true;
+      try {
+        const s = await probeSession();
+        if (s && typeof s.authenticated === 'boolean' && !isStale()) {
+          stop();
+          feedbackSlot.replaceChildren(alertBox('success', onlineMessage));
+          showToast(onlineMessage, 'success');
+          await onOnline?.();
+        }
+      } catch {
+        // Still restarting; keep polling cleanly.
+      } finally {
+        pollInFlight = false;
+      }
+    }, intervalMs);
+  }
+
+  return { start, stop };
+}

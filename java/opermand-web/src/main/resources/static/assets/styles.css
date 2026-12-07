@@ -1499,30 +1499,67 @@ tbody tr:hover {
   }
 }
 
-.pref-theme-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 8px;
-  margin-bottom: 14px;
+.version-badge-link {
+  text-decoration: none;
+  cursor: pointer;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
 }
 
-.pref-theme-card {
+.version-badge-link:hover,
+.version-badge-link:focus-visible {
+  opacity: 0.88;
+  text-decoration: underline;
+}
+
+.env-scope-note {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--line-strong);
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface-2);
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 13.5px;
 }
 
-.pref-theme-card.is-selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
   color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.link-btn:hover,
+.link-btn:focus-visible {
+  text-decoration: underline;
+}
+
+.updates-version-tiles {
+  margin: 12px 0;
+}
+
+.updates-checked-meta {
+  margin: 4px 0 12px;
+}
+
+.updates-cta-row {
+  margin-top: 12px;
+}
+
+.updates-guide-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
 }
 
 .sessions-page-header .page-header {

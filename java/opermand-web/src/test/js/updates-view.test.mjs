@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+class FakeElement {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.attributes = new Map();
+    this.dataset = {};
+    this.disabled = false;
+    this.isConnected = true;
+    this.listeners = new Map();
+    this.value = '';
+    this.textContent = '';
+    this.className = '';
+    this.hidden = false;
+  }
+
+  setAttribute(k, v) {
+    this.attributes.set(k, String(v));
+    if (k === 'value') this.value = String(v);
+    if (k === 'id') this.id = String(v);
+    if (k === 'hidden') this.hidden = true;
+  }
+  getAttribute(k) { return this.attributes.get(k) ?? null; }
+  removeAttribute(k) {
+    this.attributes.delete(k);
+    if (k === 'hidden') this.hidden = false;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  async click() {
+    for (const fn of this.listeners.get('click') || []) {
+      await fn({ preventDefault: () => {} });
+    }
+  }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = [...nodes]; }
+  scrollIntoView() {}
+  focus() {}
+  queryAll(pred) {
+    const out = [];
+    const walk = node => {
+      if (!(node instanceof FakeElement)) return;
+      if (pred(node)) out.push(node);
+      for (const ch of node.children) walk(ch);
+    };
+    walk(this);
+    return out;
+  }
+}
+
+globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
+globalThis.document = {
+  createElement: tag => new FakeElement(tag),
+  createTextNode: text => ({ textContent: String(text) }),
+  getElementById: () => null,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+};
+
+const { renderUpdatesView } = await import('../../main/resources/static/assets/updates-view.js');
+
+function jsonResponse(obj, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: k => k.toLowerCase() === 'content-type' ? 'application/json' : null },
+    async json() { return obj; },
+    async text() { return JSON.stringify(obj); },
+  };
+}
+
+test('renderUpdatesView shows versions, supports two-step confirmation, step-up reauth, and refresh', async () => {
+  const calls = [];
+  let updateAttempt = 0;
+  let notifiedVersion = null;
+  let cleanupFn = null;
+
+  globalThis.fetch = async (url, opts) => {
+    const method = opts?.method || 'GET';
+    calls.push({ method, url, body: opts?.body ? JSON.parse(opts.body) : null });
+    if (method === 'GET' && url.startsWith('/api/version')) {
+      return jsonResponse({
+        currentVersion: '4.3.2',
+        latestVersion: '4.4.0',
+        updateAvailable: true,
+        status: 'update_available',
+        releaseUrl: 'https://github.com/jaeseongs95/Opermand/releases/tag/v4.4.0',
+        checkedAt: '2026-12-06T12:00:00Z',
+        selfUpdateSupported: true,
+        selfUpdateReason: null,
+      });
+    }
+    if (method === 'POST' && url === '/api/version/update') {
+      updateAttempt++;
+      if (updateAttempt === 1) {
+        return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED', detail: 'Reauth required' }, 403);
+      }
+      return jsonResponse({ status: 'RESTARTING', fromVersion: '4.3.2', toVersion: '4.4.0', restartScheduled: true });
+    }
+    if (method === 'POST' && url === '/api/session/reauth') {
+      return jsonResponse({ ok: true, csrfToken: 'fresh-csrf' });
+    }
+    if (method === 'GET' && url === '/api/session') {
+      return jsonResponse({ authenticated: true, mode: 'token' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  await renderUpdatesView(root, {
+    registerCleanup: fn => { cleanupFn = fn; },
+    session: { mode: 'token' },
+    onVersionUpdated: ver => { notifiedVersion = ver; },
+  });
+
+  assert.equal(notifiedVersion?.latestVersion, '4.4.0');
+  const applyBtn = root.queryAll(n => n.id === 'updates-apply-btn')[0];
+  const cancelBtn = root.queryAll(n => n.id === 'updates-cancel-btn')[0];
+  assert.ok(applyBtn);
+  assert.equal(cancelBtn.hidden, true);
+
+  // First click enters confirmation state without calling /api/version/update
+  await applyBtn.click();
+  assert.equal(cancelBtn.hidden, false);
+  assert.equal(calls.some(c => c.url === '/api/version/update'), false);
+
+  // Cancel resets confirmation state cleanly
+  await cancelBtn.click();
+  assert.equal(cancelBtn.hidden, true);
+  assert.equal(applyBtn.textContent, 'Update now');
+
+  // Two clicks trigger update -> step-up prompt -> token reauth -> retry succeeds
+  await applyBtn.click();
+  await applyBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  const tokenInput = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'password')[0];
+  const verifyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(tokenInput && verifyBtn);
+  tokenInput.value = 'admin-secret-token';
+  await verifyBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(calls.filter(c => c.url === '/api/version/update').length, 2);
+  assert.equal(calls.some(c => c.url === '/api/session/reauth'), true);
+  cleanupFn?.();
+
+  // Manual check triggers ?refresh=1
+  const checkBtn = root.queryAll(n => n.id === 'updates-check-btn')[0];
+  await checkBtn.click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(calls.some(c => c.url === '/api/version?refresh=1'), true);
+});
+
+test('renderUpdatesView explains unsupported self-update environments, blocks unsafe release URLs, and handles fetch errors', async () => {
+  globalThis.fetch = async () => jsonResponse({
+    currentVersion: '4.3.2',
+    latestVersion: '4.4.0',
+    updateAvailable: true,
+    status: 'update_available',
+    releaseUrl: 'javascript:alert(1)',
+    checkedAt: '2026-12-06T12:00:00Z',
+    selfUpdateSupported: false,
+    selfUpdateReason: 'WINDOWS_SERVICE_MANUAL_UPDATE',
+  });
+
+  const root = new FakeElement('div');
+  await renderUpdatesView(root);
+  assert.equal(root.queryAll(n => n.id === 'updates-apply-btn').length, 0);
+  assert.equal(root.queryAll(n => n.id === 'updates-notes-link').length, 0);
+  assert.equal(
+    root.queryAll(n => (n.textContent || '').includes('Windows Service installations must be updated manually.')).length > 0,
+    true
+  );
+
+  globalThis.fetch = async () => { throw new Error('network down'); };
+  let errNotified = false;
+  await renderUpdatesView(root, { onVersionUpdated: v => { errNotified = Boolean(v?.__error); } });
+  assert.equal(errNotified, true);
+  assert.equal(root.queryAll(n => (n.textContent || '').includes('Version unavailable')).length > 0, true);
+});

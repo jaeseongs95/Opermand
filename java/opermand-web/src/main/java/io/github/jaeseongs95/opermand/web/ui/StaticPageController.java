@@ -24,12 +24,14 @@ public class StaticPageController {
 
     private static final MediaType TEXT_HTML_UTF8 = new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8);
     private static final MediaType TEXT_JAVASCRIPT_UTF8 = new MediaType("text", "javascript", StandardCharsets.UTF_8);
+    private static final MediaType IMAGE_X_ICON = new MediaType("image", "x-icon");
     private static final String SHELL_CSP =
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
             + "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
     private final Resource indexHtml = new ClassPathResource("static/index.html");
     private final Resource appJs = new ClassPathResource("static/app.js");
+    private final Resource faviconIco = new ClassPathResource("static/favicon.ico");
     private final SourceOffer sourceOffer;
 
     public StaticPageController() {
@@ -49,6 +51,7 @@ public class StaticPageController {
         "/",
         "/settings",
         "/bridge",
+        "/updates",
         "/preferences",
         "/servers",
         "/history",
@@ -63,6 +66,14 @@ public class StaticPageController {
             .contentType(TEXT_HTML_UTF8)
             .headers(shellHeaders())
             .body(indexHtml);
+    }
+
+    @GetMapping("/favicon.ico")
+    public ResponseEntity<Resource> favicon() {
+        return ResponseEntity.ok()
+            .contentType(IMAGE_X_ICON)
+            .headers(assetHeaders())
+            .body(faviconIco);
     }
 
     @GetMapping("/app.js")
