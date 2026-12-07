@@ -108,11 +108,7 @@ public final class ResidentDaemon implements Closeable {
         try {
             this.executor.execute(this::watchLoop);
         } catch (RuntimeException | Error ex) {
-            try {
-                this.ipcServer.close();
-            } catch (IOException closeEx) {
-                ex.addSuppressed(closeEx);
-            }
+            DaemonStateStore.closeQuietly(this.ipcServer, ex);
             throw ex;
         }
     }
@@ -139,11 +135,7 @@ public final class ResidentDaemon implements Closeable {
                 stateDir, routeConfig, observer, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store
             ));
         } catch (RuntimeException | Error ex) {
-            try {
-                store.close();
-            } catch (IOException closeEx) {
-                ex.addSuppressed(closeEx);
-            }
+            DaemonStateStore.closeQuietly(store, ex);
             throw ex;
         }
     }

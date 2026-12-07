@@ -1873,8 +1873,22 @@ class ResidentDaemonAndRelayTest {
             assertThat(reopened.currentSeq()).isZero();
         }
 
-        // 2. ResidentDaemon.tryStart() failing inside constructor (e.g. executor rejecting watchLoop)
-        //    MUST close both ipcServer and the opened DaemonStateStore so daemon.lock is not leaked.
+        // 1b. IOException during recover() (invalid UTF-8 bytes in state.1.snap trigger MalformedInputException)
+        //     releases daemon.lock cleanly and throws UncheckedIOException without leaking.
+        Path ioFailDir = dir.resolve("io-fail-state");
+        Files.createDirectories(ioFailDir);
+        Path invalidUtf8Snap = ioFailDir.resolve("state.1.snap");
+        Files.write(invalidUtf8Snap, new byte[] {(byte) 0xFF, (byte) 0xFE, (byte) 0x80});
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(ioFailDir, JSON, clock, fs))
+            .isInstanceOf(java.io.UncheckedIOException.class);
+        Files.delete(invalidUtf8Snap);
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(ioFailDir, JSON, clock, fs).orElseThrow()) {
+            assertThat(reopened.currentSeq()).isZero();
+        }
+
+        // 2. ResidentDaemon.tryStart() failing inside constructor AFTER DaemonIpcServer starts
+        //    (accepting call #1 for IPC accept loop, rejecting call #2 for watchLoop)
+        //    MUST close BOTH ipcServer and the opened DaemonStateStore so daemon.lock is not leaked.
         Path initFailDir = dir.resolve("daemon-init-fail-state");
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(), null);
         StandardEnvironment env = envOf(Map.of());
@@ -1886,14 +1900,19 @@ class ResidentDaemonAndRelayTest {
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
-        org.springframework.core.task.TaskExecutor failingExec = task -> {
-            throw new java.util.concurrent.RejectedExecutionException("simulated executor rejection");
+        SimpleAsyncTaskExecutor delegateExec = new SimpleAsyncTaskExecutor("fail-2nd-");
+        AtomicInteger execCalls = new AtomicInteger();
+        org.springframework.core.task.TaskExecutor failOnWatchLoopExec = task -> {
+            if (execCalls.incrementAndGet() >= 2) {
+                throw new java.util.concurrent.RejectedExecutionException("simulated watchLoop rejection");
+            }
+            delegateExec.execute(task);
         };
         assertThatThrownBy(() -> ResidentDaemon.tryStart(
-            initFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failingExec, JSON
+            initFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failOnWatchLoopExec, JSON
         )).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
 
-        // Lock and store must have been cleanly released -> tryOpen succeeds immediately in the same JVM.
+        // Lock, IPC server, and store must have been cleanly released -> tryOpen succeeds immediately in the same JVM.
         try (DaemonStateStore reopened = DaemonStateStore.tryOpen(initFailDir, JSON, clock, fs).orElseThrow()) {
             assertThat(reopened.currentSeq()).isZero();
         }

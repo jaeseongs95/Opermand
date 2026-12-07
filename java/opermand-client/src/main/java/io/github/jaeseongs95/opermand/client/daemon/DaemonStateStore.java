@@ -92,7 +92,7 @@ public final class DaemonStateStore implements Closeable {
         try {
             recover();
         } catch (IOException | RuntimeException | Error ex) {
-            closeChannelQuietly(this.walChannel, ex);
+            closeQuietly(this.walChannel, ex);
             this.walChannel = null;
             throw ex;
         }
@@ -118,44 +118,31 @@ public final class DaemonStateStore implements Closeable {
             try {
                 lock = ch.tryLock();
             } catch (OverlappingFileLockException ex) {
-                closeLockAndChannelQuietly(null, ch, null);
+                ch.close();
                 return Optional.empty();
             }
             if (lock == null) {
-                closeLockAndChannelQuietly(null, ch, null);
+                ch.close();
                 return Optional.empty();
             }
             return Optional.of(new DaemonStateStore(dir, jsonMapper, clock, fs, ch, lock));
         } catch (IOException ex) {
-            closeLockAndChannelQuietly(lock, ch, ex);
+            closeQuietly(lock, ex);
+            closeQuietly(ch, ex);
             throw new UncheckedIOException("Failed opening daemon state store in " + dir, ex);
         } catch (RuntimeException | Error ex) {
-            closeLockAndChannelQuietly(lock, ch, ex);
+            closeQuietly(lock, ex);
+            closeQuietly(ch, ex);
             throw ex;
         }
     }
 
-    private static void closeLockAndChannelQuietly(FileLock lock, FileChannel channel, Throwable primary) {
-        if (lock != null && lock.isValid()) {
+    static void closeQuietly(AutoCloseable resource, Throwable primary) {
+        if (resource != null) {
             try {
-                lock.release();
-            } catch (IOException ex) {
-                if (primary != null) {
-                    primary.addSuppressed(ex);
-                }
-            }
-        }
-        closeChannelQuietly(channel, primary);
-    }
-
-    private static void closeChannelQuietly(FileChannel channel, Throwable primary) {
-        if (channel != null) {
-            try {
-                channel.close();
-            } catch (IOException ex) {
-                if (primary != null) {
-                    primary.addSuppressed(ex);
-                }
+                resource.close();
+            } catch (Exception ex) {
+                primary.addSuppressed(ex);
             }
         }
     }

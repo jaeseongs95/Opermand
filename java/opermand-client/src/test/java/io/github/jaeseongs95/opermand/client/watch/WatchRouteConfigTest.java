@@ -741,6 +741,7 @@ class WatchRouteConfigTest {
         assertThat(dupServerCfg.matchTool("mcp:broken", null, null)).isEmpty();
         assertThat(dupServerCfg.matchTool("mcp:dup-srv:", null, null)).isEmpty();
         assertThat(dupServerCfg.matchTool("mcp::submit", null, null)).isEmpty();
+        assertThat(dupServerCfg.matchTool("dup-srv/", null, null)).isEmpty();
 
         // 6. Structured server segments MUST take precedence over tool suffix matching and MUST enforce servers pin boundaries
         WatchRouteConfig crossOriginCfg = new WatchRouteConfig(List.of(
