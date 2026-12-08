@@ -26,7 +26,6 @@ import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
@@ -184,7 +183,7 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("a symbolic link in place of a payload is refused by every operation without touching the target (runs where the file store allows symbolic links)")
+    @DisplayName("a symbolic link in place of a payload is refused by read/write/list operations without touching the target, and delete removes only the link (runs where the file store allows symbolic links)")
     void aSymbolicLinkPayloadIsRefused(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
@@ -200,8 +199,11 @@ class FileArtifactPayloadStoreTest {
         assertRefused(() -> read(store, id), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.append(id, 3, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.truncate(id, 2), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
-        assertRefused(() -> store.delete(id), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertThat(Files.isSymbolicLink(link)).isTrue();
+        assertThat(Files.readAllBytes(target)).isEqualTo(before);
+
+        store.delete(id);
+        assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).isFalse();
         assertThat(Files.readAllBytes(target)).isEqualTo(before);
     }
 

@@ -366,19 +366,22 @@ class ArtifactStartupCheckTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("a symbolic link in place of a payload without metadata does not refuse the start: the link is moved to quarantine and the link's target is not touched (runs where the file store allows symbolic links)")
-    void aSymbolicLinkPayloadDoesNotRefuseTheStart() throws IOException {
+    @DisplayName("a symbolic link in place of a payload is refused at start with ARTIFACT_STORAGE_UNSAFE without touching the target (runs where the file store allows symbolic links)")
+    void aSymbolicLinkPayloadIsRefusedAtStart() throws IOException {
         payloads.stored();
         Path target = Files.write(roots.artifacts().getParent().resolve("symlink-target.bin"), new byte[] {9, 9});
         ArtifactId id = new ArtifactId("e".repeat(48));
-        TestStorage.requireOrSkip("links", canLink(roots.artifacts().resolve(id.value()), target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
+        Path link = roots.artifacts().resolve(id.value());
+        TestStorage.requireOrSkip("links", canLink(link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
-        ArtifactReconciliation report = startup.reconcile();
-
-        assertThat(report.quarantined()).containsExactly(id);
-        assertThat(payloads.stored()).isEmpty();
-        assertThat(Files.readAllBytes(target)).isEqualTo(new byte[] {9, 9});
-        Files.delete(target);
+        try {
+            assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+            assertThat(Files.isSymbolicLink(link)).isTrue();
+            assertThat(Files.readAllBytes(target)).isEqualTo(new byte[] {9, 9});
+        } finally {
+            Files.deleteIfExists(link);
+            Files.deleteIfExists(target);
+        }
     }
 
     @Test
