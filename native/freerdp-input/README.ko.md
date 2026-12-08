@@ -1,6 +1,8 @@
 # FreeRDP 전용 입력 경계
 
-FreeRDP 3.32.1 upstream `bf217a504e54cc719880c228e82353382cd7d4fa`의 X11 client만 패치한다. 공개 FreeRDP/WinPR ABI와 RDP wire 형식은 바꾸지 않는다. 기존 X11 모드는 유지하고 `/opermand-input-fd:<n>` 모드에서만 X11 키·포인터·focus 동기화를 차단한다. 렌더링과 MappingNotify는 유지한다. clipboard와 자동 재접속은 꺼진다.
+[English](README.md)
+
+FreeRDP 3.32.2 upstream `97eff6ddfbbfaa8e42a126d362686bd001ff8bdc`의 X11 client만 패치한다. 공개 FreeRDP/WinPR ABI와 RDP wire 형식은 바꾸지 않는다. 기존 X11 모드는 유지하고 `/opermand-input-fd:<n>` 모드에서만 X11 키·포인터·focus 동기화를 차단한다. 렌더링과 MappingNotify는 유지한다. clipboard와 자동 재접속은 꺼진다.
 
 `agni.c`는 같은 RDP mainloop에서만 호출한다. 별도 입력 스레드나 로컬 listener를 만들지 않는다. 상속 AF_UNIX SOCK_STREAM fd를 nonblocking/CLOEXEC로 바꾸고, payload를 완전히 검증한 뒤 최대 32 native calls씩 처리한다. frame/ACK deadline은 5초, 한 배치 dispatch deadline은 10초다. mainloop는 managed mode에서 최대 10ms마다 제어 채널을 진행한다. EOF/취소 때 미전송 입력을 버리고 자신이 누른 key/button만 best effort release한다. 세션 로그오프는 하지 않는다.
 
@@ -21,7 +23,7 @@ ACK scope는 **nativeSend**다. active·SuspendInput·disconnect·필요 callbac
 
 한 fd당 미확정 INPUT은 하나다. duplicate/gap/wrap은 종료한다. ACK 유실 시 unknown으로 종료하며 replay하지 않는다. 별도 BARRIER는 없다.
 
-HELLO body88B: capabilities U32=0x1f, maxPayload U32=9856, maxActions U16=128, maxHeld U16=256, maxTextUnits U32=2048, maxPublicCost U32=4096, maxNativeCalls U32=9344, scope U8=1+reserved3, version U16 세 개(3,32,1)+reservedU16, upstream SHA1 raw20B, patchSHA256 raw32B.
+HELLO body88B: capabilities U32=0x1f, maxPayload U32=9856, maxActions U16=128, maxHeld U16=256, maxTextUnits U32=2048, maxPublicCost U32=4096, maxNativeCalls U32=9344, scope U8=1+reserved3, version U16 세 개(3,32,2)+reservedU16, upstream SHA1 raw20B, patchSHA256 raw32B.
 
 INPUT은 1..128 TLV이며 TLV header는 typeU8/flagsU8=0/reservedU16=0/valueLengthU32다. type1 TEXT는 strictUTF8 1..6144B/1..2048UTF16 units, type2 KEY는 keysymU32+downU8, type3 POINTER는 xU16+yU16+RFBbuttonsU8, type4 내부 RELEASE는 byte01 하나이며 유일한 TLV여야 한다. TEXT는 한글·surrogate pair를 보존하고 LF/Tab을 각 Return/Tab scancode down/up으로 보낸다. NUL/CR/기타 C0·C1 control은 전송 전에 error19로 거절한다. modifier held 상태의 exact TEXT는 error14로 거절한다. horizontal wheel은 이 버전에서 협상 capability를 확인할 수 없어 error9로 거절한다.
 

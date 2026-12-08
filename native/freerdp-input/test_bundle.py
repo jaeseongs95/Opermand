@@ -2,13 +2,14 @@
 """TEST-only artifact packaging regression; never compiles or installs FreeRDP."""
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('builder', ROOT/'scripts/build-freerdp-input.py')
+spec = importlib.util.spec_from_file_location('builder', Path(__file__).resolve().parent / 'build_freerdp_input.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 
@@ -35,7 +36,8 @@ class BundleModes(unittest.TestCase):
             self.assertEqual(entries['runtime/bin/xfreerdp3'].mode, 0o755)
             self.assertEqual(entries['runtime/manifest.json'].mode, 0o644)
             self.assertTrue(all(not item.mode & 0o022 for item in entries.values()))
-            self.assertEqual((source/'overlay').stat().st_mode & 0o777, 0o775)
+            if os.name != 'nt':
+                self.assertEqual((source/'overlay').stat().st_mode & 0o777, 0o775)
 
     def test_symlink_is_rejected_instead_of_followed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -43,8 +45,13 @@ class BundleModes(unittest.TestCase):
             runtime, source = base/'runtime', base/'source'
             runtime.mkdir(); source.mkdir()
             (runtime/'manifest.json').write_text('{"files":[]}')
-            (source/'target').write_text('public fixture')
-            (source/'link').symlink_to('target')
+            if os.name == 'nt':
+                real_dir = base/'real-target'
+                real_dir.mkdir()
+                subprocess.run(['cmd.exe', '/c', 'mklink', '/J', str(source/'link'), str(real_dir)], check=True, capture_output=True)
+            else:
+                (source/'target').write_text('public fixture')
+                (source/'link').symlink_to('target')
             with self.assertRaisesRegex(RuntimeError, 'non-regular entry'):
                 builder.write_bundle(base/'bundle.tgz', runtime, source)
 

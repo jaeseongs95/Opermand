@@ -35,7 +35,7 @@ def main():
     args=parser.parse_args()
     repo=pathlib.Path(args.repo).resolve();out=pathlib.Path(args.output).resolve()
     out.mkdir(parents=True,exist_ok=False)
-    compiler=['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-Wno-misleading-indentation',
+    compiler=['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror',
               '-fsanitize=address,undefined','-fno-omit-frame-pointer','-Wl,--wrap=send',
               '-I','native/freerdp-input','native/freerdp-input/test_agni.c',
               'native/freerdp-input/agni.c','-o','protocol-test']

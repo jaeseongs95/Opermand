@@ -5,7 +5,7 @@ import hashlib
 import pathlib
 import sys
 
-PIN = 'bf217a504e54cc719880c228e82353382cd7d4fa'
+PIN = '97eff6ddfbbfaa8e42a126d362686bd001ff8bdc'
 
 def apply(source, output):
     source, output = pathlib.Path(source), pathlib.Path(output)

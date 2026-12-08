@@ -132,6 +132,6 @@ int xf_agni_option(int *argc, char **argv)
 void xf_agni_capabilities(void)
 {
     puts("{\"protocol\":\"opermand-native-input/"
-         "1\",\"upstreamCommit\":\"bf217a504e54cc719880c228e82353382cd7d4fa\",\"patchDigest\":"
+         "1\",\"upstreamCommit\":\"97eff6ddfbbfaa8e42a126d362686bd001ff8bdc\",\"patchDigest\":"
          "\"" AGNI_PATCH_HEX "\"}");
 }
