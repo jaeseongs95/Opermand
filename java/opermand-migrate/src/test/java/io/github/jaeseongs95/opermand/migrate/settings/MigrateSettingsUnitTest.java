@@ -63,16 +63,33 @@ class MigrateSettingsUnitTest {
         assertThat(writer.probe(plan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
         assertThat(writer.write(plan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
 
-        Path injectedPath = (Path) java.lang.reflect.Proxy.newProxyInstance(
-            Path.class.getClassLoader(),
-            new Class<?>[] {Path.class},
-            (proxy, method, args) -> switch (method.getName()) {
-                case "toAbsolutePath" -> proxy;
-                case "toString" -> "bad\ndata";
-                default -> null;
-            });
-        SettingsPlan injectedDirPlan = new SettingsPlanner().plan(envFile, tempDir.resolve("bad-out.env"), injectedPath);
-        assertThat(injectedDirPlan.hasProblems()).isTrue();
+        for (String badDir : List.of("bad\ndata", "bad\rdata", "bad\0data")) {
+            Path injectedPath = (Path) java.lang.reflect.Proxy.newProxyInstance(
+                Path.class.getClassLoader(),
+                new Class<?>[] {Path.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "toAbsolutePath" -> proxy;
+                    case "toString" -> badDir;
+                    default -> null;
+                });
+            SettingsPlan injectedDirPlan = new SettingsPlanner().plan(envFile, tempDir.resolve("bad-out.env"), injectedPath);
+            assertThat(injectedDirPlan.hasProblems()).isTrue();
+            assertThat(injectedDirPlan.problems()).anyMatch(p -> "SETTINGS_TARGET".equals(p.code()));
+        }
+
+        // BRIDGE_CONFIG_PATH pointing to an existing directory reports non-regular profile file
+        Path profileDir = Files.createDirectories(tempDir.resolve("profile-dir"));
+        Path dirProfileEnv = tempDir.resolve("dir-profile.env");
+        Files.writeString(dirProfileEnv, "BRIDGE_CONFIG_PATH=" + profileDir.toString().replace('\\', '/') + "\n", StandardCharsets.UTF_8);
+        SettingsPlan dirProfilePlan = new SettingsPlanner().plan(dirProfileEnv, tempDir.resolve("dir-profile-out.env"), tempDir.resolve("data"));
+        assertThat(dirProfilePlan.hasProblems()).isFalse();
+        assertThat(dirProfilePlan.notes()).anyMatch(n -> n.contains("names no regular file here"));
+
+        // Passing an existing directory as the 2.x environment file surfaces an IOException read problem
+        Path dirAsEnv = Files.createDirectories(tempDir.resolve("dir-as-env"));
+        SettingsPlan unreadableEnvPlan = new SettingsPlanner().plan(dirAsEnv, tempDir.resolve("unreadable-out.env"), tempDir.resolve("data"));
+        assertThat(unreadableEnvPlan.hasProblems()).isTrue();
+        assertThat(unreadableEnvPlan.problems()).anyMatch(p -> "SETTINGS_FILE".equals(p.code()) && p.message().contains("cannot be read"));
     }
 
     @Test

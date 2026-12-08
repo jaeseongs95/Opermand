@@ -248,6 +248,93 @@ class ResidentDaemonBoundaryTest {
     }
 
     @Test
+    @DisplayName("ResidentDaemon ignores blank persisted watch identifiers and handles null/blank item ids and keys during UNCHANGED updates")
+    void applyBatchResultsHandlesBlankPersistedFieldsAndNullOrBlankItemIdentifiers(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("batch-blank-state");
+        SafeFilesystem fs = new SafeFilesystem();
+        fs.ensureOwnerDirectory(stateDir);
+
+        String keyWithBlankId = "blank_id_watch_key_0001";
+        String idWithBlankKey = "6".repeat(48);
+        fs.writeAtomicFsync(stateDir.resolve("state.1.snap"), """
+            {
+              "schemaVersion": 1,
+              "generation": 1,
+              "nextSeq": 0,
+              "watches": [
+                {
+                  "watchId": "w-blank-id", "routeName": "prod", "host": "claude-code", "sessionId": "%s",
+                  "requestId": "   ", "operationKey": "%s", "target": "srv", "lastSeenVersion": 0,
+                  "status": "ACTIVE", "createdAt": "2026-12-06T08:00:00Z",
+                  "updatedAt": "2026-12-06T08:00:00Z", "expiresAt": "2026-12-07T08:00:00Z"
+                },
+                {
+                  "watchId": "w-blank-key", "routeName": "prod", "host": "claude-code", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": "   ", "target": "srv", "lastSeenVersion": 0,
+                  "status": "ACTIVE", "createdAt": "2026-12-06T08:00:00Z",
+                  "updatedAt": "2026-12-06T08:00:00Z", "expiresAt": "2026-12-07T08:00:00Z"
+                }
+              ],
+              "notices": []
+            }
+            """.formatted(SESSION_ID, keyWithBlankId, SESSION_ID, idWithBlankKey));
+
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "PROD_TOK", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment env = envOf(Map.of("PROD_TOK", "tok"));
+
+        AtomicInteger round = new AtomicInteger();
+        OperationObserver obs = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                if (w != 10L) {
+                    return new BatchWatchResult(true, List.of(), false);
+                }
+                int r = round.getAndIncrement();
+                if (r == 0) {
+                    return new BatchWatchResult(true, List.of(
+                        new BatchWatchItemResult(null, keyWithBlankId, "UNCHANGED", 5L, null),
+                        new BatchWatchItemResult(null, "   ", "UNCHANGED", 9L, null),
+                        new BatchWatchItemResult("9".repeat(48), null, "UNCHANGED", 9L, null)
+                    ), false);
+                }
+                return new BatchWatchResult(true, List.of(
+                    new BatchWatchItemResult("   ", keyWithBlankId, "UNCHANGED", 7L, null)
+                ), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-blank-");
+        exec.setVirtualThreads(true);
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, cfg, obs, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().activeWatches())
+                .filteredOn(w -> "w-blank-id".equals(w.watchId()))
+                .singleElement()
+                .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
+                .isEqualTo(5L);
+            assertThat(daemon.store().activeWatches())
+                .filteredOn(w -> "w-blank-key".equals(w.watchId()))
+                .singleElement()
+                .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
+                .isEqualTo(0L);
+
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().activeWatches())
+                .filteredOn(w -> "w-blank-id".equals(w.watchId()))
+                .singleElement()
+                .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
+                .isEqualTo(7L);
+        }
+    }
+
+    @Test
     @DisplayName("ResidentDaemon legacy observe retains ACTIVE watches on retryable, 404, and 409 errors and abandons on non-retryable 403")
     void legacyPollErrorClassificationBoundaries(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("legacy-err-state");

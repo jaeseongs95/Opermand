@@ -3,7 +3,9 @@ package io.github.jaeseongs95.opermand.server.keychain;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
@@ -106,6 +108,80 @@ class LinuxSecretToolKeychainTest {
         assertThat(output.exitCode()).isZero();
         assertThat(output.truncated()).isFalse();
         assertThat(output.stdout().trim()).isEqualTo("unix:path=/tmp/test-dbus-bus");
+
+        LinuxSecretToolKeychain.CommandOutput blankDbus = LinuxSecretToolKeychain.runProcess(
+            List.of(javaBin, "-cp", cp, EchoDbusMain.class.getName()),
+            5L,
+            "   "
+        );
+        assertThat(blankDbus.timedOut()).isFalse();
+        assertThat(blankDbus.exitCode()).isZero();
+        assertThat(blankDbus.stdout()).doesNotContain("   ");
+    }
+
+    @Test
+    @DisplayName("readBoundedOutput flags straddling chunk overflow and preserves non-truncated status on zero-byte reads at exact cap")
+    void readBoundedOutputHandlesStraddlingChunkAndZeroReadAtExactCap() throws Exception {
+        InputStream straddling = new InputStream() {
+            private int calls;
+
+            @Override
+            public int read() {
+                return -1;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                calls++;
+                if (calls == 1) {
+                    int n = Math.min(10, len);
+                    Arrays.fill(b, off, off + n, (byte) 'a');
+                    return n;
+                }
+                if (calls <= 33) {
+                    Arrays.fill(b, off, off + len, (byte) 'b');
+                    return len;
+                }
+                return -1;
+            }
+        };
+        LinuxSecretToolKeychain.BoundedOutput overflow = LinuxSecretToolKeychain.readBoundedOutput(straddling);
+        assertThat(overflow.truncated()).isTrue();
+        assertThat(overflow.text()).hasSize(128 * 1024).startsWith("aaaaaaaaaa");
+
+        InputStream exactCapWithZeroRead = new InputStream() {
+            private int calls;
+
+            @Override
+            public int read() {
+                return -1;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                calls++;
+                if (calls <= 32) {
+                    Arrays.fill(b, off, off + len, (byte) 'c');
+                    return len;
+                }
+                if (calls == 33) {
+                    return 0;
+                }
+                return -1;
+            }
+        };
+        LinuxSecretToolKeychain.BoundedOutput exact = LinuxSecretToolKeychain.readBoundedOutput(exactCapWithZeroRead);
+        assertThat(exact.truncated()).isFalse();
+        assertThat(exact.text()).hasSize(128 * 1024);
+    }
+
+    @Test
+    @DisplayName("Default constructor fails closed when no unlocked session D-Bus secret-tool backend is reachable")
+    void defaultConstructorFailsClosedWithoutReachableSecretService() {
+        MockEnvironment env = new MockEnvironment().withProperty("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/opermand-test-bus");
+        LinuxSecretToolKeychain keychain = new LinuxSecretToolKeychain(env);
+        KeychainLookupResult result = keychain.lookup("opermand-test-service", "opermand-test-account");
+        assertThat(result).isNotInstanceOf(KeychainLookupResult.Found.class);
     }
 
     public static final class EchoDbusMain {

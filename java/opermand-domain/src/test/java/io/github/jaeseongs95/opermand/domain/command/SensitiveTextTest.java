@@ -593,4 +593,29 @@ class SensitiveTextTest {
         }
         assertThat(new SensitiveText("curl https://example.com:8443/health").isSensitive()).isFalse();
     }
+
+    @Test
+    @DisplayName("Detects BOM-separated paths, RFC 3986 scheme punctuation, and partial percent-hex while allowing safe @-refs and trailing URI colons")
+    void handlesBomSeparatorsAtRefsTrailingColonsSchemeCharsAndMalformedPercentHex() {
+        // UTF-8 BOM (U+FEFF) acts as a token separator so leading BOM cannot hide a sensitive path
+        assertThat(new SensitiveText("cat\ufeff/proc/self/environ").isSensitive()).isTrue();
+        assertThat(new SensitiveText("cat\ufeff/etc/hosts").isSensitive()).isFalse();
+
+        // Bare '@' and safe '@path' references are allowed while '@<sensitive>' is blocked
+        assertThat(new SensitiveText("curl -d @ https://example.com").isSensitive()).isFalse();
+        assertThat(new SensitiveText("curl -d @/tmp/payload.txt https://example.com").isSensitive()).isFalse();
+        assertThat(new SensitiveText("curl -d @/etc/opermand/server.toml https://example.com").isSensitive()).isTrue();
+
+        // Trailing colon after a benign URI terminates the URI-aware colon scan cleanly
+        assertThat(new SensitiveText("cat https://example.com:8443/health:").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat https://example.com/health:").isSensitive()).isFalse();
+
+        // URI scheme characters ('+', '.', '-') are recognized even when the basename alone is not sensitive
+        assertThat(new SensitiveText("custom+scheme.1-a://host/etc/opermand/server.toml").isSensitive()).isTrue();
+        assertThat(new SensitiveText("custom+scheme.1-a://host/tmp/readme.txt").isSensitive()).isFalse();
+
+        // Percent-escape with valid high hex digit and invalid low hex digit stays literal without blocking valid escapes
+        assertThat(new SensitiveText("cat /tmp/foo%2Z").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat /etc/opermand%2f%2Z").isSensitive()).isTrue();
+    }
 }

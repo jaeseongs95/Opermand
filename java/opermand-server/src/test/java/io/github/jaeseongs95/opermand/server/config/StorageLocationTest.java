@@ -86,6 +86,29 @@ class StorageLocationTest {
                 .isInstanceOf(UnsafeStorageException.class);
         }
         assertThat(StorageLocationValidator.isUncOrDevicePath(dir.toString())).isFalse();
+        assertThat(StorageLocationValidator.isUncOrDevicePath(null)).isFalse();
+        assertThat(StorageLocationValidator.isUncOrDevicePath("")).isFalse();
+        assertThat(StorageLocationValidator.isUncOrDevicePath("a")).isFalse();
+        assertThat(StorageLocationValidator.isUncOrDevicePath("/")).isFalse();
+        assertThat(StorageLocationValidator.isUncOrDevicePath("\\")).isFalse();
+        assertThat(StorageLocationValidator.isUncOrDevicePath("/var/lib/opermand")).isFalse();
+        assertThat(StorageLocationValidator.isUncOrDevicePath("\\relative\\path")).isFalse();
+    }
+
+    @Test
+    @DisplayName("validate(String) rejects null or blank values and trims valid local directory strings")
+    void validatesRawStringDataDir(@TempDir Path dir) {
+        StorageLocationValidator validator = new StorageLocationValidator();
+        assertThatThrownBy(() -> validator.validate((String) null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be blank");
+        assertThatThrownBy(() -> validator.validate("   "))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be blank");
+
+        StorageLocationValidator.CheckResult result = validator.validate("  " + dir.resolve("trimmed-child") + "  ");
+        assertThat(result.posixSupported() || result.aclSupported()).isTrue();
+        assertThat(result.networkFilesystem()).isFalse();
     }
 
     private static final class SyntheticFileStore extends FileStore {

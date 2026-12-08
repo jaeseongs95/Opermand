@@ -425,6 +425,28 @@ class ServerConfigCoverageTest {
             .isInstanceOf(UncheckedIOException.class);
     }
 
+    @Test
+    @DisplayName("SystemdEnvCodec handles non-strict invalid keys, null/control/delimiter value formatting, 2-arg unquote, and empty key rejection")
+    void systemdEnvCodecBoundaries() {
+        SystemdEnvCodec codec = new SystemdEnvCodec();
+
+        Map<String, String> lenient = codec.parse("BAD KEY=skip\n   =empty\nGOOD_KEY=ok\n", false);
+        assertThat(lenient).containsExactlyEntriesOf(Map.of("GOOD_KEY", "ok"));
+
+        assertThat(codec.formatValue(null)).isEmpty();
+        assertThat(codec.formatValue("a;b")).isEqualTo("\"a;b\"");
+        assertThat(codec.formatValue("a$b")).isEqualTo("\"a$b\"");
+        assertThat(codec.formatValue("a\rb\nc")).isEqualTo("\"a\\rb\\nc\"");
+
+        assertThat(codec.unquote("\"a\\rb\\nc\"", 1)).isEqualTo("a\rb\nc");
+        assertThatThrownBy(() -> codec.unquote("\"unterminated", 7))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 7");
+
+        assertThat(codec.isSafeEnvKey("")).isFalse();
+        assertThat(codec.isSafeEnvKey("VALID_KEY.1-a")).isTrue();
+    }
+
     private static ByteArrayInputStream stream(String text) {
         return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
     }

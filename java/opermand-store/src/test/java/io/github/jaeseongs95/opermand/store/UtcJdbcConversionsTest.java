@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -159,5 +162,55 @@ class UtcJdbcConversionsTest {
         Mockito.verify(delegateRs).getObject("updated_at", LocalDateTime.class);
         Mockito.verify(delegateRs).getObject("name");
         Mockito.verify(delegateRs).getObject("unknown_col");
+    }
+
+    @Test
+    @DisplayName("Proxy handlers enforce Object-method defaults, arity checks on getConnection/getStatement, and non-proxy fallbacks")
+    void proxyHandlersEnforceObjectMethodAndFallbackContracts() throws Throwable {
+        DataSource delegateDs = Mockito.mock(DataSource.class);
+        Connection delegateConn = Mockito.mock(Connection.class);
+        CallableStatement delegateCall = Mockito.mock(CallableStatement.class);
+        PreparedStatement delegatePs = Mockito.mock(PreparedStatement.class);
+        ResultSet delegateRs = Mockito.mock(ResultSet.class);
+
+        Mockito.when(delegateDs.getConnection()).thenReturn(delegateConn);
+        Mockito.when(delegateConn.prepareCall("{call demo()}")).thenReturn(delegateCall);
+        Mockito.when(delegateConn.prepareStatement("SELECT 1")).thenReturn(delegatePs);
+        Mockito.when(delegateCall.executeQuery()).thenReturn(delegateRs);
+
+        try (UtcJdbcConversions.UtcTimestampDataSource ds = new UtcJdbcConversions.UtcTimestampDataSource(delegateDs)) {
+            Connection conn = ds.getConnection();
+            CallableStatement call = conn.prepareCall("{call demo()}");
+            ResultSet rs = call.executeQuery();
+
+            InvocationHandler connHandler = Proxy.getInvocationHandler(conn);
+            Method equalsMethod = Object.class.getMethod("equals", Object.class);
+            assertThat(connHandler.invoke(conn, equalsMethod, null)).isEqualTo(Boolean.FALSE);
+            assertThat(connHandler.invoke(conn, equalsMethod, new Object[0])).isEqualTo(Boolean.FALSE);
+
+            Method getClassMethod = Object.class.getMethod("getClass");
+            assertThat(connHandler.invoke(conn, getClassMethod, null)).isEqualTo(delegateConn.getClass());
+
+            Method prepareStmtMethod = Connection.class.getMethod("prepareStatement", String.class);
+            PreparedStatement fallbackPs = (PreparedStatement) connHandler.invoke(
+                new Object(), prepareStmtMethod, new Object[] {"SELECT 1"});
+            assertThat(fallbackPs.getConnection()).isSameAs(delegateConn);
+
+            InvocationHandler stmtHandler = Proxy.getInvocationHandler(call);
+            Method getConnMethod = Statement.class.getMethod("getConnection");
+            assertThat(stmtHandler.invoke(call, getConnMethod, new Object[0])).isSameAs(conn);
+            assertThatThrownBy(() -> stmtHandler.invoke(call, getConnMethod, new Object[] {"unexpected"}))
+                .isInstanceOf(IllegalArgumentException.class);
+
+            Method executeQueryMethod = PreparedStatement.class.getMethod("executeQuery");
+            ResultSet fallbackRs = (ResultSet) stmtHandler.invoke(new Object(), executeQueryMethod, null);
+            assertThat(fallbackRs.getStatement()).isSameAs(delegateCall);
+
+            InvocationHandler rsHandler = Proxy.getInvocationHandler(rs);
+            Method getStmtMethod = ResultSet.class.getMethod("getStatement");
+            assertThat(rsHandler.invoke(rs, getStmtMethod, new Object[0])).isSameAs(call);
+            assertThatThrownBy(() -> rsHandler.invoke(rs, getStmtMethod, new Object[] {"unexpected"}))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

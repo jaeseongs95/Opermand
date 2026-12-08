@@ -1837,6 +1837,136 @@ class AdminControllersCoverageTest {
         }
     }
 
+    @Test
+    @DisplayName("HistoryAdminController advances across multiple filtered pages, computes exact resume cursors, and enforces MAX_FILTER_SCAN_PAGES")
+    void exercisesHistoryAdminControllerPaginationResumeAndScanCap() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        InMemoryJournal journal = new InMemoryJournal();
+        AtomicReference<List<Operation>> dataset = new AtomicReference<>(List.of());
+
+        HistoryQuery pagingQuery = new HistoryQuery() {
+            @Override
+            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
+                List<Operation> all = dataset.get();
+                int start = 0;
+                if (after instanceof HistoryCursor.After cursor) {
+                    start = all.size();
+                    for (int i = 0; i < all.size(); i++) {
+                        if (all.get(i).id().equals(cursor.id())) {
+                            start = i + 1;
+                            break;
+                        }
+                    }
+                }
+                int end = Math.min(all.size(), start + pageSize);
+                List<Operation> slice = start < end ? all.subList(start, end) : List.of();
+                HistoryCursor next = end < all.size()
+                    ? new HistoryCursor.After(slice.getLast().createdAt(), slice.getLast().id())
+                    : new HistoryCursor.End();
+                return new HistoryPage(slice, next);
+            }
+
+            @Override
+            public Optional<Operation> publicMetadata(OperationId id) {
+                return dataset.get().stream().filter(o -> o.id().equals(id)).findFirst();
+            }
+        };
+
+        HistoryService historyService = new HistoryService(pagingQuery, source);
+        OperationViewPresenter presenter = new OperationViewPresenter(
+            ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(),
+            new InMemoryArtifactRegistry(), new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(),
+            journal, CLOCK, emptyProvider(), emptyProvider()
+        );
+        AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new HistoryAdminController(historyService, presenter, helper))
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        // Case 1: Multi-page filtered scan (10 matches + 10 noise on page 1, 15 matches on page 2)
+        // Advances past page 1 and fills PAGE_SIZE mid-page 2 (consumed < result.entries().size()) with resume cursor.
+        List<Operation> mixed = new ArrayList<>();
+        for (int i = 0; i < 35; i++) {
+            String cmd = (i < 10 || i >= 20) ? "echo needle-" + i : "echo noise-" + i;
+            mixed.add(completedHistoryOp(0x1000 + i, NOW.minusSeconds(i), defTarget, cmd));
+        }
+        dataset.set(mixed);
+        String multiPageBody = mvc.perform(get("/api/history?q=needle"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries.length()").value(HistoryService.PAGE_SIZE))
+            .andReturn().getResponse().getContentAsString();
+        Operation twentiethMatch = mixed.get(29);
+        assertThat(JSON.readTree(multiPageBody).path("nextCursor").asString(null))
+            .isEqualTo(twentiethMatch.createdAt().toEpochMilli() + ":" + twentiethMatch.id().value());
+
+        // Case 2: Unfiltered page 1 consumes all entries of a full page with more pages following (consumed == size, next is After).
+        String fullWithMoreBody = mvc.perform(get("/api/history"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries.length()").value(HistoryService.PAGE_SIZE))
+            .andReturn().getResponse().getContentAsString();
+        Operation page1Last = mixed.get(19);
+        assertThat(JSON.readTree(fullWithMoreBody).path("nextCursor").asString(null))
+            .isEqualTo(page1Last.createdAt().toEpochMilli() + ":" + page1Last.id().value());
+
+        // Case 3: Exactly PAGE_SIZE entries total with End cursor -> returns PAGE_SIZE entries and null nextCursor.
+        dataset.set(mixed.subList(0, HistoryService.PAGE_SIZE));
+        String exactEndBody = mvc.perform(get("/api/history"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries.length()").value(HistoryService.PAGE_SIZE))
+            .andReturn().getResponse().getContentAsString();
+        assertThat(JSON.readTree(exactEndBody).path("nextCursor").asString(null)).isNull();
+
+        // Case 4: Exhausting MAX_FILTER_SCAN_PAGES (50 pages = 1000 entries) stops bounded scan and returns continuation cursor.
+        List<Operation> manyNoise = new ArrayList<>(1020);
+        for (int i = 0; i < 1020; i++) {
+            manyNoise.add(completedHistoryOp(0x4000 + i, NOW.minusSeconds(i), defTarget, "echo noise-" + i));
+        }
+        dataset.set(manyNoise);
+        String cappedBody = mvc.perform(get("/api/history?q=never-matches"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries.length()").value(0))
+            .andReturn().getResponse().getContentAsString();
+        Operation scannedLast = manyNoise.get(999);
+        String continuation = scannedLast.createdAt().toEpochMilli() + ":" + scannedLast.id().value();
+        assertThat(JSON.readTree(cappedBody).path("nextCursor").asString(null)).isEqualTo(continuation);
+
+        // Following the continuation cursor scans the final page and reaches End (null nextCursor).
+        String finalBody = mvc.perform(get("/api/history?q=never-matches&cursor=" + continuation))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries.length()").value(0))
+            .andReturn().getResponse().getContentAsString();
+        assertThat(JSON.readTree(finalBody).path("nextCursor").asString(null)).isNull();
+    }
+
+    private static Operation completedHistoryOp(int seq, Instant createdAt, ResolvedTarget target, String command) {
+        return Operation.restore(new OperationSnapshot(
+            new OperationId(String.format("%048x", seq)),
+            new RequestKey("hist_page_key_" + String.format("%08d", seq)),
+            new OwnerId("owner"),
+            target.target().id(),
+            target.revision(),
+            OperationKind.COMMAND,
+            new CommandInput(new CommandText(command), new Utf8Text(""), new Utf8Text("")),
+            SHA,
+            createdAt,
+            new Deadline.None(),
+            new ConflictKey.None(),
+            OperationState.COMPLETED,
+            2L,
+            createdAt,
+            ApprovalMode.OWNER,
+            new DecisionRecord.NoDecision(),
+            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, createdAt),
+            RecoveryReason.NONE,
+            new CancellationRequest.NotRequested(),
+            target.target().writeProfile(),
+            AuditState.NONE,
+            null
+        ));
+    }
+
     private static org.springframework.test.web.servlet.ResultActions performAsync(
         MockMvc mvc,
         org.springframework.test.web.servlet.RequestBuilder request

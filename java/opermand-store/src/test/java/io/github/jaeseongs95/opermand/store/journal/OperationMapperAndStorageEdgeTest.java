@@ -58,6 +58,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationSnapshot;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OutcomeCertainty;
 import io.github.jaeseongs95.opermand.domain.operation.OutputState;
+import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.ReconciledAs;
 import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
@@ -70,6 +71,7 @@ import io.github.jaeseongs95.opermand.domain.operation.SignalDelivery;
 import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 import io.github.jaeseongs95.opermand.domain.operation.Truncation;
+import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
@@ -345,6 +347,74 @@ class OperationMapperAndStorageEdgeTest {
         Mockito.when(m.reconciliations.findById(OP_ID_HEX)).thenReturn(Optional.of(diffRecRow));
         assertThatThrownBy(() -> m.storage.persist(beforeRunning, reconciledOp, 2L))
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
+    }
+
+    @Test
+    @DisplayName("OperationStorage.fetchRawBatch loads all four operation kinds, rejects missing child rows, and persistClaim enforces state and version conflicts")
+    void operationStorageFetchRawBatchAllKindsAndPersistClaimGuards() {
+        Mocks m = new Mocks(mapper);
+
+        assertThat(m.storage.fetchRawBatch(List.of())).isEmpty();
+
+        String cmdId = "a".repeat(48);
+        String srcId = "b".repeat(48);
+        String upId = "c".repeat(48);
+        String dlId = "d".repeat(48);
+
+        OperationRow cmdRow = new OperationRow(cmdId, "rk-cmd-1234567890", "owner", "target-1", HEX, OperationKind.COMMAND,
+                OperationState.COMPLETED, 2L, ApprovalMode.AUTOMATIC, "default", null, HEX, null, 1L, T0, T1, T2, T0, T0, T1, null,
+                OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, RecoveryReason.NONE, AuditState.NONE);
+        OperationRow srcRow = new OperationRow(srcId, "rk-src-1234567890", "owner", "target-1", HEX, OperationKind.SOURCE,
+                OperationState.QUEUED, 1L, ApprovalMode.AUTOMATIC, "default", null, HEX, null, 2L, T0, T0, T2, T0, null, null, null,
+                null, null, RecoveryReason.NONE, AuditState.NONE);
+        OperationRow upRow = new OperationRow(upId, "rk-up-12345678901", "owner", "target-1", HEX, OperationKind.UPLOAD,
+                OperationState.QUEUED, 1L, ApprovalMode.AUTOMATIC, "default", null, HEX, null, 3L, T0, T0, T2, T0, null, null, null,
+                null, null, RecoveryReason.NONE, AuditState.NONE);
+        OperationRow dlRow = new OperationRow(dlId, "rk-dl-12345678901", "owner", "target-1", HEX, OperationKind.DOWNLOAD,
+                OperationState.PENDING, 1L, ApprovalMode.OWNER, "default", null, HEX, null, null, T0, T0, T2, null, null, null, null,
+                null, null, RecoveryReason.NONE, AuditState.NONE);
+
+        OperationCommandRow cmdChild = new OperationCommandRow(cmdId, ATT_CMD.value(), ATT_CALLER.value(), ATT_DISPLAY.value());
+        OperationSourceRow srcChild = new OperationSourceRow(srcId, HEX, HEX, 16, "/tmp", Elevation.NONE, "rev-1",
+                ATT_CMD.value(), ATT_RESULT.value(), ATT_CALLER.value(), ATT_DISPLAY.value());
+        OperationUploadRow upChild = new OperationUploadRow(upId, "e".repeat(48), "/tmp/up.bin", "up.bin", 12L, HEX,
+                OverwriteMode.REPLACE, Elevation.NONE, null, null, UploadProtocol.UNSPECIFIED);
+        OperationDownloadRow dlChild = new OperationDownloadRow(dlId, "/tmp/dl.bin", Elevation.NONE, null, null,
+                ATT_CALLER.value(), ATT_DISPLAY.value());
+        OperationResultRow resChild = mapper.resultRow(new OperationId(cmdId),
+                new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of("ok"))), ATT_RESULT);
+
+        Mockito.when(m.commands.findAllById(List.of(cmdId))).thenReturn(List.of(cmdChild));
+        Mockito.when(m.sources.findAllById(List.of(srcId))).thenReturn(List.of(srcChild));
+        Mockito.when(m.uploads.findAllById(List.of(upId))).thenReturn(List.of(upChild));
+        Mockito.when(m.downloads.findAllById(List.of(dlId))).thenReturn(List.of(dlChild));
+        Mockito.when(m.decisions.findAllById(Mockito.anyIterable())).thenReturn(List.of());
+        Mockito.when(m.results.findAllById(List.of(cmdId))).thenReturn(List.of(resChild));
+        Mockito.when(m.reconciliations.findAllById(Mockito.anyIterable())).thenReturn(List.of());
+        Mockito.when(m.attachments.findMetadata(Mockito.anyList())).thenReturn(Map.of());
+
+        List<OperationStorage.LoadedOperation> batch = m.storage.fetchRawBatch(List.of(cmdRow, srcRow, upRow, dlRow));
+        assertThat(batch).hasSize(4);
+        assertThat(batch.get(0).command()).isEqualTo(cmdChild);
+        assertThat(batch.get(0).result()).isEqualTo(resChild);
+        assertThat(batch.get(1).source()).isEqualTo(srcChild);
+        assertThat(batch.get(2).upload()).isEqualTo(upChild);
+        assertThat(batch.get(3).download()).isEqualTo(dlChild);
+
+        // Missing child row fails closed with INVALID_OPERATION_RECORD
+        Mockito.when(m.commands.findAllById(List.of(cmdId))).thenReturn(List.of());
+        assertThatThrownBy(() -> m.storage.fetchRawBatch(List.of(cmdRow)))
+                .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
+
+        // persistClaim rejects non-QUEUED state
+        assertThatThrownBy(() -> m.storage.persistClaim(dlRow, T1, 1L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot claim from state");
+
+        // persistClaim rejects optimistic version conflict when bumpVersion updates 0 rows
+        Mockito.when(m.operations.bumpVersion(srcId, 1L, 2L)).thenReturn(0);
+        assertThatThrownBy(() -> m.storage.persistClaim(srcRow, T1, 1L))
+                .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_VERSION_CONFLICT));
     }
 
     @Test

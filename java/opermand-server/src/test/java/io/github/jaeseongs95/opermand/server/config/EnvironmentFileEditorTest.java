@@ -817,10 +817,16 @@ class EnvironmentFileEditorTest {
         assertThat(halfEmpty.saved()).isTrue();
         String rev4 = halfEmpty.revision();
 
-        // 5. Trailing JSON tokens after save & restart objects rejected as INVALID_JSON; null payloads rejected
+        // 5. Trailing and truncated JSON tokens after save & restart objects rejected as INVALID_JSON; null payloads rejected
         assertRefused(editor, null, "INVALID_JSON");
+        assertRefused(editor, "{", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{", "INVALID_JSON");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}} {}", "INVALID_JSON");
         assertThatThrownBy(() -> editor.restart(null))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_JSON");
+        assertThatThrownBy(() -> editor.restart("{"))
             .isInstanceOf(AdminApiException.class)
             .extracting(ex -> ((AdminApiException) ex).code())
             .isEqualTo("INVALID_JSON");

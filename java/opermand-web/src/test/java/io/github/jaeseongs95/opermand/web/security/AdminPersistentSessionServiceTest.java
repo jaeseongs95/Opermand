@@ -603,20 +603,30 @@ class AdminPersistentSessionServiceTest {
         assertThat(racingSvc.authenticate(reqB2, outResB2)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
         assertThat(outResB2.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
 
-        // (d) Active HttpSession + stale lastSeenAt + touchFamily fails -> INVALID + clear cookie
+        // (d) Active HttpSession + valid unrotated cookie + stale lastSeenAt + touchFamily fails -> INVALID + clear cookie
         failTouch.set(false);
         MockHttpServletResponse resD = new MockHttpServletResponse();
         MockHttpSession httpD = new MockHttpSession();
         MockHttpServletRequest loginD = reqWithUa(CHROME_WIN);
         loginD.setSession(httpD);
         racingSvc.issueSession(loginD, resD, "token-owner", AdminAuthMode.TOKEN, touchClock.instant());
+        String tokD = extractCookieValue(resD);
         touchClock.advance(Duration.ofSeconds(120));
         failTouch.set(true);
         MockHttpServletRequest reqD = reqWithUa(CHROME_WIN);
         reqD.setSession(httpD);
+        reqD.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, tokD));
         MockHttpServletResponse outResD = new MockHttpServletResponse();
         assertThat(racingSvc.authenticate(reqD, outResD)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
         assertThat(outResD.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+
+        // (e) Blank HttpSession FAMILY_ID_ATTR is ignored as unset (returns ABSENT when cookie is absent)
+        MockHttpSession blankFamSession = new MockHttpSession();
+        blankFamSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, "   ");
+        MockHttpServletRequest blankFamReq = reqWithUa(CHROME_WIN);
+        blankFamReq.setSession(blankFamSession);
+        assertThat(racingSvc.authenticate(blankFamReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.ABSENT);
     }
 
     private static final class MutableClock extends Clock {
