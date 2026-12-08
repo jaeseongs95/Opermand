@@ -172,7 +172,10 @@ public class SftpUploader {
             }
         }
         // From here the replacement runs to its end: a cancel or the time limit no longer stops it half way.
-        watch.disarm();
+        Optional<TransferFailureCause> firedBeforeDisarm = watch.disarmAndCheckFired();
+        if (firedBeforeDisarm.isPresent()) {
+            return stopped(lease, request, tempName, tempPath, firedBeforeDisarm.orElseThrow());
+        }
         return replacer.replace(new ReplaceJob(client, location, tempName, original, request.overwrite(), request.sizeBytes(), request.sha256()));
     }
 

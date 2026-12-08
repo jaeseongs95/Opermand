@@ -35,6 +35,7 @@ public record SensitiveText(String value) {
     private static final String TOKEN_DELIMITERS = ";&|()<>,`";
     private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
     private static final int SHORT_OPTION_WINDOW = 32;
+    private static final int MAX_EQUALS_SUFFIX_CHECKS = 8;
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env",
         "master.passwd", "crypttab", "krb5.keytab");
@@ -188,18 +189,45 @@ public record SensitiveText(String value) {
         if (isSensitivePathOrAtFile(token)) {
             return true;
         }
-        int eq = token.indexOf('=');
-        if (eq >= 0 && eq + 1 < token.length() && isSensitivePathOrAtFile(token.substring(eq + 1))) {
+        if (hasSensitiveEqualsValue(token)) {
             return true;
         }
         return isSensitiveAttachedShortOption(token);
+    }
+
+    private static boolean hasSensitiveEqualsValue(String token) {
+        int eq = token.indexOf('=');
+        if (eq < 0) {
+            return false;
+        }
+        int checkedSuffixes = 0;
+        while (eq >= 0) {
+            int valueStart = eq + 1;
+            int nextEq = token.indexOf('=', valueStart);
+            if (valueStart < token.length()) {
+                String segment = nextEq < 0 ? token.substring(valueStart) : token.substring(valueStart, nextEq);
+                if (isSensitivePathOrAtFile(segment)) {
+                    return true;
+                }
+                if (nextEq > valueStart && checkedSuffixes < MAX_EQUALS_SUFFIX_CHECKS) {
+                    checkedSuffixes++;
+                    if (isSensitivePathOrAtFile(token.substring(valueStart))) {
+                        return true;
+                    }
+                }
+            }
+            eq = nextEq;
+        }
+        return false;
     }
 
     private static boolean isSensitivePathOrAtFile(String candidate) {
         if (isSensitivePathOrList(candidate)) {
             return true;
         }
-        return candidate.startsWith("@") && candidate.length() > 1 && isSensitivePathOrList(candidate.substring(1));
+        return (candidate.startsWith("@") || candidate.startsWith("<"))
+            && candidate.length() > 1
+            && isSensitivePathOrList(candidate.substring(1));
     }
 
     /**
@@ -219,12 +247,12 @@ public record SensitiveText(String value) {
             }
         }
         if (firstSep >= 0) {
-            if (isSensitivePathOrList(token.substring(firstSep))) {
+            if (isSensitivePathOrAtFile(token.substring(firstSep))) {
                 return true;
             }
             int winStart = Math.max(1, firstSep - SHORT_OPTION_WINDOW);
             for (int k = winStart; k < firstSep; k++) {
-                if (isSensitivePathOrList(token.substring(k))) {
+                if (isSensitivePathOrAtFile(token.substring(k))) {
                     return true;
                 }
             }
@@ -232,13 +260,13 @@ public record SensitiveText(String value) {
         }
         int prefixEnd = Math.min(len - 1, SHORT_OPTION_WINDOW);
         for (int k = 1; k < prefixEnd; k++) {
-            if (isSensitivePathOrList(token.substring(k + 1))) {
+            if (isSensitivePathOrAtFile(token.substring(k + 1))) {
                 return true;
             }
         }
         int tailStart = Math.max(prefixEnd, len - SHORT_OPTION_WINDOW);
         for (int k = tailStart; k < len; k++) {
-            if (isSensitivePathOrList(token.substring(k))) {
+            if (isSensitivePathOrAtFile(token.substring(k))) {
                 return true;
             }
         }

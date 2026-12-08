@@ -1028,8 +1028,13 @@ class PosixCommandLineGrammarTest {
             reads("tar -tfa.tgz", "tar"),
             reads("tar --force-local -tfhost:a.tgz", "tar"),
             reads("tar --force-local -t host:a.tar", "tar"),
+            reads("tar -tf host:a.tar --force-local", "tar"),
+            reads("tar -t -Cdir --force-local -f host:a.tar", "tar"),
+            reads("tar -t --directory dir --force-local -f host:a.tar", "tar"),
+            reads("tar -tf --force-local", "tar"),
             reads("git status -", "git"),
-            reads("git diff HEAD -- fileA fileB", "git")
+            reads("git diff -- fileA", "git"),
+            reads("git diff HEAD", "git")
         ));
 
         for (Reads shellSudo : List.of(
@@ -1064,7 +1069,18 @@ class PosixCommandLineGrammarTest {
             "tar Ftf a.tar",
             "tar Ttf a.tar",
             "tar -t attacker.example:a.tar",
+            "tar -t --directory --force-local -f attacker.example:a.tar",
+            "tar -tf attacker.example:a.tar --directory --force-local",
+            "tar -t -C --force-local -f attacker.example:a.tar",
+            "tar -tf attacker.example:a.tar -C --force-local",
+            "tar -tC --force-local -f attacker.example:a.tar",
+            "tar tCf --force-local attacker.example:a.tar",
+            "tar -t -C -- -f attacker.example:a.tar",
             "git diff fileA fileB",
+            "git diff -- a.txt b.txt",
+            "git diff -- sub/a.txt sub/b.txt",
+            "git diff a.txt -- b.txt",
+            "git diff HEAD -- fileA fileB",
             "git diff -- '~/secret'",
             "git diff -- '\\secret'",
             "git diff -- ..",

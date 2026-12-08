@@ -338,8 +338,24 @@ class WindowsCommandWrapperTest {
 
         assertThatThrownBy(() -> wrapper.prepare(new CommandText("whoami.exe"), new WorkingDirectory.Default(), "bad;tag"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> wrapper.prepare(new CommandText("whoami.exe"), new WorkingDirectory.Default(), "a".repeat(7)))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> wrapper.prepare(new CommandText("whoami.exe"), new WorkingDirectory.Default(), "a".repeat(129)))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> wrapper.processTreeKillCommand("invalid!token"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> wrapper.processTreeKillCommand("a".repeat(393)))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        for (int len : new int[] {8, 78, 79, 128}) {
+            String boundaryTag = "t".repeat(len);
+            PreparedCommand preparedBoundary = wrapper.prepare(new CommandText("whoami.exe"), new WorkingDirectory.Default(), boundaryTag);
+            String boundaryToken = wrapper.matchTokenIfTagged(preparedBoundary, boundaryTag);
+            assertThat(boundaryToken).as("tag length %d", len).isNotBlank();
+            PreparedCommand boundaryKill = wrapper.processTreeKillCommand(boundaryToken);
+            assertThat(boundaryKill.commandLine().length()).isLessThanOrEqualTo(8000);
+            assertThat(decodedScript(boundaryKill)).contains(boundaryToken);
+        }
     }
 
     // ---------------------------------------------------------------- helpers

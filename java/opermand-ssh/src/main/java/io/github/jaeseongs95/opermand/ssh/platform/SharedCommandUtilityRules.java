@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.ssh.platform;
 
 import java.net.URI;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -23,6 +25,12 @@ final class SharedCommandUtilityRules {
         "--numeric-owner", "--utc", "--full-time", "--force-local", "--version", "--help"
     );
     private static final Set<String> TAR_SAFE_LONG_VALUE_PREFIXES = Set.of("--file=", "--directory=");
+    private static final Set<Character> TAR_VALUE_SHORT_FLAGS = Set.of('C', 'b', 'g', 'H', 'K', 'L', 'N', 'V', 'X');
+
+    private enum TarArgKind {
+        ARCHIVE,
+        VALUE
+    }
 
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
     private static final Set<String> SORT_SAFE_LONG_FLAGS = Set.of(
@@ -92,68 +100,108 @@ final class SharedCommandUtilityRules {
 
     boolean isUnsafeTarArgs(List<String> args, boolean allowWindowsDrive) {
         boolean forceLocal = false;
-        for (String arg : args) {
-            if ("--".equals(arg)) {
-                break;
-            }
-            if ("--force-local".equals(arg)) {
-                forceLocal = true;
-                break;
-            }
-        }
+        boolean sawRemoteColonSpec = false;
         boolean optionsEnded = false;
-        boolean expectArchiveNext = false;
         boolean sawOldCluster = false;
+        Deque<TarArgKind> pendingArgs = new ArrayDeque<>();
 
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
+            if (!pendingArgs.isEmpty()) {
+                TarArgKind expected = pendingArgs.pollFirst();
+                if (expected == TarArgKind.ARCHIVE && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+                    sawRemoteColonSpec = true;
+                }
+                continue;
+            }
             if (!optionsEnded && "--".equals(arg)) {
                 optionsEnded = true;
                 continue;
             }
-            if (expectArchiveNext) {
-                expectArchiveNext = false;
-                if (!forceLocal && hasRemoteColonSpec(arg, allowWindowsDrive)) {
-                    return true;
-                }
-                continue;
-            }
             if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
-                if (matchesPosixFlag(arg, TAR_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES)) {
-                    return true;
-                }
-                if ("--file".equals(arg)) {
-                    expectArchiveNext = true;
-                } else if (arg.startsWith("--file=")) {
-                    if (!forceLocal && hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
+                if (arg.startsWith("--")) {
+                    if (matchesPosixFlag(arg, TAR_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES)) {
                         return true;
                     }
-                } else if (!arg.startsWith("--")) {
-                    int fIdx = arg.indexOf('f');
-                    if (fIdx >= 1) {
-                        if (fIdx + 1 < arg.length()) {
-                            if (!forceLocal && hasRemoteColonSpec(arg.substring(fIdx + 1), allowWindowsDrive)) {
-                                return true;
-                            }
-                        } else {
-                            expectArchiveNext = true;
-                        }
+                    if ("--force-local".equals(arg)) {
+                        forceLocal = true;
+                    } else if ("--file".equals(arg)) {
+                        pendingArgs.addLast(TarArgKind.ARCHIVE);
+                    } else if ("--directory".equals(arg)) {
+                        pendingArgs.addLast(TarArgKind.VALUE);
+                    } else if (arg.startsWith("--file=") && hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
+                        sawRemoteColonSpec = true;
                     }
+                    continue;
+                }
+                TarShortClusterResult cluster = inspectTarShortCluster(arg, allowWindowsDrive, pendingArgs);
+                if (cluster == TarShortClusterResult.UNSAFE) {
+                    return true;
+                }
+                if (cluster == TarShortClusterResult.REMOTE_SPEC) {
+                    sawRemoteColonSpec = true;
                 }
                 continue;
             }
             if (i == 0 && !arg.startsWith("-")) {
                 sawOldCluster = true;
-                if (arg.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W')) {
+                if (isUnsafeTarOldCluster(arg, pendingArgs)) {
                     return true;
-                }
-                if (arg.indexOf('f') >= 0) {
-                    expectArchiveNext = true;
                 }
                 continue;
             }
-            if (!sawOldCluster && !forceLocal && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+            if (!sawOldCluster && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+                sawRemoteColonSpec = true;
+            }
+        }
+        return sawRemoteColonSpec && !forceLocal;
+    }
+
+    private enum TarShortClusterResult {
+        SAFE,
+        REMOTE_SPEC,
+        UNSAFE
+    }
+
+    private static TarShortClusterResult inspectTarShortCluster(String arg, boolean allowWindowsDrive, Deque<TarArgKind> pendingArgs) {
+        for (int k = 1; k < arg.length(); k++) {
+            char ch = arg.charAt(k);
+            if (isUnsafeTarShortFlag(ch)) {
+                return TarShortClusterResult.UNSAFE;
+            }
+            if (ch == 'f') {
+                if (k + 1 < arg.length()) {
+                    return hasRemoteColonSpec(arg.substring(k + 1), allowWindowsDrive)
+                        ? TarShortClusterResult.REMOTE_SPEC
+                        : TarShortClusterResult.SAFE;
+                }
+                pendingArgs.addLast(TarArgKind.ARCHIVE);
+                return TarShortClusterResult.SAFE;
+            }
+            if (TAR_VALUE_SHORT_FLAGS.contains(ch)) {
+                if (k + 1 == arg.length()) {
+                    pendingArgs.addLast(TarArgKind.VALUE);
+                }
+                return TarShortClusterResult.SAFE;
+            }
+        }
+        return TarShortClusterResult.SAFE;
+    }
+
+    private static boolean isUnsafeTarShortFlag(char ch) {
+        return ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W';
+    }
+
+    private static boolean isUnsafeTarOldCluster(String cluster, Deque<TarArgKind> pendingArgs) {
+        for (int k = 0; k < cluster.length(); k++) {
+            char ch = cluster.charAt(k);
+            if (isUnsafeTarShortFlag(ch)) {
                 return true;
+            }
+            if (ch == 'f') {
+                pendingArgs.addLast(TarArgKind.ARCHIVE);
+            } else if (TAR_VALUE_SHORT_FLAGS.contains(ch)) {
+                pendingArgs.addLast(TarArgKind.VALUE);
             }
         }
         return false;
@@ -208,7 +256,7 @@ final class SharedCommandUtilityRules {
         }
         boolean isDiff = "diff".equals(subcommand);
         boolean optionsEnded = false;
-        int beforeDashOperands = 0;
+        int diffOperands = 0;
         for (int i = start; i < args.size(); i++) {
             String arg = args.get(i);
             if (!optionsEnded && "--".equals(arg)) {
@@ -225,13 +273,8 @@ final class SharedCommandUtilityRules {
                 continue;
             }
             if (isDiff) {
-                if (!optionsEnded) {
-                    beforeDashOperands++;
-                    if (beforeDashOperands >= 2) {
-                        return true;
-                    }
-                }
-                if (isSuspiciousNonRepoDiffOperand(arg)) {
+                diffOperands++;
+                if (diffOperands >= 2 || isSuspiciousNonRepoDiffOperand(arg)) {
                     return true;
                 }
             }

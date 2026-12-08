@@ -502,6 +502,9 @@ class WindowsCommandLineGrammarTest {
             "git.exe log --paginate",
             "git.exe log -Oorderfile",
             "git.exe diff C:\\a.txt C:\\b.txt",
+            "git.exe diff -- a.txt b.txt",
+            "git.exe diff -- sub/a.txt sub/b.txt",
+            "git.exe diff a.txt -- b.txt",
             "Microsoft.PowerShell.Management\\Get-ChildItem Env:",
             "Microsoft.PowerShell.Management\\Get-Content Env:\\OPERMAND_SECRET",
             "Microsoft.PowerShell.Management\\Get-Content 'Env:\\OPERMAND_SECRET'",
@@ -516,6 +519,11 @@ class WindowsCommandLineGrammarTest {
             "Microsoft.PowerShell.Utility\\Invoke-WebRequest -UseBasicParsing\u00A0https://example.com",
             "Microsoft.PowerShell.Management\\Get-Service\u202F-Co\u202Flocalhost",
             "tar.exe -tf attacker.example:/a.tar",
+            "tar.exe -t --directory --force-local -f attacker.example:a.tar",
+            "tar.exe -tf attacker.example:a.tar --directory --force-local",
+            "tar.exe -t -C --force-local -f attacker.example:a.tar",
+            "tar.exe -tf attacker.example:a.tar -C --force-local",
+            "tar.exe -tC --force-local -f attacker.example:a.tar",
             "rsync.exe -n user@attacker.example:/tmp/src /tmp/dst");
         for (String line : unsafeLines) {
             assertThat(analyze(line).completeness()).as(line).isEqualTo(Completeness.INCOMPLETE);
@@ -526,6 +534,7 @@ class WindowsCommandLineGrammarTest {
             reads("git.exe status", "git.exe"),
             reads("git.exe --no-pager status", "git.exe"),
             reads("git.exe diff --stat", "git.exe"),
+            reads("git.exe diff -- a.txt", "git.exe"),
             reads("git.exe log --format=%H --", "git.exe"),
             reads("git.exe rev-parse --show-toplevel", "git.exe"),
             reads("git.exe --version", "git.exe"),
@@ -549,6 +558,8 @@ class WindowsCommandLineGrammarTest {
             reads("Microsoft.PowerShell.Management\\Get-Service -- '-Co'", "microsoft.powershell.management\\get-service"),
             reads("Microsoft.PowerShell.Core\\Get-Module -ListAvailable", "microsoft.powershell.core\\get-module"),
             reads("tar.exe --directory=dest -tf a.tar", "tar.exe"),
+            reads("tar.exe -t --directory=dest --force-local -f host:a.tar", "tar.exe"),
+            reads("tar.exe -t -C dest --force-local -f host:a.tar", "tar.exe"),
             reads("tar.exe --file=C:\\temp\\a.tar -t", "tar.exe"),
             reads("tar.exe -tf a.tar", "tar.exe"),
             reads("tar.exe tf a.tar", "tar.exe"),
@@ -592,7 +603,10 @@ class WindowsCommandLineGrammarTest {
             String ws = Character.toString(zs);
             assertIncomplete(List.of(
                 "whoami.exe" + ws + "/all",
-                "curl.exe" + ws + "-o" + ws + "out.txt" + ws + "https://example.com"
+                "curl.exe" + ws + "-o" + ws + "out.txt" + ws + "https://example.com",
+                "certutil.exe -store Root" + ws + "0" + ws + "out.cer",
+                "Microsoft.PowerShell.Management\\Get-Service -Name EventLog" + ws + "-Co" + ws + "evil",
+                "tar.exe -t -f a.tar" + ws + "-x"
             ));
         }
     }

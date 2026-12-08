@@ -28,7 +28,10 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.future.OpenFuture;
@@ -75,6 +78,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     private final CompletableFuture<ExecutionOutcome> settled = new CompletableFuture<>();
     private final CompletableFuture<Void> stdinDone = new CompletableFuture<>();
     private final CompletableFuture<Void> cleanupDone;
+    private final CompletableFuture<Void> mainChannelClosed = new CompletableFuture<>();
     private final List<ScheduledFuture<?>> timers = new ArrayList<>();
 
     // The state below is guarded by this.
@@ -109,6 +113,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         this.outcomes = outcomes;
         this.cleanupDone = new CompletableFuture<>();
         this.channel = new SupervisedExecChannel(request.command().commandLine(), this, lease.tty());
+        this.channel.addCloseFutureListener(future -> mainChannelClosed.complete(null));
     }
 
     /** Runs the command and returns when the execution is settled; the channel is closed (or its close started) before it returns. */
@@ -316,6 +321,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     }
 
     private void onClosed() {
+        mainChannelClosed.complete(null);
         synchronized (this) {
             closed = true;
             timeline.mark(ExecutionPhase.CLOSED);
@@ -444,7 +450,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         Duration grace = request.limits().stopGrace();
         ChannelLease cleanupLease = lease.tryAcquireAuxiliary().orElse(null);
         try {
-            if (cleanupLease == null && !awaitMainChannelClosed(grace)) {
+            if (cleanupLease == null && !awaitMainChannelClosed(grace.plus(effectiveCloseTimeout()))) {
                 LOG.warn("Remote process-tree cleanup skipped because no secondary channel permit was available while main channel remained open");
                 return;
             }
@@ -474,12 +480,23 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         }
     }
 
-    private boolean awaitMainChannelClosed(Duration grace) {
-        if (channel.isClosed()) {
+    private boolean awaitMainChannelClosed(Duration waitLimit) {
+        if (channel.isClosed() || mainChannelClosed.isDone()) {
             return true;
         }
-        channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), grace);
-        return channel.isClosed();
+        try {
+            mainChannelClosed.get(Math.max(1L, waitLimit.toMillis()), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return channel.isClosed() || mainChannelClosed.isDone();
+        } catch (TimeoutException | ExecutionException e) {
+            return channel.isClosed() || mainChannelClosed.isDone();
+        }
+    }
+
+    private Duration effectiveCloseTimeout() {
+        return CoreModuleProperties.CHANNEL_CLOSE_TIMEOUT.get(channel).orElse(closeTimeout);
     }
 
     ExecutionReason notDispatchedReason(StopReason reason) {
@@ -535,7 +552,15 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         }
         closingScheduled = true;
         schedule(after, this::forceClose);
-        schedule(after.plus(closeTimeout).plusMillis(250), this::settleIfRunning);
+        schedule(after.plus(effectiveCloseTimeout()).plusMillis(250), this::settleAfterCloseTimeout);
+    }
+
+    private void settleAfterCloseTimeout() {
+        synchronized (this) {
+            if (phase == Phase.RUNNING && !drainGuardScheduled) {
+                settleNow();
+            }
+        }
     }
 
     void forceClose() {

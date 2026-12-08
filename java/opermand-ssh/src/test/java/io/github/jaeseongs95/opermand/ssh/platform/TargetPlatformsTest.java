@@ -210,4 +210,26 @@ class TargetPlatformsTest {
         assertThat(linux.deniesName(linuxRule, new CommandText("r\\m /tmp/x"))).isTrue();
         assertThat(linux.deniesName(linuxRule, new CommandText("ls /tmp"))).isFalse();
     }
+
+    @Test
+    @DisplayName("WindowsTargetPlatform stopPolicy accepts every valid executionTag length across command and source preparations")
+    void windowsStopPolicyHandlesBoundaryExecutionTagLengths() {
+        SourceRuntime winPython = new SourceRuntime.WindowsPython(new WindowsPythonExecutable("C:\\Python312\\python.exe"));
+        for (int len : new int[] {8, 78, 79, 128}) {
+            String tag = "k".repeat(len);
+            PreparedCommand cmd = windows.prepareCommand(new CommandText("whoami.exe"), new WorkingDirectory.Default(), tag);
+            assertThat(windows.stopPolicy(cmd, tag))
+                .as("command tag length %d", len)
+                .isInstanceOf(io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy.ProcessTreeKill.class);
+
+            PreparedCommand src = windows.prepareSource(new SourceText("print('ok')\n"), SourceArguments.none(),
+                new WorkingDirectory.Default(), winPython, Elevation.NONE, tag);
+            assertThat(windows.stopPolicy(src, tag))
+                .as("source tag length %d", len)
+                .isInstanceOf(io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy.ProcessTreeKill.class);
+        }
+        PreparedCommand untagged = windows.prepareCommand(new CommandText("whoami.exe"), new WorkingDirectory.Default());
+        assertThat(windows.stopPolicy(untagged, "k".repeat(128)))
+            .isInstanceOf(io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy.None.class);
+    }
 }

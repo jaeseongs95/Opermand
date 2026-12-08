@@ -906,7 +906,7 @@ class SftpComponentsBoundaryTest {
             assertThat(plainOpened.get()).isZero();
         }
 
-        // 10. TransferWatch disarm() never lets interrupt run after disarm() returns
+        // 10. TransferWatch disarm() never lets interrupt run after disarm() returns, and disarmAndCheckFired() reports pre-existing or pending cancel
         AtomicInteger interruptCalls = new AtomicInteger();
         CancelSource raceCancel = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), raceCancel)) {
@@ -914,6 +914,99 @@ class SftpComponentsBoundaryTest {
             assertThat(watch.disarmAndCheckFired()).isEmpty();
             raceCancel.cancel();
             assertThat(interruptCalls.get()).isZero();
+        }
+        CancelToken synchronousCancel = new CancelToken() {
+            @Override public boolean requested() { return true; }
+            @Override public java.util.concurrent.CompletionStage<Void> whenRequested() { return new CompletableFuture<>(); }
+        };
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), synchronousCancel)) {
+            watch.interruptWith(interruptCalls::incrementAndGet);
+            assertThat(watch.disarmAndCheckFired()).contains(TransferFailureCause.CANCELLED);
+            assertThat(interruptCalls.get()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("SftpUploader aborts before replacement and cleans up via fresh channel when watch fires between staging and disarm")
+    void sftpUploaderAbortsBeforeReplaceWhenWatchFiresBeforeDisarm() {
+        SftpFailureClassifier classifier = new SftpFailureClassifier();
+        RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK);
+        SpaceProbe spaceProbe = new SpaceProbe();
+        byte[] data = "abc".getBytes(StandardCharsets.UTF_8);
+        Digest digest = new Sha256Digester().digest(data);
+        PayloadSource okSource = () -> new PayloadRead(Channels.newChannel(new ByteArrayInputStream(data)), data.length);
+
+        AtomicInteger freshOpened = new AtomicInteger();
+        AtomicInteger freshRemoved = new AtomicInteger();
+        SftpClient cleanupClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            case "remove" -> {
+                freshRemoved.incrementAndGet();
+                yield null;
+            }
+            default -> null;
+        });
+        SftpChannels countingChannels = new SftpChannels() {
+            @Override public SftpClient open(ClientSession session) {
+                freshOpened.incrementAndGet();
+                return cleanupClient;
+            }
+        };
+        SftpUploader uploader = new SftpUploader(checker, replacer, classifier, countingChannels, spaceProbe);
+        UploadRequest req = new UploadRequest(TARGET, new PosixRemotePath("/work/out.bin"), data.length, digest,
+            OverwriteMode.FAIL_IF_EXISTS, new FileAccess.Direct(), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
+        AtomicInteger discards = new AtomicInteger();
+        SessionLease lease = new SessionLease() {
+            @Override public ClientSession session() { return stubSession(true); }
+            @Override public void openAccepted() {}
+            @Override public void openRejected() {}
+            @Override public void discard() { discards.incrementAndGet(); }
+            @Override public void close() {}
+        };
+
+        CancelSource cancel = new CancelSource();
+        AtomicInteger renameAttempts = new AtomicInteger();
+        AtomicInteger targetLstatCount = new AtomicInteger();
+        AtomicInteger readCalls = new AtomicInteger();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), cancel)) {
+            SftpClient stagingClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        targetLstatCount.incrementAndGet();
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> new SftpClient.CloseableHandle((String) a[0], new byte[] {1}) {
+                    @Override public boolean isOpen() { return true; }
+                    @Override public void close() {
+                        // Fires watch right after staging succeeds and handle closes, before SftpUploader disarms.
+                        cancel.cancel();
+                    }
+                };
+                case "read" -> {
+                    if (readCalls.getAndIncrement() == 0) {
+                        byte[] dst = (byte[]) a[2];
+                        int off = (Integer) a[3];
+                        System.arraycopy(data, 0, dst, off, data.length);
+                        yield data.length;
+                    }
+                    yield -1;
+                }
+                case "rename" -> {
+                    renameAttempts.incrementAndGet();
+                    throw new IOException("channel already closed");
+                }
+                default -> null;
+            });
+
+            UploadResult result = uploader.upload(stagingClient, lease, watch, req, okSource);
+            assertThat(result).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CANCELLED));
+            assertThat(targetLstatCount.get()).as("must not enter replacer pre-replace lstat after fire").isEqualTo(1);
+            assertThat(renameAttempts.get()).as("must not attempt rename after fire").isZero();
+            assertThat(freshOpened.get()).isEqualTo(1);
+            assertThat(freshRemoved.get()).isEqualTo(1);
+            assertThat(discards.get()).isZero();
         }
     }
 

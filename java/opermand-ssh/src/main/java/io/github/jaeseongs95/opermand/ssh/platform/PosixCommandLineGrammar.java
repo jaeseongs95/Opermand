@@ -270,7 +270,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 continue;
             }
             if (!endOfFlags && arg.startsWith("--")) {
-                if (!Reader.isAllowedLongFlag(arg, AWK_SAFE_LONG_FLAGS, AWK_SAFE_LONG_VALUE_PREFIXES)) {
+                if (!UTILITY_RULES.isAllowedLongFlag(arg, AWK_SAFE_LONG_FLAGS, AWK_SAFE_LONG_VALUE_PREFIXES)) {
                     unsafe = true;
                 }
             } else if (!endOfFlags && arg.startsWith("-") && arg.length() > 1 && hasUnsafeAwkShortFlag(arg)) {
@@ -540,7 +540,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         if (CURL_SAFE_LONG_VALUE_FLAGS.contains(arg)) {
             return index + 1 < args.size() ? index + 1 : -1;
         }
-        return isAllowedLongFlagToken(arg, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_VALUE_PREFIXES) ? index : -1;
+        return UTILITY_RULES.isAllowedLongFlag(arg, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_VALUE_PREFIXES) ? index : -1;
     }
 
     private static int inspectSafeCurlShortBundle(List<String> args, int index, String arg) {
@@ -574,18 +574,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return true;
         }
         return value.charAt(0) == '@' || value.trim().startsWith("@");
-    }
-
-    private static boolean isAllowedLongFlagToken(String arg, Set<String> safeExact, Set<String> safePrefixes) {
-        if (!arg.startsWith("--") || safeExact.contains(arg)) {
-            return true;
-        }
-        for (String prefix : safePrefixes) {
-            if (arg.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** What one reader found: the names in the order they were found, whether it is sure of the line and whether {@code sudo} is used. */
@@ -1200,12 +1188,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             usesSudo |= result.usesSudo();
         }
 
-        private void checkUtilityFlags(List<Word> words, Set<String> unsafeFlags, Set<String> safeLongFlags, Set<String> safeLongPrefixes) {
-            if (hasAnyFlag(words, unsafeFlags) || hasUnknownLongFlag(words, safeLongFlags, safeLongPrefixes)) {
-                unsafeEffect = true;
-            }
-        }
-
         private void inspectWgetFlags(List<Word> words) {
             if (isUnsafeWgetArgs(extractArgTexts(words))) {
                 unsafeEffect = true;
@@ -1377,60 +1359,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 i++;
             }
             return -1;
-        }
-
-        private static boolean hasUnknownLongFlag(List<Word> words, Set<String> safeExact, Set<String> safePrefixes) {
-            for (int i = 1; i < words.size(); i++) {
-                String arg = words.get(i).text();
-                if ("--".equals(arg)) {
-                    break;
-                }
-                if (!isAllowedLongFlag(arg, safeExact, safePrefixes)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static boolean isAllowedLongFlag(String arg, Set<String> safeExact, Set<String> safePrefixes) {
-            if (!arg.startsWith("--") || safeExact.contains(arg)) {
-                return true;
-            }
-            for (String prefix : safePrefixes) {
-                if (arg.startsWith(prefix)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static boolean hasAnyFlag(List<Word> words, Set<String> flags) {
-            for (int i = 1; i < words.size(); i++) {
-                String arg = words.get(i).text();
-                if ("--".equals(arg)) {
-                    break;
-                }
-                if (flags.contains(arg)) {
-                    return true;
-                }
-                int eq = arg.indexOf('=');
-                if (eq > 0 && flags.contains(arg.substring(0, eq))) {
-                    return true;
-                }
-                // Short attached form or combined short flag cluster like `-o/tmp/file` or `-sLo`.
-                if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
-                    if (flags.contains(arg.substring(0, 2))) {
-                        return true;
-                    }
-                    for (int k = 1; k < arg.length(); k++) {
-                        char flag = arg.charAt(k);
-                        if (flags.contains("-" + flag)) {
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
         }
 
         private void sudo(List<Word> words, int depth) {

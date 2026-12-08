@@ -122,9 +122,12 @@ public final class TransferWatch implements AutoCloseable {
         }
     }
 
-    /** Atomically disarms and reports any preceding fire cause observed prior to disarming. */
+    /** Atomically disarms and reports any preceding fire or cancellation observed prior to disarming. */
     public Optional<TransferFailureCause> disarmAndCheckFired() {
         synchronized (stateLock) {
+            if (armed && fired.get() == null && cancel.requested()) {
+                fired.compareAndSet(null, TransferFailureCause.CANCELLED);
+            }
             armed = false;
             deadlineTask.cancel(false);
             return Optional.ofNullable(fired.get());
