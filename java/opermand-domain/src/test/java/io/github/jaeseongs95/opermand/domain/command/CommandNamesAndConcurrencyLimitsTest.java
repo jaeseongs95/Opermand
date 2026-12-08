@@ -25,7 +25,8 @@ class CommandNamesAndConcurrencyLimitsTest {
         assertThat(first.containsAllKeys(List.of("git", "ls"))).isTrue();
         assertThat(first.containsAllKeys(List.of("git", "rm"))).isFalse();
         assertThat(first).isEqualTo(same).hasSameHashCodeAs(same);
-        assertThat(first).isNotEqualTo(other).isNotEqualTo("not-command-names");
+        assertThat(first).isNotEqualTo(other);
+        assertThat(first.equals("not-command-names")).isFalse();
         assertThat(first.toString()).startsWith("CommandNames[names=").contains("git");
     }
 
