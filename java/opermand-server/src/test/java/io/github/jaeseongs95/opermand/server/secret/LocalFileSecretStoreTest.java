@@ -307,5 +307,38 @@ class LocalFileSecretStoreTest {
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("Failed to read secret file")
             .hasMessageNotContaining("ephemeral-secret");
+
+        // 5. Cross-platform link rejection: linked ancestor directory (storeDir itself is real dir under linked parent) and linked entry inside secretDir
+        Path realOuter = Files.createDirectories(dir.resolve("real-outer"));
+        Path innerSecrets = createPrivateDir(realOuter);
+        writePrivateSecret(innerSecrets.resolve("nested-secret"), "nested-secret-value");
+        Path linkedOuter = dir.resolve("linked-outer");
+        Path outsideTarget = Files.createDirectories(dir.resolve("outside-entry-target"));
+        Path linkedEntry = secretDir.resolve("linked-entry");
+        boolean isWin = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        if (isWin) {
+            Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedOuter.toString(), realOuter.toString()).redirectErrorStream(true).start();
+            assertThat(p1.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p1.exitValue()).isZero();
+            Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedEntry.toString(), outsideTarget.toString()).redirectErrorStream(true).start();
+            assertThat(p2.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p2.exitValue()).isZero();
+        } else {
+            Files.createSymbolicLink(linkedOuter, realOuter);
+            Files.createSymbolicLink(linkedEntry, outsideTarget);
+        }
+        try {
+            LocalFileSecretStore linkedAncestorStore = new LocalFileSecretStore(linkedOuter.resolve(innerSecrets.getFileName()));
+            assertThatThrownBy(() -> linkedAncestorStore.resolve(SecretReference.parse("secret://file/nested-secret")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("not permitted")
+                .hasMessageNotContaining("nested-secret-value");
+            assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/linked-entry")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("not permitted");
+        } finally {
+            Files.deleteIfExists(linkedEntry);
+            Files.deleteIfExists(linkedOuter);
+        }
     }
 }

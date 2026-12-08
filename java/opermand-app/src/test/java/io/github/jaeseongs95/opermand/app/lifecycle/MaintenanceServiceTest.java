@@ -250,4 +250,45 @@ class MaintenanceServiceTest {
         assertThatThrownBy(() -> MaintenanceService.decodeCounts(null))
             .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    @DisplayName("MaintenanceStore default methods delegate reservation/reserve/release and guard saveBaseline")
+    void maintenanceStoreDefaultMethodsDelegateAndGuardBaseline() {
+        List<String> calls = new java.util.ArrayList<>();
+        MaintenanceStore minimal = new MaintenanceStore() {
+            private Instant at;
+
+            @Override
+            public boolean occupied() {
+                return at != null;
+            }
+
+            @Override
+            public Optional<Instant> reservedAt() {
+                return Optional.ofNullable(at);
+            }
+
+            @Override
+            public void reserve(Instant reservedAt) {
+                calls.add("reserve:" + reservedAt);
+                this.at = reservedAt;
+            }
+
+            @Override
+            public void release() {
+                calls.add("release");
+                this.at = null;
+            }
+        };
+
+        assertThat(minimal.reservation()).isEmpty();
+        minimal.reserve(T0, "owner-a");
+        assertThat(minimal.occupied()).isTrue();
+        assertThat(minimal.reservation()).contains(new MaintenanceStore.Reservation(T0, null, null, null));
+        assertThatThrownBy(() -> minimal.saveBaseline("owner-a", T0, "{}"))
+            .isInstanceOf(IllegalStateException.class);
+        minimal.release("owner-a");
+        assertThat(minimal.occupied()).isFalse();
+        assertThat(calls).containsExactly("reserve:" + T0, "release");
+    }
 }

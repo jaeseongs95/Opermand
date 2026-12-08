@@ -158,6 +158,13 @@ class SecurityUnitsTest {
         String card = signer.signCardTicket("approval", "op-1", Duration.ofMinutes(5));
         assertThat(signer.verifyCardTicket(card, "approval", "op-1")).isTrue();
         assertThat(signer.verifyCardTicket(card, "approval", "op-2")).isFalse();
+
+        // Fast format pre-validation: rejects wrong signature lengths and non-base64url characters, accepts valid shape
+        long futureExp = clock.instant().plusSeconds(120).getEpochSecond();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + ".short")).isFalse();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "+")).isFalse();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "/")).isFalse();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "Az09-_".repeat(7) + "X")).isTrue();
     }
 
     @Test
