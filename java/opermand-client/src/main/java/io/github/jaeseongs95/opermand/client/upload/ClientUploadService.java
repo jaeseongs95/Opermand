@@ -5,10 +5,12 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Objects;
 
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.domain.file.FileName;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
@@ -26,6 +28,7 @@ public final class ClientUploadService {
     private final UploadTransport transport;
     private final Digester digester;
     private final int chunkSize;
+    private final SafeFilesystem fs = new SafeFilesystem();
 
     public ClientUploadService(UploadTransport transport, Digester digester) {
         this(transport, digester, DEFAULT_CHUNK_BYTES);
@@ -48,17 +51,18 @@ public final class ClientUploadService {
         Objects.requireNonNull(adminOrigin, "adminOrigin");
         Objects.requireNonNull(authorizationHeader, "authorizationHeader");
         Objects.requireNonNull(operationKey, "operationKey");
-        Objects.requireNonNull(file, "file");
-        if (!Files.isRegularFile(file)) {
-            throw new IllegalArgumentException("Upload source must be an existing regular file: " + file);
+        Path safeFile = fs.validateSafePath(Objects.requireNonNull(file, "file"));
+        fs.rejectReparsePoint(safeFile, false);
+        if (!Files.isRegularFile(safeFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Upload source must be an existing regular file: " + safeFile);
         }
 
-        Path fileNamePath = file.getFileName();
+        Path fileNamePath = safeFile.getFileName();
         FileName fileName = new FileName(fileNamePath == null ? "upload.bin" : fileNamePath.toString());
-        FileSummary summary = summarizeFile(file);
+        FileSummary summary = summarizeFile(safeFile);
 
         ArtifactUuid uuid = transport.begin(adminOrigin, authorizationHeader, operationKey, fileName, summary.size(), summary.sha256());
-        uploadChunks(adminOrigin, authorizationHeader, uuid, file);
+        uploadChunks(adminOrigin, authorizationHeader, uuid, safeFile);
         ArtifactUuid completedUuid = transport.complete(adminOrigin, authorizationHeader, uuid);
         if (!uuid.equals(completedUuid)) {
             throw new IllegalStateException("Upload completion returned mismatched UUID");
@@ -71,7 +75,7 @@ public final class ClientUploadService {
     private void uploadChunks(URI adminOrigin, String authorizationHeader, ArtifactUuid uuid, Path file) {
         byte[] buffer = new byte[chunkSize];
         int sequence = 0;
-        try (InputStream in = Files.newInputStream(file)) {
+        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             while (true) {
                 int read = readFully(in, buffer);
                 if (read == 0) {
@@ -90,7 +94,7 @@ public final class ClientUploadService {
     private static FileSummary summarizeFile(Path file) {
         StreamDigest digest = StreamDigest.sha256();
         byte[] buffer = new byte[DEFAULT_CHUNK_BYTES];
-        try (InputStream in = Files.newInputStream(file)) {
+        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             int read;
             while ((read = in.read(buffer)) != -1) {
                 if (read > 0) {

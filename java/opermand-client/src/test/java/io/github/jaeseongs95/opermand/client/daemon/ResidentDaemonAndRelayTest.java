@@ -29,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -2202,6 +2203,94 @@ class ResidentDaemonAndRelayTest {
             daemon.store().registerWatch("junc-route", "claude-code", CLAUDE_SESSION, "c".repeat(48), null, "srv");
             daemon.pollOnce(20L);
             assertThat(observedHeaders).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon joins batch watch results by ID/key rather than position and honors per-route observer overrides")
+    void batchResultsJoinByIdAndPerRouteObserverOverrides(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("batch-id-state");
+        Path tok = dir.resolve("r.tok");
+        Files.writeString(tok, "tok-value", StandardCharsets.UTF_8);
+        Path cfgFile = dir.resolve("watch.json");
+        Files.writeString(cfgFile, """
+            {
+              "routes": [
+                {"name": "routeA", "origin": "https://a.opermand.test", "tokenFile": "%s"},
+                {"name": "routeB", "origin": "https://b.opermand.test", "tokenFile": "%s"}
+              ]
+            }
+            """.formatted(tok.toString().replace("\\", "\\\\"), tok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
+        WatchRouteConfig cfg = WatchRouteConfig.load(cfgFile, JSON);
+        Clock clock = Clock.fixed(Instant.parse("2026-12-04T06:00:00Z"), ZoneOffset.UTC);
+        SafeFilesystem fs = new SafeFilesystem();
+        CompletionInbox inbox = new CompletionInbox(stateDir.resolve("inbox.jsonl"), JSON, clock);
+        StandardEnvironment env = envOf(Map.of());
+        CommandRunner noop = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 1L; }
+        };
+
+        String id1 = "1".repeat(48);
+        String id2 = "2".repeat(48);
+        AtomicInteger routeAObsCalls = new AtomicInteger();
+        AtomicInteger routeBObsCalls = new AtomicInteger();
+
+        OperationObserver obsA = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String auth, List<BatchWatchTarget> targets, long waitMs) {
+                routeAObsCalls.incrementAndGet();
+                // Return in REVERSED order + one unknown spurious ID that must be ignored.
+                return new BatchWatchResult(true, List.of(
+                    new BatchWatchItemResult("9".repeat(48), null, "CHANGED", 9L,
+                        new ObservedOperation("9".repeat(48), null, "srv", "COMPLETED", false, null, 0, false)),
+                    new BatchWatchItemResult(id2, "k2-0123456789abcdef", "CHANGED", 5L,
+                        new ObservedOperation(id2, "k2-0123456789abcdef", "srv", "FAILED", false, null, 2, true)),
+                    new BatchWatchItemResult(id1, "k1-0123456789abcdef", "UNCHANGED", 3L, null)
+                ), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        OperationObserver obsB = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String auth, List<BatchWatchTarget> targets, long waitMs) {
+                routeBObsCalls.incrementAndGet();
+                return new BatchWatchResult(true, List.of(), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("batch-id-");
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir,
+            cfg,
+            obsA,
+            route -> "routeB".equals(route.name()) ? obsB : obsA,
+            new CompletionWaker(env, JSON, noop),
+            inbox,
+            env,
+            clock,
+            fs,
+            exec,
+            JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("routeA", "claude-code", CLAUDE_SESSION, id1, "k1-0123456789abcdef", "srv");
+            daemon.store().registerWatch("routeA", "claude-code", CLAUDE_SESSION, id2, "k2-0123456789abcdef", "srv");
+            daemon.store().registerWatch("routeB", "claude-code", CLAUDE_SESSION, "3".repeat(48), "k3-0123456789abcdef", "srv");
+
+            daemon.pollOnce(10L);
+
+            assertThat(routeAObsCalls.get()).isGreaterThanOrEqualTo(1);
+            assertThat(routeBObsCalls.get()).isGreaterThanOrEqualTo(1);
+            List<DaemonStateStore.NoticeEntry> notices = daemon.store().listPending("claude-code", CLAUDE_SESSION, 0L);
+            assertThat(notices).hasSize(1);
+            assertThat(notices.getFirst().requestId()).isEqualTo(id2);
+            assertThat(notices.getFirst().outcome()).isEqualTo("FAILED");
+            assertThat(notices.getFirst().exitCode()).isEqualTo(2);
+            assertThat(daemon.store().activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId)
+                .containsExactlyInAnyOrder(id1, "3".repeat(48));
         }
     }
 

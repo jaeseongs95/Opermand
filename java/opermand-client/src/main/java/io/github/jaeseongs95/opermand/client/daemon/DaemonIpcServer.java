@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import org.springframework.core.task.TaskExecutor;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -205,7 +206,8 @@ public final class DaemonIpcServer implements Closeable {
             try {
                 reply = handler.apply(root);
             } catch (IllegalArgumentException ex) {
-                reply = Map.of("ok", false, "error", "INVALID_REQUEST", "message", ex.getMessage());
+                String msg = ex.getMessage() != null ? ex.getMessage() : "Invalid request";
+                reply = Map.of("ok", false, "error", "INVALID_REQUEST", "message", msg);
             } catch (RuntimeException ex) {
                 reply = Map.of("ok", false, "error", "INTERNAL_ERROR");
             }

@@ -36,11 +36,13 @@ class ClientAutostartManagerTest {
         ClientAutostartManager.Registration reg = manager.register(ClientPlatform.WINDOWS, shortConfig);
         assertThat(reg.platform()).isEqualTo(ClientPlatform.WINDOWS);
         assertThat(runner.commands).hasSize(1);
-        assertThat(runner.commands.get(0)).contains("reg.exe", "add", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
+        assertThat(runner.commands.get(0).get(0)).endsWith("\\System32\\reg.exe");
+        assertThat(runner.commands.get(0)).contains("add", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
 
         manager.unregister(ClientPlatform.WINDOWS, shortConfig);
         assertThat(runner.commands).hasSize(2);
-        assertThat(runner.commands.get(1)).contains("reg.exe", "delete", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
+        assertThat(runner.commands.get(1).get(0)).endsWith("\\System32\\reg.exe");
+        assertThat(runner.commands.get(1)).contains("delete", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
 
         AutostartConfig overLimit = new AutostartConfig(
             "opermand-watch",
@@ -143,6 +145,30 @@ class ClientAutostartManagerTest {
         assertThatThrownBy(() -> manager.unregister(ClientPlatform.LINUX, deleteFailConfig))
             .isInstanceOf(UncheckedIOException.class)
             .hasMessageContaining("Failed deleting systemd --user unit");
+    }
+
+    @Test
+    @DisplayName("Autostart quotes trailing Windows backslashes, escapes systemd syntax tokens, and uses SystemRoot for reg.exe")
+    void quotesBackslashesSystemdSyntaxAndResolvesSystemRoot(@TempDir Path tempDir) {
+        RecordingRunner runner = new RecordingRunner();
+        ClientAutostartManager manager = new ClientAutostartManager(runner, "D:\\WinCustom\\");
+        assertThat(manager.resolveWindowsRegExe()).isEqualTo("D:\\WinCustom\\System32\\reg.exe");
+
+        Path exe = tempDir.resolve("bin dir\\node.exe").toAbsolutePath();
+        Path workDirWithTrailingSlash = Path.of("C:\\Program Files\\Opermand\\");
+        AutostartConfig cfg = new AutostartConfig(
+            "opermand-watch",
+            exe,
+            List.of("dir with space\\", "arg$val;semi'q\\tail%1"),
+            tempDir.toAbsolutePath(),
+            workDirWithTrailingSlash
+        );
+
+        String winCmd = manager.buildWindowsRunCommand(cfg);
+        assertThat(winCmd).contains("\"dir with space\\\\\"");
+
+        String unit = manager.renderSystemdUserUnit(cfg);
+        assertThat(unit).contains("arg$$val\\;semi\\'q\\\\tail%%1");
     }
 
     private static final class RecordingRunner implements CommandRunner {

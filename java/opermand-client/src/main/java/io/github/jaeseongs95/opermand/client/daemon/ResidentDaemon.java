@@ -22,9 +22,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.TaskExecutor;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -59,6 +61,7 @@ public final class ResidentDaemon implements Closeable {
     private final Path stateDir;
     private final WatchRouteConfig routeConfig;
     private final OperationObserver observer;
+    private final Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver;
     private final CompletionWaker waker;
     private final CompletionInbox legacyInboxMirror;
     private final Environment environment;
@@ -84,6 +87,7 @@ public final class ResidentDaemon implements Closeable {
         Path stateDir,
         WatchRouteConfig routeConfig,
         OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
         CompletionWaker waker,
         CompletionInbox legacyInboxMirror,
         Environment environment,
@@ -96,6 +100,7 @@ public final class ResidentDaemon implements Closeable {
         this.stateDir = stateDir;
         this.routeConfig = routeConfig;
         this.observer = observer;
+        this.routeObserverResolver = routeObserverResolver != null ? routeObserverResolver : ignored -> observer;
         this.waker = waker;
         this.legacyInboxMirror = legacyInboxMirror;
         this.environment = environment;
@@ -125,6 +130,25 @@ public final class ResidentDaemon implements Closeable {
         TaskExecutor executor,
         JsonMapper jsonMapper
     ) {
+        return tryStart(
+            stateDir, routeConfig, observer, ignored -> observer,
+            waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper
+        );
+    }
+
+    public static Optional<ResidentDaemon> tryStart(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        JsonMapper jsonMapper
+    ) {
         Optional<DaemonStateStore> opened = DaemonStateStore.tryOpen(stateDir, jsonMapper, clock, fs);
         if (opened.isEmpty()) {
             return Optional.empty();
@@ -132,7 +156,8 @@ public final class ResidentDaemon implements Closeable {
         DaemonStateStore store = opened.orElseThrow();
         try {
             return Optional.of(new ResidentDaemon(
-                stateDir, routeConfig, observer, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store
+                stateDir, routeConfig, observer, routeObserverResolver, waker,
+                legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store
             ));
         } catch (RuntimeException | Error ex) {
             DaemonStateStore.closeQuietly(store, ex);
@@ -207,12 +232,13 @@ public final class ResidentDaemon implements Closeable {
         if (token == null || token.isBlank()) {
             return;
         }
+        OperationObserver routeObserver = resolveRouteObserver(route);
         String authHeader = "Bearer " + token;
         URI origin = URI.create(route.origin().trim());
         boolean useBatch = routeBatchSupported.getOrDefault(routeName, Boolean.TRUE);
         if (useBatch) {
             if (watches.size() <= MAX_BATCH_SIZE) {
-                if (pollBatchChunk(routeName, origin, authHeader, watches, waitMs)) {
+                if (pollBatchChunk(routeName, origin, authHeader, routeObserver, watches, waitMs)) {
                     return;
                 }
             } else {
@@ -228,7 +254,7 @@ public final class ResidentDaemon implements Closeable {
                         chunk.add(watches.get((startOffset + i) % total));
                     }
                     long thisWait = (offset + MAX_BATCH_SIZE >= total) ? chunkWaitMs : 0L;
-                    if (!pollBatchChunk(routeName, origin, authHeader, chunk, thisWait)) {
+                    if (!pollBatchChunk(routeName, origin, authHeader, routeObserver, chunk, thisWait)) {
                         batchOk = false;
                         break;
                     }
@@ -243,14 +269,20 @@ public final class ResidentDaemon implements Closeable {
         // Graceful fallback for <= v4.2.2 servers without POST /api/operations/watch.
         long perOpWait = watches.size() == 1 ? waitMs : Math.min(waitMs, 2_000L);
         for (DaemonStateStore.WatchEntry w : watches) {
-            pollSingleLegacy(routeName, origin, authHeader, w, perOpWait);
+            pollSingleLegacy(routeName, origin, authHeader, routeObserver, w, perOpWait);
         }
+    }
+
+    private OperationObserver resolveRouteObserver(WatchRouteConfig.Route route) {
+        OperationObserver resolved = routeObserverResolver.apply(route);
+        return resolved != null ? resolved : observer;
     }
 
     private boolean pollBatchChunk(
         String routeName,
         URI origin,
         String authHeader,
+        OperationObserver routeObserver,
         List<DaemonStateStore.WatchEntry> batch,
         long waitMs
     ) {
@@ -258,7 +290,7 @@ public final class ResidentDaemon implements Closeable {
         for (DaemonStateStore.WatchEntry w : batch) {
             targets.add(new OperationObserver.BatchWatchTarget(w.requestId(), w.operationKey(), w.lastSeenVersion()));
         }
-        OperationObserver.BatchWatchResult result = observer.watchBatch(origin, authHeader, targets, waitMs);
+        OperationObserver.BatchWatchResult result = routeObserver.watchBatch(origin, authHeader, targets, waitMs);
         if (!result.batchSupported()) {
             return false;
         }
@@ -271,15 +303,45 @@ public final class ResidentDaemon implements Closeable {
         List<DaemonStateStore.WatchEntry> requested,
         List<OperationObserver.BatchWatchItemResult> items
     ) {
-        int count = Math.min(requested.size(), items.size());
-        for (int i = 0; i < count; i++) {
-            DaemonStateStore.WatchEntry watch = requested.get(i);
-            OperationObserver.BatchWatchItemResult item = items.get(i);
+        if (requested.isEmpty() || items == null || items.isEmpty()) {
+            return;
+        }
+        Map<String, DaemonStateStore.WatchEntry> byRequestId = new LinkedHashMap<>();
+        Map<String, DaemonStateStore.WatchEntry> byOperationKey = new LinkedHashMap<>();
+        for (DaemonStateStore.WatchEntry w : requested) {
+            if (w.requestId() != null && !w.requestId().isBlank()) {
+                byRequestId.putIfAbsent(w.requestId(), w);
+            }
+            if (w.operationKey() != null && !w.operationKey().isBlank()) {
+                byOperationKey.putIfAbsent(w.operationKey(), w);
+            }
+        }
+        for (OperationObserver.BatchWatchItemResult item : items) {
+            if (item == null) {
+                continue;
+            }
+            DaemonStateStore.WatchEntry watch = null;
+            if (item.id() != null && !item.id().isBlank()) {
+                watch = byRequestId.get(item.id());
+            }
+            if (watch == null && item.operationKey() != null && !item.operationKey().isBlank()) {
+                watch = byOperationKey.get(item.operationKey());
+            }
+            if (watch == null) {
+                continue;
+            }
             long version = item.version() != null ? item.version() : watch.lastSeenVersion();
             if ("CHANGED".equals(item.status()) && item.operation() != null) {
                 handleObservedOperation(routeName, watch, item.operation(), version);
             } else if ("UNCHANGED".equals(item.status())) {
-                store.updateWatchProgress(watch.watchId(), item.id(), item.operationKey(), watch.target(), version, "ACTIVE");
+                store.updateWatchProgress(
+                    watch.watchId(),
+                    item.id() != null && !item.id().isBlank() ? item.id() : watch.requestId(),
+                    item.operationKey() != null && !item.operationKey().isBlank() ? item.operationKey() : watch.operationKey(),
+                    watch.target(),
+                    version,
+                    "ACTIVE"
+                );
             }
         }
     }
@@ -288,13 +350,14 @@ public final class ResidentDaemon implements Closeable {
         String routeName,
         URI origin,
         String authHeader,
+        OperationObserver routeObserver,
         DaemonStateStore.WatchEntry watch,
         long waitMs
     ) {
         try {
             OperationObserver.ObservedOperation obs = watch.requestId() != null && !watch.requestId().isBlank()
-                ? observer.observeById(origin, authHeader, watch.requestId(), waitMs)
-                : observer.observeByKey(origin, authHeader, watch.operationKey(), waitMs);
+                ? routeObserver.observeById(origin, authHeader, watch.requestId(), waitMs)
+                : routeObserver.observeByKey(origin, authHeader, watch.operationKey(), waitMs);
             handleObservedOperation(routeName, watch, obs, watch.lastSeenVersion() + 1L);
         } catch (OperationObserver.OperationObserveException ex) {
             if (!ex.retryable() && ex.statusCode() != 404 && ex.statusCode() != 409) {
@@ -573,16 +636,12 @@ public final class ResidentDaemon implements Closeable {
             || (route.tokenEnv() != null && !route.tokenEnv().isBlank());
         if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
             try {
-                Path p = CompletionInbox.validateSafePath(route.tokenFile().trim());
-                fs.rejectSymlinkChain(p);
-                fs.rejectReparsePoint(p, false);
-                if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
-                    String raw = Files.readString(p, StandardCharsets.UTF_8).trim();
-                    if (!raw.isEmpty()) {
-                        return raw;
-                    }
+                Path p = fs.validateSafePath(route.tokenFile().trim());
+                String raw = fs.readBoundedUtf8File(p, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
+                if (!raw.isEmpty()) {
+                    return raw;
                 }
-            } catch (IOException | IllegalArgumentException | UncheckedIOException ex) {
+            } catch (IllegalArgumentException | UncheckedIOException ex) {
                 return null;
             }
         }

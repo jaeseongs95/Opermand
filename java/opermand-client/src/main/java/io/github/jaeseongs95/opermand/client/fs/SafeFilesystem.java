@@ -1,5 +1,6 @@
-package io.github.jaeseongs95.opermand.client.daemon;
+package io.github.jaeseongs95.opermand.client.fs;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -26,16 +27,24 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Cross-platform safe filesystem primitives enforcing {@link LinkOption#NOFOLLOW_LINKS},
  * symlink/junction rejection without {@code exists()} TOCTOU, owner-only POSIX/NTFS DACLs,
- * fsynced writes, and bounded Windows Defender retry on atomic rename.
+ * fsynced writes, executable/script-wrapper guards, bounded file reads, and bounded Windows Defender retry.
  */
 public final class SafeFilesystem {
 
+    public static final int MAX_TOKEN_FILE_BYTES = 65_536;
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
+    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$");
+    private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
+    private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(
+        ".*\\.(?:cmd|bat|ps1|vbs|js|wsf|hta|com|scr)$",
+        Pattern.CASE_INSENSITIVE
+    );
     private static final Set<PosixFilePermission> OWNER_DIR_PERMS = EnumSet.of(
         PosixFilePermission.OWNER_READ,
         PosixFilePermission.OWNER_WRITE,
@@ -45,6 +54,128 @@ public final class SafeFilesystem {
         PosixFilePermission.OWNER_READ,
         PosixFilePermission.OWNER_WRITE
     );
+
+    public Path validateSafePath(String rawPath) {
+        Objects.requireNonNull(rawPath, "rawPath");
+        if (rawPath.isBlank()) {
+            throw new IllegalArgumentException("Path must not be blank");
+        }
+        String trimmed = rawPath.trim();
+        rejectUnsafeRawPrefix(trimmed);
+        return validateSafePath(Path.of(trimmed));
+    }
+
+    public Path validateSafePath(Path path) {
+        Objects.requireNonNull(path, "path");
+        String raw = path.toString();
+        if (raw.isBlank()) {
+            throw new IllegalArgumentException("Path must not be blank");
+        }
+        rejectUnsafeRawPrefix(raw);
+        for (int i = 0; i < path.getNameCount(); i++) {
+            String segment = path.getName(i).toString();
+            if ("..".equals(segment) || (".".equals(segment) && raw.contains(".."))) {
+                throw new IllegalArgumentException("Relative parent traversal is forbidden in path: " + raw);
+            }
+            if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
+                throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
+            }
+        }
+        Path normalized = path.toAbsolutePath().normalize();
+        rejectUnsafeRawPrefix(normalized.toString());
+        rejectSymlinkChain(normalized);
+        return normalized;
+    }
+
+    public Path validateExecutableFile(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            throw new IllegalArgumentException("Executable path must not be blank");
+        }
+        return validateExecutableFile(validateSafePath(rawPath.trim()));
+    }
+
+    public Path validateExecutableFile(Path path) {
+        Path safe = validateSafePath(Objects.requireNonNull(path, "executablePath"));
+        rejectForbiddenScriptExtension(safe);
+        rejectReparsePoint(safe, false);
+        if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Executable file not found: " + safe);
+        }
+        return safe;
+    }
+
+    public void rejectForbiddenScriptExtension(Path path) {
+        Objects.requireNonNull(path, "path");
+        Path fileName = path.getFileName();
+        if (fileName == null || FORBIDDEN_SCRIPT_EXT.matcher(fileName.toString()).matches()) {
+            throw new IllegalArgumentException("Script wrapper executables are forbidden: " + path);
+        }
+    }
+
+    public boolean isUnsafeUncOrDriveRelative(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return true;
+        }
+        return raw.startsWith("\\\\")
+            || raw.startsWith("//")
+            || raw.startsWith("\\/")
+            || raw.startsWith("/\\")
+            || DRIVE_RELATIVE_PATH.matcher(raw).matches();
+    }
+
+    private void rejectUnsafeRawPrefix(String raw) {
+        if (raw.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("NUL byte is forbidden in path");
+        }
+        char first = raw.charAt(0);
+        if (first == '-' || (first >= '\u2013' && first <= '\u2015')) {
+            throw new IllegalArgumentException("Path must not begin with a dash: " + raw);
+        }
+        if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
+            throw new IllegalArgumentException("UNC or device paths are forbidden: " + raw);
+        }
+        if (DRIVE_RELATIVE_PATH.matcher(raw).matches()) {
+            throw new IllegalArgumentException("Windows drive-relative paths are forbidden: " + raw);
+        }
+    }
+
+    /**
+     * Reads a regular non-link UTF-8 file with a strict byte ceiling, preventing FIFO blocking
+     * or unbounded memory allocation on oversized files.
+     */
+    public String readBoundedUtf8File(Path path, int maxBytes) {
+        if (maxBytes < 1) {
+            throw new IllegalArgumentException("maxBytes must be positive");
+        }
+        Path safe = validateSafePath(Objects.requireNonNull(path, "path"));
+        rejectReparsePoint(safe, false);
+        if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Expected existing regular file: " + safe);
+        }
+        try (FileChannel channel = FileChannel.open(safe, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            if (channel.size() > maxBytes) {
+                throw new IllegalArgumentException("File exceeds maximum allowed size of " + maxBytes + " bytes: " + safe);
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ByteBuffer buffer = ByteBuffer.allocate(Math.min(8192, maxBytes));
+            long total = 0L;
+            while (true) {
+                buffer.clear();
+                int read = channel.read(buffer);
+                if (read < 0) {
+                    break;
+                }
+                total += read;
+                if (total > maxBytes) {
+                    throw new IllegalArgumentException("File exceeds maximum allowed size of " + maxBytes + " bytes: " + safe);
+                }
+                out.write(buffer.array(), 0, read);
+            }
+            return out.toString(StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed reading bounded file: " + safe, ex);
+        }
+    }
 
     public Path ensureOwnerDirectory(Path dir) {
         Path normalized = Objects.requireNonNull(dir, "dir").toAbsolutePath().normalize();
@@ -67,7 +198,7 @@ public final class SafeFilesystem {
         try {
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (attrs.isSymbolicLink() || attrs.isOther()) {
-                throw new IllegalArgumentException("Symlink or reparse point rejected: " + path);
+                throw new IllegalArgumentException("Symbolic link or reparse point rejected: " + path);
             }
             if (expectDirectory && !attrs.isDirectory()) {
                 throw new IllegalArgumentException("Expected directory but found non-directory: " + path);
@@ -91,7 +222,7 @@ public final class SafeFilesystem {
             try {
                 BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (attrs.isSymbolicLink() || attrs.isOther()) {
-                    throw new IllegalArgumentException("Symlink or junction in path chain rejected: " + cursor);
+                    throw new IllegalArgumentException("Symbolic link or reparse point in path chain rejected: " + cursor);
                 }
             } catch (NoSuchFileException ignored) {
                 break;

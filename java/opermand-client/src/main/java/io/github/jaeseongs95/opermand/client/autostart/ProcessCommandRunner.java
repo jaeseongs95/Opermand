@@ -36,6 +36,7 @@ public final class ProcessCommandRunner implements CommandRunner {
     private static final Set<String> SCRUBBED_ENV_KEYS = Set.of(
         "BRIDGE_ADMIN_TOKEN",
         "BRIDGE_OPERATOR_TOKEN",
+        "BRIDGE_VIEWER_TOKEN",
         "BRIDGE_MCP_TOKEN",
         "BRIDGE_MCP_AGENT_TOKENS",
         "OPERMAND_DEVICE_TOKEN",
@@ -46,6 +47,17 @@ public final class ProcessCommandRunner implements CommandRunner {
         "ANTIGRAVITY_SIDECAR_UI_TOKEN",
         "NODE_OPTIONS",
         "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "ELECTRON_RUN_AS_NODE",
+        "GIT_SSH_COMMAND",
+        "COMSPEC",
+        "PATHEXT",
+        "SSL_CERT_FILE",
         "BASH_ENV",
         "ENV"
     );

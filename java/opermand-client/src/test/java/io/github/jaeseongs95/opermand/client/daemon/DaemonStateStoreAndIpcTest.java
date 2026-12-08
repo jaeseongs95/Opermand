@@ -20,6 +20,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -647,5 +648,80 @@ class DaemonStateStoreAndIpcTest {
         } finally {
             Files.deleteIfExists(juncDir);
         }
+    }
+
+    @Test
+    @DisplayName("DaemonIpcServer safely handles null IllegalArgumentException messages and WAL append recovers after I/O failure")
+    void nullIpcErrorMessageAndWalRollback(@TempDir Path dir) throws Exception {
+        Path ipcDir = dir.resolve("null-msg-ipc");
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-null-");
+        try (DaemonIpcServer server = new DaemonIpcServer(ipcDir, json, fs, exec, req -> {
+            throw new IllegalArgumentException((String) null);
+        })) {
+            assertThat(server.endpointFile()).isRegularFile();
+            DaemonIpcClient client = new DaemonIpcClient(ipcDir, json, fs);
+            JsonNode reply = client.send("ping", Map.of()).orElseThrow();
+            assertThat(reply.path("ok").asBoolean()).isFalse();
+            assertThat(reply.path("error").asString()).isEqualTo("INVALID_REQUEST");
+            assertThat(reply.path("message").asString()).isNotBlank();
+        }
+
+        // Verify simulated partial write IOException rolls back WAL size/position and preserves subsequent commits
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-04T06:00:00Z"), ZoneOffset.UTC);
+        Path walDir = dir.resolve("wal-rollback");
+        Path wal1 = walDir.resolve("state.1.wal");
+        long sizeAfterFirst;
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(walDir, json, fixedClock, fs).orElseThrow()) {
+            store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1");
+            sizeAfterFirst = Files.size(wal1);
+            assertThat(sizeAfterFirst).isPositive();
+            FileChannel failingDelegate = new FailingFirstWriteFileChannel();
+            store.wrapWalChannelForTest(ch -> ((FailingFirstWriteFileChannel) failingDelegate).wrap(ch));
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_B, "c".repeat(48), null, "srv-fail"))
+                .isInstanceOf(java.io.UncheckedIOException.class);
+            assertThat(Files.size(wal1)).isEqualTo(sizeAfterFirst);
+            DaemonStateStore.WatchEntry second = store.registerWatch("prod", "codex", SESSION_B, "b".repeat(48), null, "srv-2");
+            assertThat(second.requestId()).isEqualTo("b".repeat(48));
+        }
+        try (DaemonStateStore reopenedAgain = DaemonStateStore.tryOpen(walDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(reopenedAgain.activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId)
+                .containsExactlyInAnyOrder(OP_ID, "b".repeat(48));
+        }
+    }
+
+    private static final class FailingFirstWriteFileChannel extends FileChannel {
+        private FileChannel delegate;
+        private final java.util.concurrent.atomic.AtomicBoolean failNextWrite = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        FileChannel wrap(FileChannel ch) {
+            this.delegate = ch;
+            return this;
+        }
+
+        @Override public int read(ByteBuffer dst) throws java.io.IOException { return delegate.read(dst); }
+        @Override public long read(ByteBuffer[] dsts, int offset, int length) throws java.io.IOException { return delegate.read(dsts, offset, length); }
+        @Override public int read(ByteBuffer dst, long position) throws java.io.IOException { return delegate.read(dst, position); }
+        @Override public int write(ByteBuffer src) throws java.io.IOException {
+            if (failNextWrite.compareAndSet(true, false)) {
+                byte[] partial = new byte[Math.min(4, src.remaining())];
+                src.get(partial);
+                delegate.write(ByteBuffer.wrap(partial));
+                throw new java.io.IOException("Simulated mid-frame WAL write failure");
+            }
+            return delegate.write(src);
+        }
+        @Override public long write(ByteBuffer[] srcs, int offset, int length) throws java.io.IOException { return delegate.write(srcs, offset, length); }
+        @Override public int write(ByteBuffer src, long position) throws java.io.IOException { return delegate.write(src, position); }
+        @Override public long position() throws java.io.IOException { return delegate.position(); }
+        @Override public FileChannel position(long newPosition) throws java.io.IOException { delegate.position(newPosition); return this; }
+        @Override public long size() throws java.io.IOException { return delegate.size(); }
+        @Override public FileChannel truncate(long size) throws java.io.IOException { delegate.truncate(size); return this; }
+        @Override public void force(boolean metaData) throws java.io.IOException { delegate.force(metaData); }
+        @Override public long transferTo(long position, long count, java.nio.channels.WritableByteChannel target) throws java.io.IOException { return delegate.transferTo(position, count, target); }
+        @Override public long transferFrom(java.nio.channels.ReadableByteChannel src, long position, long count) throws java.io.IOException { return delegate.transferFrom(src, position, count); }
+        @Override public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) throws java.io.IOException { return delegate.map(mode, position, size); }
+        @Override public java.nio.channels.FileLock lock(long position, long size, boolean shared) throws java.io.IOException { return delegate.lock(position, size, shared); }
+        @Override public java.nio.channels.FileLock tryLock(long position, long size, boolean shared) throws java.io.IOException { return delegate.tryLock(position, size, shared); }
+        @Override protected void implCloseChannel() throws java.io.IOException { delegate.close(); }
     }
 }

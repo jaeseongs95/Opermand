@@ -29,6 +29,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.CRC32C;
 
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -95,6 +96,13 @@ public final class DaemonStateStore implements Closeable {
             closeQuietly(this.walChannel, ex);
             this.walChannel = null;
             throw ex;
+        }
+    }
+
+    /** Test seam allowing deterministic simulation of partial WAL write I/O failures. */
+    void wrapWalChannelForTest(java.util.function.UnaryOperator<FileChannel> wrapper) {
+        synchronized (monitor) {
+            this.walChannel = wrapper.apply(this.walChannel);
         }
     }
 
@@ -723,10 +731,21 @@ public final class DaemonStateStore implements Closeable {
         frame.put(bytes);
         frame.flip();
         try {
-            while (frame.hasRemaining()) {
-                walChannel.write(frame);
+            long prePos = walChannel.position();
+            try {
+                while (frame.hasRemaining()) {
+                    walChannel.write(frame);
+                }
+                walChannel.force(true);
+            } catch (IOException ex) {
+                try {
+                    walChannel.truncate(prePos);
+                    walChannel.position(prePos);
+                } catch (IOException rollbackEx) {
+                    ex.addSuppressed(rollbackEx);
+                }
+                throw ex;
             }
-            walChannel.force(true);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed appending to daemon WAL", ex);
         }

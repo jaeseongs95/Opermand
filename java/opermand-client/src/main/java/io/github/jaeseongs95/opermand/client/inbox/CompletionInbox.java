@@ -5,64 +5,52 @@ import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
-import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryPermission;
-import java.nio.file.attribute.AclEntryType;
-import java.nio.file.attribute.AclFileAttributeView;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
-import java.nio.file.attribute.UserPrincipal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
+import java.util.function.LongSupplier;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
  * Durable metadata-only local completion inbox for hook delivery and explicit ACK handling.
  */
 public final class CompletionInbox {
 
-    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$");
-    private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
-    private static final Set<PosixFilePermission> OWNER_DIR_PERMS = EnumSet.of(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE,
-        PosixFilePermission.OWNER_EXECUTE
-    );
-    private static final Set<PosixFilePermission> OWNER_FILE_PERMS = EnumSet.of(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE
-    );
+    private static final SafeFilesystem SHARED_FS = new SafeFilesystem();
 
     private final Path inboxFile;
     private final JsonMapper jsonMapper;
     private final Clock clock;
+    private final SafeFilesystem fs;
+    private final LongSupplier nanoClock;
 
     public CompletionInbox(Path inboxFile, JsonMapper jsonMapper, Clock clock) {
-        this.inboxFile = validateSafePath(Objects.requireNonNull(inboxFile, "inboxFile"));
+        this(inboxFile, jsonMapper, clock, new SafeFilesystem(), System::nanoTime);
+    }
+
+    CompletionInbox(Path inboxFile, JsonMapper jsonMapper, Clock clock, SafeFilesystem fs, LongSupplier nanoClock) {
+        this.fs = Objects.requireNonNull(fs, "fs");
+        this.inboxFile = this.fs.validateSafePath(Objects.requireNonNull(inboxFile, "inboxFile"));
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
     }
 
     public Path inboxFile() {
@@ -145,12 +133,14 @@ public final class CompletionInbox {
         Path lockFile = validateSafePath(inboxFile.resolveSibling(inboxFile.getFileName().toString() + ".lock"));
         Object jvmLock = JVM_LOCKS.computeIfAbsent(lockFile, ignored -> new Object());
         synchronized (jvmLock) {
+            fs.rejectSymlinkChain(lockFile);
+            fs.rejectReparsePoint(lockFile, false);
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                  FileLock lock = channel.lock()) {
                 if (!lock.isValid()) {
                     throw new IOException("Acquired invalid file lock for " + lockFile);
                 }
-                applyOwnerFilePermissions(lockFile);
+                fs.applyOwnerFilePermissions(lockFile);
                 return action.get();
             } catch (IOException ex) {
                 throw new UncheckedIOException("Failed locking completion inbox: " + lockFile, ex);
@@ -169,7 +159,7 @@ public final class CompletionInbox {
         if (dir == null) {
             return listPending(host, sessionId);
         }
-        Instant deadline = Instant.now(clock).plusMillis(clampedTimeoutMs);
+        long deadlineNanos = nanoClock.getAsLong() + TimeUnit.MILLISECONDS.toNanos(clampedTimeoutMs);
         try (WatchService watchService = dir.getFileSystem().newWatchService()) {
             dir.register(
                 watchService,
@@ -182,11 +172,11 @@ public final class CompletionInbox {
                 return afterRegister;
             }
             while (true) {
-                long remainingMs = deadline.toEpochMilli() - Instant.now(clock).toEpochMilli();
-                if (remainingMs <= 0L) {
+                long remainingNanos = deadlineNanos - nanoClock.getAsLong();
+                if (remainingNanos <= 0L) {
                     return listPending(host, sessionId);
                 }
-                WatchKey key = watchService.poll(remainingMs, TimeUnit.MILLISECONDS);
+                WatchKey key = watchService.poll(remainingNanos, TimeUnit.NANOSECONDS);
                 if (key == null) {
                     return listPending(host, sessionId);
                 }
@@ -210,11 +200,11 @@ public final class CompletionInbox {
     }
 
     private List<CompletionNotice> readAll() {
-        validateNoSymlinkChain(inboxFile);
-        if (!Files.exists(inboxFile)) {
+        fs.rejectSymlinkChain(inboxFile);
+        if (!Files.exists(inboxFile, LinkOption.NOFOLLOW_LINKS)) {
             return List.of();
         }
-        if (!Files.isRegularFile(inboxFile)) {
+        if (!Files.isRegularFile(inboxFile, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalStateException("Inbox path is not a regular file: " + inboxFile);
         }
         try {
@@ -236,30 +226,15 @@ public final class CompletionInbox {
 
     private void writeAll(List<CompletionNotice> notices) {
         ensureParentDirectory();
-        Path parent = inboxFile.getParent();
         StringBuilder sb = new StringBuilder();
         try {
             for (CompletionNotice notice : notices) {
                 sb.append(jsonMapper.writeValueAsString(toSafeMap(notice))).append('\n');
             }
-            Path tempFile = Files.createTempFile(parent, "inbox-", ".tmp");
-            try {
-                applyOwnerFilePermissions(tempFile);
-                Files.writeString(tempFile, sb.toString(), StandardCharsets.UTF_8, StandardOpenOption.TRUNCATE_EXISTING);
-                applyOwnerFilePermissions(tempFile);
-                try {
-                    Files.move(tempFile, inboxFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } catch (IOException atomicUnsupported) {
-                    Files.move(tempFile, inboxFile, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally {
-                Files.deleteIfExists(tempFile);
-            }
         } catch (JacksonException ex) {
             throw new IllegalStateException("Failed serializing completion inbox", ex);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed writing completion inbox: " + inboxFile, ex);
         }
+        fs.writeAtomicFsync(inboxFile, sb.toString());
     }
 
     private static Map<String, Object> toSafeMap(CompletionNotice notice) {
@@ -282,109 +257,26 @@ public final class CompletionInbox {
     }
 
     private void ensureParentDirectory() {
-        validateNoSymlinkChain(inboxFile);
+        fs.rejectSymlinkChain(inboxFile);
         Path parent = inboxFile.getParent();
         if (parent == null) {
             return;
         }
-        try {
-            if (!Files.exists(parent)) {
-                if (supportsPosix()) {
-                    Files.createDirectories(parent, PosixFilePermissions.asFileAttribute(OWNER_DIR_PERMS));
-                } else {
-                    Files.createDirectories(parent);
-                }
-            } else if (!Files.isDirectory(parent)) {
-                throw new IllegalStateException("Inbox parent path is not a directory: " + parent);
-            }
-            applyOwnerPermissions(parent, true);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed creating inbox directory: " + parent, ex);
+        if (Files.exists(parent, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Inbox parent path is not a directory: " + parent);
         }
-    }
-
-    private static void applyOwnerFilePermissions(Path file) throws IOException {
-        applyOwnerPermissions(file, false);
-    }
-
-    private static void applyOwnerPermissions(Path path, boolean directory) throws IOException {
-        if (supportsPosix()) {
-            Files.setPosixFilePermissions(path, directory ? OWNER_DIR_PERMS : OWNER_FILE_PERMS);
-            return;
-        }
-        AclFileAttributeView aclView = Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (aclView != null) {
-            UserPrincipal owner = aclView.getOwner();
-            AclEntry ownerFullControl = AclEntry.newBuilder()
-                .setType(AclEntryType.ALLOW)
-                .setPrincipal(owner)
-                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-                .build();
-            aclView.setAcl(List.of(ownerFullControl));
-        }
-    }
-
-    private static boolean supportsPosix() {
-        return FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+        fs.ensureOwnerDirectory(parent);
     }
 
     public static Path validateSafePath(String rawPath) {
-        Objects.requireNonNull(rawPath, "rawPath");
-        rejectUncOrMixedPrefix(rawPath);
-        return validateSafePath(Path.of(rawPath));
+        return SHARED_FS.validateSafePath(rawPath);
     }
 
     public static Path validateSafePath(Path path) {
-        String raw = path.toString();
-        rejectUncOrMixedPrefix(raw);
-        for (int i = 0; i < path.getNameCount(); i++) {
-            String segment = path.getName(i).toString();
-            if ("..".equals(segment) || ".".equals(segment) && raw.contains("..")) {
-                throw new IllegalArgumentException("Relative parent traversal is forbidden in inbox path: " + raw);
-            }
-            if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
-                throw new IllegalArgumentException("Reserved Windows device name is forbidden in inbox path: " + segment);
-            }
-        }
-        Path normalized = path.toAbsolutePath().normalize();
-        rejectUncOrMixedPrefix(normalized.toString());
-        validateNoSymlinkChain(normalized);
-        return normalized;
+        return SHARED_FS.validateSafePath(path);
     }
 
     public static boolean isUnsafeUncOrDriveRelative(String raw) {
-        return raw.startsWith("\\\\")
-            || raw.startsWith("//")
-            || raw.startsWith("\\/")
-            || raw.startsWith("/\\")
-            || DRIVE_RELATIVE_PATH.matcher(raw).matches();
-    }
-
-    private static void rejectUncOrMixedPrefix(String raw) {
-        if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
-            throw new IllegalArgumentException("UNC or device inbox paths are forbidden: " + raw);
-        }
-        if (DRIVE_RELATIVE_PATH.matcher(raw).matches()) {
-            throw new IllegalArgumentException("Windows drive-relative inbox paths are forbidden: " + raw);
-        }
-    }
-
-    private static void validateNoSymlinkChain(Path target) {
-        Path cursor = target;
-        while (cursor != null) {
-            try {
-                BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (attrs.isSymbolicLink() || attrs.isOther()) {
-                    throw new IllegalArgumentException("Symbolic link or reparse point is forbidden in inbox path: " + cursor);
-                }
-            } catch (java.nio.file.NoSuchFileException missing) {
-                // Missing ancestor/leaf is safe; dangling symlinks are caught above before reaching here.
-                cursor = cursor.getParent();
-                continue;
-            } catch (IOException ex) {
-                throw new UncheckedIOException("Failed inspecting inbox path attributes: " + cursor, ex);
-            }
-            cursor = cursor.getParent();
-        }
+        return SHARED_FS.isUnsafeUncOrDriveRelative(raw);
     }
 }

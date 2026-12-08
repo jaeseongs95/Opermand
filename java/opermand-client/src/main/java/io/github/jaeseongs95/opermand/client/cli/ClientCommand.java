@@ -27,12 +27,15 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -47,7 +50,7 @@ import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
 import io.github.jaeseongs95.opermand.client.daemon.AntigravitySidecarRelay;
 import io.github.jaeseongs95.opermand.client.daemon.DaemonIpcClient;
 import io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon;
-import io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.upload.ClientUploadService;
@@ -146,6 +149,8 @@ public final class ClientCommand {
     private final long daemonWaitSliceMs;
     private final LongSupplier nanoClock;
     private final TerminalOperationStates terminalStates = new TerminalOperationStates();
+    private final SafeFilesystem safeFs = new SafeFilesystem();
+    private static final SafeFilesystem SHARED_SAFE_FS = new SafeFilesystem();
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -759,9 +764,9 @@ public final class ClientCommand {
 
     private static String readOptionalTokenFile(Path tokenPath) {
         try {
-            String content = Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
+            String content = SHARED_SAFE_FS.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
             return content.isEmpty() ? null : content;
-        } catch (IOException ex) {
+        } catch (RuntimeException ex) {
             return null;
         }
     }
@@ -856,8 +861,7 @@ public final class ClientCommand {
             return null;
         }
         try {
-            Path safe = CompletionInbox.validateSafePath(rawPath.trim());
-            return Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS) ? safe : null;
+            return SHARED_SAFE_FS.validateExecutableFile(rawPath.trim());
         } catch (RuntimeException ex) {
             return null;
         }
@@ -993,17 +997,27 @@ public final class ClientCommand {
         }
         String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
         WatchRouteConfig routeConfig = watchConfigRaw != null
-            ? WatchRouteConfig.load(CompletionInbox.validateSafePath(watchConfigRaw), jsonMapper)
+            ? WatchRouteConfig.load(safeFs.validateSafePath(watchConfigRaw), jsonMapper)
             : new WatchRouteConfig(List.of(), null);
-        OperationObserver observer = resolveOperationObserver(parsed, routeConfig.defaultCloudflared());
+        OperationObserver defaultObserver = resolveOperationObserver(parsed, routeConfig.defaultCloudflared());
+        Map<String, OperationObserver> perRouteObservers = new ConcurrentHashMap<>();
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver = route -> {
+            if (customOperationObserver) {
+                return operationObserver;
+            }
+            String effectiveCf = firstNonBlank(route.cloudflared(), routeConfig.defaultCloudflared());
+            if (Objects.equals(effectiveCf, routeConfig.defaultCloudflared())) {
+                return defaultObserver;
+            }
+            return perRouteObservers.computeIfAbsent(route.name(), ignored -> resolveOperationObserver(parsed, effectiveCf));
+        };
         CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
         CompletionInbox inbox = new CompletionInbox(inboxPath, jsonMapper, clock);
-        SafeFilesystem fs = new SafeFilesystem();
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-daemon-");
         exec.setVirtualThreads(true);
 
         Optional<ResidentDaemon> started = ResidentDaemon.tryStart(
-            stateDir, routeConfig, observer, waker, inbox, environment, clock, fs, exec, jsonMapper
+            stateDir, routeConfig, defaultObserver, routeObserverResolver, waker, inbox, environment, clock, safeFs, exec, jsonMapper
         );
         if (started.isEmpty()) {
             out.println(writeJson(Map.of("ok", true, "alreadyRunning", true, "stateDir", stateDir.toString())));
@@ -1016,7 +1030,7 @@ public final class ClientCommand {
                 "stateDir", stateDir.toString(),
                 "transport", daemon.transport()
             )));
-            daemon.awaitShutdown(new CountDownLatch(1));
+            runWithShutdownHook(stopLatch -> daemon.awaitShutdown(stopLatch), daemon::close);
             return 0;
         } catch (IOException ex) {
             writeError("DAEMON_IO_ERROR", ex.getMessage());
@@ -1031,12 +1045,59 @@ public final class ClientCommand {
         }
         Path inboxPath = resolveInboxPath(parsed.inbox);
         Path stateDir = resolveStateDir(parsed, inboxPath);
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs);
         CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
         AntigravitySidecarRelay relay = new AntigravitySidecarRelay(ipcClient, waker, parsed.wakeExecutable);
         long pollMs = parsed.pollWaitMs != null ? parsed.pollWaitMs : 15_000L;
-        relay.runUntilStopped(new CountDownLatch(1), pollMs);
+        runWithShutdownHook(stopLatch -> relay.runUntilStopped(stopLatch, pollMs), null);
         return 0;
+    }
+
+    @FunctionalInterface
+    private interface StoppableClose {
+        void close() throws IOException;
+    }
+
+    private void runWithShutdownHook(java.util.function.Consumer<CountDownLatch> runner, StoppableClose onStop) {
+        CountDownLatch stopLatch = new CountDownLatch(1);
+        CountDownLatch finishedLatch = new CountDownLatch(1);
+        Thread hook = new CustomizableThreadFactory("opermand-client-shutdown-").newThread(() -> {
+            stopLatch.countDown();
+            if (onStop != null) {
+                try {
+                    onStop.close();
+                } catch (IOException ex) {
+                    writeError("SHUTDOWN_CLOSE_ERROR", ex.getMessage());
+                }
+            }
+            try {
+                if (!finishedLatch.await(DAEMON_STOP_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    Thread.currentThread().interrupt();
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        boolean hookRegistered = false;
+        try {
+            Runtime.getRuntime().addShutdownHook(hook);
+            hookRegistered = true;
+        } catch (IllegalStateException shutdownInProgress) {
+            stopLatch.countDown();
+            Objects.requireNonNull(shutdownInProgress);
+        }
+        try {
+            runner.accept(stopLatch);
+        } finally {
+            finishedLatch.countDown();
+            if (hookRegistered) {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook);
+                } catch (IllegalStateException shutdownInProgress) {
+                    Objects.requireNonNull(shutdownInProgress);
+                }
+            }
+        }
     }
 
     private boolean awaitDaemonStopped(Path stateDir, DaemonIpcClient ipcClient, long daemonPid) {
@@ -1282,7 +1343,7 @@ public final class ClientCommand {
         String authHeader = requireBearerHeader(parsed);
         String fileRaw = requireOption(parsed.file, "--file");
         String keyRaw = requireOption(parsed.operationKey, "--operation-key");
-        Path file = Path.of(fileRaw);
+        Path file = safeFs.validateSafePath(fileRaw);
         RequestKey operationKey = new RequestKey(keyRaw);
 
         ClientUploadService service = new ClientUploadService(resolveUploadTransport(parsed), digester);
@@ -1546,15 +1607,19 @@ public final class ClientCommand {
         };
         String entryName = firstNonBlank(parsed.autostartName, "opermand-watch");
         String exeRaw = requireOption(parsed.executable, "--executable");
-        Path exePath = Path.of(exeRaw);
+        Path exePath = safeFs.validateSafePath(exeRaw);
+        safeFs.rejectForbiddenScriptExtension(exePath);
+        if (Files.exists(exePath, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(exePath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Autostart executable must be a regular file: " + exePath);
+        }
         Path workDir = parsed.workdir != null && !parsed.workdir.isBlank()
-            ? Path.of(parsed.workdir)
+            ? safeFs.validateSafePath(parsed.workdir)
             : (exePath.getParent() != null ? exePath.getParent() : Path.of(".").toAbsolutePath().normalize());
         String homeRaw = firstNonBlank(parsed.home, firstNonBlank(environment.getProperty("HOME"), environment.getProperty("USERPROFILE")));
-        Path homeDir = homeRaw != null ? Path.of(homeRaw) : workDir;
+        Path homeDir = homeRaw != null ? safeFs.validateSafePath(homeRaw) : workDir;
 
         AutostartConfig config = new AutostartConfig(entryName, exePath, parsed.autostartArgs, homeDir, workDir);
-        ClientAutostartManager manager = new ClientAutostartManager(commandRunner);
+        ClientAutostartManager manager = new ClientAutostartManager(commandRunner, environment.getProperty("SystemRoot"));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("action", action);
         body.put("platform", platform.name().toLowerCase(Locale.ROOT));
@@ -1996,15 +2061,15 @@ public final class ClientCommand {
 
     private String resolveOptionalToken(ParsedArgs parsed) {
         if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
-            Path tokenPath = CompletionInbox.validateSafePath(parsed.tokenFile.trim());
+            Path tokenPath = safeFs.validateSafePath(parsed.tokenFile.trim());
             try {
-                String content = Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
+                String content = safeFs.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
                 if (content.isEmpty()) {
                     throw new IllegalArgumentException("Token file is empty: " + tokenPath);
                 }
                 return content;
-            } catch (IOException ex) {
-                throw new IllegalStateException("Failed reading token file: " + tokenPath, ex);
+            } catch (UncheckedIOException ex) {
+                throw new IllegalStateException("Failed reading token file: " + tokenPath, ex.getCause());
             }
         }
         if (parsed.tokenStdin) {

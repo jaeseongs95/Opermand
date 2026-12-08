@@ -898,7 +898,7 @@ class ClientMainTest {
                  io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon.tryStart(
                      stateDir, loadedCfg, stubObs,
                      new io.github.jaeseongs95.opermand.client.watch.CompletionWaker(env, JSON, mockRunner),
-                     null, env, FIXED_CLOCK, new io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem(), exec, JSON
+                     null, env, FIXED_CLOCK, new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem(), exec, JSON
                  ).orElseThrow()) {
 
             InvocationResult docLive = invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
@@ -1214,8 +1214,8 @@ class ClientMainTest {
     void daemonWaitNextIsImmuneToWallClockJumpAndDaemonStopTimesOutCleanly(@TempDir Path tempDir) throws Exception {
         Path stateDir = tempDir.resolve("mono-state");
         Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
-        io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem fs =
-            new io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem();
+        io.github.jaeseongs95.opermand.client.fs.SafeFilesystem fs =
+            new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem();
         java.util.concurrent.atomic.AtomicReference<Instant> wallNow =
             new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T00:00:00Z"));
         Clock jumpingWallClock = new Clock() {
@@ -1599,6 +1599,33 @@ class ClientMainTest {
         try (var stream = Files.list(outsideWaiters)) {
             assertThat(stream.toList()).isEmpty();
         }
+    }
+
+    @Test
+    @DisplayName("CLI upload, autostart, and --token-file enforce safe paths, size caps, and script wrapper restrictions")
+    void cliUploadAutostartAndTokenFileBoundaries(@TempDir Path tempDir) throws Exception {
+        // Oversized --token-file (> 64 KiB) rejected
+        Path bigToken = tempDir.resolve("oversized.tok");
+        Files.writeString(bigToken, "a".repeat(65_537), StandardCharsets.UTF_8);
+        InvocationResult bigTokRes = invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", tempDir.resolve("inbox.jsonl").toString(), "--token-file", bigToken.toString(), "doctor");
+        assertThat(bigTokRes.exitCode).isEqualTo(1);
+        assertThat(bigTokRes.err).contains("maximum allowed size");
+
+        // Mixed-slash UNC upload --file rejected
+        InvocationResult uncUpload = invoke(testEnv(Map.of("OPERMAND_DEVICE_TOKEN", "tok")), InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "https://approve.example.test", "--file", "\\/server/share/file.txt", "--operation-key", "op-key-1234567890");
+        assertThat(uncUpload.exitCode).isEqualTo(1);
+        assertThat(uncUpload.err).contains("UNC");
+
+        // Autostart rejects script wrapper executable (.cmd)
+        Path cmdExe = tempDir.resolve("evil.cmd");
+        Files.writeString(cmdExe, "@echo off", StandardCharsets.UTF_8);
+        InvocationResult scriptAutostart = invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+            "autostart", "register", "--platform", "windows", "--executable", cmdExe.toString(),
+            "--workdir", tempDir.toString(), "--home", tempDir.toString());
+        assertThat(scriptAutostart.exitCode).isEqualTo(1);
+        assertThat(scriptAutostart.err).contains("Script wrapper");
     }
 
     private static void acquireSimulatedWatcherLock(java.util.List<String> command, java.util.List<AutoCloseable> locks) {
