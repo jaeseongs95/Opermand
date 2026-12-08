@@ -5,12 +5,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -18,9 +22,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.DisplayName;
@@ -584,6 +592,559 @@ class VernacularRfbClientTest {
                 .isInstanceOf(DesktopFailureException.class)
                 .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_FRAME));
             accept.join(2000);
+        }
+    }
+
+    @Test
+    @DisplayName("Handles guarded socket setup IO errors, closeQuietSocket errors, setSoTimeout IO failures, and timeout clamping")
+    void handlesGuardedSocketSetupFailureAndSetSoTimeoutErrors() {
+        // 1. Socket getInputStream() throws IOException -> closeQuietSocket succeeds and maps to DESKTOP_TRANSPORT_FAILED
+        AtomicBoolean closedOk = new AtomicBoolean();
+        Socket failingStreamSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() throws IOException {
+                throw new IOException("input stream unavailable");
+            }
+
+            @Override
+            public synchronized void close() {
+                closedOk.set(true);
+            }
+        };
+        VernacularRfbClientFactory streamFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> failingStreamSocket);
+        assertThatThrownBy(() -> streamFailFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+        assertThat(closedOk.get()).isTrue();
+
+        // 2. Socket getInputStream() throws IOException AND close() also throws IOException -> tolerated cleanly
+        Socket failingStreamAndCloseSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() throws IOException {
+                throw new IOException("input stream unavailable");
+            }
+
+            @Override
+            public synchronized void close() throws IOException {
+                throw new IOException("close failure");
+            }
+        };
+        VernacularRfbClientFactory streamCloseFailFactory = new VernacularRfbClientFactory(
+            classifier,
+            (h, p, t) -> failingStreamAndCloseSocket
+        );
+        assertThatThrownBy(() -> streamCloseFailFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+
+        // 3. Streams succeed, setSoTimeout throws SocketException, and close() throws IOException -> exercises clampMillis > MAX_VALUE, connect IOException catch, and close() catch
+        AtomicBoolean closeAttempted = new AtomicBoolean();
+        Socket failingSetSoSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(new byte[0]);
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void setSoTimeout(int timeout) throws SocketException {
+                throw new SocketException("setSoTimeout failed with " + timeout);
+            }
+
+            @Override
+            public boolean isClosed() {
+                return false;
+            }
+
+            @Override
+            public synchronized void close() throws IOException {
+                closeAttempted.set(true);
+                throw new IOException("close failed after setSoTimeout");
+            }
+        };
+        VernacularRfbClientFactory setSoFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> failingSetSoSocket);
+        RfbSessionOptions hugeTimeout = new RfbSessionOptions(
+            true,
+            4_194_304,
+            Duration.ofMillis((long) Integer.MAX_VALUE + 500L),
+            Duration.ofSeconds(1)
+        );
+        assertThatThrownBy(() -> setSoFailFactory.open("127.0.0.1", 5900, hugeTimeout, new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+        assertThat(closeAttempted.get()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Maps RFB SecurityTypeFailed, post-init write IOException/SocketTimeoutException, and disconnect releaseHeldInputs")
+    void mapsSecurityTypeFailedAndRuntimeWriteErrorsAndDisconnectRelease() throws Exception {
+        // 1. RFB 3.8 count=0 with bounded reason -> HandshakingFailedException -> DESKTOP_TRANSPORT_FAILED
+        try (ServerSocket srv = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
+            Thread accept = Thread.ofVirtual().start(() -> {
+                try (Socket s = srv.accept()) {
+                    DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                    DataInputStream in = new DataInputStream(s.getInputStream());
+                    out.write("RFB 003.008\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    in.readFully(new byte[12]);
+                    out.writeByte(0);
+                    byte[] reason = "denied".getBytes(StandardCharsets.US_ASCII);
+                    out.writeInt(reason.length);
+                    out.write(reason);
+                    out.flush();
+                    s.setSoTimeout(2000);
+                    in.read();
+                } catch (IOException ignored) {
+                }
+            });
+            assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), RfbSessionOptions.defaults(true), new CancelSource()))
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                    .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+            accept.join(2000);
+        }
+
+        // 2. Post-init KeyEvent write IOException -> sendInput throws DESKTOP_TRANSPORT_FAILED
+        try (EmbeddedRfbServer server = new EmbeddedRfbServer(8, 6, false, false, false, false)) {
+            server.start();
+            AtomicReference<IOException> keyWriteFault = new AtomicReference<>();
+            VernacularRfbClientFactory faultFactory = new VernacularRfbClientFactory(
+                classifier,
+                (h, p, t) -> new KeyEventFaultSocket(new Socket(h, p), keyWriteFault)
+            );
+            try (RfbClientPort client = faultFactory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                assertThat(client.observe(Duration.ofSeconds(5)).width()).isEqualTo(8);
+                keyWriteFault.set(new IOException("broken pipe during key write"));
+                assertThatThrownBy(() -> client.sendInput(new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))))
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+                assertThat(client.isClosed()).isTrue();
+                assertThat(client.releaseHeldInputs()).isFalse();
+            }
+        }
+
+        // 3. Post-init KeyEvent write SocketTimeoutException -> mapped to DESKTOP_TIMEOUT (not DESKTOP_START_TIMEOUT) and preserved across subsequent EOF
+        EmbeddedRfbServer faultServer = new EmbeddedRfbServer(8, 6, false, false, false, false);
+        try {
+            faultServer.start();
+            AtomicReference<IOException> keyWriteFault = new AtomicReference<>();
+            VernacularRfbClientFactory faultFactory = new VernacularRfbClientFactory(
+                classifier,
+                (h, p, t) -> new KeyEventFaultSocket(new Socket(h, p), keyWriteFault)
+            );
+            try (RfbClientPort client = faultFactory.open("127.0.0.1", faultServer.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                assertThat(client.observe(Duration.ofSeconds(5)).width()).isEqualTo(8);
+                keyWriteFault.set(new SocketTimeoutException("write timed out after init"));
+                assertThatThrownBy(() -> client.sendInput(new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))))
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_TIMEOUT));
+                faultServer.close();
+                assertThatThrownBy(() -> client.observe(Duration.ofSeconds(1)))
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_TIMEOUT));
+            }
+        } finally {
+            faultServer.close();
+        }
+
+        // 4. Server disconnects while key is held and client.close() has not been called -> releaseHeldInputs returns false
+        try (EmbeddedRfbServer server = new EmbeddedRfbServer(4, 3, false, false, false, false)) {
+            server.closeOnFrameRequest = true;
+            server.start();
+            try (RfbClientPort client = factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                assertThatThrownBy(() -> client.observe(Duration.ofSeconds(2)))
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
+                assertThat(client.isClosed()).isTrue();
+                Instant stopDeadline = Clock.systemUTC().instant().plusSeconds(2);
+                boolean released = client.releaseHeldInputs();
+                while (released && Clock.systemUTC().instant().isBefore(stopDeadline)) {
+                    CountDownLatch pause = new CountDownLatch(1);
+                    pause.await(15, TimeUnit.MILLISECONDS);
+                    released = client.releaseHeldInputs();
+                }
+                assertThat(released).isFalse();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Caches PNG encoding across identical snapshots and re-encodes on pixel, height, or width changes")
+    void cachesIdenticalPngFramesAndReencodesOnPixelOrGeometryChanges() throws Exception {
+        try (ScriptedRfbServer server = new ScriptedRfbServer(4, 3)) {
+            server.start();
+            CountDownLatch sent1 = new CountDownLatch(1);
+            server.enqueue(new FrameDirective(4, 3, 0x112233, false, sent1, null));
+
+            try (RfbClientPort client = factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                DesktopFrame frame1 = client.observe(Duration.ofSeconds(5));
+                assertThat(frame1.width()).isEqualTo(4);
+                assertThat(frame1.height()).isEqualTo(3);
+                assertThat(frame1.geometryRevision()).isEqualTo(1L);
+                assertThat(readPixelRgb(frame1.pngBytes())).isEqualTo(0x112233);
+
+                // Frame 2: identical pixels & geometry -> new RawSnapshot triggers content-equality PNG cache hit
+                CountDownLatch sent2 = new CountDownLatch(1);
+                CountDownLatch reqAfter2 = new CountDownLatch(1);
+                server.enqueue(new FrameDirective(4, 3, 0x112233, false, sent2, reqAfter2));
+                assertThat(sent2.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(reqAfter2.await(5, TimeUnit.SECONDS)).isTrue();
+                DesktopFrame frame2 = client.observe(Duration.ofSeconds(5));
+                assertThat(frame2.pngBytes()).containsExactly(frame1.pngBytes());
+                assertThat(frame2.geometryRevision()).isEqualTo(1L);
+
+                // Frame 3: same dimensions (4x3) with changed pixel color -> PNG cache miss & re-encode
+                CountDownLatch sent3 = new CountDownLatch(1);
+                server.enqueue(new FrameDirective(4, 3, 0x445566, false, sent3, null));
+                assertThat(sent3.await(5, TimeUnit.SECONDS)).isTrue();
+                DesktopFrame frame3 = awaitFrameMatching(client, f -> readPixelRgb(f.pngBytes()) == 0x445566);
+                assertThat(frame3.width()).isEqualTo(4);
+                assertThat(frame3.height()).isEqualTo(3);
+                assertThat(frame3.geometryRevision()).isEqualTo(1L);
+
+                // Frame 4: height change (4x3 -> 4x4) -> increments geometryRevision and re-encodes
+                CountDownLatch sent4 = new CountDownLatch(1);
+                server.enqueue(new FrameDirective(4, 4, 0x445566, true, sent4, null));
+                assertThat(sent4.await(5, TimeUnit.SECONDS)).isTrue();
+                DesktopFrame frame4 = awaitFrameMatching(client, f -> f.height() == 4 && readPixelRgb(f.pngBytes()) == 0x445566);
+                assertThat(frame4.width()).isEqualTo(4);
+                assertThat(frame4.height()).isEqualTo(4);
+                assertThat(frame4.geometryRevision()).isEqualTo(2L);
+
+                // Frame 5: width change (4x4 -> 5x4) -> increments geometryRevision and re-encodes
+                CountDownLatch sent5 = new CountDownLatch(1);
+                server.enqueue(new FrameDirective(5, 4, 0x445566, true, sent5, null));
+                assertThat(sent5.await(5, TimeUnit.SECONDS)).isTrue();
+                DesktopFrame frame5 = awaitFrameMatching(client, f -> f.width() == 5 && readPixelRgb(f.pngBytes()) == 0x445566);
+                assertThat(frame5.width()).isEqualTo(5);
+                assertThat(frame5.height()).isEqualTo(4);
+                assertThat(frame5.geometryRevision()).isEqualTo(3L);
+            }
+        }
+    }
+
+    private static int readPixelRgb(byte[] pngBytes) {
+        try {
+            BufferedImage img = ImageIO.read(new ByteArrayInputStream(pngBytes));
+            return img.getRGB(0, 0) & 0xFFFFFF;
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static DesktopFrame awaitFrameMatching(
+        RfbClientPort client,
+        java.util.function.Predicate<DesktopFrame> predicate
+    ) throws InterruptedException {
+        Instant deadline = Clock.systemUTC().instant().plusSeconds(5);
+        DesktopFrame latest = client.observe(Duration.ofSeconds(2));
+        while (!predicate.test(latest) && Clock.systemUTC().instant().isBefore(deadline)) {
+            CountDownLatch pause = new CountDownLatch(1);
+            pause.await(20, TimeUnit.MILLISECONDS);
+            latest = client.observe(Duration.ofSeconds(2));
+        }
+        assertThat(predicate.test(latest)).isTrue();
+        return latest;
+    }
+
+    private record FrameDirective(
+        int width,
+        int height,
+        int rgb,
+        boolean resize,
+        CountDownLatch sentLatch,
+        CountDownLatch nextRequestLatch
+    ) {
+    }
+
+    private static final class KeyEventFaultSocket extends Socket {
+        private final Socket delegate;
+        private final AtomicReference<IOException> keyWriteFault;
+
+        KeyEventFaultSocket(Socket delegate, AtomicReference<IOException> keyWriteFault) {
+            this.delegate = delegate;
+            this.keyWriteFault = keyWriteFault;
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return delegate.getInputStream();
+        }
+
+        @Override
+        public OutputStream getOutputStream() throws IOException {
+            OutputStream raw = delegate.getOutputStream();
+            return new OutputStream() {
+                @Override
+                public void write(int b) throws IOException {
+                    if (b == 4) {
+                        IOException fault = keyWriteFault.getAndSet(null);
+                        if (fault != null) {
+                            throw fault;
+                        }
+                    }
+                    raw.write(b);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                    if (len > 0 && b[off] == 4) {
+                        IOException fault = keyWriteFault.getAndSet(null);
+                        if (fault != null) {
+                            throw fault;
+                        }
+                    }
+                    raw.write(b, off, len);
+                }
+
+                @Override
+                public void flush() throws IOException {
+                    raw.flush();
+                }
+            };
+        }
+
+        @Override
+        public synchronized void setSoTimeout(int timeout) throws SocketException {
+            delegate.setSoTimeout(timeout);
+        }
+
+        @Override
+        public synchronized void close() throws IOException {
+            delegate.close();
+        }
+
+        @Override
+        public boolean isClosed() {
+            return delegate.isClosed();
+        }
+    }
+
+    private static final class ScriptedRfbServer implements AutoCloseable {
+        private final ServerSocket listener;
+        private final SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("rfb-script-");
+        private final int initialWidth;
+        private final int initialHeight;
+        private final BlockingQueue<FrameDirective> queue = new LinkedBlockingQueue<>();
+        private final CountDownLatch closedLatch = new CountDownLatch(1);
+        private volatile boolean stopped;
+        private volatile Socket clientSocket;
+
+        ScriptedRfbServer(int initialWidth, int initialHeight) throws IOException {
+            this.listener = new ServerSocket(0, 4, InetAddress.getLoopbackAddress());
+            this.initialWidth = initialWidth;
+            this.initialHeight = initialHeight;
+        }
+
+        int port() {
+            return listener.getLocalPort();
+        }
+
+        void enqueue(FrameDirective directive) {
+            queue.add(directive);
+        }
+
+        void start() {
+            executor.execute(() -> {
+                try {
+                    Socket socket = listener.accept();
+                    clientSocket = socket;
+                    serve(socket);
+                } catch (IOException ignored) {
+                    // Server stopped or client disconnected.
+                } finally {
+                    closedLatch.countDown();
+                }
+            });
+        }
+
+        private void serve(Socket socket) throws IOException {
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+
+            out.write("RFB 003.008\n".getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            in.readFully(new byte[12]);
+
+            out.writeByte(1);
+            out.writeByte(1); // NONE
+            out.flush();
+            if (in.readUnsignedByte() != 1) {
+                return;
+            }
+            out.writeInt(0); // SecurityResult OK
+            out.flush();
+            in.readUnsignedByte(); // ClientInit
+
+            out.writeShort(initialWidth);
+            out.writeShort(initialHeight);
+            out.writeByte(32);
+            out.writeByte(24);
+            out.writeByte(0);
+            out.writeByte(1);
+            out.writeShort(255);
+            out.writeShort(255);
+            out.writeShort(255);
+            out.writeByte(16);
+            out.writeByte(8);
+            out.writeByte(0);
+            out.write(new byte[3]);
+            byte[] name = "scripted".getBytes(StandardCharsets.US_ASCII);
+            out.writeInt(name.length);
+            out.write(name);
+            out.flush();
+
+            int bpp = 32;
+            boolean bigEndian = false;
+            int rShift = 16;
+            int gShift = 8;
+            int bShift = 0;
+            CountDownLatch pendingNextRequestAck = null;
+
+            while (!stopped && !socket.isClosed()) {
+                int msgType = in.read();
+                if (msgType < 0) {
+                    break;
+                }
+                switch (msgType) {
+                    case 0 -> {
+                        in.readFully(new byte[3]);
+                        bpp = in.readUnsignedByte();
+                        in.readUnsignedByte();
+                        bigEndian = in.readUnsignedByte() != 0;
+                        in.readUnsignedByte();
+                        in.readUnsignedShort();
+                        in.readUnsignedShort();
+                        in.readUnsignedShort();
+                        rShift = in.readUnsignedByte();
+                        gShift = in.readUnsignedByte();
+                        bShift = in.readUnsignedByte();
+                        in.readFully(new byte[3]);
+                    }
+                    case 2 -> {
+                        in.readUnsignedByte();
+                        int count = in.readUnsignedShort();
+                        in.readFully(new byte[count * 4]);
+                    }
+                    case 3 -> {
+                        in.readUnsignedByte();
+                        in.readUnsignedShort();
+                        in.readUnsignedShort();
+                        in.readUnsignedShort();
+                        in.readUnsignedShort();
+                        if (pendingNextRequestAck != null) {
+                            pendingNextRequestAck.countDown();
+                            pendingNextRequestAck = null;
+                        }
+                        FrameDirective directive = pollDirective(socket);
+                        if (directive == null) {
+                            return;
+                        }
+                        if (directive.resize()) {
+                            out.writeByte(0);
+                            out.writeByte(0);
+                            out.writeShort(1);
+                            out.writeShort(0);
+                            out.writeShort(0);
+                            out.writeShort(directive.width());
+                            out.writeShort(directive.height());
+                            out.writeInt(-223); // DesktopSize
+                            out.flush();
+                        }
+                        sendRaw(out, directive.width(), directive.height(), directive.rgb(), bpp, bigEndian, rShift, gShift, bShift);
+                        directive.sentLatch().countDown();
+                        pendingNextRequestAck = directive.nextRequestLatch();
+                    }
+                    case 4 -> {
+                        in.readUnsignedByte();
+                        in.readUnsignedShort();
+                        in.readInt();
+                    }
+                    case 5 -> {
+                        in.readUnsignedByte();
+                        in.readUnsignedShort();
+                        in.readUnsignedShort();
+                    }
+                    case 6 -> {
+                        in.readFully(new byte[3]);
+                        int len = in.readInt();
+                        in.readFully(new byte[len]);
+                    }
+                    default -> {
+                        return;
+                    }
+                }
+            }
+        }
+
+        private FrameDirective pollDirective(Socket socket) {
+            while (!stopped && !socket.isClosed()) {
+                try {
+                    FrameDirective next = queue.poll(50, TimeUnit.MILLISECONDS);
+                    if (next != null) {
+                        return next;
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            return null;
+        }
+
+        private static void sendRaw(
+            DataOutputStream out,
+            int w,
+            int h,
+            int rgb,
+            int bpp,
+            boolean bigEndian,
+            int rShift,
+            int gShift,
+            int bShift
+        ) throws IOException {
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeShort(1);
+            out.writeShort(0);
+            out.writeShort(0);
+            out.writeShort(w);
+            out.writeShort(h);
+            out.writeInt(0); // Raw
+            int r = (rgb >>> 16) & 0xFF;
+            int g = (rgb >>> 8) & 0xFF;
+            int b = rgb & 0xFF;
+            int pixel = (r << rShift) | (g << gShift) | (b << bShift);
+            int bytesPerPixel = Math.max(1, bpp / 8);
+            for (int i = 0; i < w * h; i++) {
+                for (int idx = 0; idx < bytesPerPixel; idx++) {
+                    int shift = (bigEndian ? (bytesPerPixel - 1 - idx) : idx) * 8;
+                    out.writeByte((pixel >>> shift) & 0xFF);
+                }
+            }
+            out.flush();
+        }
+
+        @Override
+        public void close() throws IOException {
+            stopped = true;
+            if (clientSocket != null) {
+                clientSocket.close();
+            }
+            listener.close();
+            try {
+                closedLatch.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

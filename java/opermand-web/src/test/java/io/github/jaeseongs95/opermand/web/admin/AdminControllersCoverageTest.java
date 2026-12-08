@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.Serial;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ReadableByteChannel;
@@ -22,6 +24,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,19 +32,30 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import jakarta.servlet.AsyncEvent;
+import jakarta.servlet.AsyncListener;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockAsyncContext;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -80,6 +94,7 @@ import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
 import io.github.jaeseongs95.opermand.app.event.ChangeWaiters;
 import io.github.jaeseongs95.opermand.app.event.OperationEvents;
+import io.github.jaeseongs95.opermand.app.event.WaitResult;
 import io.github.jaeseongs95.opermand.app.execution.SourcePlanRegistry;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.file.StagedBegin;
@@ -166,6 +181,7 @@ import io.github.jaeseongs95.opermand.domain.command.TargetRule;
 import io.github.jaeseongs95.opermand.domain.device.DeviceToken;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
+import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.file.FileBinding;
@@ -1362,6 +1378,465 @@ class AdminControllersCoverageTest {
             .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest());
     }
 
+    @Test
+    @DisplayName("AdminSystemController handles self-update capability/tag boundaries, maintenance release without compare header, and policy target fallback combinations")
+    void adminSystemControllerVersionUpdateAndPolicyFallbackBoundaries() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        AtomicReference<CapacityState> capRow = new AtomicReference<>();
+        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
+            @Override
+            public Optional<CapacityState> read() {
+                return Optional.ofNullable(capRow.get());
+            }
+
+            @Override
+            public CapacityState initialize(CapacityState initial) {
+                capRow.compareAndSet(null, initial);
+                return capRow.get();
+            }
+
+            @Override
+            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
+                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
+                capRow.set(saved);
+                return saved;
+            }
+        };
+        CapacityService capacityService = new CapacityService(capStore, maintStore, ct, () -> 4);
+        AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
+        CommandPolicyStore policyStore = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return policyRef.get();
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
+                policyRef.set(updated);
+                return updated;
+            }
+        };
+        CommandPolicyService policyService = new CommandPolicyService(policyStore, maintStore, DIGESTER);
+        OperationQueueView queueView = new OperationQueueView() {
+            @Override
+            public StateCounts counts() {
+                return StateCounts.none();
+            }
+
+            @Override
+            public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+
+            @Override
+            public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of();
+            }
+        };
+        MaintenanceService maintenanceService = new MaintenanceService(maintStore, queueView, CLOCK);
+        AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
+
+        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView(
+            "4.3.5", "4.4.0", true, "update_available", ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli()
+        );
+        AtomicReference<String> lastRequestedTag = new AtomicReference<>("UNSET");
+        ReleaseUpdatePort updatePort = new ReleaseUpdatePort() {
+            @Override
+            public SelfUpdateCapability capability() {
+                return new SelfUpdateCapability(true, "READY");
+            }
+
+            @Override
+            public SelfUpdateResult triggerUpdate(String expectedTag) {
+                lastRequestedTag.set(expectedTag);
+                return new SelfUpdateResult("SCHEDULED", "4.3.5", expectedTag != null ? expectedTag : "4.4.0", "Updating", true);
+            }
+        };
+        ObjectProvider<ReleaseUpdatePort> updateProvider = new ObjectProvider<>() {
+            @Override
+            public ReleaseUpdatePort getIfAvailable() {
+                return updatePort;
+            }
+        };
+
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                new AdminSystemController(releasePort, updateProvider, capacityService, policyService, maintenanceService, queueView, helper)
+            )
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        TestingAuthenticationToken ownerPrincipal = new TestingAuthenticationToken(
+            new AdminPrincipal.OwnerToken(), null, List.of(new SimpleGrantedAuthority("ROLE_OWNER"))
+        );
+        ownerPrincipal.setAuthenticated(true);
+
+        // Version includes self-update capability when ReleaseUpdatePort is present
+        mvc.perform(get("/api/version"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.selfUpdateSupported").value(true))
+            .andExpect(jsonPath("$.selfUpdateReason").value("READY"));
+
+        // Self-update rejects non-boolean acknowledged and >64 char expectedTag, accepts omitted/null/trimmed tag
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"acknowledged\":\"yes\"}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"acknowledged\":true,\"expectedTag\":\"v" + "1".repeat(64) + "\"}"))
+            .andExpect(status().isBadRequest());
+
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"acknowledged\":true}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.restartScheduled").value(true));
+        assertThat(lastRequestedTag.get()).isNull();
+
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"acknowledged\":true,\"expectedTag\":null}"))
+            .andExpect(status().isOk());
+        assertThat(lastRequestedTag.get()).isNull();
+
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"acknowledged\":true,\"expectedTag\":\" v4.4.0 \"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.toVersion").value("v4.4.0"));
+        assertThat(lastRequestedTag.get()).isEqualTo("v4.4.0");
+
+        // Capacity accepts omitted targets & omitted per-target overrides, rejects target object missing targetId
+        mvc.perform(get("/api/capacity")).andExpect(status().isOk());
+        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.version").value(2));
+        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":2,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"default\"}]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.version").value(3));
+        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{}]}"))
+            .andExpect(status().isBadRequest());
+
+        // Policy review accepts empty policy object, explicit null commands/sourceContract, and partial connection/profile/os fallback combinations
+        String connHex = defTarget.connection().hex();
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{},\"expectedRevision\":0}"))
+            .andExpect(status().isOk());
+        for (String fallbackRule : List.of(
+            "{\"targetId\":\"default\",\"targetConnection\":123,\"commands\":null,\"sourceExecutionContract\":null}",
+            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\"}",
+            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":123}",
+            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\"}",
+            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":123}"
+        )) {
+            mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"policy\":{\"targets\":[" + fallbackRule + "]},\"expectedRevision\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.policy.targets[0].targetId").value("default"));
+        }
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[{}]},\"expectedRevision\":0}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[null]}]},\"expectedRevision\":0}"))
+            .andExpect(status().isBadRequest());
+
+        // Maintenance release without X-Maintenance-Compare-Required header succeeds with compareRequired=false
+        mvc.perform(post("/api/maintenance/reserve").header("X-Maintenance-Owner", "op-2")).andExpect(status().isOk());
+        mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-2")).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("OperationAdminController enforces watch/observe async timeout/error cleanup, revision conflicts, post-wait reauth, and input schema edges")
+    void operationAdminControllerWatchAndObserveBoundaries() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        CurrentTargets currentTargets = new CurrentTargets(source);
+        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        InMemoryJournal journal = new InMemoryJournal();
+        OperationIdGenerator idGen = new OperationIdGenerator(new SecureRandom());
+        OperationIntake intake = newIntake(journal, maintStore, currentTargets, platforms, idGen);
+
+        OperationId opPendingId = new OperationId("1".repeat(48));
+        OperationId opDoneId = new OperationId("2".repeat(48));
+        OperationId opStaleRevId = new OperationId("3".repeat(48));
+        Operation opPending = operationInState(opPendingId.value(), "watch_pend_key_00001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text("")), OperationState.PENDING);
+        Operation opDone = operationInState(opDoneId.value(), "watch_done_key_00001", defTarget, OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo done"), new Utf8Text(""), new Utf8Text("")), OperationState.COMPLETED);
+        Operation opStaleRev = Operation.restore(new OperationSnapshot(
+            opStaleRevId, new RequestKey("watch_stale_key_0001"), new OwnerId("owner"), defTarget.target().id(),
+            TargetRevision.of("b".repeat(64)), OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo stale"), new Utf8Text(""), new Utf8Text("")),
+            SHA, NOW, new Deadline.None(), new ConflictKey.None(), OperationState.PENDING, 1L, NOW,
+            ApprovalMode.NOT_DECIDED, new DecisionRecord.NoDecision(), new Settlement.Unsettled(),
+            RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(),
+            AuditState.NONE, null
+        ));
+        journal.put(opPending);
+        journal.put(opDone);
+        journal.put(opStaleRev);
+
+        AtomicReference<java.util.function.Supplier<CompletionStage<Observation>>> nextObserve = new AtomicReference<>();
+        AtomicReference<java.util.function.Function<CancelToken, CompletionStage<WaitResult>>> nextAwaitAny = new AtomicReference<>();
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+            @Override
+            public void ended(Operation op) {
+            }
+        }, new ExpiryTimers(scheduler, null));
+        OperationsService opsService = new OperationsService(
+            journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(e -> { }), journal, CLOCK), CLOCK
+        ) {
+            @Override
+            public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
+                var custom = nextObserve.getAndSet(null);
+                if (custom != null) {
+                    return custom.get();
+                }
+                return CompletableFuture.completedFuture(new Observation(journal.find(id).orElseThrow(), false));
+            }
+
+            @Override
+            public CompletionStage<WaitResult> awaitAny(Map<OperationId, Long> waitVersions, Duration wait, CancelToken cancel) {
+                var custom = nextAwaitAny.getAndSet(null);
+                if (custom != null) {
+                    return custom.apply(cancel);
+                }
+                return super.awaitAny(waitVersions, wait, cancel);
+            }
+        };
+        OperationQueueView queueView = new OperationQueueView() {
+            @Override
+            public StateCounts counts() {
+                return StateCounts.none();
+            }
+
+            @Override
+            public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+
+            @Override
+            public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of(opPending);
+            }
+        };
+        DeviceTokenService deviceService = new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK);
+        WebSecuritySettings sec = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
+            "", "", null, "", null, "", "", false
+        );
+        OperationViewPresenter presenter = new OperationViewPresenter(
+            ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(),
+            new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider()
+        );
+        AdminRequestHelper helper = new AdminRequestHelper(JSON, deviceService, new BrowserSessionAdapter(CLOCK), sec, ct, source);
+        OperationAdminController controller = new OperationAdminController(
+            queueView, journal, opsService, intake, new SourcePlanRegistry(10), presenter, helper
+        );
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+
+        // Missing operationKey param on /api/operations/by-key -> 400
+        mvc.perform(get("/api/operations/by-key").principal(ownerAuth))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
+
+        // Watch JSON schema validation errors (non-array items, non-integral waitMs/afterVersion, non-object item, non-string id/key)
+        for (String badWatch : List.of(
+            "{\"items\":\"not-an-array\"}",
+            "{\"items\":[{\"id\":\"" + opPendingId.value() + "\"}],\"waitMs\":\"500\"}",
+            "{\"items\":[{\"id\":\"" + opPendingId.value() + "\"}],\"waitMs\":1.5}",
+            "{\"items\":[\"not-an-object\"]}",
+            "{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":\"1\"}]}",
+            "{\"items\":[{\"id\":123}]}",
+            "{\"items\":[{\"operationKey\":123}]}"
+        )) {
+            mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(badWatch))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
+        }
+
+        // Valid watch edge fields: null waitMs, null afterVersion, null id, blank id/operationKey, nameless principal fallback
+        performAsync(mvc, post("/api/operations/watch").principal(new NamelessOwnerAuth()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":["
+                    + "{\"id\":\"" + opPendingId.value() + "\",\"operationKey\":\"   \",\"afterVersion\":null},"
+                    + "{\"id\":null,\"operationKey\":\"watch_pend_key_00001\"},"
+                    + "{\"id\":\"   \",\"operationKey\":\"watch_done_key_00001\"}"
+                    + "],\"waitMs\":null}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items[0].status").value("CHANGED"))
+            .andExpect(jsonPath("$.data.items[1].status").value("CHANGED"))
+            .andExpect(jsonPath("$.data.items[2].status").value("CHANGED"));
+
+        // waitMs > 0 returns immediately when initial.anyChanged() is true
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":0}],\"waitMs\":500}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.timedOut").value(false))
+            .andExpect(jsonPath("$.data.items[0].status").value("CHANGED"));
+
+        // waitMs > 0 returns immediately when waitMap is empty (terminal UNCHANGED + stale TARGET_REVISION_CONFLICT)
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":["
+                    + "{\"id\":\"" + opDoneId.value() + "\",\"afterVersion\":" + opDone.version() + "},"
+                    + "{\"id\":\"" + opStaleRevId.value() + "\",\"afterVersion\":0}"
+                    + "],\"waitMs\":500}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.timedOut").value(false))
+            .andExpect(jsonPath("$.data.items[0].status").value("UNCHANGED"))
+            .andExpect(jsonPath("$.data.items[1].status").value("TARGET_REVISION_CONFLICT"));
+
+        // Async servlet timeout cancels CancelSource, releases principal watch slot, and ignores late OPERATION_OBSERVER_ABORTED
+        CompletableFuture<WaitResult> timeoutPending = new CompletableFuture<>();
+        AtomicReference<CancelToken> timeoutCancel = new AtomicReference<>();
+        nextAwaitAny.set(cancel -> {
+            timeoutCancel.set(cancel);
+            return timeoutPending;
+        });
+        MvcResult timeoutAsync = mvc.perform(post("/api/operations/watch").principal(ownerAuth)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + opPending.version() + "}],\"waitMs\":500}"))
+            .andReturn();
+        assertThat(timeoutAsync.getRequest().isAsyncStarted()).isTrue();
+        assertThat(controller.activePrincipalWatchCount("owner:" + ownerAuth.getName())).isEqualTo(1);
+        MockAsyncContext timeoutCtx = (MockAsyncContext) timeoutAsync.getRequest().getAsyncContext();
+        for (AsyncListener listener : timeoutCtx.getListeners()) {
+            listener.onTimeout(new AsyncEvent(timeoutCtx));
+        }
+        assertThat(timeoutCancel.get().requested()).isTrue();
+        assertThat(controller.trackedWatchPrincipalCount()).isZero();
+        timeoutPending.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED));
+        assertThat(controller.trackedWatchPrincipalCount()).isZero();
+
+        // Async servlet error cancels CancelSource and releases principal watch slot
+        CompletableFuture<WaitResult> errorPending = new CompletableFuture<>();
+        AtomicReference<CancelToken> errorCancel = new AtomicReference<>();
+        nextAwaitAny.set(cancel -> {
+            errorCancel.set(cancel);
+            return errorPending;
+        });
+        MvcResult errorAsync = mvc.perform(post("/api/operations/watch").principal(ownerAuth)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + opPending.version() + "}],\"waitMs\":500}"))
+            .andReturn();
+        assertThat(errorAsync.getRequest().isAsyncStarted()).isTrue();
+        MockAsyncContext errorCtx = (MockAsyncContext) errorAsync.getRequest().getAsyncContext();
+        for (AsyncListener listener : errorCtx.getListeners()) {
+            listener.onError(new AsyncEvent(errorCtx, new IOException("client reset")));
+        }
+        assertThat(errorCancel.get().requested()).isTrue();
+        assertThat(controller.trackedWatchPrincipalCount()).isZero();
+
+        // Non-expired OPERATION_OBSERVER_ABORTED wrapped in CompletionException propagates 409; null-cause CompletionException maps to 409
+        nextAwaitAny.set(cancel -> CompletableFuture.<Void>completedFuture(null).<WaitResult>thenApply(ignored -> {
+            throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED);
+        }));
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + opPending.version() + "}],\"waitMs\":500}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVER_ABORTED"));
+
+        nextAwaitAny.set(cancel -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + opPending.version() + "}],\"waitMs\":500}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
+
+        // WaitResult.TimedOut when operation updated right at timeout boundary reports timedOut=false and CHANGED
+        long baseVer = opPending.version();
+        CompletableFuture<WaitResult> timedOutWithUpdate = new CompletableFuture<>();
+        nextAwaitAny.set(cancel -> timedOutWithUpdate);
+        MvcResult timedOutAsync = mvc.perform(post("/api/operations/watch").principal(ownerAuth)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}"))
+            .andReturn();
+        assertThat(timedOutAsync.getRequest().isAsyncStarted()).isTrue();
+        journal.put(Operation.restore(new OperationSnapshot(
+            opPendingId, new RequestKey("watch_pend_key_00001"), new OwnerId("owner"), defTarget.target().id(), defTarget.revision(),
+            OperationKind.COMMAND, new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text("")),
+            SHA, NOW, new Deadline.None(), new ConflictKey.None(), OperationState.RUNNING, baseVer + 1L, NOW,
+            ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Settlement.Unsettled(),
+            RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(),
+            AuditState.NONE, null
+        )));
+        timedOutWithUpdate.complete(new WaitResult.TimedOut());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(timedOutAsync))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.timedOut").value(false))
+            .andExpect(jsonPath("$.data.items[0].status").value("CHANGED"));
+        journal.put(opPending);
+
+        // Post-wait principal re-verification failure on watchBatch & observeById returns 401 OWNER_REAUTH_REQUIRED and releases slot
+        nextAwaitAny.set(cancel -> CompletableFuture.completedFuture(new WaitResult.TimedOut()));
+        performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        assertThat(controller.trackedWatchPrincipalCount()).isZero();
+
+        performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1&waitMs=1").principal(ownerAuth))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+
+        // observeById unwraps CompletionException with PortalException cause and handles null-cause CompletionException
+        nextObserve.set(() -> CompletableFuture.<Void>completedFuture(null).<Observation>thenApply(ignored -> {
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
+        }));
+        performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
+            .andExpect(status().isNotFound());
+        nextObserve.set(() -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
+        performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
+            .andExpect(status().isConflict());
+
+        // Synchronous RuntimeException during watchBatch releases principal watch slot
+        nextAwaitAny.set(cancel -> {
+            throw new IllegalStateException("sync-await-failure");
+        });
+        MockHttpServletRequest syncBoomReq = new MockHttpServletRequest("POST", "/api/operations/watch");
+        syncBoomReq.setContentType("application/json");
+        syncBoomReq.setContent(("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> controller.watchBatch(syncBoomReq, ownerAuth))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("sync-await-failure");
+        assertThat(controller.trackedWatchPrincipalCount()).isZero();
+
+        // 2-argument approve overload delegates via SecurityContextHolder and treats blank Prefer header as synchronous 200 OK
+        MockHttpServletRequest blankPreferReq = new MockHttpServletRequest("POST", "/api/" + opPendingId.value() + "/approve");
+        blankPreferReq.addHeader("Prefer", "   ");
+        SecurityContextHolder.getContext().setAuthentication(ownerAuth);
+        try {
+            var response = controller.approve(opPendingId.value(), blankPreferReq);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
     private static org.springframework.test.web.servlet.ResultActions performAsync(
         MockMvc mvc,
         org.springframework.test.web.servlet.RequestBuilder request
@@ -2119,6 +2594,47 @@ class AdminControllersCoverageTest {
         @Override
         public DiskSpace usable() {
             return new DiskSpace(10_000_000L);
+        }
+    }
+
+    private static final class NamelessOwnerAuth implements Authentication {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Collection<? extends GrantedAuthority> getAuthorities() {
+            return List.of(new SimpleGrantedAuthority("ROLE_OWNER"));
+        }
+
+        @Override
+        public Object getCredentials() {
+            return null;
+        }
+
+        @Override
+        public Object getDetails() {
+            return null;
+        }
+
+        @Override
+        public Object getPrincipal() {
+            return new AdminPrincipal.OwnerToken();
+        }
+
+        @Override
+        public boolean isAuthenticated() {
+            return true;
+        }
+
+        @Override
+        public void setAuthenticated(boolean isAuthenticated) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String getName() {
+            return null;
         }
     }
 }

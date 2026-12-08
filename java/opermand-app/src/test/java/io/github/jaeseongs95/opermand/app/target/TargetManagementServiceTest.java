@@ -1076,4 +1076,366 @@ class TargetManagementServiceTest {
             null, null, null, "cyc1", "cyc_rw", null, null, null, null, null, null
         ), "owner-1")).isInstanceOf(TargetManagementException.class);
     }
+
+    @Test
+    @DisplayName("isolates secret deletion errors on detach, rejects dangling jumps/write-alias collisions/missing readProfile, and handles partial-owner & ro-secret views")
+    void coversSecretDeleteIsolationDanglingJumpMissingPostCommitAndProfileReuseEdges() {
+        ManagedProfileRecord onlyRw = new ManagedProfileRecord(
+            new ProfileAlias("onlyrw_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("rw.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord sharedRo = new ManagedProfileRecord(
+            new ProfileAlias("shared_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("shared.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.PASSWORD, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord danglingJumpRo = new ManagedProfileRecord(
+            new ProfileAlias("dangling_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("shared.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("ghost_hop")),
+                AuthMethod.PASSWORD, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord sharedRw = new ManagedProfileRecord(
+            new ProfileAlias("shared_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("shared.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.PASSWORD, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        // Target 'mixed' owns its readProfile (with ro-only stored secrets) while using an unowned writeProfile
+        ManagedProfileRecord mixedRo = new ManagedProfileRecord(
+            new ProfileAlias("mixed_ro"), new TargetId("mixed"), TargetOrigin.MANAGED,
+            new ConnectionProfile("mixed.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), "k-ro", "p-ro", "ph-ro", NOW
+        );
+        ManagedProfileRecord mixedRw = new ManagedProfileRecord(
+            new ProfileAlias("mixed_ext_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("mixed.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        io.github.jaeseongs95.opermand.domain.target.Target mixedTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            new TargetId("mixed"),
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Mixed"),
+            new ProfileAlias("mixed_ro"), new ProfileAlias("mixed_ext_rw"), new ProfileAlias("v1"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            Setting.unset(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.NoDesktop(),
+            Setting.unset()
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(
+            1L, NOW,
+            List.of(onlyRw, sharedRo, danglingJumpRo, sharedRw, mixedRo, mixedRw),
+            List.of(new ManagedTargetRecord(mixedTarget, TargetOrigin.MANAGED, NOW))
+        );
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        AtomicInteger deleteAttempts = new AtomicInteger();
+        TargetSecretStore throwingDeleteSecrets = new TargetSecretStore() {
+            @Override
+            public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) {
+                return alias.value() + "-" + kind.name();
+            }
+
+            @Override
+            public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) {
+                return new SecretResolution.Missing();
+            }
+
+            @Override
+            public void deleteIfExists(String secretId) {
+                deleteAttempts.incrementAndGet();
+                throw new IllegalStateException("simulated secret delete failure");
+            }
+        };
+        TargetManagementService svc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), store, throwingDeleteSecrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(4L),
+            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        svc.run();
+
+        // 1. list() presents mixed target with ro-only stored secrets
+        var inventory = svc.list();
+        assertThat(inventory.targets()).anySatisfy(view -> {
+            assertThat(view.id()).isEqualTo("mixed");
+            assertThat(view.profileMode()).isEqualTo("existing");
+            assertThat(view.hasStoredKey()).isTrue();
+            assertThat(view.hasStoredPassword()).isTrue();
+            assertThat(view.hasStoredPassphrase()).isTrue();
+            assertThat(view.trustedHostKey()).isEqualTo(PIN);
+        });
+
+        // 2. Updating 'mixed' with null profileMode infers EXISTING_PROFILES because rw is not owned by 'mixed'
+        var mixedUpdated = svc.update(new TargetId("mixed"), new TargetManagementPort.UpdateTargetCommand(
+            1L, "Mixed Updated", TargetOs.LINUX, true, null,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "shared_ro", "shared_rw", null, null, null, null, null, null
+        ), "owner");
+        assertThat(mixedUpdated.version()).isEqualTo(2L);
+        assertThat(mixedUpdated.target().profileMode()).isEqualTo("existing");
+        // Switching away from mixed_ro triggered best-effort deletion of its 3 secrets despite store exceptions
+        assertThat(deleteAttempts.get()).isGreaterThanOrEqualTo(3);
+
+        // 3. Attach + detach direct target with stored secret succeeds even when secretStore.deleteIfExists throws
+        var ephemeral = svc.attach(directAttach(2L, "ephem", "ephem.internal", null, SecretValue.of("pw-ephem")), "owner");
+        assertThat(ephemeral.version()).isEqualTo(3L);
+        int beforeDetachDeletes = deleteAttempts.get();
+        var detached = svc.detach(new TargetId("ephem"), 3L, "owner");
+        assertThat(detached.version()).isEqualTo(4L);
+        assertThat(deleteAttempts.get()).isGreaterThan(beforeDetachDeletes);
+
+        // 4. Direct attach where ONLY writeAlias ('onlyrw_rw') already exists -> PROFILE_IN_USE
+        assertThatThrownBy(() -> svc.attach(directAttach(4L, "onlyrw", "rw.internal", null, null), "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.PROFILE_IN_USE);
+
+        // 5. EXISTING_PROFILES attach with dangling jump profile -> INVALID_CONFIG ("Unknown jump SSH profile")
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            4L, "dang", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, "dangling_ro", "shared_rw", null, null, null, null, null, null
+        ), "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .hasMessageContaining("Unknown jump SSH profile")
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // 6. Missing readProfile (while writeProfile exists) on both attach and update -> INVALID_CONFIG
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            4L, "missro", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, "no_such_ro", "shared_rw", null, null, null, null, null, null
+        ), "owner"))
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.INVALID_CONFIG);
+        assertThatThrownBy(() -> svc.update(new TargetId("mixed"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Mixed", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "no_such_ro", "shared_rw", null, null, null, null, null, null
+        ), "owner"))
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // 7. Borrower referencing ONLY owner2_rw as writeProfile (with shared_ro as readProfile) blocks detach
+        svc.attach(directAttach(4L, "owner2", "shared.internal", null, null), "owner");
+        svc.attach(new TargetManagementPort.AttachTargetCommand(
+            5L, "borrower2", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, "shared_ro", "owner2_rw", null, null, null, null, null, null
+        ), "owner");
+        assertThatThrownBy(() -> svc.detach(new TargetId("owner2"), 6L, "owner"))
+            .extracting(e -> ((TargetManagementException) e).error())
+            .isEqualTo(TargetManagementError.PROFILE_IN_USE);
+
+        // 8. Store that drops the inserted target before returning committed snapshot triggers IllegalStateException
+        ManagedTargetStore droppingStore = new ManagedTargetStore() {
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() { return store.loadAll(); }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return true; }
+            @Override public void upsertProfile(ManagedProfileRecord profile) {}
+            @Override public void upsertTarget(ManagedTargetRecord target) {}
+            @Override public void deleteTarget(TargetId id) {}
+            @Override public void deleteProfile(ProfileAlias alias) {}
+        };
+        TargetManagementService droppingSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), droppingStore, throwingDeleteSecrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        droppingSvc.run();
+        assertThatThrownBy(() -> droppingSvc.attach(directAttach(6L, "dropped", "d.internal", null, null), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("missing after commit");
+    }
+
+    @Test
+    @DisplayName("tracks direct-mode field changes, keeps retained owned profiles on mode switch, resets incompatible desktop on OS change, and enforces null/blank/length bounds")
+    void coversDirectUpdateChangeDetectionDesktopOsResetAndInputBoundaryBranches() {
+        ManagedProfileRecord extRo = new ManagedProfileRecord(
+            new ProfileAlias("ex_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord extRw1 = new ManagedProfileRecord(
+            new ProfileAlias("ex_rw1"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord extRw2 = new ManagedProfileRecord(
+            new ProfileAlias("ex_rw2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        io.github.jaeseongs95.opermand.domain.target.Target deskTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            new TargetId("deskreset"),
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Desk Reset"),
+            new ProfileAlias("ex_ro"), new ProfileAlias("ex_rw1"), new ProfileAlias("v1"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            Setting.unset(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.ManagedXvnc(
+                io.github.jaeseongs95.opermand.domain.target.Toggle.ON,
+                new io.github.jaeseongs95.opermand.domain.target.DesktopGeometry(1280, 720)),
+            Setting.unset()
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(
+            1L, NOW, List.of(extRo, extRw1, extRw2),
+            List.of(new ManagedTargetRecord(deskTarget, TargetOrigin.MANAGED, NOW))
+        );
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        MemorySecretStore secrets = new MemorySecretStore();
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, secrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        svc.run();
+
+        // 1. Update deskreset switching ONLY writeProfile (ex_rw1 -> ex_rw2) and changing OS LINUX -> WINDOWS resets incompatible ManagedXvnc desktop
+        var osReset = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            1L, "Desk Win", TargetOs.WINDOWS, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "ex_ro", "ex_rw2", null, null, "   ", "   ", null, null
+        ), null);
+        assertThat(osReset.version()).isEqualTo(2L);
+        assertThat(osReset.target().credentialRevision()).isEqualTo("v2");
+        assertThat(osReset.target().os()).isEqualTo("windows");
+
+        // 2. Switch EXISTING_PROFILES target -> DIRECT mode (existingRo == null && existingRw == null)
+        var toDirect = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            2L, "   ", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, "   ", AuthMethod.KEY,
+            "   ", null, false, null, false,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, "   ", "   ", null, null, null, null
+        ), null);
+        assertThat(toDirect.version()).isEqualTo(3L);
+        assertThat(toDirect.target().profileMode()).isEqualTo("direct");
+        assertThat(toDirect.target().displayName()).isEqualTo("deskreset");
+        String revAfterDirect = toDirect.target().credentialRevision();
+
+        // 3. Direct updates toggling ONLY tty, ONLY cert, ONLY keychainEntry, password REPLACE, and passphrase REPLACE/CLEAR each bump credentialRevision
+        var ttyChanged = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            3L, "Desk", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, false, null, true,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null
+        ), "owner");
+        assertThat(ttyChanged.target().credentialRevision()).isNotEqualTo(revAfterDirect);
+
+        var certChanged = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            4L, "Desk", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, true, null, true,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null
+        ), "owner");
+        assertThat(certChanged.target().credentialRevision()).isNotEqualTo(ttyChanged.target().credentialRevision());
+
+        var kcChanged = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            5L, "Desk", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, true, "kc/new", true,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null
+        ), "owner");
+        assertThat(kcChanged.target().credentialRevision()).isNotEqualTo(certChanged.target().credentialRevision());
+
+        var pwReplaced = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            6L, "Desk", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, true, "kc/new", true,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.REPLACE, SecretValue.of("pw-new"), SecretUpdateAction.KEEP, null,
+            null, null, null, null, null, null, null, null
+        ), "owner");
+        assertThat(pwReplaced.target().hasStoredPassword()).isTrue();
+
+        var phraseReplaced = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            7L, "Desk", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, true, "kc/new", true,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.REPLACE, SecretValue.of("ph-new"),
+            null, null, null, null, null, null, null, null
+        ), "owner");
+        assertThat(phraseReplaced.target().hasStoredPassphrase()).isTrue();
+
+        var phraseCleared = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            8L, "Desk", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ex.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+            null, null, true, "kc/new", true,
+            SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null, SecretUpdateAction.CLEAR, null,
+            null, null, null, null, null, null, null, null
+        ), "owner");
+        assertThat(phraseCleared.target().hasStoredPassphrase()).isFalse();
+
+        // 4. Switch DIRECT -> EXISTING_PROFILES keeping owned 'deskreset_ro' while dropping 'deskreset_rw'
+        var keepOneOwned = svc.update(new TargetId("deskreset"), new TargetManagementPort.UpdateTargetCommand(
+            9L, "Desk Hybrid", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "deskreset_ro", "ex_rw1", null, null, null, null, null, null
+        ), "owner");
+        assertThat(keepOneOwned.version()).isEqualTo(10L);
+        assertThat(keepOneOwned.target().readProfile()).isEqualTo("deskreset_ro");
+
+        // 5. Direct Windows target with tty=false and blank optional fields succeeds
+        var winDirect = svc.attach(new TargetManagementPort.AttachTargetCommand(
+            10L, "windir", "   ", TargetOs.WINDOWS, true, ProfileMode.DIRECT,
+            "win.internal", 22, "ops", PIN, "   ", AuthMethod.KEY,
+            "   ", "   ", false, "   ", false,
+            null, null, null, null, null,
+            "   ", "   ", "C:\\Work", "C:\\Python\\python.exe", 10, 5
+        ), null);
+        assertThat(winDirect.version()).isEqualTo(11L);
+        assertThat(winDirect.target().os()).isEqualTo("windows");
+
+        // 6. Null targetId, null readProfile, out-of-range capacities, null/too-long host, and control-char keyRef rejected
+        for (TargetManagementPort.AttachTargetCommand invalid : List.of(
+            directAttach(11L, null, "h.internal", null, null),
+            new TargetManagementPort.AttachTargetCommand(
+                11L, "nread", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null, null, null, false, null, false,
+                null, null, null, null, "ex_rw1", null, null, null, null, null, null),
+            new TargetManagementPort.AttachTargetCommand(
+                11L, "qzero", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY, null, null, false, null, false,
+                null, null, null, null, null, null, null, null, null, 0, null),
+            new TargetManagementPort.AttachTargetCommand(
+                11L, "cmax", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY, null, null, false, null, false,
+                null, null, null, null, null, null, null, null, null, null, 1001),
+            directAttach(11L, "nullh", null, null, null),
+            directAttach(11L, "longh", "a".repeat(254), null, null),
+            new TargetManagementPort.AttachTargetCommand(
+                11L, "ctlref", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY, "bad\u0007ref", null, false, null, false,
+                null, null, null, null, null, null, null, null, null, null, null)
+        )) {
+            assertThatThrownBy(() -> svc.attach(invalid, "owner"))
+                .isInstanceOf(TargetManagementException.class)
+                .extracting(e -> ((TargetManagementException) e).error())
+                .isEqualTo(TargetManagementError.INVALID_CONFIG);
+        }
+    }
 }

@@ -47,7 +47,6 @@ import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
-import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRefusalReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
@@ -758,6 +757,118 @@ class EnvironmentFileEditorTest {
             MESSAGES
         );
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    @DisplayName("validates positive budget, empty timeout overrides, trailing JSON tokens, pre-existing pending marker preservation, and temp cleanup errors")
+    void coversBudgetValidationEmptyTimeoutsTrailingTokensAndPreExistingPendingFailure(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("edges.env");
+        Path backupDir = root.resolve("backups-edges");
+        Path dataDir = root.resolve("data-edges");
+        writePrivateEnvFile(envFile, "BRIDGE_DISPLAY_NAME=Init\nBRIDGE_TRANSFER_MAX_BYTES=1024\nBRIDGE_TRANSFER_BUDGET_BYTES=4096\n");
+
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        String rev = editor.get().revision();
+
+        // 1. containsDisallowedPlaceholder null check
+        assertThat(EnvironmentFileEditor.containsDisallowedPlaceholder(null)).isFalse();
+
+        // 2. BRIDGE_TRANSFER_BUDGET_BYTES rejects non-positive & non-numeric values; accepts valid positive values
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"0\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"not-a-number\"}}", "INVALID_OPERATION_INPUT");
+        var budgetSaved = editor.save(
+            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"1048576\","
+                + "\"BRIDGE_UI_ENABLED\":\"false\","
+                + "\"BRIDGE_HOST_KEY_MODE\":\"tofu\","
+                + "\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"\","
+                + "\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"\","
+                + "\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"\""
+                + "}}"
+        );
+        assertThat(budgetSaved.saved()).isTrue();
+        String rev2 = budgetSaved.revision();
+
+        // 3. Valid non-empty step-up and idle <= max session timeouts
+        var timeoutsSaved = editor.save(
+            "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"300\","
+                + "\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"1800\","
+                + "\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"3600\""
+                + "}}"
+        );
+        assertThat(timeoutsSaved.saved()).isTrue();
+        String rev3 = timeoutsSaved.revision();
+
+        // 4. Setting only BRIDGE_ADMIN_SESSION_MAX_SECONDS to empty clears idle/max pairing cleanly
+        var halfEmpty = editor.save(
+            "{\"expectedRevision\":\"" + rev3 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"\"}}"
+        );
+        assertThat(halfEmpty.saved()).isTrue();
+        String rev4 = halfEmpty.revision();
+
+        // 5. Trailing JSON tokens after save & restart objects rejected as INVALID_JSON; null payloads rejected
+        assertRefused(editor, null, "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}} {}", "INVALID_JSON");
+        assertThatThrownBy(() -> editor.restart(null))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_JSON");
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true} {}"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_JSON");
+
+        // 6. Managed override mode with null springEnvironment falls back safely in runtimeBaseResolver()
+        EnvironmentFileEditor nullSpringEnvManaged = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES,
+            null,
+            true
+        );
+        assertThat(nullSpringEnvManaged.get().editable()).isTrue();
+
+        // 7. When a pending marker ALREADY exists before save and atomic replacement fails (with temp cleanup also failing),
+        //    the pre-existing pending marker is preserved rather than cleared.
+        assertThat(guard.hasPending()).isTrue();
+        String markerBefore = Files.readString(guard.markerPath(), StandardCharsets.UTF_8);
+        EnvironmentFileEditor failingWithExistingPending = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES,
+            (src, dst) -> {
+                Files.delete(src);
+                Files.createDirectories(src.resolve("keep-temp-dir-non-empty"));
+                throw new IOException("simulated replace failure");
+            }
+        );
+        String failRev = failingWithExistingPending.get().revision();
+        assertThatThrownBy(() -> failingWithExistingPending.save(
+            "{\"expectedRevision\":\"" + failRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Nope\"}}"
+        )).isInstanceOf(UncheckedIOException.class);
+        assertThat(guard.hasPending()).isTrue();
+        assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8)).isEqualTo(markerBefore);
     }
 
     private static void writePrivateEnvFile(Path file, String text) throws IOException {

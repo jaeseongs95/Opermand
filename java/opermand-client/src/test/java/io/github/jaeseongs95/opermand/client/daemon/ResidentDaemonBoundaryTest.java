@@ -1,0 +1,435 @@
+package io.github.jaeseongs95.opermand.client.daemon;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.core.task.TaskExecutor;
+
+import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
+import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
+import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
+import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
+import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class ResidentDaemonBoundaryTest {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final String SESSION_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-06T09:00:00Z"), ZoneOffset.UTC);
+
+    @Test
+    @DisplayName("ResidentDaemon handles null routeConfig, null routeObserverResolver, unknown persisted routes, and exposes transport()")
+    void nullConfigNullResolverUnknownPersistedRouteAndTransport(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("null-cfg-state");
+        StandardEnvironment env = envOf(Map.of("OPERMAND_DEVICE_TOKEN", "tok-1"));
+        AtomicInteger observerCalls = new AtomicInteger();
+        OperationObserver countingObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                observerCalls.incrementAndGet();
+                return new ObservedOperation(id, null, "srv", "RUNNING", null, null, null, true);
+            }
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                observerCalls.incrementAndGet();
+                return new ObservedOperation("a".repeat(48), k, "srv", "RUNNING", null, null, null, true);
+            }
+        };
+
+        SafeFilesystem fs = new SafeFilesystem();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-null-");
+        exec.setVirtualThreads(true);
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, null, countingObserver, null,
+            new CompletionWaker(env, JSON, noopRunner()), null, env, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            assertThat(daemon.transport()).isIn("unix", "loopback");
+
+            DaemonIpcClient ipc = new DaemonIpcClient(stateDir, JSON, fs);
+            JsonNode rejected = ipc.send("register_watch", Map.of(
+                "routeName", "default", "host", "codex", "sessionId", SESSION_ID, "requestId", "1".repeat(48)
+            )).orElseThrow();
+            assertThat(rejected.path("ok").asBoolean()).isFalse();
+            assertThat(rejected.path("error").asString()).isEqualTo("INVALID_REQUEST");
+
+            daemon.store().registerWatch("removed-route", "codex", SESSION_ID, "1".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(observerCalls.get()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon enforces route token isolation on blank/oversized files and falls back to default observer when resolver returns null")
+    void routeTokenBoundariesAndNullObserverFallback(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("token-bounds-state");
+        Path blankTokFile = Files.writeString(dir.resolve("blank.tok"), "   \n", StandardCharsets.UTF_8);
+        Path oversizedTokFile = Files.writeString(dir.resolve("oversized.tok"), "x".repeat(SafeFilesystem.MAX_TOKEN_FILE_BYTES + 1), StandardCharsets.UTF_8);
+
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("blank-sources", "https://blank.example.test", blankTokFile.toString(), "BLANK_ENV_TOK", null, List.of(), List.of()),
+            new WatchRouteConfig.Route("oversized-file", "https://big.example.test", oversizedTokFile.toString(), null, null, List.of(), List.of()),
+            new WatchRouteConfig.Route("no-global", "https://noglobal.example.test", null, null, null, List.of(), List.of())
+        ), null);
+
+        StandardEnvironment blankEnv = envOf(Map.of(
+            "BLANK_ENV_TOK", "   ",
+            "OPERMAND_DEVICE_TOKEN", "   ",
+            "BRIDGE_DEVICE_TOKEN", "   "
+        ));
+        AtomicInteger calls = new AtomicInteger();
+        OperationObserver obs = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                calls.incrementAndGet();
+                return new BatchWatchResult(true, List.of(), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        SafeFilesystem fs = new SafeFilesystem();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-tok-");
+        exec.setVirtualThreads(true);
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, cfg, obs, route -> null,
+            new CompletionWaker(blankEnv, JSON, noopRunner()), null, blankEnv, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("blank-sources", "codex", SESSION_ID, "1".repeat(48), null, "srv");
+            daemon.store().registerWatch("oversized-file", "codex", SESSION_ID, "2".repeat(48), null, "srv");
+            daemon.store().registerWatch("no-global", "codex", SESSION_ID, "3".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(calls.get()).isZero();
+        }
+
+        // Single route with valid OPERMAND_DEVICE_TOKEN and resolver returning null falls back to default observer.
+        Path fallbackDir = dir.resolve("null-resolver-fb");
+        WatchRouteConfig singleCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("only-route", "https://only.example.test", null, null, null, List.of(), List.of())
+        ), null);
+        StandardEnvironment validEnv = envOf(Map.of("OPERMAND_DEVICE_TOKEN", "dev-secret-tok"));
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            fallbackDir, singleCfg, obs, route -> null,
+            new CompletionWaker(validEnv, JSON, noopRunner()), null, validEnv, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            DaemonIpcClient ipc = new DaemonIpcClient(fallbackDir, JSON, fs);
+            JsonNode wrongName = ipc.send("register_watch", Map.of(
+                "routeName", "other-route", "host", "codex", "sessionId", SESSION_ID, "requestId", "4".repeat(48)
+            )).orElseThrow();
+            assertThat(wrongName.path("ok").asBoolean()).isFalse();
+
+            daemon.store().registerWatch("only-route", "codex", SESSION_ID, "4".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(calls.get()).isGreaterThanOrEqualTo(1);
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon handles null/mixed batch items, key-only matching, UNKNOWN terminal state, and fallback fields")
+    void applyBatchResultsAndObservedOperationEdgeCases(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("batch-edge-state");
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "ROUTE_TOK", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment env = envOf(Map.of("ROUTE_TOK", "secret-tok"));
+
+        String keyOnly = "batch_key_only_watch_0001";
+        String idUnchanged = "2".repeat(48);
+        String idUnknown = "3".repeat(48);
+        String idChangedNullOp = "4".repeat(48);
+        String idOtherStatus = "5".repeat(48);
+
+        AtomicInteger round = new AtomicInteger();
+        OperationObserver edgeObserver = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                if (w != 10L) {
+                    return new BatchWatchResult(true, List.of(), false);
+                }
+                int r = round.getAndIncrement();
+                if (r == 0) {
+                    return new BatchWatchResult(true, null, false);
+                }
+                if (r == 1) {
+                    return new BatchWatchResult(true, Arrays.asList(
+                        null,
+                        new BatchWatchItemResult(
+                            "   ", keyOnly, "CHANGED", null,
+                            new ObservedOperation("1".repeat(48), null, null, "COMPLETED", true, "ERR", null, false)
+                        ),
+                        new BatchWatchItemResult(idUnchanged, null, "UNCHANGED", 4L, null),
+                        new BatchWatchItemResult(
+                            idUnknown, null, "CHANGED", 2L,
+                            new ObservedOperation(idUnknown, null, "srv-u", "UNKNOWN", null, null, null, false)
+                        ),
+                        new BatchWatchItemResult(idChangedNullOp, null, "CHANGED", 2L, null),
+                        new BatchWatchItemResult(idOtherStatus, null, "NOT_FOUND", 2L, null)
+                    ), false);
+                }
+                return new BatchWatchResult(true, List.of(
+                    new BatchWatchItemResult(idUnchanged, "   ", "UNCHANGED", 6L, null)
+                ), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        SafeFilesystem fs = new SafeFilesystem();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-batch-");
+        exec.setVirtualThreads(true);
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, cfg, edgeObserver, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, null, keyOnly, "srv-fallback");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idUnchanged, null, "srv-keep");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idUnknown, null, "srv-u");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idChangedNullOp, null, "srv-n");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idOtherStatus, null, "srv-o");
+
+            // Round 0: items == null -> no notices recorded, watches remain active.
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L)).isEmpty();
+
+            // Round 1: processes key-only CHANGED (failed=true -> exitCode=-1, fallback key & target),
+            // UNKNOWN terminal (keeps watch ACTIVE!), UNCHANGED (updates version), and ignores null/null-op/NOT_FOUND.
+            daemon.pollOnce(10L);
+            List<DaemonStateStore.NoticeEntry> pending = daemon.store().listPending("claude-code", SESSION_ID, 0L);
+            assertThat(pending).hasSize(2);
+            assertThat(pending).anySatisfy(n -> {
+                assertThat(n.requestId()).isEqualTo("1".repeat(48));
+                assertThat(n.operationKey()).isEqualTo(keyOnly);
+                assertThat(n.target()).isEqualTo("srv-fallback");
+                assertThat(n.exitCode()).isEqualTo(-1);
+            });
+            assertThat(pending).anySatisfy(n -> {
+                assertThat(n.requestId()).isEqualTo(idUnknown);
+                assertThat(n.outcome()).isEqualTo("UNKNOWN");
+                assertThat(n.exitCode()).isEqualTo(-1);
+            });
+
+            // UNKNOWN watch stays ACTIVE alongside idUnchanged, idChangedNullOp, idOtherStatus.
+            assertThat(daemon.store().activeWatches())
+                .extracting(DaemonStateStore.WatchEntry::requestId)
+                .containsExactlyInAnyOrder(idUnchanged, idUnknown, idChangedNullOp, idOtherStatus);
+
+            // Round 2: UNCHANGED with blank operationKey preserves version advance.
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().activeWatches())
+                .filteredOn(w -> idUnchanged.equals(w.requestId()))
+                .singleElement()
+                .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
+                .isEqualTo(6L);
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon legacy observe retains ACTIVE watches on retryable, 404, and 409 errors and abandons on non-retryable 403")
+    void legacyPollErrorClassificationBoundaries(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("legacy-err-state");
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("leg", "https://leg.example.test", null, "LEG_TOK", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment env = envOf(Map.of("LEG_TOK", "tok"));
+
+        String id503 = "1".repeat(48);
+        String id404 = "2".repeat(48);
+        String id409 = "3".repeat(48);
+        String id403 = "4".repeat(48);
+
+        OperationObserver legacyErrObserver = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                return new BatchWatchResult(false, List.of(), false);
+            }
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                if (id503.equals(id)) {
+                    throw new OperationObserveException(503, "UNAVAILABLE", true, "retry later");
+                }
+                if (id404.equals(id)) {
+                    throw new OperationObserveException(404, "NOT_FOUND", false, "not found");
+                }
+                if (id409.equals(id)) {
+                    throw new OperationObserveException(409, "CONFLICT", false, "conflict");
+                }
+                throw new OperationObserveException(403, "FORBIDDEN", false, "forbidden");
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        SafeFilesystem fs = new SafeFilesystem();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-leg-");
+        exec.setVirtualThreads(true);
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, cfg, legacyErrObserver, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id503, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id404, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id409, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id403, null, "srv");
+
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().activeWatches())
+                .extracting(DaemonStateStore.WatchEntry::requestId)
+                .containsExactlyInAnyOrder(id503, id404, id409);
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon tolerates legacy inbox mirror failures, unwritable last-wake.json, corrupt watch expiry, watchLoop RuntimeException, and interrupts")
+    void resilienceAgainstMirrorLastWakeExpiryWatchLoopErrorsAndInterrupts(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("resilient-state");
+        SafeFilesystem fs = new SafeFilesystem();
+        fs.ensureOwnerDirectory(stateDir);
+
+        // Pre-occupy legacy inbox file and watchers/last-wake.json with directories to trigger best-effort catch paths.
+        Path dirInbox = Files.createDirectories(dir.resolve("dir-as-inbox"));
+        Files.createDirectories(stateDir.resolve("watchers").resolve("last-wake.json"));
+
+        // Pre-seed snapshot with:
+        // - two active watches having unparseable and null expiresAt (neither must be expired)
+        // - one pending codex notice to trigger watchLoop drainPendingCodexWakes -> RejectedExecutionException backoff
+        fs.writeAtomicFsync(stateDir.resolve("state.1.snap"), """
+            {
+              "schemaVersion": 1,
+              "generation": 1,
+              "nextSeq": 1,
+              "watches": [
+                {
+                  "watchId": "w-bad-exp", "routeName": "prod", "host": "claude-code", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv", "lastSeenVersion": 0,
+                  "status": "ACTIVE", "createdAt": "2026-12-06T08:00:00Z",
+                  "updatedAt": "2026-12-06T08:00:00Z", "expiresAt": "not-an-instant"
+                },
+                {
+                  "watchId": "w-null-exp", "routeName": "prod", "host": "claude-code", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv", "lastSeenVersion": 0,
+                  "status": "ACTIVE", "createdAt": "2026-12-06T08:00:00Z",
+                  "updatedAt": "2026-12-06T08:00:00Z", "expiresAt": null
+                }
+              ],
+              "notices": [
+                {
+                  "seq": 1, "receipt": "11111111-1111-4111-8111-111111111111", "claim": "c1",
+                  "routeName": "prod", "host": "codex", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv",
+                  "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
+                  "createdAt": "2026-12-06T08:00:00Z", "wakeState": "PENDING",
+                  "wakeLeaseUntil": null, "wakeAttempts": 0, "wakeReason": null, "ackedAt": null
+                }
+              ]
+            }
+            """.formatted(SESSION_ID, "a".repeat(48), SESSION_ID, "b".repeat(48), SESSION_ID, "c".repeat(48)));
+
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "PROD_TOK", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment env = envOf(Map.of("PROD_TOK", "tok"));
+
+        OperationObserver completeOneObs = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                return new BatchWatchResult(true, List.of(
+                    new BatchWatchItemResult(
+                        "a".repeat(48), null, "CHANGED", 2L,
+                        new ObservedOperation("a".repeat(48), null, "srv", "COMPLETED", false, null, 0, false)
+                    )
+                ), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        ExecutorService pool = Executors.newCachedThreadPool();
+        AtomicInteger execCount = new AtomicInteger();
+        CountDownLatch rejectedLatch = new CountDownLatch(1);
+        TaskExecutor rejectThirdExec = task -> {
+            if (execCount.incrementAndGet() == 3) {
+                rejectedLatch.countDown();
+                throw new RejectedExecutionException("simulated-watchloop-backoff");
+            }
+            pool.execute(task);
+        };
+
+        try {
+            ResidentDaemon daemon = ResidentDaemon.tryStart(
+                stateDir, cfg, completeOneObs, new CompletionWaker(env, JSON, noopRunner()),
+                new CompletionInbox(dirInbox, JSON, FIXED_CLOCK), env, FIXED_CLOCK, fs, rejectThirdExec, JSON
+            ).orElseThrow();
+
+            assertThat(rejectedLatch.await(3, TimeUnit.SECONDS)).isTrue();
+
+            // pollOnce records terminal notice for claude-code despite directory-blocked inbox mirror and last-wake.json,
+            // and leaves w-null-exp active (not expired).
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L))
+                .extracting(DaemonStateStore.NoticeEntry::requestId)
+                .containsExactly("a".repeat(48));
+            assertThat(daemon.store().activeWatches())
+                .extracting(DaemonStateStore.WatchEntry::watchId)
+                .containsExactly("w-null-exp");
+
+            // Interrupted awaitShutdown exits immediately and preserves interrupt flag.
+            Thread.currentThread().interrupt();
+            try {
+                daemon.awaitShutdown(new CountDownLatch(1));
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+
+            // Interrupted close() still completes cleanup and preserves interrupt flag.
+            Thread.currentThread().interrupt();
+            try {
+                daemon.close();
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+        } finally {
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    private static StandardEnvironment envOf(Map<String, Object> props) {
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().addFirst(new MapPropertySource("test", props));
+        return env;
+    }
+
+    private static CommandRunner noopRunner() {
+        return new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 1L; }
+        };
+    }
+}

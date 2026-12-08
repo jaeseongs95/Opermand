@@ -1,0 +1,255 @@
+package io.github.jaeseongs95.opermand.client.daemon;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.net.SocketTimeoutException;
+import java.net.StandardProtocolFamily;
+import java.net.StandardSocketOptions;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class DaemonIpcServerBoundaryTest {
+
+    private static final AtomicInteger SHORT_DIR_SEQ = new AtomicInteger();
+
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final SafeFilesystem fs = new SafeFilesystem();
+
+    @Test
+    @DisplayName("writeFrame rejects payloads above MAX_FRAME_BYTES and times out when peer stops reading")
+    void writeFrameRejectsOversizedPayloadAndTimesOutOnBackpressure() throws Exception {
+        try (ServerSocketChannel listener = ServerSocketChannel.open()) {
+            listener.setOption(StandardSocketOptions.SO_RCVBUF, 4096);
+            listener.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0));
+            InetSocketAddress addr = (InetSocketAddress) listener.getLocalAddress();
+
+            CompletableFuture<SocketChannel> acceptedFuture = CompletableFuture.supplyAsync(() -> {
+                try {
+                    SocketChannel peer = listener.accept();
+                    peer.setOption(StandardSocketOptions.SO_RCVBUF, 4096);
+                    return peer;
+                } catch (IOException ex) {
+                    return null;
+                }
+            });
+
+            try (SocketChannel client = SocketChannel.open()) {
+                client.setOption(StandardSocketOptions.SO_SNDBUF, 4096);
+                client.connect(addr);
+                SocketChannel peer = acceptedFuture.get(2, TimeUnit.SECONDS);
+                assertThat(peer).isNotNull();
+                try (SocketChannel peerToClose = peer) {
+                    assertThat(peerToClose.isOpen()).isTrue();
+                    byte[] oversized = new byte[DaemonIpcServer.MAX_FRAME_BYTES + 1];
+                    assertThatThrownBy(() -> DaemonIpcServer.writeFrame(client, oversized, 100L))
+                        .isInstanceOf(IOException.class)
+                        .hasMessageContaining("exceeds max size");
+
+                    byte[] maxPayload = new byte[DaemonIpcServer.MAX_FRAME_BYTES];
+                    SocketTimeoutException observedTimeout = null;
+                    for (int i = 0; i < 256; i++) {
+                        try {
+                            DaemonIpcServer.writeFrame(client, maxPayload, 30L);
+                        } catch (SocketTimeoutException timeout) {
+                            observedTimeout = timeout;
+                            break;
+                        }
+                    }
+                    assertThat(observedTimeout)
+                        .isNotNull()
+                        .hasMessageContaining("Timed out writing IPC frame");
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonIpcServer drops excess connections above 64 slots and survives malformed JSON frames")
+    void dropsExcessConnectionsBeyondSlotCapAndSurvivesMalformedJson(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("cap-and-malformed");
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-cap-");
+        exec.setVirtualThreads(true);
+
+        try (DaemonIpcServer server = new DaemonIpcServer(
+            stateDir, json, fs, exec,
+            req -> Map.of("ok", true, "cmd", req.path("command").asString("")),
+            250L
+        )) {
+            JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
+            boolean isUnix = "unix".equals(ep.path("transport").asString(""));
+            SocketAddress addr = isUnix
+                ? UnixDomainSocketAddress.of(Path.of(ep.path("path").asString("")))
+                : new InetSocketAddress("127.0.0.1", ep.path("port").asInt());
+
+            List<SocketChannel> held = new ArrayList<>(64);
+            List<SocketChannel> overflow = new ArrayList<>(8);
+            try {
+                for (int i = 0; i < 64; i++) {
+                    held.add(openConnected(isUnix, addr));
+                }
+                awaitMillis(70L);
+                for (int i = 0; i < 8; i++) {
+                    overflow.add(openConnected(isUnix, addr));
+                }
+                awaitMillis(50L);
+
+                // Wait for the 250ms read timeout to reap the 64 idle connections.
+                awaitMillis(350L);
+
+                // Send a valid length-prefixed frame containing malformed JSON; server must drop cleanly and stay healthy.
+                try (SocketChannel malformed = openConnected(isUnix, addr)) {
+                    DaemonIpcServer.writeFrame(malformed, "{not-valid-json".getBytes(StandardCharsets.UTF_8), 1_000L);
+                    awaitMillis(40L);
+                }
+
+                DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+                Optional<JsonNode> reply = client.send("health", Map.of());
+                assertThat(reply).isPresent();
+                assertThat(reply.orElseThrow().path("ok").asBoolean()).isTrue();
+                assertThat(reply.orElseThrow().path("cmd").asString()).isEqualTo("health");
+            } finally {
+                closeAllQuietly(overflow);
+                closeAllQuietly(held);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonIpcServer replaces stale regular d.sock file and falls back to loopback when d.sock is a directory")
+    void handlesStaleRegularSocketAndDirectoryFallbackUnderShortPath() throws Exception {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-unix-");
+        exec.setVirtualThreads(true);
+
+        // Case 1: Pre-existing stale regular file at d.sock is removed before binding AF_UNIX.
+        Path staleDir = createShortTempDir("st");
+        try {
+            Path staleSock = staleDir.resolve("d.sock");
+            Files.writeString(staleSock, "stale-socket-placeholder", StandardCharsets.UTF_8);
+            boolean fitsUnix = staleSock.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES;
+
+            try (DaemonIpcServer server = new DaemonIpcServer(staleDir, json, fs, exec, req -> Map.of("ok", true, "staleReplaced", true))) {
+                if (fitsUnix) {
+                    assertThat(server.transport()).isEqualTo("unix");
+                } else {
+                    assertThat(server.transport()).isEqualTo("loopback");
+                }
+                JsonNode reply = new DaemonIpcClient(staleDir, json, fs).send("ping", Map.of()).orElseThrow();
+                assertThat(reply.path("ok").asBoolean()).isTrue();
+                assertThat(reply.path("staleReplaced").asBoolean()).isTrue();
+            }
+        } finally {
+            deleteRecursivelyQuietly(staleDir);
+        }
+
+        // Case 2: Hostile directory occupying d.sock is never deleted and forces fallback to loopback.
+        Path blockedDir = createShortTempDir("bk");
+        try {
+            Path hostileSockDir = Files.createDirectory(blockedDir.resolve("d.sock"));
+            try (DaemonIpcServer server = new DaemonIpcServer(blockedDir, json, fs, exec, req -> Map.of("ok", true, "fallback", true))) {
+                assertThat(server.transport()).isEqualTo("loopback");
+                assertThat(server.port()).isPositive();
+                assertThat(Files.isDirectory(hostileSockDir)).isTrue();
+                JsonNode reply = new DaemonIpcClient(blockedDir, json, fs).send("ping", Map.of()).orElseThrow();
+                assertThat(reply.path("ok").asBoolean()).isTrue();
+                assertThat(reply.path("fallback").asBoolean()).isTrue();
+            }
+        } finally {
+            deleteRecursivelyQuietly(blockedDir);
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonIpcServer.close() propagates endpoint cleanup IOException while still closing the listener")
+    void closePropagatesEndpointCleanupFailureWhileClosingListener(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("close-error-state");
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-close-");
+        exec.setVirtualThreads(true);
+
+        DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, req -> Map.of("ok", true));
+        Path ep = server.endpointFile();
+        Path nested = ep.resolve("blocker");
+        try {
+            Files.deleteIfExists(ep);
+            Files.createDirectories(nested);
+
+            assertThatThrownBy(server::close)
+                .isInstanceOf(IOException.class);
+            assertThat(new DaemonIpcClient(stateDir, json, fs).send("status", Map.of())).isEmpty();
+        } finally {
+            Files.deleteIfExists(nested);
+            Files.deleteIfExists(ep);
+        }
+    }
+
+    private static SocketChannel openConnected(boolean isUnix, SocketAddress addr) throws IOException {
+        SocketChannel sc = isUnix ? SocketChannel.open(StandardProtocolFamily.UNIX) : SocketChannel.open();
+        sc.connect(addr);
+        return sc;
+    }
+
+    private static void closeAllQuietly(List<SocketChannel> channels) {
+        for (SocketChannel sc : channels) {
+            try {
+                sc.close();
+            } catch (IOException ignored) {
+                // best-effort test cleanup
+            }
+        }
+    }
+
+    private static void awaitMillis(long millis) throws InterruptedException {
+        boolean signaled = new CountDownLatch(1).await(millis, TimeUnit.MILLISECONDS);
+        assertThat(signaled).isFalse();
+    }
+
+    private static Path createShortTempDir(String prefix) throws IOException {
+        Path base = Path.of(System.getProperty("java.io.tmpdir"));
+        Files.createDirectories(base);
+        int seq = SHORT_DIR_SEQ.incrementAndGet();
+        Path dir = base.resolve(prefix + Integer.toHexString((int) (System.nanoTime() & 0xFFFL)) + seq);
+        return Files.createDirectories(dir);
+    }
+
+    private static void deleteRecursivelyQuietly(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (var walk = Files.walk(root)) {
+            walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // best-effort cleanup
+                }
+            });
+        } catch (IOException ignored) {
+            // best-effort cleanup
+        }
+    }
+}

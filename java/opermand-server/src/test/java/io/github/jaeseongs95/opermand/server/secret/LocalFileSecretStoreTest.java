@@ -13,7 +13,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
@@ -251,5 +250,62 @@ class LocalFileSecretStoreTest {
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("NTFS junctions")
             .hasMessageNotContaining("valid-win-secret");
+    }
+
+    @Test
+    @DisplayName("rejects double-dot secret names, allows exact MAX_SECRET_BYTES, strips mixed line endings, and handles TOCTOU read I/O failure")
+    void coversTraversalExactMaxSizeLineEndingsAndToctouReadFailure(@TempDir Path dir) throws Exception {
+        Path secretDir = createPrivateDir(dir);
+        LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
+
+        // 1. SecretReference allows dots in names, so LocalFileSecretStore must explicitly reject '..' segments
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/a..b")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("traversal");
+
+        // 2. Exact MAX_SECRET_BYTES boundary succeeds
+        String exactMax = "S".repeat(LocalFileSecretStore.MAX_SECRET_BYTES);
+        writePrivateSecret(secretDir.resolve("exact-max"), exactMax);
+        assertThat(store.resolve(SecretReference.parse("secret://file/exact-max")))
+            .isEqualTo(SecretValue.of(exactMax));
+
+        // 3. Mixed trailing CR/LF and no-trailing-newline values
+        writePrivateSecret(secretDir.resolve("cr-only"), "val-cr\r\r");
+        assertThat(store.resolve(SecretReference.parse("secret://file/cr-only")))
+            .isEqualTo(SecretValue.of("val-cr"));
+        writePrivateSecret(secretDir.resolve("no-eol"), "val-plain");
+        assertThat(store.resolve(SecretReference.parse("secret://file/no-eol")))
+            .isEqualTo(SecretValue.of("val-plain"));
+
+        // 4. TOCTOU race where file is replaced by a directory between verifyOwnerOnly and readBoundedUtf8
+        Path swapped = secretDir.resolve("toctou-swap");
+        writePrivateSecret(swapped, "ephemeral-secret");
+        PrivateStorage swappingRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore fileStore) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) {
+                // No-op in stub.
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) throws IOException {
+                Files.delete(file);
+                Files.createDirectory(file);
+            }
+        };
+        LocalFileSecretStore toctouStore = new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(swappingRule)));
+        assertThatThrownBy(() -> toctouStore.resolve(SecretReference.parse("secret://file/toctou-swap")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Failed to read secret file")
+            .hasMessageNotContaining("ephemeral-secret");
     }
 }
