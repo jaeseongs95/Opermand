@@ -293,7 +293,7 @@ public final class DaemonIpcServer implements Closeable {
             try {
                 removeStaleUnixSocket(sock);
                 unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
-                unix.bind(UnixDomainSocketAddress.of(sock));
+                unix.bind(UnixDomainSocketAddress.of(sock), 128);
                 return new BoundChannel(unix, "unix", sock, 0);
             } catch (IOException | UnsupportedOperationException ex) {
                 closeQuietly(unix);
@@ -304,7 +304,7 @@ public final class DaemonIpcServer implements Closeable {
         ServerSocketChannel tcp = null;
         try {
             tcp = ServerSocketChannel.open();
-            tcp.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0));
+            tcp.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0), 128);
             InetSocketAddress local = (InetSocketAddress) tcp.getLocalAddress();
             return new BoundChannel(tcp, "loopback", null, local.getPort());
         } catch (IOException ex) {

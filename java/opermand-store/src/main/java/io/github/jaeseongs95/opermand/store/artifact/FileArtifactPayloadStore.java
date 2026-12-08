@@ -109,7 +109,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         try {
             boolean exists = vault.exists(file);
             if (exists) {
-                vault.requireRegularFile(file);
+                vault.requireRegularNonLink(file);
             } else if (offset != 0) {
                 // A file is created by its first chunk only; creating it for a later one would leave an empty file behind a refusal.
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
@@ -229,7 +229,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             for (Path entry : entries) {
                 String name = entry.getFileName().toString();
                 if (STORED_NAME.matcher(name).matches()) {
-                    vault.requireRegularFile(entry);
+                    vault.requireRegularNonLink(entry);
                     found.add(new ArtifactId(name));
                 }
             }

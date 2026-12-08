@@ -195,7 +195,7 @@ class FileArtifactPayloadStoreTest {
         byte[] before = Files.readAllBytes(target);
         TestStorage.requireOrSkip("links", canLink(dir, link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
-        assertThat(store.stored()).isEmpty();
+        assertRefused(store::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.length(id), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> read(store, id), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.append(id, 3, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
