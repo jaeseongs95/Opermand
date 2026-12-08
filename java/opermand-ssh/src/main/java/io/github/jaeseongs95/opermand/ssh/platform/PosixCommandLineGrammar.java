@@ -588,24 +588,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         return false;
     }
 
-    private static boolean matchesFlagToken(String arg, Set<String> flags) {
-        if (flags.contains(arg)) {
-            return true;
-        }
-        int eq = arg.indexOf('=');
-        if (eq > 0 && flags.contains(arg.substring(0, eq))) {
-            return true;
-        }
-        if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
-            for (int k = 1; k < arg.length(); k++) {
-                if (flags.contains("-" + arg.charAt(k))) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
     /** What one reader found: the names in the order they were found, whether it is sure of the line and whether {@code sudo} is used. */
     private record Reading(List<String> names, boolean complete, boolean usesSudo) {
     }
