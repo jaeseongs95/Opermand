@@ -307,14 +307,18 @@ class EnvironmentCredentialSourceTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("a key path that is a symbolic link to an owner-only key file is followed and the key is used (runs where symbolic links can be made)")
-    void aKeyReachedByALinkIsUsed() throws IOException {
+    @DisplayName("a key path that is a symbolic link to an owner-only key file is refused without following the link (runs where symbolic links can be made)")
+    void aKeyReachedByALinkIsRefused() throws IOException {
         Path real = file("keys/real", "key by link\n");
         Path link = directory.resolve("keys").resolve("link");
         TestFiles.requireOrSkip("links", TestFiles.canLink(link, real),
             "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
-        assertThat(revealed(keyOf(resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(link), Map.of())).pem())).isEqualTo("key by link\n");
+        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(link), Map.of());
+        assertThat(missesOf(lookup)).singleElement().satisfies(miss -> {
+            assertThat(miss.part()).isEqualTo(CredentialPart.PRIVATE_KEY);
+            assertThat(miss.place()).contains("owner-only").doesNotContain(link.toString()).doesNotContain(real.toString());
+        });
     }
 
     @Test

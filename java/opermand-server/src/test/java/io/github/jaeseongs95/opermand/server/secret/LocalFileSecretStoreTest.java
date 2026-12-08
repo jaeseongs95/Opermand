@@ -23,8 +23,6 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
@@ -234,7 +232,7 @@ class LocalFileSecretStoreTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @Tag("windows-only")
     @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) without leaking secret target contents")
     void rejectsWindowsJunctionWithoutLeaking(@TempDir Path dir) throws Exception {
         Path realSecrets = createPrivateDir(dir);

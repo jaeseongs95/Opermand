@@ -19,8 +19,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -384,7 +382,7 @@ class ArtifactStartupCheckTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @Tag("windows-only")
     @DisplayName("an unprivileged Windows NTFS junction (mklink /J) inside artifacts is refused without touching the target")
     void aWindowsNtfsJunctionInsideArtifactsIsRefusedWithoutFollowing() throws Exception {
         payloads.stored();

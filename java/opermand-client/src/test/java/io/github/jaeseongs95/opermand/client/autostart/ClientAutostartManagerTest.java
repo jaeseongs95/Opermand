@@ -154,14 +154,14 @@ class ClientAutostartManagerTest {
         ClientAutostartManager manager = new ClientAutostartManager(runner, "D:\\WinCustom\\");
         assertThat(manager.resolveWindowsRegExe()).isEqualTo("D:\\WinCustom\\System32\\reg.exe");
 
-        Path exe = tempDir.resolve("bin dir\\node.exe").toAbsolutePath();
-        Path workDirWithTrailingSlash = Path.of("C:\\Program Files\\Opermand\\");
+        Path exe = tempDir.resolve("bin dir").resolve("node.exe").toAbsolutePath();
+        Path workDir = tempDir.resolve("Program Files").toAbsolutePath();
         AutostartConfig cfg = new AutostartConfig(
             "opermand-watch",
             exe,
             List.of("dir with space\\", "arg$val;semi'q\\tail%1"),
             tempDir.toAbsolutePath(),
-            workDirWithTrailingSlash
+            workDir
         );
 
         String winCmd = manager.buildWindowsRunCommand(cfg);

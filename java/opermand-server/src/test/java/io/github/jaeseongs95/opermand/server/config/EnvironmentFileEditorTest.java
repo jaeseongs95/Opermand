@@ -32,8 +32,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
@@ -737,7 +735,7 @@ class EnvironmentFileEditorTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @Tag("windows-only")
     @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
     void rejectsWindowsJunctionAncestor(@TempDir Path root) throws Exception {
         Path realDir = Files.createDirectories(root.resolve("real-env-dir"));

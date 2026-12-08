@@ -119,6 +119,11 @@ public final class PosixPrivateStorage implements PrivateStorage {
                 Files.deleteIfExists(file);
             } catch (IOException cleanup) {
                 e.addSuppressed(cleanup);
+                throw new UnsafeStorageException(
+                    file.toString(),
+                    e.getMessage() + "; [" + file + "] could not be removed again and is left with its wide rights",
+                    e
+                );
             }
             throw e;
         }

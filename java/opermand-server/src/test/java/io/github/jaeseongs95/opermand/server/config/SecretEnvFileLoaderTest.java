@@ -15,9 +15,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
@@ -127,7 +126,7 @@ class SecretEnvFileLoaderTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @Tag("windows-only")
     @DisplayName("Rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directory")
     void rejectsWindowsJunctionAncestor(@TempDir Path dir) throws Exception {
         Path realDir = Files.createDirectories(dir.resolve("real-secret-dir"));

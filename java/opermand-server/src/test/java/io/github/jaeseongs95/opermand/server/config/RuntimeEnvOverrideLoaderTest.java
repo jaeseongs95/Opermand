@@ -14,9 +14,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
@@ -208,7 +207,7 @@ class RuntimeEnvOverrideLoaderTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @Tag("windows-only")
     @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
     void rejectsWindowsNtfsJunctionAncestor(@TempDir Path root) throws Exception {
         Path realDir = Files.createDirectories(root.resolve("real-data"));

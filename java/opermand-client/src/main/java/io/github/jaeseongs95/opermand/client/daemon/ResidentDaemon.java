@@ -76,6 +76,7 @@ public final class ResidentDaemon implements Closeable {
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final AtomicBoolean asyncCloseScheduled = new AtomicBoolean(false);
     private final CountDownLatch closeDelayLatch = new CountDownLatch(1);
+    private final CountDownLatch watchLoopDone = new CountDownLatch(1);
     private boolean closed;
     private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private final Object pollSignal = new Object();
@@ -206,20 +207,24 @@ public final class ResidentDaemon implements Closeable {
 
     private void watchLoop() {
         long backoffMs = 1_000L;
-        while (running.get()) {
-            try {
-                drainPendingCodexWakes();
-                List<DaemonStateStore.WatchEntry> active = store.activeWatches();
-                if (active.isEmpty()) {
-                    awaitSignal(IDLE_POLL_SLEEP_MS);
-                    continue;
+        try {
+            while (running.get()) {
+                try {
+                    drainPendingCodexWakes();
+                    List<DaemonStateStore.WatchEntry> active = store.activeWatches();
+                    if (active.isEmpty()) {
+                        awaitSignal(IDLE_POLL_SLEEP_MS);
+                        continue;
+                    }
+                    pollOnce(DEFAULT_BATCH_WAIT_MS);
+                    backoffMs = 1_000L;
+                } catch (RuntimeException ex) {
+                    awaitSignal(backoffMs);
+                    backoffMs = Math.min(backoffMs * 2L, 30_000L);
                 }
-                pollOnce(DEFAULT_BATCH_WAIT_MS);
-                backoffMs = 1_000L;
-            } catch (RuntimeException ex) {
-                awaitSignal(backoffMs);
-                backoffMs = Math.min(backoffMs * 2L, 30_000L);
             }
+        } finally {
+            watchLoopDone.countDown();
         }
     }
 
@@ -732,6 +737,12 @@ public final class ResidentDaemon implements Closeable {
             return;
         }
         closed = true;
+        try {
+            boolean stopped = watchLoopDone.await(2L, TimeUnit.SECONDS);
+            Objects.requireNonNull(Boolean.valueOf(stopped));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
         IOException first = null;
         try {
             ipcServer.close();

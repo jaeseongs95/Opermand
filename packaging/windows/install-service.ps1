@@ -213,6 +213,19 @@ function Set-ServiceOwnerOnlyAcl {
     }
 }
 
+function Get-FileSha256Hex {
+    param([Parameter(Mandatory = $true)][string]$FilePath)
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($FilePath)
+    try {
+        $hashBytes = $sha256.ComputeHash($stream)
+        return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $sha256.Dispose()
+    }
+}
+
 Assert-SafeServiceName -Name $ServiceName
 
 $resolvedPrunsrv = Resolve-SafeLocalPath -InputPath $PrunsrvPath -Label 'PrunsrvPath'
@@ -234,9 +247,9 @@ if (-not [string]::IsNullOrWhiteSpace($ExpectedJarSha256)) {
     if ($ExpectedJarSha256.Trim() -notmatch '^[A-Fa-f0-9]{64}$') {
         throw "ExpectedJarSha256 must be a 64-character hexadecimal SHA-256 digest."
     }
-    $preflightSha = (Get-FileHash -LiteralPath $resolvedSourceJar -Algorithm SHA256).Hash
+    $preflightSha = Get-FileSha256Hex -FilePath $resolvedSourceJar
     if ($preflightSha -ine $ExpectedJarSha256.Trim()) {
-        throw "SHA-256 verification failed for '$resolvedSourceJar' (expected $($ExpectedJarSha256.Trim().ToLowerInvariant()), got $($preflightSha.ToLowerInvariant()))."
+        throw "SHA-256 verification failed for '$resolvedSourceJar' (expected $($ExpectedJarSha256.Trim().ToLowerInvariant()), got $preflightSha)."
     }
 }
 
@@ -268,10 +281,10 @@ $stageJar = Resolve-SafeLocalPath -InputPath (Join-Path $resolvedInstallDir 'ope
 $installedJar = Resolve-SafeLocalPath -InputPath (Join-Path $resolvedInstallDir 'opermand.jar') -Label 'InstalledJar'
 Copy-Item -LiteralPath $resolvedSourceJar -Destination $stageJar -Force
 if (-not [string]::IsNullOrWhiteSpace($ExpectedJarSha256)) {
-    $actualSha = (Get-FileHash -LiteralPath $stageJar -Algorithm SHA256).Hash
+    $actualSha = Get-FileSha256Hex -FilePath $stageJar
     if ($actualSha -ine $ExpectedJarSha256.Trim()) {
         Remove-Item -LiteralPath $stageJar -Force -ErrorAction SilentlyContinue
-        throw "SHA-256 verification failed for '$resolvedSourceJar' (expected $($ExpectedJarSha256.Trim().ToLowerInvariant()), got $($actualSha.ToLowerInvariant()))."
+        throw "SHA-256 verification failed for '$resolvedSourceJar' (expected $($ExpectedJarSha256.Trim().ToLowerInvariant()), got $actualSha)."
     }
 }
 Move-Item -LiteralPath $stageJar -Destination $installedJar -Force

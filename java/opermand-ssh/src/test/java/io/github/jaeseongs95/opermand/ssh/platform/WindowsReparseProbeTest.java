@@ -34,9 +34,8 @@ import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -135,7 +134,7 @@ class WindowsReparseProbeTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
+    @Tag("windows-only")
     @DisplayName("Real WindowsReparseProbe PowerShell execution detects NTFS directory junction as Linked and regular directory as Clear")
     void realPowerShellProbeDetectsNtfsJunction(@TempDir Path tempDir) throws IOException, InterruptedException {
         Path realDir = Files.createDirectory(tempDir.resolve("realdir"));

@@ -114,10 +114,23 @@ public final class ClientAutostartManager {
 
     String resolveWindowsRegExe() {
         String root = systemRoot != null && !systemRoot.isBlank() ? systemRoot.trim() : "C:\\Windows";
-        if (root.endsWith("\\") || root.endsWith("/")) {
-            root = root.substring(0, root.length() - 1);
+        if (root.indexOf('\0') >= 0 || root.indexOf('\r') >= 0 || root.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException("SystemRoot contains control characters");
         }
-        return fs.validateSafePath(root + "\\System32\\reg.exe").toString();
+        String normalized = root.replace('/', '\\');
+        while (normalized.endsWith("\\") && normalized.length() > 3) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.startsWith("\\\\") || normalized.contains("..\\") || normalized.contains("\\..") || normalized.equals("..")) {
+            throw new IllegalArgumentException("SystemRoot must not be a UNC or relative traversal path");
+        }
+        if (normalized.length() < 3 || !Character.isLetter(normalized.charAt(0)) || normalized.charAt(1) != ':' || normalized.charAt(2) != '\\') {
+            throw new IllegalArgumentException("SystemRoot must be a rooted Windows path");
+        }
+        if (normalized.length() == 3) {
+            return normalized + "System32\\reg.exe";
+        }
+        return normalized + "\\System32\\reg.exe";
     }
 
     private Registration registerLinux(AutostartConfig config) {
