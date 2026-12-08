@@ -115,7 +115,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     );
     private static final Set<String> SORT_SAFE_LONG_VALUE_PREFIXES = Set.of("--key=", "--field-separator=", "--check=");
     private static final Set<String> GIT_SAFE_LONG_FLAGS = Set.of(
-        "--version", "--help", "--no-pager", "--paginate", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
+        "--version", "--no-pager", "--paginate", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
         "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
         "--author", "--grep", "--abbrev-commit", "--no-merges", "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat",
         "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified", "--abbrev-ref", "--tags", "--count"

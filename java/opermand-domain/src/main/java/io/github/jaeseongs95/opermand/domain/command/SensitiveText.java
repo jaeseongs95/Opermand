@@ -270,9 +270,13 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isSensitiveColonList(String candidate) {
-        if (candidate.indexOf(':') < 0 || candidate.contains("://")) {
+        if (candidate.indexOf(':') < 0) {
             return false;
         }
+        return hasSensitiveRawColonPart(candidate) || hasSensitiveUriAwareColonPart(candidate);
+    }
+
+    private static boolean hasSensitiveRawColonPart(String candidate) {
         int start = 0;
         while (start < candidate.length()) {
             int colon = candidate.indexOf(':', start);
@@ -291,9 +295,32 @@ public record SensitiveText(String value) {
         return false;
     }
 
+    private static boolean hasSensitiveUriAwareColonPart(String candidate) {
+        if (!candidate.contains("://")) {
+            return false;
+        }
+        int start = 0;
+        int len = candidate.length();
+        while (start < len) {
+            int colon = candidate.indexOf(':', start);
+            if (colon > start && candidate.startsWith("://", colon) && isUriScheme(candidate, start, colon)) {
+                colon = candidate.indexOf(':', colon + 3);
+            }
+            int end = colon < 0 ? len : colon;
+            if (end > start && hasSensitiveUriPath(candidate.substring(start, end))) {
+                return true;
+            }
+            if (colon < 0) {
+                break;
+            }
+            start = colon + 1;
+        }
+        return false;
+    }
+
     private static boolean hasSensitiveUriPath(String candidate) {
         int schemeSep = candidate.indexOf("://");
-        if (schemeSep > 0 && isUriScheme(candidate, schemeSep)) {
+        if (schemeSep > 0 && isUriScheme(candidate, 0, schemeSep)) {
             String rest = candidate.substring(schemeSep + 3);
             if (rest.startsWith("/")) {
                 return isSensitiveUriExtractedPath(rest);
@@ -307,12 +334,12 @@ public record SensitiveText(String value) {
         return false;
     }
 
-    private static boolean isUriScheme(String text, int schemeEnd) {
-        char first = text.charAt(0);
+    private static boolean isUriScheme(String text, int schemeStart, int schemeEnd) {
+        char first = text.charAt(schemeStart);
         if (!Character.isLetter(first)) {
             return false;
         }
-        for (int i = 1; i < schemeEnd; i++) {
+        for (int i = schemeStart + 1; i < schemeEnd; i++) {
             char c = text.charAt(i);
             if (!Character.isLetterOrDigit(c) && c != '+' && c != '.' && c != '-') {
                 return false;

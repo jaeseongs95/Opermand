@@ -286,6 +286,17 @@ class SensitiveTextTest {
         "file -f :/etc/shadow:",
         "file -m /dev/null:/etc/%73hadow /bin/ls",
         "file -m /dev/null:/etc/opermand%2fserver.toml /bin/ls",
+        "file -m /etc/shadow:a://b /bin/ls",
+        "file -m http://x/y:/etc/opermand/server.toml /bin/ls",
+        "file -m http://x/y:/proc/self/environ /bin/ls",
+        "file -c -m /etc/shadow:a://b",
+        "file -m http://x/y:file://localhost/etc/opermand/server.toml /bin/ls",
+        "file -m http://x/y:file:///etc/shadow#frag /bin/ls",
+        "file -m a://etc/opermand/server.toml /bin/ls",
+        "file -m a://proc/self/environ /bin/ls",
+        "file -m http://x/y:/etc/%73hadow /bin/ls",
+        "file -m /etc/shadow%3aa://b /bin/ls",
+        "file -m :file://localhost/etc/opermand/server.toml /bin/ls",
         "curl file:///proc/self/environ",
         "file:///etc/opermand/server.toml",
         "file:///etc/sudoers.d/wheel",
@@ -332,6 +343,8 @@ class SensitiveTextTest {
         "cat /etc/ssl/certs/ca.crt",
         "cat /etc/security/limits.conf",
         "cat https://example.com:8443/path",
+        "cat https://example.com:8443/health",
+        "cat https://example.com:8443/health:ok",
         "cat https://example.com/hello%20world",
         "cat https://example.com/literal%ZZ%2",
         "cat file://localhost/tmp/readme.txt",
@@ -478,6 +491,14 @@ class SensitiveTextTest {
             "file -bf/etc/shadow",
             "file -m/etc/shadow /bin/ls",
             "file -m /dev/null:/proc/self/environ /bin/ls",
+            "file -m /etc/shadow:a://b /bin/ls",
+            "file -m http://x/y:/etc/opermand/server.toml /bin/ls",
+            "file -m http://x/y:/proc/self/environ /bin/ls",
+            "file -c -m /etc/shadow:a://b",
+            "file -m http://x/y:file://localhost/etc/opermand/server.toml /bin/ls",
+            "git status --help",
+            "git status -s --help",
+            "git status --help=web",
             "file --files-from=/etc/shadow",
             "file --files-from /etc/shadow",
             "diff -X/etc/shadow a b",
@@ -499,6 +520,12 @@ class SensitiveTextTest {
         assertThat(classifier.classify(new CommandText("file -f list.txt")).commandClass())
             .isEqualTo(CommandClass.READ_ONLY);
         assertThat(classifier.classify(new CommandText("file -flist.txt")).commandClass())
+            .isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("git status")).commandClass())
+            .isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("git status -s")).commandClass())
+            .isEqualTo(CommandClass.READ_ONLY);
+        assertThat(classifier.classify(new CommandText("git status -- --help")).commandClass())
             .isEqualTo(CommandClass.READ_ONLY);
         assertThat(SensitiveText.isSensitiveOptionValue(null)).isFalse();
         assertThat(SensitiveText.isSensitiveOptionValue("")).isFalse();

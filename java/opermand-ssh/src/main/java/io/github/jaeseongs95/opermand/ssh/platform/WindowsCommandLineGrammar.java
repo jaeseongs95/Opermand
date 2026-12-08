@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -46,52 +47,118 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final String UNQUOTED_FORBIDDEN = "'\"`$@(){}[],&<>#~";
     private static final String STOP_PARSING = "--%";
 
-    /** PowerShell parameters that redirect output to files, attach credentials/remote sessions, or run arbitrary code. */
+    /** PowerShell parameters that redirect output to files or run arbitrary code on non-module executables. */
     private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
-        "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec", "-usetx", "-cn"
+        "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec"
     );
-    /** Explicit read-only built-in module-qualified PowerShell cmdlets allowed under COMMAND_SET (all other cmdlets/modules fail closed). */
-    private static final Set<String> SAFE_READ_ONLY_MODULE_CMDLETS = Set.of(
-        "microsoft.powershell.utility\\get-date",
-        "microsoft.powershell.utility\\select-object",
-        "microsoft.powershell.utility\\sort-object",
-        "microsoft.powershell.utility\\group-object",
-        "microsoft.powershell.utility\\measure-object",
-        "microsoft.powershell.utility\\compare-object",
-        "microsoft.powershell.utility\\select-string",
-        "microsoft.powershell.utility\\format-table",
-        "microsoft.powershell.utility\\format-list",
-        "microsoft.powershell.utility\\format-wide",
-        "microsoft.powershell.utility\\format-custom",
-        "microsoft.powershell.utility\\format-hex",
-        "microsoft.powershell.utility\\out-string",
-        "microsoft.powershell.utility\\write-output",
-        "microsoft.powershell.utility\\get-filehash",
-        "microsoft.powershell.utility\\get-host",
-        "microsoft.powershell.utility\\get-culture",
-        "microsoft.powershell.utility\\get-uiculture",
-        "microsoft.powershell.utility\\convertto-json",
-        "microsoft.powershell.utility\\convertfrom-json",
-        "microsoft.powershell.utility\\convertto-csv",
-        "microsoft.powershell.utility\\convertfrom-csv",
-        "microsoft.powershell.utility\\invoke-webrequest",
-        "microsoft.powershell.utility\\invoke-restmethod",
-        "microsoft.powershell.management\\get-location",
-        "microsoft.powershell.management\\test-path",
-        "microsoft.powershell.management\\get-childitem",
-        "microsoft.powershell.management\\get-content",
-        "microsoft.powershell.management\\get-item",
-        "microsoft.powershell.management\\get-itemproperty",
-        "microsoft.powershell.management\\get-process",
-        "microsoft.powershell.management\\get-service",
-        "microsoft.powershell.management\\get-computerinfo",
-        "microsoft.powershell.management\\get-timezone",
-        "microsoft.powershell.management\\resolve-path",
-        "microsoft.powershell.management\\split-path",
-        "microsoft.powershell.management\\join-path",
-        "microsoft.powershell.management\\get-psdrive",
-        "microsoft.powershell.core\\get-command",
-        "microsoft.powershell.core\\get-module"
+    /** Read-only PowerShell common diagnostic parameters allowed across allowlisted module cmdlets (variable/remote params excluded). */
+    private static final Set<String> SAFE_COMMON_PS_PARAMS = Set.of(
+        "-verbose", "-debug", "-erroraction", "-ea", "-warningaction", "-wa"
+    );
+    /**
+     * Explicit read-only built-in module-qualified PowerShell cmdlets and their exact safe parameter allowlists.
+     * Unlisted cmdlets, unrecognized parameters, and shortened ambiguous/remote/credential/variable prefixes fail closed.
+     * {@code Invoke-WebRequest} and {@code Invoke-RestMethod} are validated separately by {@link Reader#isUnsafeWebRequestArgs(List)}.
+     */
+    private static final Map<String, Set<String>> SAFE_MODULE_CMDLET_PARAMS = Map.ofEntries(
+        Map.entry("microsoft.powershell.utility\\get-date", Set.of(
+            "-date", "-year", "-month", "-day", "-hour", "-minute", "-second", "-millisecond", "-displayhint", "-uformat", "-format"
+        )),
+        Map.entry("microsoft.powershell.utility\\select-object", Set.of(
+            "-inputobject", "-property", "-excludeproperty", "-expandproperty", "-unique", "-last", "-first", "-skip", "-skiplast", "-wait", "-index"
+        )),
+        Map.entry("microsoft.powershell.utility\\sort-object", Set.of(
+            "-descending", "-unique", "-inputobject", "-property", "-culture", "-casesensitive"
+        )),
+        Map.entry("microsoft.powershell.utility\\group-object", Set.of(
+            "-noelement", "-ashashtable", "-asstring", "-inputobject", "-property", "-culture", "-casesensitive"
+        )),
+        Map.entry("microsoft.powershell.utility\\measure-object", Set.of(
+            "-inputobject", "-property", "-sum", "-average", "-maximum", "-minimum", "-line", "-word", "-character", "-ignorewhitespace"
+        )),
+        Map.entry("microsoft.powershell.utility\\compare-object", Set.of(
+            "-referenceobject", "-differenceobject", "-syncwindow", "-property", "-excludedifferent", "-includeequal", "-passthru", "-culture", "-casesensitive"
+        )),
+        Map.entry("microsoft.powershell.utility\\select-string", Set.of(
+            "-inputobject", "-pattern", "-path", "-literalpath", "-simplematch", "-casesensitive", "-quiet", "-list", "-include", "-exclude", "-notmatch", "-allmatches", "-encoding", "-context"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-table", Set.of(
+            "-autosize", "-repeatheader", "-hidetableheaders", "-wrap", "-property", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-list", Set.of(
+            "-property", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-wide", Set.of(
+            "-property", "-autosize", "-column", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-custom", Set.of(
+            "-property", "-depth", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-hex", Set.of(
+            "-path", "-literalpath", "-inputobject", "-encoding", "-raw"
+        )),
+        Map.entry("microsoft.powershell.utility\\out-string", Set.of(
+            "-stream", "-width", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\write-output", Set.of(
+            "-inputobject", "-noenumerate"
+        )),
+        Map.entry("microsoft.powershell.utility\\get-filehash", Set.of(
+            "-path", "-literalpath", "-algorithm"
+        )),
+        Map.entry("microsoft.powershell.utility\\get-host", Set.of()),
+        Map.entry("microsoft.powershell.utility\\get-culture", Set.of()),
+        Map.entry("microsoft.powershell.utility\\get-uiculture", Set.of()),
+        Map.entry("microsoft.powershell.utility\\convertto-json", Set.of(
+            "-inputobject", "-depth", "-compress"
+        )),
+        Map.entry("microsoft.powershell.utility\\convertfrom-json", Set.of("-inputobject")),
+        Map.entry("microsoft.powershell.utility\\convertto-csv", Set.of(
+            "-inputobject", "-delimiter", "-useculture", "-notypeinformation"
+        )),
+        Map.entry("microsoft.powershell.utility\\convertfrom-csv", Set.of(
+            "-delimiter", "-useculture", "-inputobject", "-header"
+        )),
+        Map.entry("microsoft.powershell.utility\\invoke-webrequest", Set.of()),
+        Map.entry("microsoft.powershell.utility\\invoke-restmethod", Set.of()),
+        Map.entry("microsoft.powershell.management\\get-location", Set.of(
+            "-psprovider", "-psdrive", "-stack", "-stackname"
+        )),
+        Map.entry("microsoft.powershell.management\\test-path", Set.of(
+            "-path", "-literalpath", "-filter", "-include", "-exclude", "-pathtype", "-type", "-isvalid", "-olderthan", "-newerthan"
+        )),
+        Map.entry("microsoft.powershell.management\\get-childitem", Set.of(
+            "-path", "-literalpath", "-filter", "-include", "-exclude", "-recurse", "-depth", "-force", "-name", "-attributes", "-directory", "-file", "-hidden", "-readonly", "-system"
+        )),
+        Map.entry("microsoft.powershell.management\\get-content", Set.of(
+            "-readcount", "-totalcount", "-first", "-head", "-tail", "-last", "-path", "-literalpath", "-filter", "-include", "-exclude", "-force", "-delimiter", "-wait", "-raw", "-encoding", "-stream"
+        )),
+        Map.entry("microsoft.powershell.management\\get-item", Set.of(
+            "-path", "-literalpath", "-filter", "-include", "-exclude", "-force", "-stream"
+        )),
+        Map.entry("microsoft.powershell.management\\get-itemproperty", Set.of(
+            "-path", "-literalpath", "-name", "-filter", "-include", "-exclude"
+        )),
+        Map.entry("microsoft.powershell.management\\get-process", Set.of(
+            "-name", "-processname", "-id", "-pid", "-inputobject", "-includeusername", "-module", "-fileversioninfo"
+        )),
+        Map.entry("microsoft.powershell.management\\get-service", Set.of(
+            "-name", "-servicename", "-dependentservices", "-requiredservices", "-displayname", "-include", "-exclude", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.management\\get-computerinfo", Set.of("-property")),
+        Map.entry("microsoft.powershell.management\\get-timezone", Set.of("-id", "-listavailable", "-name")),
+        Map.entry("microsoft.powershell.management\\resolve-path", Set.of("-path", "-literalpath", "-relative")),
+        Map.entry("microsoft.powershell.management\\split-path", Set.of(
+            "-path", "-literalpath", "-qualifier", "-noqualifier", "-parent", "-leaf", "-resolve", "-isabsolute"
+        )),
+        Map.entry("microsoft.powershell.management\\join-path", Set.of("-path", "-childpath", "-resolve")),
+        Map.entry("microsoft.powershell.management\\get-psdrive", Set.of("-name", "-literalname", "-scope", "-psprovider")),
+        Map.entry("microsoft.powershell.core\\get-command", Set.of(
+            "-name", "-verb", "-noun", "-module", "-fullyqualifiedmodule", "-commandtype", "-type", "-totalcount", "-syntax", "-listimported", "-parametername", "-parametertype"
+        )),
+        Map.entry("microsoft.powershell.core\\get-module", Set.of(
+            "-name", "-fullyqualifiedname", "-all", "-listavailable", "-psedition", "-refresh"
+        ))
     );
     /** Matches RFC 3986 URI schemes with 2+ scheme characters so Windows drive paths like {@code C:\file} are not misclassified. */
     private static final Pattern URI_SCHEME_PREFIX = Pattern.compile("^[a-z][a-z0-9+.-]+:.*");
@@ -322,12 +389,16 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             }
             if (isUnsafePortedUtility(exe, args)
                 || ("certutil.exe".equals(exe) && isUnsafeCertutilArgs(args))
-                || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestArgs(args))) {
+                || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestArgs(args))
+                || (isModuleCmdlet(headKey) && !WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeModuleCmdletArgs(headKey, args))) {
                 throw new Unknown();
             }
             boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
+                if (hasWindowsUncOrDevicePath(raw)) {
+                    throw new Unknown();
+                }
                 String lower = raw.toLowerCase(Locale.ROOT);
                 String flagHead = stripFlagValue(lower);
                 if (WINDOWS_SHELL_EXES.contains(exe) && !SAFE_SHELL_INFO_FLAGS.contains(lower)) {
@@ -347,17 +418,39 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             }
         }
 
-        private static boolean isUnsafeModuleCmdlet(String headKey) {
+        private static boolean isModuleCmdlet(String headKey) {
             int slash = headKey.lastIndexOf('\\');
-            if (slash <= 0 || headKey.charAt(1) == ':') {
-                return false;
+            return slash > 0 && headKey.charAt(1) != ':';
+        }
+
+        private static boolean isUnsafeModuleCmdlet(String headKey) {
+            return isModuleCmdlet(headKey) && !SAFE_MODULE_CMDLET_PARAMS.containsKey(headKey);
+        }
+
+        private static boolean isUnsafeModuleCmdletArgs(String headKey, List<Word> args) {
+            Set<String> allowed = SAFE_MODULE_CMDLET_PARAMS.get(headKey);
+            boolean optionsEnded = false;
+            for (Word arg : args) {
+                String raw = arg.text();
+                if (!optionsEnded && "--".equals(raw)) {
+                    optionsEnded = true;
+                    continue;
+                }
+                if (!optionsEnded && !arg.quoted() && raw.startsWith("-")) {
+                    String lower = raw.toLowerCase(Locale.ROOT);
+                    int colon = lower.indexOf(':');
+                    String flagHead = colon > 0 ? lower.substring(0, colon) : lower;
+                    if (!allowed.contains(flagHead) && !SAFE_COMMON_PS_PARAMS.contains(flagHead)) {
+                        return true;
+                    }
+                }
             }
-            return !SAFE_READ_ONLY_MODULE_CMDLETS.contains(headKey);
+            return false;
         }
 
         private static boolean isUnsafeCertutilArgs(List<Word> args) {
             String verb = null;
-            int positional = 0;
+            List<String> positionals = new ArrayList<>();
             for (Word arg : args) {
                 String lower = arg.text().toLowerCase(Locale.ROOT);
                 if (lower.startsWith("-") || lower.startsWith("/")) {
@@ -373,24 +466,94 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     if (hasUriSchemeOrUnc(lower)) {
                         return true;
                     }
-                    positional++;
+                    positionals.add(arg.text());
                 }
             }
             if (verb == null) {
                 return true;
             }
             if ("-?".equals(verb) || "/?".equals(verb)) {
-                return positional > 0;
+                return !positionals.isEmpty();
             }
-            return positional < 1 || positional > 2;
+            if (positionals.isEmpty() || positionals.size() > 2) {
+                return true;
+            }
+            if ("-store".equals(verb) || "/store".equals(verb) || "-verifystore".equals(verb) || "/verifystore".equals(verb)) {
+                String storeName = positionals.get(0).trim();
+                return storeName.isEmpty() || storeName.indexOf('\\') >= 0 || storeName.indexOf('/') >= 0;
+            }
+            return false;
         }
 
         private static boolean hasUriSchemeOrUnc(String lower) {
             String trimmed = lower.trim();
-            if (trimmed.startsWith("\\\\") || trimmed.startsWith("//") || trimmed.startsWith("\\/") || trimmed.startsWith("/\\")) {
+            if (startsWithUncOrDevicePrefix(trimmed)) {
                 return true;
             }
             return trimmed.contains("://") || URI_SCHEME_PREFIX.matcher(trimmed).matches();
+        }
+
+        private static boolean hasWindowsUncOrDevicePath(String raw) {
+            String trimmed = raw.trim();
+            if (isUncOrDeviceSegment(trimmed)) {
+                return true;
+            }
+            if (trimmed.startsWith("-") || trimmed.startsWith("/")) {
+                int colon = trimmed.indexOf(':');
+                int eq = trimmed.indexOf('=');
+                int sep = colon > 0 && eq > 0 ? Math.min(colon, eq) : Math.max(colon, eq);
+                if (sep > 0 && hasUncInSemicolonList(trimmed.substring(sep + 1))) {
+                    return true;
+                }
+                if (trimmed.startsWith("-") && !trimmed.startsWith("--") && hasGluedShortOptionUnc(trimmed)) {
+                    return true;
+                }
+            }
+            return trimmed.indexOf(';') >= 0 && hasUncInSemicolonList(trimmed);
+        }
+
+        private static boolean hasUncInSemicolonList(String text) {
+            int start = 0;
+            while (start < text.length()) {
+                int semi = text.indexOf(';', start);
+                int end = semi < 0 ? text.length() : semi;
+                if (isUncOrDeviceSegment(text.substring(start, end).trim())) {
+                    return true;
+                }
+                if (semi < 0) {
+                    break;
+                }
+                start = semi + 1;
+            }
+            return false;
+        }
+
+        private static boolean isUncOrDeviceSegment(String trimmed) {
+            if (startsWithUncOrDevicePrefix(trimmed)) {
+                return true;
+            }
+            if (trimmed.length() >= 7 && trimmed.regionMatches(true, 0, "file://", 0, 7)) {
+                return true;
+            }
+            int providerSep = trimmed.indexOf("::");
+            return providerSep >= 0 && startsWithUncOrDevicePrefix(trimmed.substring(providerSep + 2).trim());
+        }
+
+        private static boolean hasGluedShortOptionUnc(String trimmed) {
+            int i = 1;
+            while (i < trimmed.length() && Character.isLetterOrDigit(trimmed.charAt(i))) {
+                i++;
+            }
+            return i > 1 && startsWithUncOrDevicePrefix(trimmed.substring(i));
+        }
+
+        private static boolean startsWithUncOrDevicePrefix(String text) {
+            if (text.length() < 2) {
+                return false;
+            }
+            char c0 = text.charAt(0);
+            char c1 = text.charAt(1);
+            return (c0 == '\\' || c0 == '/') && (c1 == '\\' || c1 == '/');
         }
 
         private static boolean isUnsafeWebRequestArgs(List<Word> args) {
@@ -522,15 +685,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             return matchesPrefix(flagHead, "-outfile", 4)
                 || matchesPrefix(flagHead, "-filepath", 6)
                 || matchesPrefix(flagHead, "-scriptblock", 7)
-                || matchesPrefix(flagHead, "-encodedcommand", 4)
-                || matchesPrefix(flagHead, "-credential", 3)
-                || matchesPrefix(flagHead, "-usedefaultcredentials", 5)
-                || matchesPrefix(flagHead, "-proxycredential", 7)
-                || matchesPrefix(flagHead, "-proxyusedefaultcredentials", 7)
-                || matchesPrefix(flagHead, "-pssession", 4)
-                || matchesPrefix(flagHead, "-cimsession", 5)
-                || matchesPrefix(flagHead, "-computername", 6)
-                || matchesPrefix(flagHead, "-usetransaction", 5);
+                || matchesPrefix(flagHead, "-encodedcommand", 4);
         }
 
         private static boolean matchesPrefix(String flagHead, String canonicalFlag, int minLength) {

@@ -23,7 +23,7 @@ final class ReaderTable {
      * Their glob words are allowed too (CL-G03). Excludes {@code docker inspect} and {@code printenv} because both expose process environment secrets.
      */
     private static final List<String> ANY_ARGUMENT_READERS = List.of("basename", "cat", "comm", "cut", "df", "dirname", "docker images",
-        "docker logs", "docker ps", "docker stats", "du", "echo", "false", "free", "git status", "head", "host", "htop", "id", "iostat", "ls", "nslookup",
+        "docker logs", "docker ps", "docker stats", "du", "echo", "false", "free", "head", "host", "htop", "id", "iostat", "ls", "nslookup",
         "ping", "printf", "pwd", "readlink", "realpath", "seq", "stat", "tail", "test", "top", "tr", "traceroute", "true", "uname", "uptime",
         "vmstat", "wc", "whereis", "which", "who", "whoami");
 
@@ -66,6 +66,8 @@ final class ReaderTable {
         readers.put("grep", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findUnsafeGrepFlag)));
         // ISC BIND dig -f reads batch query files, -k reads TSIG key files, and -y accepts literal TSIG keys.
         readers.put("dig", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findUnsafeDigFlag)));
+        // `git status --help` invokes `git help status` which launches a browser/pager on Windows/Linux.
+        readers.put("git status", ReaderGrammar.any().withOperands(OperandRules.rejecting(ReaderTable::findUnsafeGitStatusFlag)));
         readers.put("arp", ReaderGrammar.getopt(List.of("-a", "-e", "-n", "-v"))
             .withValueFlags(List.of("-H", "-t", "-i"))
             .withOperands(OperandRules.matching(NOT_ONE_LEVEL_BELOW_ROOT, 1)));
@@ -169,6 +171,18 @@ final class ReaderTable {
         }
         // BSD option clusters without leading `-` treat `e` as "print environment after command"; `-e` selects all processes.
         return word.startsWith("-") || word.indexOf('e') < 0;
+    }
+
+    private static Optional<String> findUnsafeGitStatusFlag(List<String> words) {
+        for (String word : words) {
+            if ("--".equals(word)) {
+                return Optional.empty();
+            }
+            if ("--help".equals(word) || word.startsWith("--help=")) {
+                return Optional.of(word);
+            }
+        }
+        return Optional.empty();
     }
 
     private static Optional<String> findUnsafeDigFlag(List<String> words) {
