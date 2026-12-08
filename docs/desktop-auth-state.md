@@ -2,7 +2,7 @@
 
 [한국어](desktop-auth-state.ko.md) · [README](../README.md)
 
-> This document preserves the owner-assisted authentication path and unverified items from the earlier RFB screen-sharing design. In 2.0.0, the default Windows path for agents is the [dedicated RDP backend](desktop.md). Keeping an RDP window open or altering SAS policy is not required as a prerequisite for agent GUI usage.
+> This document records legacy design notes for owner-assisted desktop authentication on RFB targets. In current Opermand 4.x (`opermand-desktop`), the default Windows path for agents is the [dedicated RDP backend](desktop.md). Keeping an RDP window open or altering SAS policy is not required as a prerequisite for agent GUI usage.
 
 One-time owner input and Ctrl+Alt+Delete requests were connected to the existing SSH→loopback RFB transport. Live login, SAS, and agent fixture inputs have not yet been executed. SSH public-key authentication is not claimed to substitute for Windows logon, nor does it establish autonomous GUI completion.
 
@@ -26,11 +26,11 @@ Normal login screens can also be seen by the model. `auth_required` is shown as 
 
 Local Node product tests, live logins, and service changes were not performed. Follow-up 2.0.0 UI fixes were checked by loading source modules directly in authorized local Edge Chromium 156.0.4314.58 across four conditions (Windows/Linux × Korean/English). Screen confirmation for SAS was separated from field-selection confirmation for credentials, and on Linux the Windows auth panel and requests were hidden and blocked. Because this browser check used synthetic APIs, it is not evidence of live OS SAS, authentication, or input success. The generated `web/dist` bundle was not rebuilt either, so the TEST candidate build must incorporate the latest source.
 
-1. Run `node --test test/desktop-state.test.mjs test/desktop-service.test.mjs test/desktop-http.test.mjs test/mcp-contracts.test.mjs test/mcp180-bytes.test.mjs` in TEST/CI. The regression sources cover normal login observation, owner authentication, non-return and non-retransmission of values, SAS ordering, and existing GUI input.
+1. Run `./gradlew --no-daemon :opermand-desktop:test :opermand-server:test` in CI/TEST. The regression sources cover normal login observation, owner authentication, value non-return and non-retransmission, SAS ordering, and existing GUI input.
 2. Read the single SAS policy value and the `tvnserver` service account and PID, then check the locked screen without input via the existing SSH/RFB adapter. Policy allowance and actual SAS success are separate. Do not read the entire VNC registry.
 3. The current TEST portal desktop setting was reported as `enabled:false`. Enabling it was not part of this source implementation; in this state, the portal cannot be opened even with the new UI.
 4. On a root-approved TEST candidate, the owner performs screen check → one needed SAS → one-time credential entry → manual Enter → normal desktop confirmation without RDP. Never expose secrets to the model or artifacts. Distinguish post-reboot authentication from retaining an existing login session.
-5. Close the owner lease, have the agent observe the new fixture's unique screen, and perform one fixed click and key input. Correlate fixture PID, actual WTS session, `WinSta0/Default`, ready nonce, and before/after frames and input results. Do not reuse prior `r14` results or `session2`.
+5. Close the owner lease, have the agent observe the new fixture's unique screen, and perform one fixed click and key input. Correlate fixture PID, actual WTS session, `WinSta0/Default`, ready nonce, and before/after frames and input results rather than reusing stale historical results.
 
 Remaining items to verify are secure desktop capture, TightVNC SAS acceptance, login input acceptance, post-auth capture session, and agent fixture input. Do not lump these under a single "RDP needed" error. Host evidence of live session/display binding is also unverified.
 

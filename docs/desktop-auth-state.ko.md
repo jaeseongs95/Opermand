@@ -1,6 +1,6 @@
 # RDP 상시 연결 없는 Windows GUI 인증 경로
 
-> 이 문서는 기존 RFB 공유 화면의 owner 보조 인증 경로와 당시 미검증 사항을 보존한 기록이다. 2.0.0의 에이전트용 Windows 기본 경로는 [전용 RDP backend](desktop.ko.md)다. 사용자가 RDP 창을 열어 두거나 SAS 정책을 바꾸는 절차를 에이전트 GUI의 필수 조건으로 적용하지 않는다.
+> 이 문서는 RFB 공유 화면 기반 owner 보조 인증 경로의 설계 기록입니다. 현행 Opermand 4.x(`opermand-desktop`)의 에이전트용 Windows 기본 경로는 [전용 RDP backend](desktop.ko.md)입니다. 사용자가 RDP 창을 열어 두거나 SAS 정책을 바꾸는 절차를 에이전트 GUI의 필수 조건으로 요구하지 않습니다.
 
 기존 SSH→loopback RFB 전송에 owner 전용 일회성 입력과 Ctrl+Alt+Delete 요청을 연결했다. 실제 로그인·SAS·agent fixture 입력은 아직 실행하지 않았다. SSH 공개키 인증이 Windows 로그인을 대신한다고 주장하지 않으며, 자율 GUI 완료 판정도 아니다.
 
@@ -24,11 +24,11 @@
 
 로컬 Node 제품 시험·로그인·서비스 변경은 하지 않았다. 2.0.0 후속 UI 수정은 허용된 로컬 Edge Chromium 156.0.4314.58에서 Windows/Linux × 한국어/영어 4조건으로 source 모듈을 직접 로드해 확인했다. SAS의 화면 확인과 인증값의 필드 선택 확인을 분리했고 Linux에서는 Windows 인증 패널과 요청을 숨기고 막았다. 이 브라우저 검사는 합성 API를 사용하므로 실제 OS SAS·인증·입력 성공 증거는 아니다. 생성된 `web/dist` 번들도 재빌드하지 않았으므로 TEST 후보 빌드로 최신 소스를 반영해야 한다.
 
-1. TEST/CI에서 `node --test test/desktop-state.test.mjs test/desktop-service.test.mjs test/desktop-http.test.mjs test/mcp-contracts.test.mjs test/mcp180-bytes.test.mjs`를 실행한다. 회귀 소스는 일반 로그인 관측, owner 인증, 값 비반환·비재전송, SAS 순서와 기존 GUI 입력을 다룬다.
+1. TEST/CI에서 `./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`를 실행합니다. 회귀 소스는 일반 로그인 관측, owner 인증, 값 비반환·비재전송, SAS 순서와 기존 GUI 입력을 다룹니다.
 2. SAS 정책 단일 값·tvnserver 서비스 계정과 PID를 읽고 기존 SSH/RFB 어댑터로 잠긴 화면을 입력 없이 확인한다. 정책 허용과 SAS 실제 성공은 별개다. VNC 레지스트리 전체를 읽지 않는다.
 3. 현재 TEST 포털의 desktop 설정은 `enabled:false`라고 전달받았다. 설정 변경은 이번 소스 구현에 포함되지 않는다. 이 상태에서는 새 UI로도 포털을 열 수 없다.
 4. root가 승인한 TEST 후보에서 owner가 RDP 없이 화면 확인→필요한 SAS 한 번→일회성 자격 입력→직접 Enter→일반 데스크톱 확인을 수행한다. 비밀은 모델·결과물에 노출하지 않는다. 재부팅 후 인증은 기존 로그인 세션 유지와 구분한다.
-5. owner lease를 닫고 agent가 새 fixture의 고유 화면을 관측한 뒤 고정 클릭·키 입력을 한 번 수행한다. fixture PID·실제 WTS session·WinSta0/Default·ready nonce와 전후 프레임·입력 결과를 연결한다. 예전 r14 결과나 session2를 재사용하지 않는다.
+5. owner lease를 닫고 agent가 새 fixture의 고유 화면을 관측한 뒤 고정 클릭·키 입력을 한 번 수행한다. fixture PID·실제 WTS session·WinSta0/Default·ready nonce와 전후 프레임·입력 결과를 연결하며 이전 시험 결과를 재사용하지 않는다.
 
 남은 판별 대상은 secure desktop 캡처, TightVNC SAS 수락, 로그인 입력 수락, 인증 후 캡처 세션, agent fixture 입력이다. 이를 하나의 ‘RDP 필요’ 오류로 묶지 않는다. 실제 session/display 결속의 호스트 증거도 미확인이다.
 

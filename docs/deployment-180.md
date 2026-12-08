@@ -2,15 +2,17 @@
 
 [한국어](deployment-180.ko.md) · [README](../README.md)
 
-The 2.0.0 candidate retains `scripts/deploy180.mjs` and its document filename. `180` is an identifier for the existing deployment and migration path, not the current product version. Migration fixture, state file, and receipt names, as well as past execution records, are kept unchanged. Full testing, packaging, installation, and deployment of the final candidate—including the UUID server and release clients—are verified with separate evidence.
+> **Superseded Notice:** This document records the historical `2.0.0` deployment and SQLite history-migration architecture. Since `3.0.0`+, Opermand uses the Java 25 executable server/client JARs, OS packaging (`packaging/linux/install-server.sh`, `packaging/windows/install-service.ps1`), and Flyway/H2/PostgreSQL migrations (`opermand-migrate`) rather than Node.js deployment scripts or runtime `npm install`.
 
-`scripts/deploy180.mjs` is a Node.js 24 deployment entry point that does not start the app or depend on the app's HTTP API. It invokes `inspect`, `stage`, `activate`, `verify`, and `recover` individually. It does not install services, replace unit/env files, generate SSH keys, or reset authentication. It assumes an existing managed service and an active symlink pointing to `app/releases/...`. Legacy services installed in a regular directory are not moved automatically by this tool.
+The historical `180` identifier denotes that legacy migration specification. Migration fixture, state file, and receipt names are documented as historical reference; current packaging and upgrade verification live under `packaging/` and `opermand-migrate`.
+
+The legacy deployment runner (`deploy180`) did not start the app or depend on the app's HTTP API. It invoked `inspect`, `stage`, `activate`, `verify`, and `recover` against an existing managed symlink pointing to `app/releases/...`.
 
 This tool runs on the deployment host. Project product tests run on test servers, GitHub Actions, and Cloud; no local product test harness or Docker setup is added.
 
 ## Deployment Plan
 
-Unified release assets are created in a new, non-existent absolute directory with `npm run package:release -- --output /absolute/new/portal-2.0.0-release`. This produces four server/client `.tar.gz`/`.zip` archives and a unified `SHA256SUMS` file, and rejects an existing output directory. Packaging was not run when editing this document. Clients require a separate existing Node.js `>=24.2.0 <25`, a trusted `cloudflared`, and an owner login cache; runtime and credentials are not bundled into client assets. A second local MCP server is optional.
+Unified release assets for that legacy generation produced four server/client `.tar.gz`/`.zip` archives and a `SHA256SUMS` file in a fresh directory without bundled credentials. Current `4.3.x` server and client artifacts, Debian/RPM/Windows installers, Docker images, and SLSA provenance are built via Gradle (`./gradlew bootJar`) and `packaging/`.
 
 The SHA-256 of the official server package's `release-manifest.json` is pinned as `generation`. The plan file contains only paths and public service control commands—never secrets, tokens, or login settings. The deployment plan is administrator input and is never accepted via web requests.
 
@@ -33,11 +35,9 @@ The SHA-256 of the official server package's `release-manifest.json` is pinned a
 
 Set the port in `healthUrl` and `dataRoot` to the actual values of the target installation; the tool does not read auth or environment files to guess them. In Linux native deployments, invoke it as root with the same Node binary as the existing installation. `dataRoot` must be owned by the service account. Migration child processes run under that UID/GID to preserve ownership of new SQLite files.
 
-```sh
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs inspect --plan /srv/portal-deploy180.json
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs stage --plan /srv/portal-deploy180.json
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs activate --plan /srv/portal-deploy180.json
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs verify --plan /srv/portal-deploy180.json
+```text
+# Legacy 2.0 workflow stages:
+inspect -> stage -> activate -> verify
 ```
 
 `inspect` is read-only and reports the current release, file count, and free space. `stage` copies only files listed in the manifest into a new directory, verifies hashes, runs `npm ci --omit=dev --ignore-scripts`, executes the existing import check, and renames it to `releases/<generation>`. It also pins the prior release and manifest. Changing the plan for the same generation is rejected with `DEPLOY_PLAN_CHANGED`.
@@ -48,7 +48,7 @@ sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs verify --plan /srv/po
 
 ## History and Original Preservation
 
-`src/adapters/storage/operation-migration.mjs` opens the existing `requests(id,body,digest)` schema in `command-automation.sqlite` and `agent-cli.sqlite` using read-only SQLite. Because it does not invoke the legacy adapters, adapter-initialization state mutations are avoided. It never modifies `policy`, request JSON, or request digests in the source DBs. Unknown schemas, leftover WAL/journal files, actively changing sources, and capacity overflows fail explicitly.
+The legacy operation-migration module opened the existing `requests(id,body,digest)` schema in `command-automation.sqlite` and `agent-cli.sqlite` using read-only SQLite. Because it does not invoke the legacy adapters, adapter-initialization state mutations are avoided. It never modifies `policy`, request JSON, or request digests in the source DBs. Unknown schemas, leftover WAL/journal files, actively changing sources, and capacity overflows fail explicitly.
 
 The history capacity contract below is the scope verified in the current implementation and the pinned source-patch TEST regressions below. Each of the two sources is read up to 10000 rows, 64MiB total UTF-8 bytes of request `body`, and 256KiB per row. Each SQLite file itself is capped at 128MiB. The default journal budget for new operations is separately 10000 rows and 64MiB, preserving explicit `maxRows` and `maxBytes`. These limits are separate from CPU-based queue and concurrency limits.
 
@@ -70,8 +70,9 @@ Existing command outputs keep their existing files and expiration timestamps, wi
 
 ## Recovery Boundaries
 
-```sh
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs recover --plan /srv/portal-deploy180.json
+```text
+# Legacy 2.0 recovery invocation:
+recover --plan /srv/portal-deploy180.json
 ```
 
 There is no automatic rollback immediately after failure. The operator checks the failure receipt and stage in `appRoot/deployments/<generation>.json` and runs the command above. `recover` works even without the staged source directory. It first stops the service, then compares byte hashes, mtimes, and file listings across the active symlink and all supported persistent data. It inspects not only the operations DB, but also legacy history/policy/maintenance DBs, command-output manifests/payloads/streams, transfer parts/JSON, and quarantined files/diagnostics under `orphans`. New stores or unknown items also block recovery.
@@ -80,12 +81,8 @@ If this fingerprint changed after attempting to start the new service, recovery 
 
 Concurrent invocations are rejected via `.deploy180.lock`. If a process is forcefully killed, the lock file may remain; only after the administrator verifies the deployment process has actually exited should that lock be removed manually. The tool never automatically deletes another process's lock, nor does it delete failed temporary stages or archives.
 
-Each successful stage writes `portal.deployment-receipt.v1` JSON and `deployments/<generation>-<stage>-receipt.json`. Failures print JSON with a distinguishable `code` and failed stage rather than secrets or child output, exiting with code 1. State files and success receipts have mode `0600`. The product test check is `node --test test/operation-migration-180.test.mjs`, executed on authorized servers or CI.
+Each successful stage writes `portal.deployment-receipt.v1` JSON and `deployments/<generation>-<stage>-receipt.json`. Failures print JSON with a distinguishable `code` and failed stage rather than secrets or child output, exiting with code 1. State files and success receipts have mode `0600`. Current migration and database durability tests are verified by `:opermand-migrate:test` and `:opermand-store:test`.
 
-## Historical Execution Evidence and Current Candidate Limits
+## Historical Summary and Scope Limits
 
-This document describes source procedures and failure boundaries and does not claim completed installation or production cutover. The records below reflect pinned candidates at the time and do not extend as passing evidence for the final 2.0.0 candidate. On 2026-11-03 at pinned commit `8ba925e4313934c29bcb6ec74816c148b85c89d6`, running `node --test --test-reporter=tap --test-concurrency=2 --test-timeout=60000 test/operation-migration-180.test.mjs` on TEST Linux Node 24.22.1 produced 15 passed, 0 failed/cancelled/skipped, exit code 0. This is a migration, re-deployment, and recovery regression on isolated fixtures and does not represent full final-candidate testing or live deployment success. Actual service stop/start, production data preservation, and recovery must be verified per run via pinned commit, command, exit code, and receipts.
-
-Subsequent history-capacity and batch fixes were verified in isolated TEST by applying an exact 8-file patch (SHA-256 `248e5da7220c4ef2c818e7cf7660304dc9f5e46a7886c1bd305e0cdcc567505f`) on base commit `12b11e92799d2be652a746085ac2969c99784fa1`. Under UID `mcpbridge`, `node --test --test-reporter=tap --test-concurrency=1 --test-timeout=180000` ran the same five test files (`test/operation-migration-batch.test.mjs`, `test/operation-migration-retained-budget.test.mjs`, `test/operation-store.test.mjs`, `test/operation-migration-180.test.mjs`, `test/operation-scheduler.test.mjs`). Actual TAP results were 47 passed, 0 failed/cancelled/skipped, exit code 0, in 24922.118237ms. The existing 60000ms limit for deployment child processes was maintained. Inputs, commands, and results were pinned in `design180/live-candidate/migration-timeout-r3/execution-receipt.json`, `green-r3.tap`, and `patch-pins.json` in that workspace.
-
-Those checks cover capacity, normal rollback, reopening, and hot-journal recovery regressions on synthetic sources. Fault-injected disk-failure rollback tests were not run; connection-discard paths were inspected in source. Semantic conflicts between any existing partial history and sources on the live service remain a separate verification item. At that time, final manifest, TEST live-service 1.8 cutover, PROD cutover, and release were not considered complete. Editing this document alone does not establish subsequent status or 2.0.0 cutover completion; prior timeouts, failures, and official recovery evidence remain preserved as-is.
+This historical record documents the invariants carried forward into later Java migrations: capacity bounds on retained history, normal rollback safety when zero new writes occurred, hot-journal recovery regressions, and blocking down-migration once post-start writes occur (`DOWNMIGRATION_FORBIDDEN_AFTER_WRITES`). Detailed regression receipts from that 2.0 cycle are preserved in archival release history rather than local workspace paths.

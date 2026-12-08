@@ -4,11 +4,10 @@
 
 The server's default administrator authentication is `token`. You can connect MCP and the administrator UI through an HTTPS reverse proxy without Cloudflare Access or Cloudflare Tunnel. Commands and files on this path still follow the existing owner approval policies.
 
-Install from the server's administrator terminal using the actual administrator HTTPS origin:
+Configure the administrator HTTPS origin in `/etc/opermand/opermand.env` (see [the installation workflow](install-workflow.md)) before starting `opermand`:
 
-```bash
-python3 scripts/portal.py install --admin-origin https://approve.example.com --dry-run
-sudo python3 scripts/portal.py install --admin-origin https://approve.example.com
+```dotenv
+BRIDGE_ADMIN_ORIGIN=https://approve.example.com
 ```
 
 HTTPS termination and certificates are prepared in the production environment. The MCP host forwards to the loopback MCP port (default `39124`), and the administrator host forwards to the loopback administrator port (default `39125`). The reverse proxy must preserve `Authorization` and `Origin`, and the administrator origin must match `BRIDGE_ADMIN_ORIGIN` exactly. Use clients that validate the certificate trust chain and hostname.

@@ -1,14 +1,16 @@
 # 2.0 배포와 구형 이력 이전
 
-2.0.0 후보에도 기존 `scripts/deploy180.mjs`와 문서 파일명을 유지한다. `180`은 기존 배포·이력 이전 경로의 식별자이며 현재 제품 버전은 아니다. migration fixture·상태 파일·영수증의 이름과 과거 실행 기록은 바꾸지 않는다. UUID 서버·배포본 클라이언트를 포함한 최종 후보의 전체 시험·패키지·설치·배포는 별도 근거로 확인한다.
+[English](deployment-180.md) · [README](../README.ko.md)
 
-`scripts/deploy180.mjs`는 앱을 실행하거나 앱 HTTP API에 의존하지 않는 Node.js 24 배포 진입점이다. `inspect`, `stage`, `activate`, `verify`, `recover`를 각각 호출한다. 서비스 설치, unit/env 교체, SSH 키 생성과 인증 재설정은 수행하지 않는다. 기존 관리 서비스와 `app/releases/...`를 가리키는 활성 심볼릭 링크가 전제다. 일반 디렉터리로 설치된 구형 서비스는 이 도구가 자동 이동하지 않는다.
+> **대체 안내:** 이 문서는 과거 `2.0.0` 세대의 배포·SQLite 이력 이전 아키텍처를 기록한 역사적 자료입니다. `3.0.0` 이후 Opermand는 Node.js 배포 스크립트나 `npm` 설치 대신 Java 25 실행 JAR, OS 패키징(`packaging/linux/install-server.sh`, `packaging/windows/install-service.ps1`), Flyway/H2/PostgreSQL 마이그레이션(`opermand-migrate`)을 사용합니다.
+
+`180`은 당시 기존 배포·이력 이전 경로의 식별자이며 현재 제품 버전이 아닙니다. 구형 배포 러너(`deploy180`)는 앱을 실행하거나 HTTP API에 의존하지 않고 `app/releases/...`를 가리키는 관리 심볼릭 링크를 대상으로 `inspect`, `stage`, `activate`, `verify`, `recover`를 각각 호출했습니다.
 
 이 도구는 배포 호스트에서 실행한다. 프로젝트 제품 시험은 테스트 서버·GitHub Actions·Cloud에서 실행하며 로컬 제품 시험이나 Docker를 추가하지 않는다.
 
 ## 배포 계획
 
-통합 배포 자산은 `npm run package:release -- --output /absolute/new/portal-2.0.0-release`로 아직 존재하지 않는 새 절대 디렉터리에 만든다. 서버·클라이언트의 tar.gz/zip 4개와 통합 `SHA256SUMS`를 생성하며 기존 출력은 거절한다. 이 문서 수정에서는 패키징을 실행하지 않았다. 클라이언트에는 별도 기존 Node.js `>=24.2.0 <25`·신뢰하는 `cloudflared`·owner 로그인 캐시가 필요하고 런타임·인증값은 클라이언트 자산에 넣지 않는다. 두 번째 로컬 MCP 서버는 선택 사항이다.
+해당 구형 세대의 통합 배포 자산은 별도 인증값 없이 새 디렉터리에 `.tar.gz`/`.zip` 및 `SHA256SUMS`를 생성했다. 현행 `4.3.x` 서버·클라이언트 JAR, Debian/RPM/Windows 설치기, Docker 이미지, SLSA provenance는 Gradle(`./gradlew bootJar`)과 `packaging/`으로 빌드한다.
 
 그중 공식 서버 패키지의 `release-manifest.json` SHA-256을 `generation`으로 고정한다. 계획 파일에는 경로와 공개 서비스 제어 명령만 넣는다. 비밀·토큰·로그인 설정을 넣지 않는다. 배포 계획은 관리자 입력이며 웹 요청으로 받지 않는다.
 
@@ -31,11 +33,9 @@
 
 `healthUrl`의 포트와 `dataRoot`는 현재 설치의 실제 값으로 지정한다. 도구가 인증·환경 파일을 읽어 추측하지 않는다. Linux native 배포에서는 기존 설치와 동일한 Node 실행 파일로 root 권한에서 호출한다. `dataRoot` 소유자가 서비스 계정이어야 한다. 마이그레이션 자식 프로세스는 그 UID/GID로 실행하여 새 SQLite 소유권을 보존한다.
 
-```sh
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs inspect --plan /srv/portal-deploy180.json
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs stage --plan /srv/portal-deploy180.json
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs activate --plan /srv/portal-deploy180.json
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs verify --plan /srv/portal-deploy180.json
+```text
+# 구형 2.0 배포 단계:
+inspect -> stage -> activate -> verify
 ```
 
 `inspect`는 읽기만 수행하며 현재 릴리스, 파일 수, 여유 공간을 반환한다. `stage`는 manifest에 있는 파일만 새 디렉터리에 복사하고 해시 검증, `npm ci --omit=dev --ignore-scripts`, 기존 import 검사를 수행한 뒤 `releases/<generation>`으로 rename한다. 기존 릴리스와 manifest도 고정한다. 같은 generation에 계획을 바꾸면 `DEPLOY_PLAN_CHANGED`로 거부한다.
@@ -46,7 +46,7 @@ sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs verify --plan /srv/po
 
 ## 이력과 원본 보존
 
-`src/adapters/storage/operation-migration.mjs`는 `command-automation.sqlite`, `agent-cli.sqlite`의 기존 `requests(id,body,digest)` 스키마를 읽기 전용 SQLite로 연다. 기존 adapter를 호출하지 않으므로 adapter 초기화의 상태 변경도 실행하지 않는다. 원본 DB의 `policy`와 요청 JSON, 요청 digest를 변경하지 않는다. 알 수 없는 스키마, 잔류 WAL/journal, 변경 중인 원본, 용량 초과는 명시적으로 실패한다.
+구형 이력 이전 모듈은 `command-automation.sqlite`, `agent-cli.sqlite`의 기존 `requests(id,body,digest)` 스키마를 읽기 전용 SQLite로 열었다. 기존 adapter를 호출하지 않으므로 adapter 초기화의 상태 변경도 실행하지 않는다. 원본 DB의 `policy`와 요청 JSON, 요청 digest를 변경하지 않는다. 알 수 없는 스키마, 잔류 WAL/journal, 변경 중인 원본, 용량 초과는 명시적으로 실패한다.
 
 아래 이력 용량 계약은 현재 구현과 아래의 고정 소스 패치 TEST 회귀에서 확인한 범위다. 두 원본은 각각 최대 10000행, 요청 `body`의 UTF-8 바이트 합계 64MiB, 행당 256KiB까지 읽는다. SQLite 파일 자체는 각각 128MiB까지다. 새 작업의 journal 기본 예산은 별도로 10000행·64MiB이며 명시된 `maxRows`·`maxBytes`는 유지한다. 이 한도는 CPU 기준 실행 대기·동시 실행 한도와 별개다.
 
@@ -68,8 +68,9 @@ sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs verify --plan /srv/po
 
 ## 복구 경계
 
-```sh
-sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs recover --plan /srv/portal-deploy180.json
+```text
+# 구형 2.0 복구 호출:
+recover --plan /srv/portal-deploy180.json
 ```
 
 실패 직후 자동 rollback하지 않는다. 운영자는 실패 영수증과 `appRoot/deployments/<generation>.json`의 단계를 확인하고 위 명령을 실행한다. `recover`는 준비 원본 디렉터리가 없어도 동작한다. 서비스를 먼저 중지한 뒤 활성 링크와 모든 지원 영구 데이터의 byte hash·mtime·파일 목록을 비교한다. operations DB뿐 아니라 기존 history/policy/maintenance DB, command-output manifest·payload·stream, transfer part·JSON, `orphans`의 격리 파일·진단도 검사한다. 새로운 저장소나 알 수 없는 항목도 복구를 차단한다.
@@ -78,12 +79,8 @@ sudo /opt/ssh-approval/node/bin/node scripts/deploy180.mjs recover --plan /srv/p
 
 동시 호출은 `.deploy180.lock`으로 거부한다. 프로세스 강제 종료 뒤 잠금 파일이 남을 수 있다. 배포 프로세스가 실제로 종료됐는지 관리자가 확인한 뒤 해당 잠금만 수동 해제한다. 도구는 다른 프로세스의 잠금을 자동 삭제하지 않는다. 실패한 임시 stage나 보관 자료도 자동 삭제하지 않는다.
 
-각 성공 단계는 `portal.deployment-receipt.v1` JSON과 `deployments/<generation>-<stage>-receipt.json`을 남긴다. 실패는 비밀이나 자식 출력 대신 구분 가능한 `code`와 실패 단계의 JSON을 출력하며 종료 코드 1을 반환한다. 상태 파일과 성공 영수증은 `0600`이다. 제품 시험용 검사는 `node --test test/operation-migration-180.test.mjs`이며 허용된 서버·CI에서 실행한다.
+각 성공 단계는 `portal.deployment-receipt.v1` JSON과 `deployments/<generation>-<stage>-receipt.json`을 남긴다. 실패는 비밀이나 자식 출력 대신 구분 가능한 `code`와 실패 단계의 JSON을 출력하며 종료 코드 1을 반환한다. 상태 파일과 성공 영수증은 `0600`이다. 현행 마이그레이션과 DB 내구성 검사는 `:opermand-migrate:test` 및 `:opermand-store:test`로 검증한다.
 
-## 과거 실행 근거와 현재 후보의 제한
+## 요약 및 설계 경계
 
-이 문서는 소스의 절차와 실패 경계를 설명하며 실제 설치·운영 전환 완료를 주장하지 않는다. 다음은 당시 고정 후보의 기존 기록이며 2.0.0 최종 후보의 통과 근거로 확대하지 않는다. 2026-11-03 고정 commit `8ba925e4313934c29bcb6ec74816c148b85c89d6`에서 TEST Linux Node 24.22.1로 `node --test --test-reporter=tap --test-concurrency=2 --test-timeout=60000 test/operation-migration-180.test.mjs`를 실행하여 15개 통과, 실패·취소·skip 0, 종료 코드 0을 확인했다. 이는 격리 fixture의 이력 이전·재배포·복구 회귀 결과이며 최종 후보 전체 시험 또는 실제 배포 성공을 뜻하지 않는다. 실제 서비스 중지·기동, 운영 데이터 보존과 복구는 각 실행의 고정 commit·명령·종료 코드·영수증으로 별도 확인해야 한다.
-
-이후 이력 용량·batch 수정은 base commit `12b11e92799d2be652a746085ac2969c99784fa1`에 정확한 8파일 패치(SHA-256 `248e5da7220c4ef2c818e7cf7660304dc9f5e46a7886c1bd305e0cdcc567505f`)를 적용한 격리 TEST에서 검증했다. `mcpbridge` UID로 `node --test --test-reporter=tap --test-concurrency=1 --test-timeout=180000`에 `test/operation-migration-batch.test.mjs`, `test/operation-migration-retained-budget.test.mjs`, `test/operation-store.test.mjs`, `test/operation-migration-180.test.mjs`, `test/operation-scheduler.test.mjs`의 동일 5개 시험 파일을 실행했다. 실제 TAP은 47개 통과, 실패·취소·skip 0, 종료 코드 0, 24922.118237ms다. 배포 자식의 기존 60000ms 제한은 유지했다. 당시 작업 공간의 `design180/live-candidate/migration-timeout-r3/execution-receipt.json`, `green-r3.tap`, `patch-pins.json`에 입력·명령·결과를 고정했다.
-
-이는 합성 원본의 용량·일반 rollback·재열기·hot-journal 복구 회귀다. 실제 디스크 장애를 주입한 rollback 실패 시험은 하지 않았으며 연결 폐기 경로는 소스로 검토했다. 실제 본서비스의 기존 partial 이력과 원본 사이 의미 충돌 여부도 별도 확인 대상이다. 당시 기록에서는 최종 manifest·TEST 본서비스 1.8 전환·PROD 전환·릴리스를 완료로 보지 않았다. 이 문서 수정만으로 이후 상태나 2.0.0 전환 완료를 판정하지 않는다. 앞선 timeout·실패와 공식 복구 근거도 그대로 보존한다.
+이 기록은 이후 Java 마이그레이션으로 계승된 핵심 불변식(보존 이력 용량 상한, 신규 쓰기 0건일 때의 정상 롤백 안전성, hot-journal 복구 회귀, 시작 후 신규 쓰기 발생 시 다운마이그레이션 차단 `DOWNMIGRATION_FORBIDDEN_AFTER_WRITES`)을 요약한다. 2.0 당시의 세부 회귀 영수증은 로컬 작업 공간 경로 대신 당시 릴리스 아카이브 이력에 보존된다.

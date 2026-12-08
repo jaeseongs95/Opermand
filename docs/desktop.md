@@ -29,37 +29,23 @@ The screen is observed via RFB, while text, keys, pointer events, release, and c
 
 `nativeSend` in the native ACK confirms call ordering and transmission results; it does not mean the Windows app consumed the characters or saved a file. Re-observe the screen or app outcome after input. Partial failures or lost ACKs are preserved with an unknown outcome and are not automatically retransmitted. Graceful close confirms native release and detach before cleaning up the owned relay process. Input detach and process cleanup outcomes are kept separate, and the Windows account is not logged out.
 
-### Preparing a Dedicated Windows Account
+### Dedicated Windows Account Prerequisites
 
-`scripts/provision-gui-account.mjs` prepares a new GUI-only account using SSH administrator privileges on a registered Windows target. By default it performs a read-only check and creates the account and credentials only when `--apply` is specified. You must specify the target matching the current revision obtained from `targets`.
+Prepare a dedicated low-privilege Windows GUI account added only to `Remote Desktop Users` (never `Administrators`, auto-logon, or shared human desktop sessions) and store its credentials via `secret://vault/...` or the write-only encrypted vault in `opermand-store` (`{"username":"...","domain":"","password":"..."}`). Passwords are passed over private stdin and never placed in argv, environment variables, or general logs.
 
-```sh
-node scripts/provision-gui-account.mjs --target windows --expected-revision <current-64-char-revision> --username ssh-gui-agent --secret-ref secret://local-file/windows-gui-agent
-# After reviewing check results and target, run the same command with --apply appended.
-```
+TigerVNC's [official Xvnc documentation](https://tigervnc.org/doc/Xvnc.html) describes `-localhost`, `-rfbport`, `-SecurityTypes`, and `-geometry`. Installed binaries, desktop programs, execution account, `DISPLAY`, and X authentication must be verified by the test operator.
 
-The actor is the bridge service account using the existing service environment configuration. `BRIDGE_SECRET_STORE_DIR` must be set. Do not loosen permissions on environment files unreadable by the service account; use the `EnvironmentFile` injection path managed by the existing service manager.
+## Service Contract (`opermand-desktop`)
 
-The new account is added only to the `Remote Desktop Users` group. If an existing account or the same secret reference already exists, the script aborts; it never alters Administrators, SAS, NLA, GPO, auto-logon, or existing sessions. Passwords are generated randomly and passed in memory and over private stdin without printing to models, argv, environment variables, or general logs.
+The Java module `opermand-desktop` manages exclusive owner-bound leases (`{ownerId, targetId, targetRevision, epoch}`) over authenticated SSH `direct-tcpip` loopback channels (`127.0.0.1`). Closing a channel does not close the shared SSH connection, and the SSH pool tracks active forwarded channels as resources.
 
-`local-file` is a local store restricting access via a `0700` directory and `0600` JSON files owned by the service account; it is neither an encrypted vault nor Windows Credential Manager, and does not isolate against compromise of the same UID or root. Public responses expose only the `secret://local-file/<name>` reference, operation ID, and progress state.
+## RFB Library Governance (`io.xpipe:vernacular`)
 
-If remote creation outcome is uncertain or group/publication steps fail, it stops while preserving private credentials and state without automatic retries, deleting existing accounts, or resetting passwords. Append `--status <operation ID>` with the same arguments to inspect preserved state and reconcile it against actual account and store state.
+`opermand-desktop` uses `io.xpipe:vernacular:1.21` (Apache-2.0, compatible with `AGPL-3.0-or-later`), a maintained fork of `shinyhut/vernacular-vnc`, strictly encapsulated inside the desktop RFB adapter:
 
-TigerVNC's [official Xvnc documentation](https://tigervnc.org/doc/Xvnc.html) describes `-localhost`, `-rfbport`, `-SecurityTypes`, and `-geometry`. For example, in an approved isolated test, a new X11 framebuffer can be started with `Xtigervnc :99 -localhost yes -rfbport 5900 -SecurityTypes None -geometry 1280x720 -depth 24 -AcceptCutText=0 -SendCutText=0`. Installed binaries, desktop programs, execution account, `DISPLAY`, and X authentication must be verified by the test operator; this command is not evidence of execution on any server.
-
-## Service Contract
-
-The channel function for `createRfbDesktopAdapter({openChannel, port: 5900, allowNoneSecurity: true})` has the following shape:
-
-```js
-openChannel({ binding, host: '127.0.0.1', port, signal })
-// -> Promise<{ stream: Duplex, close: () => void | Promise<void> }>
-```
-
-SSH connection and profile verification are the responsibility of the channel provider. When wired to `runtime.openDesktopChannel(profile, {host, port, beforeDispatch, signal})` on the execution adapter, `beforeDispatch` must re-verify the same target revision and approval state. Closing a channel does not close the shared SSH connection, and the SSH lifecycle must also track `forwardOut` channels as active resources.
-
-`createDesktopService` requires asynchronous `authorize(binding)` to return `true` and `verifyTarget(binding) === true`. `binding` is `{ownerId,targetId,targetRevision,epoch}`, constructed by the server from the authenticated principal, approval, and current target; request-body `ownerId` or `epoch` is never trusted directly as authority.
+- **Transport & Auth Controls**: All RFB traffic flows exclusively inside an authenticated SSH `direct-tcpip` loopback tunnel (`127.0.0.1`), never over exposed network VNC ports. Security negotiation enforces fail-closed security type validation rather than permitting unexpected downgrade paths on untrusted sessions.
+- **Resource & Allocation Bounds**: Pre-allocation dimensions in `ServerInit` and incoming framebuffers are strictly bounded (`4,194,304` maximum pixels, bounded inbound reads, clipboard discarding, and handshake/`observe` deadlines) to prevent OOM or integer overflow DoS from malformed frames.
+- **Monitoring & Replacement Criteria**: Dependency vulnerability checks track `io.xpipe:vernacular` releases and advisories at each release cycle. If a blocking CVE lacks a timely upstream patch or broader RFB encoding coverage is needed, replace the dependency with a bounded pure-Java/native RFB frame decoder behind the existing desktop adapter interface.
 
 Pass the server-issued `requestKey` from `targets.gui.openRequest` to `desktop-open`. If the response is lost, the same key reclaims the same session rather than creating a new one. Expired keys or keys after a server restart are explicitly rejected. Because expired recovery records are purged from temporary capacity, there is no cumulative usage-count cap.
 
@@ -84,7 +70,7 @@ The server's app logout path calls `closeOwner(ownerId)` for the authenticated p
 
 The bridge's native-installation support scope of Ubuntu 22.04/24.04 differs from the ABI scope of the optional Windows GUI relay runtime. The bundled FreeRDP private bundle is built and verified on Ubuntu 24.04 x86_64 and requires glibc/OpenSSL3/ICU74 and X11 shared libraries; execution compatibility of this bundle on Ubuntu 22.04 is not guaranteed. On Linux ARM64, bundle preparation is skipped and that native GUI capability remains unavailable. General bridge and CLI features are not halted by this optional capability.
 
-Fresh installs and Docker builds validate and prepare the bundle via the strict `prepare-freerdp-input.py` script. The native installer prepares it after normalizing permissions so executable `0755` bits are preserved. On Ubuntu 24.04 x64, if shared libraries are missing, it attempts to install the required runtime packages and logs failures as warnings. Integrity failures of the bundle itself abort installation. Preparing the private bundle in a Docker image does not imply other provider prerequisites such as Xvnc, WM, or Python are present. When executables, ABI, or server support are missing, the corresponding GUI provider returns `typed unavailable`, and preparation alone does not enable GUI features.
+Fresh installs and native runtime container builds validate and build the FreeRDP input bundle using `native/freerdp-input/build_freerdp_input.py`. Integrity failures abort preparation, and when native ABI or display prerequisites are unavailable the provider returns typed unavailable diagnostics without halting unrelated bridge functionality.
 
 ## Resource Caps and Verification
 
@@ -92,4 +78,4 @@ Default and maximum framebuffer size is 4,194,304 pixels. Inbound wire buffers a
 
 RFB details follow Raw encoding, `DesktopSize`, `KeyEvent`, and `PointerEvent` in [RFC 6143](https://www.rfc-editor.org/rfc/rfc6143.html). Clipboards are not forwarded, and incoming lengths are bounded and discarded. Screens, raw input text, VNC server names, and secrets are never logged.
 
-The test files are `test/desktop-service.test.mjs` and `test/desktop-rfb.test.mjs`. Run `node --test test/desktop-service.test.mjs test/desktop-rfb.test.mjs` on an authorized test server. On both real Linux and Windows desktops, verify PNG receipt, key/pointer input into a non-sensitive window, screen change, rejection of stale geometry after resolution change, and release of held inputs on graceful close, TTL expiration, and disconnect. Do not report live dual-OS GUI support as complete from mock tests and syntax checks alone.
+Desktop unit and integration verification runs via Gradle (`./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`). On both real Linux and Windows desktops, verify PNG receipt, key/pointer input into a non-sensitive window, screen change, rejection of stale geometry after resolution change, and release of held inputs on graceful close, TTL expiration, and disconnect. Do not report live dual-OS GUI support as complete from mock tests and syntax checks alone.

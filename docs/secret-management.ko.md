@@ -8,10 +8,13 @@
 
 설치된 서비스 계정 `mcpbridge`의 기존 private parent 안에 저장소를 만든다. 아래 명령은 참조명만 포함한다. 키 입력과 확인은 사용자가 자신의 인증된 관리자 터미널에서 수행한다.
 
-```sh
-sudo -u mcpbridge /opt/ssh-approval/node/bin/node /var/lib/ssh-mcp/app/approval-bridge/scripts/manage-secrets.mjs --store /var/lib/ssh-mcp/.local/share/ssh-mcp/secrets init
-sudo -u mcpbridge /opt/ssh-approval/node/bin/node /var/lib/ssh-mcp/app/approval-bridge/scripts/manage-secrets.mjs --store /var/lib/ssh-mcp/.local/share/ssh-mcp/secrets set secret://local-file/model-safety-api-key
+```dotenv
+# 보호된 런타임 환경 설정 (Linux: /etc/opermand/opermand.env, Windows: config\opermand.env)
+BRIDGE_ADMIN_TOKEN=...
+BRIDGE_MCP_TOKEN=...
 ```
+
+`opermand-store`의 런타임 비밀 항목은 AES-256-GCM 암호화와 관리자 UI(`/secrets` 및 `/api/vault`)의 쓰기 전용 API 경로로 관리한다.
 
 root가 관리하는 `/etc/ssh-mcp-approval-bridge.env`에는 비밀 값 대신 아래 참조 설정을 넣는다. 활성화와 재시작은 서버 owner 절차에 따라 실행한다. 기존 `JEV_API_KEY`가 있으면 호환 경로가 우선하므로 참조로 전환할 때 기존 값의 보관·폐기는 관리자가 별도로 확인한다.
 

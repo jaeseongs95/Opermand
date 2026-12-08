@@ -38,7 +38,7 @@ Python은 셸 문자열로 우회하지 않고 명시적 원문 계약을 사용
 
 ## PC 파일: 로컬 전송기와 기존 원격 MCP
 
-[배포본의 portal-files 클라이언트](client-files.ko.md)를 PC에서 실행하면 로컬 프로세스가 허용된 파일 경로를 읽고 owner 인증 HTTPS로 바이트를 직접 보냅니다. 모델은 본문이나 base64를 작성하지 않고 성공 UUID만 받아 기존 원격 MCP의 `files`를 호출합니다. 두 번째 로컬 MCP 서버는 필요하지 않습니다. MCP 연결 인증은 PC 파일 접근 권한을 만들지 않으므로, 호스트가 로컬 실행·파일 읽기를 제공하지 않으면 사용자가 클라이언트를 실행하거나 해당 호스트의 지원 파일 UI를 사용해야 합니다.
+[배포본의 `opermand-client.jar` 클라이언트](client-files.ko.md)를 PC에서 실행하면 로컬 프로세스가 허용된 파일 경로를 읽고 owner 인증 HTTPS로 바이트를 직접 보냅니다. 모델은 본문이나 base64를 작성하지 않고 성공 UUID만 받아 기존 원격 MCP의 `files`를 호출합니다. 두 번째 로컬 MCP 서버는 필요하지 않습니다. MCP 연결 인증은 PC 파일 접근 권한을 만들지 않으므로, 호스트가 로컬 실행·파일 읽기를 제공하지 않으면 사용자가 클라이언트를 실행하거나 해당 호스트의 지원 파일 UI를 사용해야 합니다.
 
 `files`의 `stat`는 임시 metadata를 읽고, `copy`·`move`는 안정된 `operationKey`와 실제 `target`·`expectedTargetRevision`·`remotePath`로 배치를 요청합니다. `data.request`가 있으면 그 ID를 `observe`하고, null이거나 admission이 불명확하면 같은 UUID의 `file.operations`를 확인합니다. copy는 원본을 유지하고 move는 publication 확인 후 소비합니다. `remove`는 임시 UUID 원본만 제거합니다. 서버 내부 staging 경로는 공개하지 않으며 UUID가 승인·OS 권한을 대신하지 않습니다. [공개 계약](mcp-tools.ko.md#모델-밖-파일-전송과-uuid-files-계약)을 따릅니다.
 
@@ -66,7 +66,7 @@ Python은 셸 문자열로 우회하지 않고 명시적 원문 계약을 사용
 {"kind":"download","operationKey":"example-download-0001","target":"default","remotePath":"/tmp/example.bin","elevate":false}
 ```
 
-다음은 MCP 클라이언트 코드가 서버 다운로드 스냅샷을 읽는 계약입니다. 현재 standalone portal-files의 `doctor`·`upload`·`status`에는 다운로드·save 명령이 없습니다. PC 저장은 실제 허용된 모델 밖 코드나 지원 호스트의 저장 UI에서 별도로 수행·확인하며 모델 답변에 대량 base64를 재출력하지 않습니다.
+다음은 MCP 클라이언트 코드가 서버 다운로드 스냅샷을 읽는 계약입니다. 현재 독립형 `opermand-client.jar`(`doctor`, `upload`, `status`, `watch`, `daemon`, `relay`, `ack`, `autostart`)에는 다운로드·save 명령이 없습니다. PC 저장은 실제 허용된 모델 밖 코드나 지원 호스트의 저장 UI에서 별도로 수행·확인하며 모델 답변에 대량 base64를 재출력하지 않습니다.
 
 작업이 `completed`가 되면 **같은 작업 ID**로 `artifact-read`를 호출합니다. 소유자용 다운로드 티켓이나 URL은 필요하지 않습니다.
 

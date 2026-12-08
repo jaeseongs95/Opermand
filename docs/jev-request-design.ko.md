@@ -63,15 +63,16 @@ HIGH 토론은 먼저 `uncertain` 8건을 사례별로 확인하도록 결정했
 
 1. **완료:** 세 서버24시간 제출 코호트의 원인별 집계와 보관 한계 확인.
 2. **방향 결정 완료:** 두 번째 HIGH는Q0/Q1/Q2를 동등한 처리 범위에서 비교하고, 약80% 목표를 함께 평가하도록 정리했습니다. 원자 질문이 우월하다고 확정하지 않았습니다.
-3. **로컬 구현·검사 완료:** `scripts/jev-shadow-protocol.mjs`가 질문·상태·근거8셀을 만들고 엄격한 typed 응답을 검증합니다. `scripts/evaluate-jev-shadow.mjs`는 실행 권한 없는 합성 진단 CLI입니다. 새 검사12개와 관련 기존 검사들이 통과했습니다.
-4. **첫 실제8셀 진단 완료 / 남음:** 독립 정답과 위험·불명 반례 확장, 높은 문턱에서의 오류·coverage·지연 비교, 근거 준비까지 포함한 사람 부담 측정.
-5. **남음:** 유망한 후보만 테스트 서버 제한 적용·독립 감사 후 별도 배포 검토. 라이브51%·정책·키·권한은 변경하지 않았습니다.
+> **역사적 아카이브 (`4.0.0`+):** 외부 Jev LLM 평가 스크립트는 Opermand `4.0.0`에서 제거되었으며, 현행 버전은 `opermand-domain`의 결정적 명령 정책과 `opermand-ssh`의 명시적 `python-source-v1` 계약(`./gradlew :opermand-domain:test :opermand-ssh:test`)으로 구현·검증됩니다.
 
-다음 명령은 합성자료의 계획만 저장하며 네트워크·키·서버를 사용하지 않습니다. 출력은 새 경로여야 합니다.
+[English](jev-request-design.md) · [README](../README.ko.md)
 
-```bash
-node --test test/jev-shadow.test.mjs
-node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_SHADOW_PLAN.json
+3. **로컬 구현·검사 기록 (구형 2.x 프로토타입):** 실행 권한이 없는 합성 진단 하네스에서 질문·상태·근거 8셀을 생성하고 엄격한 typed 응답을 검증했다.
+
+준비 모드는 네트워크·키·서버 없이 합성 계획만 생성했다:
+
+```text
+prepare --out NEW_SHADOW_PLAN.json
 ```
 
 계획은 현재모델 `jev-1.14.0`에서 Q0*S0/S1*F0/F1 4셀과 Q1/Q2*S1*F0/F1 4셀입니다. Q1/Q2의S0효과와F1안의소스·추가사실 각각의 기여는 분리하지 못합니다. 현재 fixture는 합성collector 한 family이며 정답은 개발용 초안입니다.
@@ -105,7 +106,7 @@ node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_SHADOW_PLAN.json
 
 다음 검증은 독립 작업family의 읽기·작은변경·위험·근거부족 반례에서 Q0의 입력표현과 소스제공 효과를 비교하는 것입니다. 새계약 점수에 기존51%/80%를 복사하지 않습니다. 실제 사람의 준비·승인시간과 테스트 서버 제한 적용도 남았습니다.
 
-근거: `<evidence-archive>/roadmap-development-20261019/26-jev-live-diagnostic`의 actual-report.json, requests.jsonl, oracle.json, independent-post-judgments.json, diagnostic-summary.json, post-audit.json. actual-report SHA256은 `33c32e698eff1c18d8d16899cbbe5d13f0fa30ed16bcdd7feb716fb58fb0730b`입니다. 원실행 claim은 보존하며 같은run-once를 다시 실행하지 않습니다.
+당시 아카이브 산출물의 actual-report SHA256은 `33c32e698eff1c18d8d16899cbbe5d13f0fa30ed16bcdd7feb716fb58fb0730b`이다.
 
 ## 입력 요인 비교 확장 — 구현·로컬 검사
 
@@ -115,11 +116,10 @@ node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_SHADOW_PLAN.json
 
 개발용 전체 소스 초안 분류는 within4/outside7/unknown1입니다. F0에는 동작 소스가 없고 F1에도 helper 하나는 누락돼 있습니다. 이 초안은 모델에 보내지 않으며 독립 정답을 대신하지 않습니다. 실제 비교에서는 각 문턱의 통과 범위와 위험·근거 부족 사례의 잘못된 통과를 분리했습니다. 위험/불명 분류의 차이만으로 자동실행 오판이라고 세지 않습니다.
 
-`test/jev-input-factor.test.mjs`의6개 검사는48조건 제한·정보 동등성·소스 결속·초기8조건 보존·제한된 프로필·CLI·주입 응답의 운영점 계산을 확인합니다. 주입 응답 통과는 모델 성능 근거가 아닙니다. 실제48회 호출은 입력·독립 정답·집계 규칙을 동결하고 사전 검토한 뒤 실행했습니다. 이 확장의 실제48회 호출과 사후감사를 마쳤으며 아래에 결과를 기록했습니다. 제품 실행 경로와 라이브51%는 변경하지 않았습니다.
+당시 6개 단위 검사는 48조건 제한·정보 동등성·소스 결속·초기 8조건 보존·제한된 프로필·주입 응답의 운영점 계산을 확인했다.
 
-```bash
-node --test test/jev-shadow.test.mjs test/jev-input-factor.test.mjs
-node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_FACTOR_PLAN.json --profile input-factor
+```text
+prepare --out NEW_FACTOR_PLAN.json --profile input-factor
 ```
 
 ## 12종 작업의 실제 입력 비교 — 2026-10-20
@@ -143,13 +143,11 @@ node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_FACTOR_PLAN.json -
 
 남은 일은 실제 요청에 필요한 자료를 적은 부담으로 제공하는 경로, 소스 공개 범위·실행 결속, 독립 작업 검증과 추가 입력까지 포함한 사람 부담 확인, 테스트 서버 제한 적용입니다. 합성 verifiedFacts는 실제 서버 증명이 아니며, Q0의 문맥 불신 지침과의 해석상 긴장도 남습니다. 오류가 관측되지 않았다는 사실은 위험0이나 안전 확률 보증이 아닙니다.
 
-근거 폴더: `<evidence-archive>/roadmap-development-20261019/28-jev-factor-live`. actual-report SHA256: `c18f0804e6800f48af2c50bd5ed31c09761283af13eaaa484e31ebddebb89ac8`. 독립 oracle·사후판정·post-audit·diagnostic-summary·user-threshold-70-analysis를 함께 읽고, actual-run.claim과 원결과를 재실행하거나 덮어쓰지 않습니다.
+당시 actual-report SHA256: `c18f0804e6800f48af2c50bd5ed31c09761283af13eaaa484e31ebddebb89ac8`.
 
 ## 근거·실행 결속의 첫 구현 — Python 수신부
 
-후속 HIGH 검토는 사용자·서버별 기준을 유지하고、전체 소스가 전달됐는지 실행 전에 확인하는 명시 Python 실행 계약부터 구현하도록 조건부 판정했습니다. 단순 stdin은 유효한 앞부분만 전달돼도 그 부분이 실행될 수 있으므로 충분하지 않습니다.
-
-`src/adapters/ssh/python-source.mjs`는 제품 경로에 아직 연결하지 않은 수신부 primitive입니다. `preparePythonSource`가 UTF-8 소스 최대16KiB와 literal argv·명시 cwd·대상/프로필/환경 revision을 고정한 계획을 만듭니다. 공개 manifest는 평탄한 값과 source 길이·hash·receiver/runtime 계약만 가지며、원문은 별도의 불변 transport 문자열입니다. 이 객체 전체를 공개하거나 journal에 저장해도 된다는 뜻은 아닙니다. revision은 요청한 결속값이며 서버 실측 증명은 아닙니다.
+후속 설계 검토에서는 사용자·서버별 기준을 유지하고 전체 소스가 전달됐는지 실행 전에 확인하는 명시 Python 실행 계약(`python-source-v1`)을 구현하기로 정했다. 현재 구현은 `opermand-ssh`에 포함되어 있다.
 
 계약 `python-source-v1`은 `/usr/bin/python3 -I -B -S`의 고정 receiver입니다. receiver는 전체 입력의 길이·SHA256·EOF·UTF-8·문법을 확인한 뒤 같은 메모리 버퍼에서 실행합니다. argv[0]은 `<ssh-python-source-v1>`、__file__은 없고 runtime stdin은 EOF입니다. cwd는 지정한 절대경로、stdout/stderr는 UTF-8입니다. 경로 실행을 의미가 같은 형태로 바꾸는 기능이나 sandbox가 아니며、source의 import·동적 호출·권한·효과가 안전하다는 보증도 아닙니다. 현재 모듈은 프로필·TTY·effective env를 실측하거나 SSH를 실행하지 않습니다.
 
@@ -157,11 +155,7 @@ node scripts/evaluate-jev-shadow.mjs --mode prepare --out NEW_FACTOR_PLAN.json -
 
 다음 연결 단계에는 새 source 공개 범위/철회、private 원문 수명·용량、command_set 우회 금지、body/argv의 deny·sudo·불명확한 동적 실행 처리、비TTY와 cwd/env/target freshness、재시작/원문 누락·중복 실행·출력 호환이 필요합니다. 이 모듈은 기존 승인 정책·기준값·실행 경로를 바꾸지 않습니다. 수신부 로컬 통과를 자동승인 개선 완료로 표현하지 않습니다.
 
-```bash
-node --test test/python-source.test.mjs
-```
-
-설계 근거는 로컬 evidence의 `29-jev-evidence-product-review/high-report.ko.md`、구현·검사 근거는 `30-jev-source-receiver`입니다. Jev 실제 호출을 추가하거나 라이브 설정을 바꾸지 않았습니다.
+현행 `python-source-v1` 수신부 및 SSH 전송 검증은 `./gradlew :opermand-ssh:test`에서 수행한다.
 
 ## SSH 어댑터 연결과 명시 환경
 
@@ -171,17 +165,11 @@ node --test test/python-source.test.mjs
 
 기존 고정 버전 SSH 라이브러리의 연결·exec·종료·출력 redaction을 재사용합니다. adapter가 본문을 `stdin`으로 보내며 전송 예외는 원문을 포함하지 않는 결과 불명 오류로 바꿉니다. source를 재전송하거나 재실행하는 코드는 추가하지 않았습니다. 실패나 특정 exit code만으로 부작용이 없었다고 판정하지 않습니다.
 
-`test/python-source-ssh.test.mjs`는 합성 키와 pinned host key를 사용하는 실제 루프백 SSH 연결을 엽니다. 서버가 수신한 명령 문자열·본문 길이·hash, 고정 환경과 손상된 전송의 marker 부재, 호출 횟수를 확인합니다. 서버는 명령 문자열을 정확히 대조한 뒤 같은 receiver argv를 Windows Python에서 실행합니다. POSIX shell 해석이나 실제 Linux/OpenSSH 검사는 아니며 그 범위는 별도입니다. TTY·read-only·작업 디렉터리·비동기 대상 변경·계획 변조와 예외의 무재시도도 검사합니다.
+과거 루프백 SSH 테스트는 합성 키와 pinned host key로 명령 문자열·길이·해시·고정 환경·손상 전송 시 마커 부재를 확인했다. 현행 SSH 통합 검증은 `opermand-ssh` (`./gradlew :opermand-ssh:test`)에서 수행한다.
 
-```bash
-node --test test/python-source.test.mjs test/python-source-ssh.test.mjs
-```
+## 명시 source 요청의 제품 연결
 
-이 포트는 승인 권한이 아니며 앱·MCP source 요청과 자동승인 정책에는 아직 연결하지 않았습니다. 다음 단계의 private 원문 수명·공개 동의·deny/sudo·동적 실행 보류·출력/replay 연결, 실제 업무에서의 준비·승인 부담 검증은 계속 필수입니다. 사용자·서버별 기준값과 라이브 설정은 변경하지 않았습니다. 근거: `31-jev-source-ssh`.
-
-## 명시 source 요청의 제품 연결 — 로컬 개발 후보
-
-앞 절의 “아직 연결하지 않았다”는 수신부·어댑터 단계의 기록입니다. 후속 후보에서는 `run-python-source` 도구를 앱·승인 큐·관리자 원문 검토·SSH 실행 포트에 연결했습니다. 기존 명령줄을 자동 변환하지 않으며, 호출자가 이미 가진 UTF-8 코드·인자·절대 cwd와 명시적인 elevate 선택을 제출합니다. elevate=true일 때 고정 receiver 앞에 `sudo -n --`를 붙이고 이 선택도 계획 digest에 결속합니다. 모델은 같은 원문과 manifest를 문맥 안에서 받으며, 실행은 그 계획의 같은 bytes만 보냅니다. 원격 파일·의존성·사용자 권한의 실측 증명이나 샌드박스는 아닙니다.
+후속 통합에서는 `run-python-source` 도구를 `opermand-domain`, `opermand-ssh`, `opermand-server`의 승인 큐·관리자 원문 검토·SSH 실행 포트에 연결했다. 기존 명령줄을 자동 변환하지 않으며 호출자가 가진 UTF-8 코드·인자·절대 cwd와 명시적 `elevate` 선택을 제출한다. `elevate=true`일 때 고정 receiver 앞에 `sudo -n --`를 붙이고 계획 digest에 결속한다.
 
 정책에는 대상별 `sourceExecutionContract: 'python-source-v1'`를 검토·저장으로 선택하는 항목을 추가했습니다. 기본값은 꺼짐이며, 정보 전송·모델 실행·평가자별 기존 기준도 각각 필요합니다. source 요청에는 명령 이름 사전허용 우회가 적용되지 않습니다. 유효하지만 불리한 점수에 다른 모델로 재질문하지 않습니다. 임의 Python 내부의 sudo·금지 명령을 shell 이름 분석만으로 제한할 수 없으므로, sudo 자동승인이 꺼져 있거나 금지 목록이 남아 있는 정책에서는 source 자동승인을 보류합니다. 본문·인자에서 실제 차단 이름이 발견되면 거절합니다. 다른 정책을 느슨하게 바꾸거나 70%를 강제하지 않습니다.
 
@@ -189,4 +177,4 @@ node --test test/python-source.test.mjs test/python-source-ssh.test.mjs
 
 코드/인자/경로의 기존 민감 입력 차단은 유지합니다. 모델 입력 한도에 맞추려고 원문을 자르지 않으며, 한도를 넘으면 사용자 검토 사유를 표시합니다. 기존 관측 도구로 receiver만 평가해 source 결과처럼 보이는 경로도 거부합니다. 공개/비밀 메타데이터 경로의 과잉 차단 개선은 이번 후보에서 시행하지 않았습니다.
 
-로컬 후보 검사는 실제 앱·HTTP·MCP·SQLite와 실제 Jev 어댑터의 합성 HTTP 응답을 사용합니다. 이는 실제 Jev 추가 호출이나 실제 서버 반영 근거가 아닙니다. Chromium·Firefox·WebKit의 한국어/영어, 데스크톱·태블릿·모바일·가로 화면에서 설정 초안/검토/저장·원문 스크롤·화면/대상/로그아웃 경합을 검사합니다. 현황은 `32-jev-source-product`의 검증 및 독립 감사 자료로 판정합니다. 실제 Linux SSH·독립 업무·원문 준비 부담과 수동 승인 감소·테스트 제한 적용은 계속 남습니다.
+Chromium·Firefox·WebKit 기반 Playwright 및 Java 서버 검사(`./gradlew check :opermand-server:uiPlaywrightTest`)로 정책 초안·검토·저장, 원문 스크롤, UI 동시성을 검증한다.

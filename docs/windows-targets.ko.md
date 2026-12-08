@@ -36,11 +36,7 @@ Antigravity CLI는 [공식 원격 로그인 절차](https://github.com/google-an
 
 ## 전용 파일 도우미 준비
 
-Windows 대상에 저장소의 `scripts/install-windows-helper.ps1`, `scripts/windows-file-helper.ps1`, `scripts/windows-file-native.cs`를 같은 폴더에 준비합니다. 관리자는 실제 SSH 계정의 보안 식별자를 `AccountSid`에 넣어 관리자 권한으로 한 번 실행합니다.
-
-```powershell
-powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File .\scripts\install-windows-helper.ps1 -AccountSid S-1-5-21-111111111-222222222-333333333-1001 -FileRoot C:/portal-files
-```
+Windows 대상의 전용 파일 전송 루트(예: `C:/opermand-files`)와 SSH 계정에 대해 명시적 ACL(`icacls` / .NET ACL 보호)로 접근 범위를 제한합니다. Windows OpenSSH 대상 세션은 별도 외부 도우미 설치기 대신 `opermand-ssh`의 엄격한 프로토콜 검증과 네이티브 PowerShell `5.1+`로 실행됩니다.
 
 설치기는 전용 새 폴더만 만들며 기존 경로를 덮어쓰지 않습니다. 각 루트는 서로 포함되지 않아야 합니다. 사용자 지정 경로의 상위 폴더는 먼저 준비돼 있어야 합니다. 실패 후 남은 폴더를 임의로 재사용하거나 기존 업무 폴더의 권한을 일괄 변경하지 마세요. `-InstallRoot`와 `-StageRoot`는 선택 인자입니다.
 
@@ -83,7 +79,7 @@ announceAgent = false
 보호된 환경 설정의 `BRIDGE_TARGETS` 배열에 `platform:"windows"`를 명시합니다. 생략하면 기존 Linux 동작을 사용하므로 Windows 대상에서 생략하지 마세요. 기존 대상이 있으면 같은 배열에 보존합니다.
 
 ```dotenv
-BRIDGE_TARGETS=[{"id":"windows","displayName":"Windows 시험 서버","platform":"windows","readProfile":"windows-read","writeProfile":"windows-write","credentialRevision":"v1","workdir":"C:/portal-files","pythonExecutable":"C:/Python313/python.exe"}]
+BRIDGE_TARGETS=[{"id":"windows","displayName":"Windows 시험 서버","platform":"windows","readProfile":"windows-read","writeProfile":"windows-write","credentialRevision":"v1","workdir":"C:/opermand-files","pythonExecutable":"C:/Python313/python.exe"}]
 BRIDGE_DEFAULT_TARGET=windows
 ```
 
@@ -99,15 +95,13 @@ Windows 이름 정책에는 `whoami.exe`, `Microsoft.PowerShell.Management\Get-L
 
 제출한 Python 원문은 최대 16 KiB이며 등록한 실행 파일로 `-I -B -S -X utf8` 옵션을 사용해 실행합니다. 원문과 인자를 평가한 뒤 같은 실행 계획을 사용합니다. `argv[0]`는 합성 이름이고 `__file__`은 없으며 표준 입력에는 검증된 원문 뒤 입력 종료가 제공됩니다. Windows 필수 시스템·사용자 환경 키만 보존하고 검색 경로는 Python 실행 폴더와 Windows 시스템 폴더로 제한합니다. 의존성·파일·실행 환경의 실제 상태를 증명하거나 격리하는 기능은 아닙니다.
 
-## 서버 CLI
+## 서버 CLI 및 호스트 런타임
 
-설치·업데이트 전에 해당 Windows 계정에서 신뢰할 수 있는 Node.js 22 이상과 npm을 준비합니다. 런타임을 자동 설치하지 않습니다. 기존 네이티브 실행 파일의 버전·로그인 상태 진단에는 Node가 필요하지 않을 수 있지만, 자바스크립트 실행 파일과 관리 설치에는 필요합니다.
-
-관리 설치는 `%USERPROFILE%\.ssh-approval-cli\{provider}` 아래에 두며 `current.json`의 `active`와 해당 버전의 `package.json` 실행 파일 정보를 사용합니다. 고정된 `current\bin` 경로를 가정하지 않습니다. 관리자 화면의 로그인 안내를 따라 같은 SSH 계정의 터미널에서 로그인합니다. Codex는 `login`, Claude는 `auth login`을 사용하며 키·인증 코드를 포털에 입력하지 않습니다. 설치만으로 자동심사나 대체 평가가 활성화되지는 않습니다.
+구형 `1.x`/`2.x` 서버 측 Agent CLI(`V17`)는 `4.0.0`에서 제거되었습니다. Windows 제어 평면 호스트 서비스는 Java 25(`packaging/windows/install-service.ps1`)로 실행되며, Windows OpenSSH 대상 세션은 대상 호스트에 Node.js나 npm을 요구하지 않고 네이티브 PowerShell `5.1+` / CMD로 동작합니다. 도우미 오류가 `C:/opermand-files`나 무관한 경로에 영향을 주지 않도록 Windows 계정의 허용 경로 범위를 좁게 유지합니다.
 
 ## 파일 경로와 보안 제약
 
-파일 요청에는 `C:/portal-files/report.txt`처럼 드라이브를 포함한 절대 경로를 사용합니다. 역슬래시 경로도 허용하지만 JSON에서는 `C:\\portal-files\\report.txt`처럼 이스케이프해야 합니다. 일반 모드에서는 파일 루트 외부를 `PATH_OUTSIDE_ALLOWED_ROOT`로 거부하고 해당 도우미 설정의 실제 루트를 `allowedRoot`로 반환합니다. 개별 승인만으로 이 제한은 해제되지 않습니다. 상대 경로, UNC·장치 경로, 대체 데이터 스트림, 예약 장치명, `.`·`..`, 끝의 공백·마침표, 재분석 지점·하드링크 등 안전 조건을 만족하지 않는 경로는 테스트 모드에서도 거부합니다. 일반 모드와 업로드는 경로 구성요소의 소유자·보안 변경 권한 검증을 유지하며, 다른 계정에 이름 생성 권한만 있는 공유 폴더도 사용할 수 있습니다. 활성 TEST의 다운로드 원본은 별도 GUI 계정 소유 폴더도 실제 SSH 토큰의 읽기 권한으로 처리합니다. 이 경우 부모에 목록·ACL 읽기를 요구하지 않고 속성 조회·통과 권한으로 핸들을 고정하며, 상대 경로 열기·실제 최종 경로 대조·읽기 전 부모 재검사로 경로 안전 조건을 유지합니다. 설치 및 임시 수신 경로의 소유자·쓰기 주체 검사는 TEST에서도 유지합니다. 도우미는 확인한 부모 핸들 기준으로 파일을 열고 같은 부모 안에서 이름을 원자적으로 바꿉니다. 새 파일은 생성 순간부터 SSH 계정·SYSTEM·Administrators만 접근하는 protected DACL을 사용하므로 부모의 파일 읽기·쓰기 ACE를 상속하지 않습니다. 전용 임시 수신 폴더의 쓰기 허용 주체 제한은 유지합니다. 도우미가 기존 폴더나 파일의 ACL을 고쳐 접근 권한을 얻지는 않습니다.
+파일 요청에는 `C:/opermand-files/report.txt`처럼 드라이브를 포함한 절대 경로를 사용합니다. 역슬래시 경로도 허용하지만 JSON에서는 `C:\\opermand-files\\report.txt`처럼 이스케이프해야 합니다. 일반 모드에서는 파일 루트 외부를 `PATH_OUTSIDE_ALLOWED_ROOT`로 거부하고 해당 도우미 설정의 실제 루트를 `allowedRoot`로 반환합니다. 개별 승인만으로 이 제한은 해제되지 않습니다. 상대 경로, UNC·장치 경로, 대체 데이터 스트림, 예약 장치명, `.`·`..`, 끝의 공백·마침표, 재분석 지점·하드링크 등 안전 조건을 만족하지 않는 경로는 테스트 모드에서도 거부합니다. 일반 모드와 업로드는 경로 구성요소의 소유자·보안 변경 권한 검증을 유지하며, 다른 계정에 이름 생성 권한만 있는 공유 폴더도 사용할 수 있습니다. 활성 TEST의 다운로드 원본은 별도 GUI 계정 소유 폴더도 실제 SSH 토큰의 읽기 권한으로 처리합니다. 이 경우 부모에 목록·ACL 읽기를 요구하지 않고 속성 조회·통과 권한으로 핸들을 고정하며, 상대 경로 열기·실제 최종 경로 대조·읽기 전 부모 재검사로 경로 안전 조건을 유지합니다. 설치 및 임시 수신 경로의 소유자·쓰기 주체 검사는 TEST에서도 유지합니다. 도우미는 확인한 부모 핸들 기준으로 파일을 열고 같은 부모 안에서 이름을 원자적으로 바꿉니다. 새 파일은 생성 순간부터 SSH 계정·SYSTEM·Administrators만 접근하는 protected DACL을 사용하므로 부모의 파일 읽기·쓰기 ACE를 상속하지 않습니다. 전용 임시 수신 폴더의 쓰기 허용 주체 제한은 유지합니다. 도우미가 기존 폴더나 파일의 ACL을 고쳐 접근 권한을 얻지는 않습니다.
 
 파일 권한이 부족하면 테스트 모드에서도 `PERMISSION_DENIED`로 실패합니다. ACL 수정·새 자격 증명 취득·UAC 요청이나 우회를 자동으로 하지 않습니다. 권한 실행은 `elevate:true`를 명시한 요청에서 기존 SSH 계정의 활성 관리자 토큰만 사용합니다. 파일 루트 접근 실패나 테스트 모드 비밀정보 철회가 있어도 원래 연결의 임시 파일 정리는 별도로 시도하며, 정리 실패는 아래 기준대로 보고합니다.
 

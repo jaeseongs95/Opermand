@@ -139,27 +139,9 @@ Opermand 4.3.4가 지원하는 핵심 환경변수입니다:
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v4.3.4 릴리즈 노트](docs/releases/v4.3.4.ko.md) | 최신 4.3.4 모바일 승인·거부 안정화: 정적 자산·OIDC 콜백 영속 세션 회전 경합 제거, iOS WebKit 지문 일관 분류, 유한 1회 CSRF 자동 복구·프록시 HTML 가로채기 감지, bfcache/백그라운드 동기화 및 44px 터치 타깃·카드 인라인 재인증/재로그인 안내 ([English](docs/releases/v4.3.4.md)) |
-| [v4.3.3 릴리즈 노트](docs/releases/v4.3.3.ko.md) | 4.3.3 전용 `/updates` 관리자 메뉴·중복 옵션 SSOT 정리·기본 파비콘, 다중 오리진 MCP 라우트 핀 격리, Windows 명령 문법·내장 DB 경로 보안 강화 및 커널 락 기반 데몬·대기자 안정화 ([English](docs/releases/v4.3.3.md)) |
-| [v4.3.2 릴리즈 노트](docs/releases/v4.3.2.ko.md) | 4.3.2 명령·경로·환경설정·파일시스템 경계 보안 강화, 원자적 감시 슬롯·다중 청크 공정 폴링, 유한 타임아웃 데몬 IPC·엄격 라우팅·전 호스트 깨우기 수명주기 안정화 ([English](docs/releases/v4.3.2.md)) |
-| [v4.3.1 릴리즈 노트](docs/releases/v4.3.1.ko.md) | 4.3.1 초저지연 long-poll Antigravity 사이드카 릴레이, 무창 데몬 수명주기(`SessionStart` 및 `daemon --stop`), Claude 다중 슬라이스 `--wait`·`mcp_server` 매칭, Codex 서버명 정규화 및 데몬 라우트 자격 격리 ([English](docs/releases/v4.3.1.md)) |
-| [v4.3.0 릴리즈 노트](docs/releases/v4.3.0.ko.md) | 4.3.0 비동기 다중 일괄 감시(`POST /api/operations/watch`), 상주 완료 데몬·Antigravity 사이드카 릴레이, 24개 MCP 도구 SHA-256 게이트 및 보안·안정성 강화 ([English](docs/releases/v4.3.0.md)) |
-| [v4.2.2 릴리즈 노트](docs/releases/v4.2.2.ko.md) | 4.2.2 전 호스트 유휴 완료 깨우기(`CompletionWaker`), Claude Code·Codex·Antigravity 네이티브 훅 계약 정렬 및 신규 설치 워처 수정 ([English](docs/releases/v4.2.2.md)) |
-| [v4.2.0 릴리즈 노트](docs/releases/v4.2.0.ko.md) | 4.2.0 클라이언트 서버 완료 감시·3호스트 자동 알림 및 전체 24개 MCP 도구 계약 정렬 ([English](docs/releases/v4.2.0.md)) |
-| [v4.0.0 릴리즈 노트](docs/releases/v4.0.0.ko.md) | 4.0.0 동적 대상 서버 관리(`V18`), Write-Only 암호화 보관소 및 에이전트 CLI 제거(`V17`) ([English](docs/releases/v4.0.0.md)) |
-| [v3.5.0 릴리즈 노트](docs/releases/v3.5.0.ko.md) | 3.5.0 전용 `/sessions` 콘솔, 세션·재인증·명령 검사 강화 및 동시성 수정 ([English](docs/releases/v3.5.0.md)) |
-| [v3.4.3 릴리즈 노트](docs/releases/v3.4.3.ko.md) | 3.4.3 레거시 `profiles.toml` 호환성 및 마이그레이션 전 설정 선검증 핫픽스 ([English](docs/releases/v3.4.3.md)) |
-| [v3.4.2 릴리즈 노트](docs/releases/v3.4.2.ko.md) | 3.4.2 세션·인증·명령·SQL/LRU·설치 스크립트 보안 강화 및 영·한 문서 동등성 ([English](docs/releases/v3.4.2.md)) |
-| [v3.4.1 릴리즈 노트](docs/releases/v3.4.1.ko.md) | 3.4.1 `auth_time` 미제공 OIDC 공급자용 ID 토큰 `iat` 폴백 수정 ([English](docs/releases/v3.4.1.md)) |
-| [v3.4.0 릴리즈 노트](docs/releases/v3.4.0.ko.md) | 3.4.0 회전 영구 관리자 세션, 원클릭 자가 업데이트, 모바일 이력 UI 및 보안 강화 ([English](docs/releases/v3.4.0.md)) |
-| [v3.3.0 릴리즈 노트](docs/releases/v3.3.0.ko.md) | 3.3.0 보안 강화, 기본 호스트 키 strict 전환, 에이전트별 범위 토큰 및 클라이언트 패키징 ([English](docs/releases/v3.3.0.md)) |
-| [v3.2.2 릴리즈 노트](docs/releases/v3.2.2.ko.md) | 3.2.2 OIDC 관리자 세션의 상세 조회·기기 토큰·데스크톱·파일 전송 인증 수정 ([English](docs/releases/v3.2.2.md)) |
-| [v3.2.1 릴리즈 노트](docs/releases/v3.2.1.ko.md) | 3.2.1 관리자 콘솔 탭 UI, 작업 화면 단순화, 기기 토큰 안내 및 종료 안정성 개선 ([English](docs/releases/v3.2.1.md)) |
-| [v3.2.0 릴리즈 노트](docs/releases/v3.2.0.ko.md) | 3.2.0 관리자 콘솔 UI/UX 개편, 접근성 및 모바일 내비게이션 ([English](docs/releases/v3.2.0.md)) |
-| [v3.1.0 릴리즈 노트](docs/releases/v3.1.0.ko.md) | 3.1.0 OS 키체인, 관리자 콘솔 기능, 데스크톱 MCP 연결, 패키징 및 보안 강화 ([English](docs/releases/v3.1.0.md)) |
-| [v3.0.1 릴리즈 노트](docs/releases/v3.0.1.ko.md) | 3.0.1 관리자 UI 다국어화 및 사용성 개선 ([English](docs/releases/v3.0.1.md)) |
-| [v3.0.0 릴리즈 노트](docs/releases/v3.0.0.ko.md) | 3.0.0 주요 변경 사항 및 2.x 업그레이드 안내 ([English](docs/releases/v3.0.0.md)) |
+| [v4.3.4 릴리즈 노트](docs/releases/v4.3.4.ko.md) | 최신 4.3.4 모바일 승인·거부 안정화 및 수명주기 동기화 ([English](docs/releases/v4.3.4.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
+| [거버넌스](GOVERNANCE.ko.md) | 프로젝트 거버넌스 및 검증 경계 ([English](GOVERNANCE.md)) |
 | [기여 정책](CONTRIBUTING.ko.md) | 단독 저작권 기반 기여 정책 및 유지관리자 검증 명령 ([English](CONTRIBUTING.md)) |
 | [클라이언트 설치](docs/client-install.ko.md) | PC 클라이언트 설치, 다중 오리진 `completion-watch.json` 및 3개 호스트 완료 훅 ([English](docs/client-install.md)) |
 | [아키텍처](docs/architecture.ko.md) | 시스템 구성요소와 신뢰 경계 ([English](docs/architecture.md)) |
@@ -167,13 +149,19 @@ Opermand 4.3.4가 지원하는 핵심 환경변수입니다:
 | [MCP 도구 계약](docs/mcp-tools.ko.md) | 공개 도구 스키마, 작업 상태, 오류 코드 ([English](docs/mcp-tools.md)) |
 | [대상 및 Windows 설정](docs/multi-targets.ko.md) | 다중 대상 프로필 및 [Windows OpenSSH 구성](docs/windows-targets.ko.md) ([English](docs/multi-targets.md)) |
 | [데스크톱 및 비밀 관리](docs/desktop.ko.md) | 관리형 GUI 구성 및 [비밀 참조 안내](docs/secret-management.ko.md) ([English](docs/desktop.md)) |
-| [GitHub Releases](https://github.com/jaeseongs95/Opermand/releases) | 공개 릴리즈 배포본 및 체크섬 |
+| [GitHub Releases](https://github.com/jaeseongs95/Opermand/releases) | 공개 릴리즈 배포본, 이전 버전 아카이브(`docs/releases/`) 및 체크섬 |
 
 ## 개발 및 테스트
 
 ```bash
 cd java
 ./gradlew --no-daemon check checkDependencyLicenses
+```
+
+관리자 UI JavaScript 단위 테스트 실행 (`.nvmrc` 기준 Node 24 고정):
+
+```bash
+node --test java/opermand-web/src/test/js/*.mjs
 ```
 
 로컬 Playwright 브라우저 캐시를 활용한 선택형 헤드리스 Chromium 관리자 UI 통합 테스트 실행:

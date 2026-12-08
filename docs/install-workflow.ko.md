@@ -4,7 +4,7 @@ Opermand 3.x는 Java 25 기반 실행 JAR, Debian/Ubuntu(`.deb`), RPM(`.rpm`) �
 
 ## 1. 사전 요구 사항
 
-- Java Runtime Environment (JDK 21 이상, 권장 JDK 25)
+- Java 런타임 환경 (Java 25 이상 필수)
 - `systemd` 기반 Linux 배포판 (Ubuntu 22.04/24.04, Debian 12, RHEL 9 등)
 - 원격 대상 호스트 키 사전 등록 파일 (`known_hosts`): 기본 호스트 키 정책(`BRIDGE_HOST_KEY_MODE=strict`)을 사용하므로 대상 호스트의 공개 키를 `/var/lib/opermand/known_hosts`에 미리 등록하거나 명시적으로 신뢰 설정을 구성해야 합니다.
 

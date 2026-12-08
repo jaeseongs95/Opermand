@@ -435,7 +435,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...develop
+[4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4
+[4.3.3]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...v4.3.3
 [4.3.2]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...v4.3.2
 [4.3.1]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0

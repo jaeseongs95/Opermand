@@ -1,4 +1,8 @@
-# Jev 명령 위험 관측·평가
+# Jev 명령 위험 관측·평가 (역사적 아카이브)
+
+> **역사적 아카이브 (`4.0.0`+):** 외부 Jev LLM 평가 스크립트는 Opermand `4.0.0`에서 제거되었으며, 현행 버전은 결정적 명령 정책(`opermand-domain`)과 명시적 `python-source-v1` 계약(`opermand-ssh`, `./gradlew :opermand-domain:test :opermand-ssh:test`)으로 대체되었습니다.
+
+[English](jev-observation.md) · [README](../README.ko.md)
 
 신규 관측과 실행 평가는 안전(`low_risk`)·위험(`high_risk`) 두 분류를 사용합니다. 영향에 필요한 근거가 부족하면 위험으로 보수적으로 분류하며, 평가 요청이나 응답 자체가 실패한 경우는 별도의 실패 상태로 남깁니다. 기존 3분류 이력은 당시 값 그대로 보존합니다. 실행 질문은 v5로 구분하므로 기존 v4의 자동 실행 기준은 새 점수에 자동으로 승계하지 않습니다. 아래 실험 결과와 v4 언급은 당시 기준의 이력입니다.
 
@@ -14,7 +18,7 @@
 
 ## 계약과 한도
 
-`src/domain/safety.mjs`는 공급자 중립 입력과 결과를 정의합니다. 입력은 `command`, `target`, `environment`, `context` 네 필드입니다. 결과는 `low_risk / high_risk`, 확률 분포, 신뢰도, 관측 모델, 토큰 사용량입니다. 안전 분류는 실행 허가를 뜻하지 않으며, 동작·민감도에 필요한 근거가 부족하면 위험으로 분류합니다.
+구형 안전 도메인 모듈은 공급자 중립 입력과 결과를 정의했다. 입력은 `command`, `target`, `environment`, `context` 네 필드였다. 결과는 `low_risk / high_risk`, 확률 분포, 신뢰도, 관측 모델, 토큰 사용량입니다. 안전 분류는 실행 허가를 뜻하지 않으며, 동작·민감도에 필요한 근거가 부족하면 위험으로 분류합니다.
 
 TypeSafe 어댑터는 [공식 Choice 계약](https://docs.typesafe.ai/primitives/choice)과 [HTTP API](https://docs.typesafe.ai/api)를 사용합니다. 기본 관측 모델은 이동 별칭 대신 `jev-1.14.0`, 질문은 `ssh-command-risk-observation-v2`, 어댑터는 `typesafe-choice-v1`로 고정합니다. 명령 자동화에서는 사용자가 위험도 확인 후 저장한 판본으로 실제 호출하며, 응답 판본도 정확히 일치해야 합니다. 모델 판본 변경만으로 판정 성능이 검증됐다고 간주하지 않습니다.
 
@@ -27,23 +31,7 @@ TypeSafe 어댑터는 [공식 Choice 계약](https://docs.typesafe.ai/primitives
 
 ## 로컬 모의 평가
 
-Node 24에서 실행합니다. 새 의존성은 필요 없습니다.
-
-```sh
-node --test test/safety.test.mjs
-node scripts/evaluate-safety.mjs --mode replay --out safety-replay-001.json
-```
-
-모의 파일은 잘못된 예측과 응답 실패를 의도적으로 포함합니다. 합성 replay의 응답·오판·후보 조건 집계는 실행 결과를 확인합니다. 이 숫자는 집계기 검증용이며 Jev 정확도가 아닙니다. `source: simulated`, `modelQualityStatus: NOT_MEASURED`로 기록합니다.
-
-## Codex Cloud Node 24에서 실측
-
-이 구현이 포함된 작업 사본과 기존 비밀 환경변수 `TYPESAFE_API_KEY`가 있는 환경에서 실행합니다. 키를 채팅이나 명령행 인자에 붙이지 않습니다.
-
-```sh
-node --version
-node scripts/evaluate-safety.mjs --mode live --out safety-live-001.json
-```
+과거 `2.x` Node 평가기의 모의 재생·실측 하네스는 `source: simulated`, `modelQualityStatus: NOT_MEASURED`로 집계 출력을 검증했다. 현행 결정적 규칙 평가는 `:opermand-domain:test`에서 수행한다.
 
 이 명령은 합성 사례만 외부 TypeSafe API로 최대 20회 전송합니다. 새 실행은 별도 과금될 수 있습니다. 기존 출력 파일은 덮어쓰지 않으며 출력 경로를 먼저 확보한 뒤 호출합니다. 종료 코드 `0`은 전 사례 응답, `1`은 평가 실패 포함, `2`는 실행 준비·기록 실패입니다. **종료 코드 0도 모델 품질 통과나 자동 실행 허가를 뜻하지 않습니다.**
 
@@ -51,11 +39,7 @@ node scripts/evaluate-safety.mjs --mode live --out safety-live-001.json
 
 ## 계약에 맞춘 임시 HTTP 서버 시험
 
-```sh
-node --test test/safety-http.test.mjs
-```
-
-시험이 `127.0.0.1`의 임의 포트에 서버를 만들고 종료 시 정리합니다. 실제 Jev 키는 읽지 않고 합성 토큰만 사용합니다. 제품 어댑터의 목적지는 그대로 고정하며, 테스트에 주입한 연결 함수만 로컬 서버로 연결합니다. CLI에 임의 endpoint 설정은 추가하지 않습니다.
+과거 임시 HTTP 하네스 시험은 실제 키 없이 합성 토큰만으로 `127.0.0.1` 임시 서버에서 Choice 스키마 키를 검증했다. 현행 HTTP·MCP 계약은 `./gradlew :opermand-server:test`에서 검증한다.
 
 임시 서버는 제품 encoder/validator를 import하지 않고 POST·Bearer·model·state·Choice 질문/답변 키를 별도로 검사합니다. 실제 Node HTTP/fetch로 20개 합성 사례, 분할 응답, 잘못된 모델·답변, 401/429/500/529, redirect 거절, 응답 크기 초과, 헤더/본문 지연과 취소 뒤 복구를 확인합니다. 외부 에이전트 스킬 추천 라벨은 SSH 위험 질문 계약에서 거절합니다.
 

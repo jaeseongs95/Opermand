@@ -139,27 +139,9 @@ Core environment variables supported by Opermand 4.3.4:
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v4.3.4 Release Notes](docs/releases/v4.3.4.md) | Latest 4.3.4 mobile approval/denial stability: race-free static-asset persistent session handling, iOS WebKit fingerprint alignment, bounded CSRF recovery, proxy HTML-intercept detection, bfcache/background sync, and inline per-card step-up/re-login prompts with 44px touch targets ([한국어](docs/releases/v4.3.4.ko.md)) |
-| [v4.3.3 Release Notes](docs/releases/v4.3.3.md) | 4.3.3 dedicated `/updates` Admin UI menu, duplicate option SSOT consolidation, SVG/ICO favicons, cross-origin MCP route pinning, Windows command-grammar & embedded DB path hardening, and kernel-backed daemon lock/waiter fixes ([한국어](docs/releases/v4.3.3.ko.md)) |
-| [v4.3.2 Release Notes](docs/releases/v4.3.2.md) | 4.3.2 command/path/environment and filesystem boundary hardening, atomic watch slots and multi-chunk polling fairness, and bounded daemon IPC, strict route matching, and cross-host wake lifecycle fixes ([한국어](docs/releases/v4.3.2.ko.md)) |
-| [v4.3.1 Release Notes](docs/releases/v4.3.1.md) | 4.3.1 long-polling Antigravity sidecar relay, headless daemon lifecycle (`SessionStart` & `daemon --stop`), multi-slice Claude `--wait` & `mcp_server` matching, Codex server normalization, and daemon route credential isolation ([한국어](docs/releases/v4.3.1.ko.md)) |
-| [v4.3.0 Release Notes](docs/releases/v4.3.0.md) | 4.3.0 async multiplexed `POST /api/operations/watch`, resident completion daemon & Antigravity sidecar relay, per-tool 24-tool MCP SHA-256 gate, and security/reliability hardening ([한국어](docs/releases/v4.3.0.ko.md)) |
-| [v4.2.2 Release Notes](docs/releases/v4.2.2.md) | 4.2.2 cross-host idle completion wakeup (`CompletionWaker`), native Claude Code/Codex/Antigravity hook contracts, and fresh-install watcher fix ([한국어](docs/releases/v4.2.2.ko.md)) |
-| [v4.2.0 Release Notes](docs/releases/v4.2.0.md) | 4.2.0 automatic client completion watcher & agent notifications (Claude Code, Codex, Antigravity) and 24-tool MCP contract alignment ([한국어](docs/releases/v4.2.0.ko.md)) |
-| [v4.0.0 Release Notes](docs/releases/v4.0.0.md) | 4.0.0 dynamic target server management (`V18`), encrypted write-only vault, and Agent CLI removal (`V17`) ([한국어](docs/releases/v4.0.0.ko.md)) |
-| [v3.5.0 Release Notes](docs/releases/v3.5.0.md) | 3.5.0 dedicated `/sessions` console, session/step-up/command hardening, and concurrency fixes ([한국어](docs/releases/v3.5.0.ko.md)) |
-| [v3.4.3 Release Notes](docs/releases/v3.4.3.md) | 3.4.3 legacy `profiles.toml` upgrade compatibility & pre-migration validation hotfix ([한국어](docs/releases/v3.4.3.ko.md)) |
-| [v3.4.2 Release Notes](docs/releases/v3.4.2.md) | 3.4.2 session, auth, command, SQL/LRU, installer hardening, and bilingual docs parity ([한국어](docs/releases/v3.4.2.ko.md)) |
-| [v3.4.1 Release Notes](docs/releases/v3.4.1.md) | 3.4.1 OIDC `iat` fallback fix for providers omitting `auth_time` ([한국어](docs/releases/v3.4.1.ko.md)) |
-| [v3.4.0 Release Notes](docs/releases/v3.4.0.md) | 3.4.0 persistent rotating admin sessions, one-click self-update, mobile History layout, and hardening ([한국어](docs/releases/v3.4.0.ko.md)) |
-| [v3.3.0 Release Notes](docs/releases/v3.3.0.md) | 3.3.0 security hardening, strict host key default, scoped MCP tokens, and client packaging ([한국어](docs/releases/v3.3.0.ko.md)) |
-| [v3.2.2 Release Notes](docs/releases/v3.2.2.md) | 3.2.2 OIDC browser session authorization fix for inspection and transfer APIs ([한국어](docs/releases/v3.2.2.ko.md)) |
-| [v3.2.1 Release Notes](docs/releases/v3.2.1.md) | 3.2.1 Admin Console tabbed Servers view, Work cleanup, Device Token guide, and shutdown drain ([한국어](docs/releases/v3.2.1.ko.md)) |
-| [v3.2.0 Release Notes](docs/releases/v3.2.0.md) | 3.2.0 Admin Console UI/UX overhaul, accessibility, and mobile navigation ([한국어](docs/releases/v3.2.0.ko.md)) |
-| [v3.1.0 Release Notes](docs/releases/v3.1.0.md) | 3.1.0 OS keychain, console workflows, desktop MCP, packaging, and hardening ([한국어](docs/releases/v3.1.0.ko.md)) |
-| [v3.0.1 Release Notes](docs/releases/v3.0.1.md) | 3.0.1 Admin UI localization and ergonomics fixes ([한국어](docs/releases/v3.0.1.ko.md)) |
-| [v3.0.0 Release Notes](docs/releases/v3.0.0.md) | Detailed 3.0.0 highlights and 2.x upgrade guide ([한국어](docs/releases/v3.0.0.ko.md)) |
+| [v4.3.4 Release Notes](docs/releases/v4.3.4.md) | Latest 4.3.4 mobile approval/denial stability and lifecycle sync ([한국어](docs/releases/v4.3.4.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
+| [Governance](GOVERNANCE.md) | Project governance and verification boundaries ([한국어](GOVERNANCE.ko.md)) |
 | [Contributing Policy](CONTRIBUTING.md) | Sole-copyright contribution policy and maintainer verification commands ([한국어](CONTRIBUTING.ko.md)) |
 | [Client Installation](docs/client-install.md) | PC client setup, multi-origin `completion-watch.json`, and 3-host completion hooks ([한국어](docs/client-install.ko.md)) |
 | [Architecture](docs/architecture.md) | System components and trust boundaries ([한국어](docs/architecture.ko.md)) |
@@ -167,13 +149,19 @@ Core environment variables supported by Opermand 4.3.4:
 | [MCP Tool Contract](docs/mcp-tools.md) | Public tool schemas, operation states, and error codes ([한국어](docs/mcp-tools.ko.md)) |
 | [Targets & Windows Guide](docs/multi-targets.md) | Multi-target profiles and [Windows OpenSSH setup](docs/windows-targets.md) ([한국어](docs/multi-targets.ko.md)) |
 | [Desktops & Secrets](docs/desktop.md) | Managed GUI setup and [secret references](docs/secret-management.md) ([한국어](docs/desktop.ko.md)) |
-| [GitHub Releases](https://github.com/jaeseongs95/Opermand/releases) | Published release archives and checksums |
+| [GitHub Releases](https://github.com/jaeseongs95/Opermand/releases) | Published release archives, older release notes archive in `docs/releases/`, and checksums |
 
 ## Development
 
 ```bash
 cd java
 ./gradlew --no-daemon check checkDependencyLicenses
+```
+
+To run Admin UI JavaScript unit tests (pinned to Node 24 via `.nvmrc`):
+
+```bash
+node --test java/opermand-web/src/test/js/*.mjs
 ```
 
 To run the optional headless Chromium UI integration suite against a local Playwright browser cache:

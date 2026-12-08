@@ -10,10 +10,13 @@ Management functions live in the server administrator CLI. No raw secret lookup 
 
 Create the store inside the existing private parent directory of the installed service account `mcpbridge`. The commands below contain only reference names; key entry and confirmation are performed by the user in their authenticated administrator terminal.
 
-```sh
-sudo -u mcpbridge /opt/ssh-approval/node/bin/node /var/lib/ssh-mcp/app/approval-bridge/scripts/manage-secrets.mjs --store /var/lib/ssh-mcp/.local/share/ssh-mcp/secrets init
-sudo -u mcpbridge /opt/ssh-approval/node/bin/node /var/lib/ssh-mcp/app/approval-bridge/scripts/manage-secrets.mjs --store /var/lib/ssh-mcp/.local/share/ssh-mcp/secrets set secret://local-file/model-safety-api-key
+```dotenv
+# Protected runtime environment (/etc/opermand/opermand.env on Linux, config\opermand.env on Windows)
+BRIDGE_ADMIN_TOKEN=...
+BRIDGE_MCP_TOKEN=...
 ```
+
+Runtime secret entries in `opermand-store` use AES-256-GCM encryption and write-only API handling via the administrator UI (`/secrets` and `/api/vault`).
 
 In `/etc/ssh-mcp-approval-bridge.env` managed by `root`, enter the reference settings below instead of the secret value. Activation and restart follow the server owner's procedure. Because an existing `JEV_API_KEY` takes precedence via the compatibility path, administrators must separately verify retention and revocation of the old value when switching to references.
 

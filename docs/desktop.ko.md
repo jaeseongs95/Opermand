@@ -27,37 +27,23 @@
 
 네이티브 ACK의 `nativeSend`는 호출 순서와 전송 결과를 확인한 것이며 Windows 앱의 문자 소비나 파일 저장 성공을 뜻하지 않는다. 입력 후 화면이나 앱 결과를 다시 관측한다. 부분 실패·ACK 유실은 결과 불명으로 보존하고 자동 재전송하지 않는다. 정상 close는 native release·detach 확인 뒤 소유한 중계기 프로세스를 정리한다. 입력 detach와 프로세스 정리 결과는 구분하며 Windows 계정에서 로그아웃하지 않는다.
 
-### Windows 전용 계정 준비
+### Windows 전용 계정 준비 조건
 
-`scripts/provision-gui-account.mjs`는 등록된 Windows 대상의 SSH 관리자 권한으로 새 GUI 전용 계정을 준비한다. 기본 실행은 읽기 전용 점검이며, `--apply`를 명시한 경우에만 계정과 자격을 생성한다. 현재 `targets`에서 얻은 revision과 같은 대상을 지정해야 한다.
+관리형 Windows RDP 대상에는 관리자 그룹이나 자동 로그온, 기존 사용자 세션이 아닌 전용 저권한 `Remote Desktop Users` 계정을 구성하고, 자격 증명은 `opermand-store`의 쓰기 전용 암호화 보관소 또는 외부 비밀 참조(`{"username":"...","domain":"","password":"..."}`)로 관리하세요. 비밀번호는 비공개 stdin으로만 전달하며 argv·환경변수·일반 로그에 남기지 않습니다.
 
-```sh
-node scripts/provision-gui-account.mjs --target windows --expected-revision <현재64자리revision> --username ssh-gui-agent --secret-ref secret://local-file/windows-gui-agent
-# 점검 결과와 대상 확인 후, 같은 명령에 --apply를 추가한다.
-```
+TigerVNC의 [공식 Xvnc 문서](https://tigervnc.org/doc/Xvnc.html)는 `-localhost`, `-rfbport`, `-SecurityTypes`, `-geometry`를 설명합니다. 설치된 실행 파일·데스크톱 환경·DISPLAY·X 인증 구성은 운영 환경에서 별도로 확인해야 합니다.
 
-실행 주체는 중계기 서비스 계정이며 기존 서비스의 환경 설정을 사용한다. `BRIDGE_SECRET_STORE_DIR`가 설정되어 있어야 한다. 실행 계정이 읽을 수 없는 환경 파일의 권한을 넓히지 말고, 기존 서비스 관리자가 사용하는 EnvironmentFile 주입 경로를 사용한다.
+## 서비스 계약 (`opermand-desktop`)
 
-새 계정은 Remote Desktop Users 그룹에만 추가한다. 기존 계정·같은 비밀 참조가 있으면 중단하며, 관리자 그룹·SAS·NLA·GPO·자동 로그온·기존 세션은 변경하지 않는다. 비밀번호는 무작위로 만들고 메모리와 비공개 stdin으로 전달한다. 모델·argv·환경 변수·일반 로그로 출력하지 않는다.
+Java `opermand-desktop` 모듈은 인증된 SSH `direct-tcpip` 루프백 채널(`127.0.0.1`)을 통해 소유자·대상 revision·epoch에 결속된 배타적 lease를 관리합니다. 채널을 닫아도 공유 SSH 연결은 종료하지 않으며, SSH 풀은 활성 포워딩 채널을 자원으로 추적합니다.
 
-`local-file`은 서비스 계정 소유의 디렉터리 `0700`, JSON 파일 `0600`으로 접근을 제한하는 로컬 저장소다. 암호화 금고나 Windows 자격 증명 관리자를 뜻하지 않는다. 같은 UID 또는 root가 탈취된 상황까지 격리하지 않는다. 공개 응답은 `secret://local-file/<이름>` 참조와 operation ID·진행 상태만 제공한다.
+## RFB 라이브러리 거버넌스 (`io.xpipe:vernacular`)
 
-원격 생성 결과가 불명확하거나 그룹·게시 단계에서 실패하면 비공개 자격과 상태를 남기고 멈춘다. 자동 재시도·기존 계정 삭제·비밀번호 초기화는 하지 않는다. 같은 인자에 `--status <operation ID>`를 추가해 보존된 상태를 조회하고 실제 계정·저장소 상태와 대조한다.
+`opermand-desktop`은 유지보수되는 포크 라이브러리 `io.xpipe:vernacular:1.21`(Apache-2.0, `AGPL-3.0-or-later` 호환)을 데스크톱 RFB 어댑터 내부에만 캡슐화해 사용합니다.
 
-TigerVNC의 [공식 Xvnc 문서](https://tigervnc.org/doc/Xvnc.html)는 `-localhost`, `-rfbport`, `-SecurityTypes`, `-geometry`를 설명한다. 예를 들어 승인된 격리 시험에서 `Xtigervnc :99 -localhost yes -rfbport 5900 -SecurityTypes None -geometry 1280x720 -depth 24 -AcceptCutText=0 -SendCutText=0`로 새 X11 framebuffer를 만들 수 있다. 설치된 실행 파일·desktop 프로그램·실행 계정·DISPLAY·X 인증은 시험 담당자가 확인해야 한다. 이 명령은 서버에서 실행 완료된 증거가 아니다.
-
-## 서비스 계약
-
-`createRfbDesktopAdapter({openChannel, port: 5900, allowNoneSecurity: true})`의 채널 함수는 다음 구조다.
-
-```js
-openChannel({ binding, host: '127.0.0.1', port, signal })
-// -> Promise<{ stream: Duplex, close: () => void | Promise<void> }>
-```
-
-SSH 연결·프로필 검증은 채널 제공자의 책임이다. 실행 어댑터의 `runtime.openDesktopChannel(profile, {host, port, beforeDispatch, signal})`와 연결할 때 `beforeDispatch`는 같은 target revision과 승인 상태를 다시 확인해야 한다. 채널 종료는 공유 SSH 연결을 종료하지 않는다. SSH lifecycle은 `forwardOut` 채널도 사용 중인 자원으로 추적해야 한다.
-
-`createDesktopService`는 비동기 `authorize(binding)`의 결과가 true이고 `verifyTarget(binding) === true`일 것을 요구한다. binding은 `{ownerId,targetId,targetRevision,epoch}`이며 서버가 인증된 principal·승인·현재 대상에서 구성한다. 요청 본문의 ownerId나 epoch를 그대로 권한으로 신뢰하지 않는다.
+- **전송 및 보안 협상 통제**: 모든 RFB 트래픽은 외부 VNC 포트를 노출하지 않고 인증된 SSH `direct-tcpip` 루프백 터널(`127.0.0.1`) 안에서만 흐릅니다. 비신뢰 세션에서 의도치 않은 보안 타입 다운그레이드가 발생하지 않도록 fail-closed로 검증합니다.
+- **자원 및 메모리 할당 상한**: `ServerInit` 및 수신 프레임버퍼 크기를 엄격히 제한해(최대 `4,194,304` 픽셀, 수신 청크 상한, 클립보드 폐기, 핸드셰이크/`observe` 타임아웃) 비정상 프레임에 의한 OOM·정수 오버플로를 차단합니다.
+- **모니터링 및 대체 기준**: 릴리즈 주기마다 의존성 보안 권고와 Gradle SCA 검사를 추적합니다. 차단급 CVE에 대한 업스트림 패치가 지연되거나 RFB 인코딩 확장이 필요한 경우 기존 데스크톱 어댑터 인터페이스 뒤에서 독립된 경량 RFB 프레임 디코더로 교체합니다.
 
 `targets.gui.openRequest`의 서버 발급 `requestKey`를 `desktop-open`에 전달한다. 응답을 잃으면 같은 키로 같은 세션을 회수하며 새 세션을 만들지 않는다. 키의 만료·서버 재시작 뒤에는 명시적으로 거부한다. 만료된 복구 기록은 임시 수용량에서 제거되므로 누적 사용 횟수 제한은 없다.
 
@@ -82,7 +68,7 @@ close·TTL은 보유 key/button 해제를 전송한다. RFB는 기존 세션을 
 
 bridge의 native 설치 지원 범위인 Ubuntu22.04/24.04와 optional Windows GUI 중계 runtime의 ABI 범위는 다르다. 동봉 FreeRDP private bundle은 Ubuntu24.04 x86_64에서 빌드·검증했으며 glibc/OpenSSL3/ICU74와 X11 공유 라이브러리를 요구한다. Ubuntu22.04에서는 이 bundle의 실행 호환성을 보장하지 않는다. Linux ARM64에서는 bundle 준비를 건너뛰며 해당 native GUI capability는 unavailable로 남는다. 일반 bridge·CLI 기능은 이 optional capability 때문에 중단하지 않는다.
 
-fresh install과 Docker build는 기존 strict `prepare-freerdp-input.py`로 bundle을 검증·준비한다. native installer는 파일 권한 정리 뒤에 준비해 실행파일0755를 보존한다. Ubuntu24.04 x64에서 공유 라이브러리가 부족하면 필요한 runtime 패키지 설치를 시도하고 실패는 경고로 남긴다. bundle 자체의 무결성 실패는 설치를 중단한다. Docker 이미지의 private bundle 준비는 Xvnc·WM·Python 등 provider의 다른 필수 실행기가 준비됐다는 뜻이 아니다. 실행기·ABI·서버 지원이 부족하면 해당 GUI provider가 typed unavailable을 반환하며, 준비만으로 GUI 기능을 켜지 않는다.
+컨테이너 빌드 및 네이티브 번들 준비는 `native/freerdp-input/build_freerdp_input.py`로 검증·구성합니다. 번들 무결성 실패 시 준비가 중단되며, 네이티브 ABI나 화면 전제 조건이 없으면 일반 중계 기능을 중단하지 않고 typed unavailable 진단 상태를 반환합니다.
 
 ## 자원 상한과 검증
 
@@ -90,4 +76,4 @@ fresh install과 Docker build는 기존 strict `prepare-freerdp-input.py`로 bun
 
 RFB 세부는 [RFC 6143](https://www.rfc-editor.org/rfc/rfc6143.html)의 Raw encoding, DesktopSize, KeyEvent, PointerEvent를 따른다. clipboard는 전달하지 않고 수신 길이를 제한해 버린다. 화면·입력 원문·VNC server name·비밀을 로그로 남기지 않는다.
 
-시험 파일은 `test/desktop-service.test.mjs`, `test/desktop-rfb.test.mjs`다. 허용된 테스트 서버에서 `node --test test/desktop-service.test.mjs test/desktop-rfb.test.mjs`로 실행한다. 실제 Linux·Windows desktop 각각에서 PNG 수신, 비민감 창에 키·포인터 입력, 화면 변화, 해상도 변경 후 이전 geometry 거절, graceful close·TTL·연결 단절의 held input 해제를 확인해야 한다. mock 시험과 구문 검사만으로 실제 두 OS GUI 지원 완료를 보고하지 않는다.
+데스크톱 단위·통합 검증은 Gradle(`./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`)로 실행합니다. 실제 Linux·Windows 데스크톱 환경에서는 PNG 수신, 비민감 창 키·포인터 입력, 화면 변경, 해상도 변경 후 이전 geometry 거절, graceful close·TTL·연결 단절 시 held input 해제를 별도로 확인해야 합니다. mock 시험과 구문 검사만으로 실제 양 OS GUI 지원 완료를 보고하지 마세요.

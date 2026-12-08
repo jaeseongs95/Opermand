@@ -6,7 +6,7 @@ Opermand 3.x can be installed via a Java 25 executable JAR, Debian/Ubuntu (`.deb
 
 ## 1. Prerequisites
 
-- Java Runtime Environment (JDK 21 or later; JDK 25 recommended)
+- Java Runtime Environment (Java 25 or later required)
 - A `systemd`-based Linux distribution (Ubuntu 22.04/24.04, Debian 12, RHEL 9, etc.)
 - Pre-registered remote target host key file (`known_hosts`): Because the default host key policy is `BRIDGE_HOST_KEY_MODE=strict`, you must pre-register target host public keys in `/var/lib/opermand/known_hosts` or explicitly configure trust settings.
 

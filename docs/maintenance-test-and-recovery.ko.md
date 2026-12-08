@@ -7,7 +7,7 @@
 최종 통합 커밋에서 생성한 시험 번들을 고정하고 SHA-256을 대조한 후, TEST의 전용 임시 디렉터리에 새 파일로 업로드한다. 배포된 코드·DB·ENV·키 및 systemd unit은 건드리지 않는다. 임시 디렉터리는 작업별로 새로 만들고 시험 계정만 접근하게 한다. 결과에는 시험 명령, 커밋, 번들 해시, 시작·종료 시각, 종료 코드만 남긴다.
 
 1. TEST 호스트명과 포털 서비스의 상태를 확인한다. 같은 계정의 임시 경로에서 `python3 -m unittest -v test.test_environment_helper`를 실행한다. 이 시험은 합성 ENV와 임시 state만 사용하고 실제 서비스·systemctl을 호출하지 않는다. `SSH_ENV_NATIVE_FIXTURE`는 설정하지 않는다. 새 owner 검사, release 성공·응답 불명, 예약 파일 보존과 정상/실패 복구 사례를 각각 결과에서 확인한다.
-2. `node --test test/maintenance-client.test.mjs`를 실행한다. 이 시험은 로컬 loopback 합성 HTTP 서버만 사용한다. Node가 지원하는 버전인지 미리 확인한다. 구버전 capability 404에서 reserve POST가 발행되지 않는지, 두 POST가 동일 owner를 사용하고 로그에 owner가 나오지 않는지를 검사한다.
+2. `./gradlew --no-daemon :opermand-server:test`를 실행해 운영 서비스를 건드리지 않고 내장 테스트 픽스처에서 유지보수 API, 예약 소유권 및 실패 복구 로직을 검증합니다. 비호환 capability 응답 시 안전하지 않은 예약 POST가 발행되지 않는지와 소유자 식별자가 로그에 노출되지 않음을 확인합니다.
 3. systemd 통합은 별도 합성 fixture가 준비된 뒤 수행한다. 임시 상태 디렉터리만 주입한 `Editor`를 만들고, scheduler는 `systemd-run --on-active=1s --collect --unit=<고유 fixture ID>`로 동일 번들의 fixture worker를 예약한다. worker는 실제 `ssh-approval-bridge.service` 대신 임시 파일에 재시작 호출을 기록하고, 합성 health·release 결과를 주입한다. owner 값은 파일이나 stdin으로만 전달하며 명령행·journal에 넣지 않는다. timer/service의 단말 상태와 fixture 결과를 별도로 확인한다. 성공, health 실패 후 복구 성공, release 응답 불명 및 중복 실행을 각각 검증한다. fixture에서 실제 broker의 고정 `HELPER`·`ENV`·`ROOT` 경로는 사용하지 않는다. 이 fixture는 아직 작성·실행되지 않았다.
 4. 실제 시스템 unit·포털 경로와 연결되는 운영 검증은 별개다. 위 합성 시험은 실제 ENV socket, 실제 SSH 연결, 제품 서비스의 재시작이나 보존을 증명하지 않는다. 기능 통합 후 TEST 배포 단계에서 독립 SSH로 배포 종료와 서비스 상태를 확인하고, 최종 재시작 전 기준과 재시작 후 일관된 데이터 비교를 수행한다.
 

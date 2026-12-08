@@ -435,7 +435,9 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...develop
+[4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4
+[4.3.3]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...v4.3.3
 [4.3.2]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...v4.3.2
 [4.3.1]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0

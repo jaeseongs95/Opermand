@@ -40,7 +40,7 @@ Missing output, expired output, or an unclear outcome is not grounds for re-exec
 
 ## PC files: local uploader and existing remote MCP
 
-When you run [the distributed portal-files client](client-files.md) on the PC, the local process reads allowed file paths and sends bytes directly over owner-authenticated HTTPS. The model never writes file bodies or base64, and only receives the success UUID to call `files` on the existing remote MCP connection. No second local MCP server is needed. Because MCP connection authentication does not grant PC file access, if the host does not provide local execution or file reading, the user must run the client or use that host's supported file UI.
+When you run [the distributed `opermand-client.jar` client](client-files.md) on the PC, the local process reads allowed file paths and sends bytes directly over owner-authenticated HTTPS. The model never writes file bodies or base64, and only receives the success UUID to call `files` on the existing remote MCP connection. No second local MCP server is needed. Because MCP connection authentication does not grant PC file access, if the host does not provide local execution or file reading, the user must run the client or use that host's supported file UI.
 
 In `files`, `stat` reads temporary metadata, while `copy` and `move` request placement using a stable `operationKey`, actual `target`, `expectedTargetRevision`, and `remotePath`. If `data.request` is present, `observe` that ID; if it is null or admission is unclear, check `file.operations` for the same UUID. `copy` preserves the staged source, whereas `move` consumes it after publication is confirmed. `remove` deletes only the temporary UUID source. Internal server staging paths are never disclosed, and a UUID does not substitute for approval or OS permissions. Follow the [public contract](mcp-tools.md#out-of-context-file-transfer-and-the-uuid-files-contract).
 
@@ -68,7 +68,7 @@ Downloads use the same public submission tool.
 {"kind":"download","operationKey":"example-download-0001","target":"default","remotePath":"/tmp/example.bin","elevate":false}
 ```
 
-The following is the contract for MCP client code reading a server download snapshot. Currently, standalone `portal-files` `doctor`, `upload`, and `status` have no download or save command. Saving to the PC must be performed and verified separately by authorized out-of-model code or a supported host's save UI; do not re-emit large base64 payloads in model replies.
+The following is the contract for MCP client code reading a server download snapshot. Currently, standalone `opermand-client.jar` (`doctor`, `upload`, `status`, `watch`, `daemon`, `relay`, `ack`, `autostart`) has no download or save command. Saving to the PC must be performed and verified separately by authorized out-of-model code or a supported host's save UI; do not re-emit large base64 payloads in model replies.
 
 Once the operation reaches `completed`, call `artifact-read` with the **same operation ID**. No owner download ticket or URL is needed.
 
