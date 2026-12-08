@@ -11,6 +11,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Propagation;
@@ -227,6 +229,91 @@ class JdbcAdminSessionStoreTest {
             "INSERT INTO admin_session_token (token_hash, family_id, issued_at, rotated_at) VALUES (?, ?, ?, NULL)",
             "f".repeat(64), "99999999-9999-4999-8999-999999999999", timestamps.write(t0)
         )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("two-arg constructor savePolicy inserts fresh row and recovers via fallback UPDATE on DuplicateKeyException")
+    void savePolicyViaTwoArgConstructorPersistsAndRecoversFromDuplicateKey() {
+        Instant t0 = Instant.parse("2026-12-02T04:00:00Z");
+        JdbcAdminSessionStore twoArgStore = new JdbcAdminSessionStore(jdbcClient, timestamps);
+
+        AdminSessionPolicy inserted = twoArgStore.savePolicy(480, "owner-a", t0);
+        assertThat(inserted.ttlMinutes()).isEqualTo(480);
+        assertThat(inserted.updatedBy()).isEqualTo("owner-a");
+        assertThat(twoArgStore.readPolicy()).contains(inserted);
+
+        JdbcAdminSessionStore racingStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), timestamps);
+        AdminSessionPolicy recovered = racingStore.savePolicy(240, "owner-b", t0.plusSeconds(30));
+        assertThat(recovered.ttlMinutes()).isEqualTo(240);
+        assertThat(recovered.updatedBy()).isEqualTo("owner-b");
+        assertThat(twoArgStore.readPolicy()).contains(recovered);
+    }
+
+    @Test
+    @DisplayName("savePolicy releases savepoint on transactional insert, tolerates unsupported releaseSavepoint, and recovers outside transactions")
+    void savePolicyReleasesSavepointToleratesUnsupportedReleaseAndHandlesAutoCommitRace(
+        @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager txManager
+    ) {
+        org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+        Instant t0 = Instant.parse("2026-12-02T05:00:00Z");
+
+        // 1. Fresh insert inside transaction takes savepoint and releases it cleanly
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
+        AdminSessionPolicy createdInTx = tx.execute(status -> {
+            AdminSessionPolicy policy = store.savePolicy(180, "tx-owner", t0);
+            assertThat(store.readPolicy()).contains(policy);
+            return policy;
+        });
+        assertThat(createdInTx).isNotNull();
+        assertThat(createdInTx.ttlMinutes()).isEqualTo(180);
+
+        // 2. Fresh insert inside transaction when JDBC driver throws SQLFeatureNotSupportedException on releaseSavepoint
+        jdbc.update("DELETE FROM admin_session_policy");
+        JdbcAdminSessionStore unsupportedReleaseStore = new JdbcAdminSessionStore(jdbcClient, withUnsupportedSavepointRelease(jdbc), timestamps);
+        AdminSessionPolicy createdWithUnsupportedRelease = tx.execute(status -> unsupportedReleaseStore.savePolicy(300, "driver-compat", t0.plusSeconds(10)));
+        assertThat(createdWithUnsupportedRelease).isNotNull();
+        assertThat(createdWithUnsupportedRelease.ttlMinutes()).isEqualTo(300);
+        assertThat(store.readPolicy()).contains(createdWithUnsupportedRelease);
+
+        // 3. DuplicateKeyException recovery outside a transaction (autoCommit=true -> savepoint is null)
+        JdbcAdminSessionStore autoCommitRaceStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), jdbc, timestamps);
+        AdminSessionPolicy recoveredAutoCommit = autoCommitRaceStore.savePolicy(420, "autocommit-race", t0.plusSeconds(20));
+        assertThat(recoveredAutoCommit.ttlMinutes()).isEqualTo(420);
+        assertThat(store.readPolicy()).contains(recoveredAutoCommit);
+    }
+
+    private static JdbcOperations withUnsupportedSavepointRelease(JdbcOperations delegate) {
+        return (JdbcOperations) java.lang.reflect.Proxy.newProxyInstance(
+            JdbcOperations.class.getClassLoader(),
+            new Class<?>[] {JdbcOperations.class},
+            (proxy, method, args) -> {
+                if ("execute".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof ConnectionCallback<?> callback) {
+                    return delegate.execute((ConnectionCallback<Object>) conn -> callback.doInConnection(unsupportedSavepointReleaseConnection(conn)));
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
+    }
+
+    private static java.sql.Connection unsupportedSavepointReleaseConnection(java.sql.Connection delegate) {
+        return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+            java.sql.Connection.class.getClassLoader(),
+            new Class<?>[] {java.sql.Connection.class},
+            (proxy, method, args) -> {
+                if ("releaseSavepoint".equals(method.getName())) {
+                    throw new java.sql.SQLFeatureNotSupportedException("Simulated driver without releaseSavepoint");
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
     }
 
     private static final class SimulatedEmptyPolicyUpdateJdbcClient implements JdbcClient {

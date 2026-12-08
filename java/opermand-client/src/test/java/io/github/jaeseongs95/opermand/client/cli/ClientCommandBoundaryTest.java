@@ -196,6 +196,156 @@ class ClientCommandBoundaryTest {
     }
 
     @Test
+    @DisplayName("Foreground daemon resolves default, per-route cloudflared override, and custom OperationObserver on live registered watches")
+    void foregroundDaemonRoutesWatchObserversForDefaultOverrideAndCustomObserver(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        String reqDefaultId = "a".repeat(48);
+        String reqOverrideId = "b".repeat(48);
+        String reqCustomId = "c".repeat(48);
+
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/operations/watch", ex -> {
+            byte[] reqBytes = ex.getRequestBody().readAllBytes();
+            JsonNode reqJson = JSON.readTree(new String(reqBytes, StandardCharsets.UTF_8));
+            List<Map<String, Object>> outItems = new ArrayList<>();
+            for (JsonNode item : reqJson.path("items")) {
+                String id = item.path("id").asString("");
+                Map<String, Object> op = Map.of(
+                    "id", id,
+                    "targetId", "srv-loop",
+                    "state", "COMPLETED",
+                    "failed", false,
+                    "exitCode", 0
+                );
+                outItems.add(Map.of(
+                    "id", id,
+                    "status", "CHANGED",
+                    "version", 2,
+                    "operation", op
+                ));
+            }
+            byte[] respBytes = JSON.writeValueAsString(Map.of(
+                "ok", true,
+                "data", Map.of("timedOut", false, "items", outItems)
+            )).getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, respBytes.length);
+            try (java.io.OutputStream os = ex.getResponseBody()) {
+                os.write(respBytes);
+            }
+        });
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+            Path fakeCfDefault = Files.writeString(dir.resolve("cf-default"), "bin", StandardCharsets.UTF_8);
+            Path fakeCfOverride = Files.writeString(dir.resolve("cf-override"), "bin", StandardCharsets.UTF_8);
+            Path watchCfg = Files.writeString(dir.resolve("route-observers.json"), """
+                {
+                  "cloudflared": "%s",
+                  "routes": [
+                    {"name": "default-cf", "origin": "%s", "tokenEnv": "PROD_TOK"},
+                    {"name": "override-cf", "origin": "%s", "tokenEnv": "PROD_TOK", "cloudflared": "%s"}
+                  ]
+                }
+                """.formatted(escapeJson(fakeCfDefault), origin, origin, escapeJson(fakeCfOverride)), StandardCharsets.UTF_8);
+
+            // 1. Default 6-arg constructor (customOperationObserver=false) resolves defaultObserver and per-route override observer
+            Path stateDir1 = dir.resolve("obs-daemon-1");
+            Path inbox1 = stateDir1.resolve("inbox.jsonl");
+            ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+            ByteArrayOutputStream err1 = new ByteArrayOutputStream();
+            ClientCommand cmd1 = new ClientCommand(
+                envOf(Map.of("PROD_TOK", "tok-1")),
+                JSON,
+                FIXED_CLOCK,
+                new PrintStream(out1, true, StandardCharsets.UTF_8),
+                new PrintStream(err1, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream()
+            );
+            CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> cmd1.run(new String[] {
+                "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
+            }));
+            DaemonIpcClient ipc1 = new DaemonIpcClient(stateDir1, JSON, fs);
+            try {
+                assertThat(awaitDaemonStatus(ipc1).path("ok").asBoolean()).isTrue();
+                assertThat(ipc1.send("register_watch", Map.of(
+                    "routeName", "default-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqDefaultId
+                )).orElseThrow().path("ok").asBoolean()).isTrue();
+                assertThat(ipc1.send("register_watch", Map.of(
+                    "routeName", "override-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqOverrideId
+                )).orElseThrow().path("ok").asBoolean()).isTrue();
+
+                JsonNode pending1 = awaitPendingCount(ipc1, "codex", "s-obs", 2);
+                assertThat(pending1.path("pending")).hasSize(2);
+            } finally {
+                ipc1.send("shutdown", Map.of());
+            }
+            assertThat(exit1.get(5, TimeUnit.SECONDS)).isZero();
+
+            // 2. Custom observer constructor (customOperationObserver=true) routes directly to injected OperationObserver
+            Path stateDir2 = dir.resolve("obs-daemon-2");
+            Path inbox2 = stateDir2.resolve("inbox.jsonl");
+            ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+            ByteArrayOutputStream err2 = new ByteArrayOutputStream();
+            OperationObserver customObserver = new OperationObserver() {
+                @Override
+                public ObservedOperation observeById(URI o, String a, String id, long w) {
+                    return new ObservedOperation(id, null, "srv-custom", "COMPLETED", false, null, 0, false);
+                }
+
+                @Override
+                public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                    throw new AssertionError();
+                }
+            };
+            ClientCommand cmd2 = new ClientCommand(
+                envOf(Map.of("PROD_TOK", "tok-2")),
+                JSON,
+                FIXED_CLOCK,
+                new PrintStream(out2, true, StandardCharsets.UTF_8),
+                new PrintStream(err2, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(),
+                stubUploadTransport(),
+                customObserver,
+                new Sha256Digester(),
+                noopRunner(),
+                ms -> {}
+            );
+            CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> cmd2.run(new String[] {
+                "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString(), "--watch-config", watchCfg.toString()
+            }));
+            DaemonIpcClient ipc2 = new DaemonIpcClient(stateDir2, JSON, fs);
+            try {
+                assertThat(awaitDaemonStatus(ipc2).path("ok").asBoolean()).isTrue();
+                assertThat(ipc2.send("register_watch", Map.of(
+                    "routeName", "default-cf", "host", "codex", "sessionId", "s-custom", "requestId", reqCustomId
+                )).orElseThrow().path("ok").asBoolean()).isTrue();
+
+                JsonNode pending2 = awaitPendingCount(ipc2, "codex", "s-custom", 1);
+                assertThat(pending2.path("pending")).hasSize(1);
+                assertThat(pending2.path("pending").get(0).path("requestId").asString()).isEqualTo(reqCustomId);
+            } finally {
+                ipc2.send("shutdown", Map.of());
+            }
+            assertThat(exit2.get(5, TimeUnit.SECONDS)).isZero();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static JsonNode awaitPendingCount(DaemonIpcClient ipc, String host, String sessionId, int expectedCount) throws InterruptedException {
+        for (int i = 0; i < 200; i++) {
+            Optional<JsonNode> reply = ipc.send("list_pending", Map.of("host", host, "sessionId", sessionId, "afterSeq", 0L));
+            if (reply.isPresent() && reply.orElseThrow().path("pending").size() >= expectedCount) {
+                return reply.orElseThrow();
+            }
+            boolean signaled = new CountDownLatch(1).await(25L, TimeUnit.MILLISECONDS);
+            assertThat(signaled).isFalse();
+        }
+        throw new AssertionError("Timed out waiting for " + expectedCount + " pending completion notice(s)");
+    }
+
+    @Test
     @DisplayName("Hook mode handles whitespace/non-object stdin, event formatting, Stop guards, control-char sanitization, invalid watch-config, and SessionStart cloudflared autostart")
     void hookStdinEventFormattingSanitizationAndSessionStartBoundaries(@TempDir Path dir) throws Exception {
         Path inboxFile = dir.resolve("hook-inbox.jsonl");

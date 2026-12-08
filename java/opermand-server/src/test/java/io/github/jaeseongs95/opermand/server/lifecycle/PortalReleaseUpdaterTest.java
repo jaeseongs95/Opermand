@@ -957,6 +957,60 @@ class PortalReleaseUpdaterTest {
         assertThat(swapFailGuard.hasPending()).isFalse();
     }
 
+    @Test
+    @DisplayName("rejects read-only target JARs and symlink or NTFS junction backup directories fail-closed")
+    void rejectsReadOnlyTargetJarAndSymlinkOrJunctionBackupDirectory(@TempDir Path root) throws Exception {
+        Path jarDir = Files.createDirectories(root.resolve("ro-lib"));
+        Path dataDir = Files.createDirectories(root.resolve("ro-data"));
+        Path roJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar".getBytes(StandardCharsets.UTF_8));
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+
+        // 1. Read-only target JAR reports TARGET_JAR_NOT_WRITABLE
+        boolean madeReadOnly = roJar.toFile().setWritable(false);
+        try {
+            assertThat(madeReadOnly).isTrue();
+            if (!Files.isWritable(roJar)) {
+                PortalReleaseUpdater roUpdater = updater(
+                    refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, roJar, "http://127.0.0.1:8080/dl/"
+                );
+                assertThat(roUpdater.capability().supported()).isFalse();
+                assertThat(roUpdater.capability().reason()).isEqualTo(SelfUpdateReason.TARGET_JAR_NOT_WRITABLE.code());
+            }
+        } finally {
+            roJar.toFile().setWritable(true);
+        }
+
+        // 2. Symlink (POSIX) or NTFS junction (Windows) directory is rejected by both capability() and pruneOldBackups()
+        Path realDir = Files.createDirectories(root.resolve("real-backups"));
+        Path realJar = Files.writeString(realDir.resolve("opermand.jar"), "live", StandardCharsets.UTF_8);
+        Path bak1 = Files.writeString(realDir.resolve("opermand.jar.bak.100"), "b1", StandardCharsets.UTF_8);
+        Path bak2 = Files.writeString(realDir.resolve("opermand.jar.bak.200"), "b2", StandardCharsets.UTF_8);
+        Path bak3 = Files.writeString(realDir.resolve("opermand.jar.bak.300"), "b3", StandardCharsets.UTF_8);
+        Path linkDir = root.resolve("link-backups");
+        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
+            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkDir.toString(), realDir.toString())
+                .redirectErrorStream(true).start();
+            assertThat(proc.waitFor()).isZero();
+        } else {
+            Files.createSymbolicLink(linkDir, realDir);
+        }
+        try {
+            PortalReleaseUpdater linkedUpdater = updater(
+                refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, linkDir.resolve("opermand.jar"), "http://127.0.0.1:8080/dl/"
+            );
+            assertThat(linkedUpdater.capability().supported()).isFalse();
+            assertThat(linkedUpdater.capability().reason()).isEqualTo(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
+
+            PortalReleaseUpdater.pruneOldBackups(linkDir, "opermand.jar", 1);
+            assertThat(Files.exists(realJar)).isTrue();
+            assertThat(Files.exists(bak1)).isTrue();
+            assertThat(Files.exists(bak2)).isTrue();
+            assertThat(Files.exists(bak3)).isTrue();
+        } finally {
+            Files.deleteIfExists(linkDir);
+        }
+    }
+
     @FunctionalInterface
     private interface StubExchange {
         StubResponse handle(HttpRequest request, int callIndex) throws IOException, InterruptedException;

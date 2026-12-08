@@ -171,6 +171,41 @@ class ClientAutostartManagerTest {
         assertThat(unit).contains("arg$$val\\;semi\\'q\\\\tail%%1");
     }
 
+    @Test
+    @DisplayName("resolveWindowsRegExe normalizes blank/root/slash SystemRoot values and rejects control chars, UNC, traversal, and non-rooted paths")
+    void resolveWindowsRegExeValidatesSystemRootBoundariesAndRejectsUnsafePaths() {
+        RecordingRunner runner = new RecordingRunner();
+
+        // Blank SystemRoot falls back to default C:\Windows; drive root avoids double backslash; forward slashes normalize
+        assertThat(new ClientAutostartManager(runner, "   ").resolveWindowsRegExe()).isEqualTo("C:\\Windows\\System32\\reg.exe");
+        assertThat(new ClientAutostartManager(runner, "D:\\").resolveWindowsRegExe()).isEqualTo("D:\\System32\\reg.exe");
+        assertThat(new ClientAutostartManager(runner, "D:/WinCustom//").resolveWindowsRegExe()).isEqualTo("D:\\WinCustom\\System32\\reg.exe");
+
+        // Control characters rejected fail-closed
+        for (String badControl : List.of("C:\\Win\0dow", "C:\\Win\rdow", "C:\\Win\ndow")) {
+            ClientAutostartManager mgr = new ClientAutostartManager(runner, badControl);
+            assertThatThrownBy(mgr::resolveWindowsRegExe)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("control characters");
+        }
+
+        // UNC and relative traversal paths rejected fail-closed
+        for (String badTraversal : List.of("\\\\attacker\\share", "//attacker/share", "C:\\..\\Windows", "C:\\Windows\\..", "..")) {
+            ClientAutostartManager mgr = new ClientAutostartManager(runner, badTraversal);
+            assertThatThrownBy(mgr::resolveWindowsRegExe)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("UNC or relative traversal");
+        }
+
+        // Non-rooted or malformed Windows drive paths rejected fail-closed
+        for (String badRoot : List.of("C:", "1:\\Windows", "C;\\Windows", "C:Windows")) {
+            ClientAutostartManager mgr = new ClientAutostartManager(runner, badRoot);
+            assertThatThrownBy(mgr::resolveWindowsRegExe)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("rooted Windows path");
+        }
+    }
+
     private static final class RecordingRunner implements CommandRunner {
 
         private final List<List<String>> commands = new ArrayList<>();

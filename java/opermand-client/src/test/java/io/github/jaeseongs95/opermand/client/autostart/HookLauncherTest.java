@@ -436,6 +436,62 @@ class HookLauncherTest {
         }
     }
 
+    @Test
+    @DisplayName("ensureResident rejects symlink or NTFS junction planted at sibling .alive or .spawn.lock paths")
+    void ensureResidentRejectsPlantedLinkAtSiblingAliveAndSpawnLocks(@TempDir Path tempDir) throws Exception {
+        Path realDir = Files.createDirectories(tempDir.resolve("planted-locks"));
+        Path decoyDir = Files.createDirectories(tempDir.resolve("decoy-target"));
+        Path exe = tempDir.resolve("bin/node").toAbsolutePath();
+        AutostartConfig config = new AutostartConfig("opermand-watch", exe, List.of("watch.mjs"), tempDir.toAbsolutePath(), realDir.toAbsolutePath());
+
+        AtomicInteger spawns = new AtomicInteger();
+        HookLauncher launcher = new HookLauncher(new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                return 9000L + spawns.incrementAndGet();
+            }
+        });
+
+        Path pidFile = realDir.resolve("watcher.pid");
+        Path aliveLock = HookLauncher.aliveLockPath(pidFile);
+        Path spawnLock = realDir.resolve("watcher.pid.spawn.lock");
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+
+        // 1. Plant symlink/junction at <pidFile>.alive while pidFile parent is a clean regular directory
+        if (isWindows) {
+            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", aliveLock.toString(), decoyDir.toString())
+                .redirectErrorStream(true).start();
+            assertThat(proc.waitFor()).isZero();
+        } else {
+            Files.createSymbolicLink(aliveLock, decoyDir);
+        }
+        try {
+            assertThatThrownBy(() -> launcher.ensureResident(config, pidFile))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("rejected");
+            assertThat(spawns.get()).isZero();
+        } finally {
+            Files.deleteIfExists(aliveLock);
+        }
+
+        // 2. Plant symlink/junction at <pidFile>.spawn.lock
+        if (isWindows) {
+            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", spawnLock.toString(), decoyDir.toString())
+                .redirectErrorStream(true).start();
+            assertThat(proc.waitFor()).isZero();
+        } else {
+            Files.createSymbolicLink(spawnLock, decoyDir);
+        }
+        try {
+            assertThatThrownBy(() -> launcher.ensureResident(config, pidFile))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("rejected");
+            assertThat(spawns.get()).isZero();
+        } finally {
+            Files.deleteIfExists(spawnLock);
+        }
+    }
+
     public static final class CrossProcessAliveLockHolder {
         public static void main(String[] args) throws Exception {
             Path lockPath = Path.of(args[0]);

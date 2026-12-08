@@ -563,6 +563,53 @@ class StagedFileServiceTest {
         verify(registry, org.mockito.Mockito.times(2)).updateAction(ART_ID, OP_KEY, StagedActionState.SETTLED);
     }
 
+    @Test
+    @DisplayName("append rejects negative sequence early and compensates payload file (delete, truncate, and suppressed cleanup failure) when registry commit throws")
+    void appendRejectsNegativeSequenceAndCompensatesPayloadOnRegistryCommitFailure() {
+        byte[] chunk = "hello".getBytes(StandardCharsets.UTF_8);
+
+        // Negative sequence rejected before digest check or any registry/payload interaction
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, -1, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
+        org.mockito.Mockito.verifyNoInteractions(payloads);
+
+        // Chunk 0 (previousBytes == 0): DB commit failure triggers payloads.delete(ART_ID)
+        ArtifactRecord stagingZero = stagedRecord(OWNER, ArtifactState.STAGING, 10L, 0L, 0, new ContentDigest.Pending(),
+            new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
+        when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(stagingZero));
+        when(registry.appendIdempotent(eq(ART_ID), eq(0), any(), any()))
+            .thenThrow(new IllegalStateException("commit failed on chunk 0"));
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 0, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("commit failed on chunk 0");
+        verify(payloads).append(ART_ID, 0L, chunk);
+        verify(payloads).delete(ART_ID);
+
+        // Chunk 1 (previousBytes == 5): DB commit failure triggers payloads.truncate(ART_ID, 5L)
+        ArtifactRecord stagingOne = stagedRecord(OWNER, ArtifactState.STAGING, 10L, 5L, 1, new ContentDigest.Pending(),
+            new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
+        when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(stagingOne));
+        when(registry.appendIdempotent(eq(ART_ID), eq(1), any(), any()))
+            .thenThrow(new IllegalStateException("commit failed on chunk 1"));
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 1, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("commit failed on chunk 1");
+        verify(payloads).append(ART_ID, 5L, chunk);
+        verify(payloads).truncate(ART_ID, 5L);
+
+        // Cleanup failure during compensation is attached as suppressed exception while original DB failure propagates
+        doThrow(new IllegalStateException("truncate io failed")).when(payloads).truncate(ART_ID, 5L);
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 1, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("commit failed on chunk 1")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).hasMessage("truncate io failed");
+            });
+    }
+
     private ArtifactRecord readyRecord(OwnerId owner, long sizeBytes) {
         Digest digest = sizeBytes == 0 ? DIGESTER.digest(new byte[0]) : PAYLOAD_DIGEST;
         return stagedRecord(owner, ArtifactState.READY, sizeBytes, sizeBytes, sizeBytes == 0 ? 0 : 1,

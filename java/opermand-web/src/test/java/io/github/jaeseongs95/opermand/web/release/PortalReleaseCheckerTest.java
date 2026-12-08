@@ -192,6 +192,84 @@ class PortalReleaseCheckerTest {
         }
     }
 
+    @Test
+    @DisplayName("unblocks waiting followers with unavailable on leader runtime failure and handles interrupted follower cleanly")
+    void handlesInFlightRuntimeFailureAndInterruptedFollowerWithoutHanging() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T12:00:00Z"));
+
+        // 1. Leader throws unexpected RuntimeException: follower receives unavailable fallback and leader rethrows
+        java.util.concurrent.CountDownLatch leaderEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowLeaderFail = new java.util.concurrent.CountDownLatch(1);
+        RestClient throwingClient = RestClient.builder()
+            .requestFactory((uri, method) -> {
+                leaderEntered.countDown();
+                try {
+                    allowLeaderFail.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IllegalStateException("unexpected client failure");
+            })
+            .build();
+        PortalReleaseChecker failingChecker = new PortalReleaseChecker(
+            throwingClient, clock, "http://127.0.0.1:1/releases/latest", "3.0.0", Duration.ofMinutes(5)
+        );
+        java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> leaderFuture =
+            java.util.concurrent.CompletableFuture.supplyAsync(() -> failingChecker.check(false));
+        assertThat(leaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        AtomicReference<ReleaseCheckPort.ReleaseStatusView> followerResult = new AtomicReference<>();
+        Thread followerThread = new Thread(() -> followerResult.set(failingChecker.check(false)), "release-checker-follower");
+        followerThread.start();
+        long attachDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (followerThread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < attachDeadline) {
+            Thread.onSpinWait();
+        }
+        assertThat(followerThread.getState()).isEqualTo(Thread.State.TIMED_WAITING);
+        allowLeaderFail.countDown();
+
+        assertThatThrownBy(() -> leaderFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            .hasCauseInstanceOf(IllegalStateException.class);
+        followerThread.join(5_000L);
+        assertThat(followerThread.isAlive()).isFalse();
+        assertThat(followerResult.get()).isNotNull();
+        assertThat(followerResult.get().status()).isEqualTo("unavailable");
+        assertThat(followerResult.get().latestVersion()).isNull();
+
+        // 2. Follower interrupted while another request is in-flight preserves interrupt flag and returns unavailable
+        java.util.concurrent.CountDownLatch secondLeaderEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseSecondLeader = new java.util.concurrent.CountDownLatch(1);
+        RestClient blockingClient = RestClient.builder()
+            .requestFactory((uri, method) -> {
+                secondLeaderEntered.countDown();
+                try {
+                    releaseSecondLeader.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IllegalStateException("released");
+            })
+            .build();
+        PortalReleaseChecker interruptChecker = new PortalReleaseChecker(
+            blockingClient, clock, "http://127.0.0.1:1/releases/latest", "3.0.0", Duration.ofMinutes(5)
+        );
+        java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> holderFuture =
+            java.util.concurrent.CompletableFuture.supplyAsync(() -> interruptChecker.check(false));
+        try {
+            assertThat(secondLeaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            Thread.currentThread().interrupt();
+            try {
+                ReleaseCheckPort.ReleaseStatusView interruptedView = interruptChecker.check(false);
+                assertThat(interruptedView.status()).isEqualTo("unavailable");
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+        } finally {
+            releaseSecondLeader.countDown();
+            holderFuture.handle((ok, err) -> null).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
     private static final class MutableClock extends Clock {
         private Instant now;
 

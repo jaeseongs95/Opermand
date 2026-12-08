@@ -1012,4 +1012,68 @@ class PosixCommandLineGrammarTest {
             assertThat(analysis.usesSudo()).as(shellSudo).isTrue();
         }
     }
+
+    @Test
+    @DisplayName("Shell -o/+o/-O/+O option boundaries, duplicate -c, wget bare dash, and tar/git/rsync operand rules enforce fail-closed invariants")
+    void shellOptionsAndSharedUtilityOperandBoundaries() {
+        assertReadsCompletely(List.of(
+            reads("sh +o errexit -c 'ls'", "sh", "ls"),
+            reads("bash -O extglob -c 'ls'", "bash", "ls"),
+            reads("tar -t -", "tar"),
+            reads("tar -", "tar"),
+            reads("tar tv", "tar"),
+            reads("tar tvf a.tar member:1", "tar"),
+            reads("tar --list --file a.tar", "tar"),
+            reads("tar --force-local --list --file host:a.tar", "tar"),
+            reads("tar -tfa.tgz", "tar"),
+            reads("tar --force-local -tfhost:a.tgz", "tar"),
+            reads("tar --force-local -t host:a.tar", "tar"),
+            reads("git status -", "git"),
+            reads("git diff HEAD -- fileA fileB", "git")
+        ));
+
+        for (Reads shellSudo : List.of(
+            reads("bash +o errexit -c 'sudo id'", "bash", "sudo", "id"),
+            reads("bash +O extglob -c 'sudo id'", "bash", "sudo", "id")
+        )) {
+            CommandLineAnalysis analysis = analyze(shellSudo.line());
+            assertThat(analysis.isComplete()).as(shellSudo.line()).isTrue();
+            assertThat(analysis.usesSudo()).as(shellSudo.line()).isTrue();
+            assertThat(analysis.names()).as(shellSudo.line()).containsExactlyElementsOf(shellSudo.names());
+        }
+
+        for (String shellSudoIncomplete : List.of(
+            "bash -o $OPT -c 'sudo id'",
+            "bash +O $OPT -c 'sudo id'",
+            "sh -c -c 'sudo id'"
+        )) {
+            CommandLineAnalysis analysis = analyze(shellSudoIncomplete);
+            assertThat(analysis.isComplete()).as(shellSudoIncomplete).isFalse();
+            assertThat(analysis.usesSudo()).as(shellSudoIncomplete).isTrue();
+        }
+
+        assertIncomplete(List.of(
+            "wget --spider - https://example.com",
+            "sh -O extglob -c 'ls'",
+            "sh +O extglob -c 'ls'",
+            "bash -o",
+            "bash -O",
+            "bash -ec -c 'ls'",
+            "tar --list --file attacker.example:a.tar",
+            "tar -tfhost:a.tgz",
+            "tar Ftf a.tar",
+            "tar Ttf a.tar",
+            "tar -t attacker.example:a.tar",
+            "git diff fileA fileB",
+            "git diff -- '~/secret'",
+            "git diff -- '\\secret'",
+            "git diff -- ..",
+            "git diff -- ../secret",
+            "git diff -- '..\\secret'",
+            "git diff -- ./secret",
+            "git diff -- '.\\secret'",
+            "rsync --list-only rsync://attacker.example/mod",
+            "rsync -n RSYNC://attacker.example/mod /tmp/dst"
+        ));
+    }
 }

@@ -487,6 +487,70 @@ class RemoteManagedXvncEndpointResolverTest {
         assertThat(cmds.get(1)).contains("kill -TERM 51000").contains("/tmp/.opermand-vnc-xyz123");
     }
 
+    @Test
+    @DisplayName("Covers 2-arg releaseEndpoint, disabled null-revision fallback, unregistered skip, empty endpoint no-op, and teardown exception isolation")
+    void releaseEndpointHandlesTwoArgOverloadDisabledNullRevisionUnregisteredAndExecutorFailure(@TempDir Path tmpDir) {
+        ResolvedTarget currentTarget = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+        DesktopSessionCoordinator.ManagedXvncEndpoint fullEndpoint = new DesktopSessionCoordinator.ManagedXvncEndpoint(
+            5931, 31, 51001L, io.github.jaeseongs95.opermand.app.remote.SecretValue.of("abc12345"), "/tmp/.opermand-vnc-rel01"
+        );
+        List<RemoteExecution> executions = new java.util.concurrent.CopyOnWriteArrayList<>();
+        RemoteExecutor recordingExecutor = (req, sink, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            executions.add(req);
+            return exitReport(0);
+        };
+
+        // Explicit null expectedRevision is rejected fail-fast
+        RemoteManagedXvncEndpointResolver foundResolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Found(currentTarget), classifier, settings
+        );
+        assertThatThrownBy(() -> foundResolver.resolveEndpoint(currentTarget.target(), null, "sess-null-rev", new CancelSource()))
+            .isInstanceOf(NullPointerException.class);
+
+        // 2-arg releaseEndpoint delegates to 3-arg with null revision and uses Found target's current revision
+        foundResolver.releaseEndpoint(currentTarget.target(), fullEndpoint);
+        assertThat(executions).hasSize(1);
+        assertThat(executions.getFirst().target().revision()).isEqualTo(currentTarget.revision());
+        assertThat(executions.getFirst().command().commandLine())
+            .contains("kill -TERM 51001")
+            .contains("/tmp/.opermand-vnc-rel01");
+
+        // 2-arg releaseEndpoint on Disabled target falls back to zero TargetRevision when targetRevision is null
+        RemoteManagedXvncEndpointResolver disabledResolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Disabled(id), classifier, settings
+        );
+        disabledResolver.releaseEndpoint(currentTarget.target(), fullEndpoint);
+        assertThat(executions).hasSize(2);
+        assertThat(executions.get(1).target().revision().hex()).isEqualTo("0".repeat(64));
+
+        // Unregistered target skips remote teardown cleanly without invoking RemoteExecutor
+        RemoteManagedXvncEndpointResolver unregisteredResolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, TargetLookup.NotRegistered::new, classifier, settings
+        );
+        unregisteredResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), fullEndpoint);
+        assertThat(executions).hasSize(2);
+
+        // Endpoint with neither valid process nor safe authDir returns immediately without remote teardown
+        DesktopSessionCoordinator.ManagedXvncEndpoint emptyEndpoint = new DesktopSessionCoordinator.ManagedXvncEndpoint(
+            5931, -1, -1L, io.github.jaeseongs95.opermand.app.remote.SecretValue.of("abc12345"), "/etc/passwd"
+        );
+        foundResolver.releaseEndpoint(currentTarget.target(), emptyEndpoint);
+        assertThat(executions).hasSize(2);
+
+        // RuntimeException from RemoteExecutor during teardown is caught and does not propagate
+        RemoteManagedXvncEndpointResolver failingTeardownResolver = new RemoteManagedXvncEndpointResolver(
+            (req, sink, ctrl) -> {
+                throw new IllegalStateException("ssh teardown transport lost");
+            },
+            id -> new TargetLookup.Found(currentTarget),
+            classifier,
+            settings
+        );
+        failingTeardownResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), fullEndpoint);
+    }
+
     private static ExecutionReport exitReport(int exitCode) {
         return new ExecutionReport(ExecutionOutcome.exited(exitCode, List.of()), timeline());
     }

@@ -35,7 +35,10 @@ import io.github.jaeseongs95.opermand.ssh.session.TestChannelLeases;
 import io.github.jaeseongs95.opermand.ssh.testkit.AdapterFixture;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import io.github.jaeseongs95.opermand.ssh.testkit.ScriptedCommand;
+import io.github.jaeseongs95.opermand.ssh.testkit.SshTestClient;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -48,6 +51,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -55,19 +59,29 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.future.DefaultOpenFuture;
 import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.session.ClientSession;
+import org.apache.sshd.common.channel.Channel;
+import org.apache.sshd.common.channel.ChannelListener;
 import org.apache.sshd.common.channel.exception.SshChannelOpenException;
 import org.apache.sshd.common.future.DefaultCloseFuture;
 import org.apache.sshd.common.session.ConnectionService;
+import org.apache.sshd.server.Environment;
+import org.apache.sshd.server.ExitCallback;
+import org.apache.sshd.server.Signal;
+import org.apache.sshd.server.channel.ChannelSession;
+import org.apache.sshd.server.command.Command;
+import org.apache.sshd.server.command.CommandFactory;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.util.unit.DataSize;
 
 @Timeout(60)
@@ -459,8 +473,44 @@ class ExecBoundaryTest {
             new Class<?>[] {ConnectionService.class},
             (p, m, a) -> 1);
         AtomicBoolean cleanupOpened = new AtomicBoolean();
-        ClientSession singlePermitSess = stubClientSession(true, conn, null, null);
-        TestChannelLeases.Handle singleHandle = TestChannelLeases.create(singlePermitSess, false, 1, FIXED_CLOCK);
+        ChannelExec confirmingCleanup = new ChannelExec("cleanup", StandardCharsets.UTF_8, null, Map.of()) {
+            @Override
+            public OpenFuture open() {
+                DefaultOpenFuture f = new DefaultOpenFuture("open", new Object());
+                f.setOpened();
+                return f;
+            }
+
+            @Override
+            public Set<ClientChannelEvent> waitFor(Collection<ClientChannelEvent> mask, long timeout) {
+                return EnumSet.of(ClientChannelEvent.CLOSED);
+            }
+
+            @Override
+            public Integer getExitStatus() {
+                return 0;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        ClientSession singlePermitSess = (ClientSession) Proxy.newProxyInstance(
+            ClientSession.class.getClassLoader(),
+            new Class<?>[] {ClientSession.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "isOpen" -> true;
+                case "getService" -> conn;
+                case "getProperties" -> Map.of();
+                case "getParentPropertyResolver" -> null;
+                case "createExecChannel" -> {
+                    cleanupOpened.set(true);
+                    yield confirmingCleanup;
+                }
+                case "close" -> new DefaultCloseFuture("stub", new Object());
+                default -> null;
+            });
+        TestChannelLeases.Handle singleHandle = TestChannelLeases.create(singlePermitSess, false, 1, 1, FIXED_CLOCK);
         PreparedCommand cleanupCmd = new PreparedCommand("taskkill", StdinBytes.none(), CommandKind.COMMAND);
         RemoteExecution singleReq = new RemoteExecution(TARGET, new PreparedCommand("cmd", StdinBytes.none(), CommandKind.COMMAND),
             new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(20), DataSize.ofKilobytes(64)),
@@ -473,6 +523,16 @@ class ExecBoundaryTest {
             singleSup.runProcessTreeKill(cleanupCmd);
             assertThat(cleanupOpened.get()).isFalse();
             assertThat(singleSup.isProcessTreeCleanupConfirmed()).isFalse();
+
+            // Single-permit session whose main channel is already closed proceeds with cleanup and confirms exit 0
+            TestChannelLeases.Handle closedMainHandle = TestChannelLeases.create(singlePermitSess, false, 1, 1, FIXED_CLOCK);
+            ExecSupervisor closedMainSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+                closedMainHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), (TaskExecutor) trackExec::execute, FIXED_CLOCK,
+                new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
+            closedMainSup.supervisedChannel().close(true).await(Duration.ofSeconds(5));
+            closedMainSup.runProcessTreeKill(cleanupCmd);
+            assertThat(cleanupOpened.get()).isTrue();
+            assertThat(closedMainSup.isProcessTreeCleanupConfirmed()).isTrue();
 
             // scheduleClosing after settle() cancels scheduled timers immediately
             AtomicBoolean cancelledAfterDone = new AtomicBoolean();
@@ -495,6 +555,122 @@ class ExecBoundaryTest {
         } finally {
             trackExec.shutdownNow();
             trackExec.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("ProcessTreeKill cancellation waits for active cleanup confirmation even after the main channel closes and output drains")
+    void processTreeKillCancelWaitsForCleanupAfterMainChannelCloses() throws Exception {
+        CountDownLatch cleanupStarted = new CountDownLatch(1);
+        CountDownLatch releaseCleanup = new CountDownLatch(1);
+        var virtualExec = Executors.newVirtualThreadPerTaskExecutor();
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setDaemon(true);
+        scheduler.initialize();
+        try (EmbeddedSshServer server = EmbeddedSshServer.builder()
+                .password("u", "p")
+                .script("work-int", ScriptedCommand.endsOnSignal(Signal.INT, 130))
+                .customize(sshd -> {
+                    CommandFactory original = sshd.getCommandFactory();
+                    sshd.setCommandFactory((channel, command) -> {
+                        if ("cleanup-tree".equals(command)) {
+                            return new Command() {
+                                private ExitCallback callback;
+
+                                @Override public void setInputStream(InputStream in) { }
+                                @Override public void setOutputStream(OutputStream out) { }
+                                @Override public void setErrorStream(OutputStream err) { }
+                                @Override public void setExitCallback(ExitCallback cb) { this.callback = cb; }
+
+                                @Override
+                                public void start(ChannelSession ch, Environment env) {
+                                    cleanupStarted.countDown();
+                                    virtualExec.execute(() -> {
+                                        try {
+                                            releaseCleanup.await(15, TimeUnit.SECONDS);
+                                        } catch (InterruptedException e) {
+                                            Thread.currentThread().interrupt();
+                                        } finally {
+                                            callback.onExit(0);
+                                        }
+                                    });
+                                }
+
+                                @Override public void destroy(ChannelSession ch) { }
+                            };
+                        }
+                        return original.createCommand(channel, command);
+                    });
+                })
+                .start();
+             SshTestClient client = SshTestClient.startAcceptingAnyHostKey();
+             ClientSession session = client.open(server, "u", "p")) {
+            TestChannelLeases.Handle leaseHandle = TestChannelLeases.create(session, false, 8, 3, Clock.systemUTC());
+            RemoteExecution exec = new RemoteExecution(
+                TARGET,
+                new PreparedCommand("work-int", StdinBytes.none(), CommandKind.COMMAND),
+                new ExecutionLimits(Duration.ofSeconds(15), Duration.ofSeconds(5), DataSize.ofKilobytes(64)),
+                ExecReply.NOT_AWAITED,
+                new RemoteStopPolicy.ProcessTreeKill(new PreparedCommand("cleanup-tree", StdinBytes.none(), CommandKind.COMMAND)));
+
+            AtomicInteger submittedTasks = new AtomicInteger();
+            CountDownLatch ioDrained = new CountDownLatch(3);
+            TaskExecutor trackingExecutor = task -> {
+                int id = submittedTasks.incrementAndGet();
+                virtualExec.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        if (id <= 3) {
+                            ioDrained.countDown();
+                        }
+                    }
+                });
+            };
+            CancelSource cancel = new CancelSource();
+            ExecSupervisor sup = new ExecSupervisor(
+                exec,
+                f -> new SinkResult.Accepted(),
+                new ExecutionControl(cancel, () -> { }),
+                leaseHandle.lease(),
+                new TimelineRecorder(Clock.systemUTC()),
+                scheduler,
+                trackingExecutor,
+                Clock.systemUTC(),
+                new ChannelSignals(),
+                AdapterFixture.defaultSettings(),
+                new ExecOutcomes());
+
+            CompletableFuture<ExecutionOutcome> running = CompletableFuture.supplyAsync(sup::run, virtualExec);
+            server.startedCommands().await(1, Duration.ofSeconds(10));
+
+            CountDownLatch channelClosed = new CountDownLatch(1);
+            sup.supervisedChannel().addChannelListener(new ChannelListener() {
+                @Override
+                public void channelClosed(Channel ch, Throwable reason) {
+                    channelClosed.countDown();
+                }
+            });
+
+            cancel.cancel();
+
+            assertThat(cleanupStarted.await(10, TimeUnit.SECONDS)).as("cleanup command started").isTrue();
+            assertThat(ioDrained.await(10, TimeUnit.SECONDS)).as("stdin and output pumps drained").isTrue();
+            assertThat(channelClosed.await(10, TimeUnit.SECONDS)).as("main channel closed").isTrue();
+            assertThat(running.isDone()).as("supervisor waits for active process-tree cleanup before settling").isFalse();
+
+            releaseCleanup.countDown();
+            ExecutionOutcome outcome = running.get(10, TimeUnit.SECONDS);
+
+            assertThat(outcome.reason()).isEqualTo(ExecutionReason.CANCEL);
+            assertThat(outcome.exit()).isEqualTo(new ExitStatus.Exited(130));
+            assertThat(outcome.cleanup()).isEqualTo(CleanupState.COMPLETE);
+            assertThat(sup.isProcessTreeCleanupConfirmed()).isTrue();
+        } finally {
+            releaseCleanup.countDown();
+            scheduler.shutdown();
+            virtualExec.shutdownNow();
+            virtualExec.awaitTermination(5, TimeUnit.SECONDS);
         }
     }
 
