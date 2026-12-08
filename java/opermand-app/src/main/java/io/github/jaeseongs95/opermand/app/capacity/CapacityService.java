@@ -47,7 +47,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     private final RuntimeCapacityStore store;
     private final MaintenanceStore maintenance;
-    private final ConfiguredTargets targets;
+    private final ConfiguredTargets configuredTargets;
     private final IntSupplier cpus;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
@@ -55,20 +55,20 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     private volatile ConcurrencyLimits baseLimits = ConcurrencyLimits.defaults();
 
     @Autowired
-    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, IntSupplier availableCpus,
+    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets configuredTargets, IntSupplier availableCpus,
                            PlatformTransactionManager transactionManager) {
-        this(store, maintenance, targets, availableCpus, repeatableReadOnly(transactionManager), new TransactionTemplate(transactionManager));
+        this(store, maintenance, configuredTargets, availableCpus, repeatableReadOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
-    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, IntSupplier availableCpus) {
-        this(store, maintenance, targets, availableCpus, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
+    public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets configuredTargets, IntSupplier availableCpus) {
+        this(store, maintenance, configuredTargets, availableCpus, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
-    private CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets targets, IntSupplier cpus,
+    private CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets configuredTargets, IntSupplier cpus,
                             TransactionOperations readTx, TransactionOperations writeTx) {
         this.store = store;
         this.maintenance = maintenance;
-        this.targets = targets;
+        this.configuredTargets = configuredTargets;
         this.cpus = cpus;
         this.readTx = readTx;
         this.writeTx = writeTx;
@@ -105,7 +105,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
                 cachedRuntimeState.compareAndSet(null, runtime);
             }
         }
-        return buildEffectiveLimits(baseLimits, targets.entries(), runtime);
+        return buildEffectiveLimits(baseLimits, configuredTargets.entries(), runtime);
     }
 
     /** Builds effective {@link ConcurrencyLimits} from base defaults, configured targets, and optional runtime state. */
@@ -213,7 +213,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
         Set<TargetId> seen = new HashSet<>();
         Set<TargetId> known = new HashSet<>();
         stored.targets().forEach(target -> known.add(target.targetId()));
-        targets.entries().forEach(target -> known.add(target.id()));
+        configuredTargets.entries().forEach(target -> known.add(target.id()));
         for (CapacityState.TargetCapacity override : proposed) {
             if (!seen.add(override.targetId())) {
                 throw new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_TARGETS);
@@ -226,7 +226,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     private CapacityState defaults() {
         CapacityDefaults installation = new CapacityDefaults(cpus.getAsInt());
-        List<CapacityState.TargetCapacity> own = targets.entries().stream().map(this::overrideOf).toList();
+        List<CapacityState.TargetCapacity> own = configuredTargets.entries().stream().map(this::overrideOf).toList();
         return new CapacityState(INITIAL_VERSION, installation.queueCapacity(), installation.maxConcurrency(), own);
     }
 
