@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -47,6 +48,7 @@ public class EnvironmentEditorConfiguration {
         RestartRequester restartRequester,
         Clock clock,
         ObjectProvider<PortalMessages> messagesProvider,
+        ObjectProvider<JsonMapper> jsonMapperProvider,
         Environment environment
     ) {
         Path explicitFile = envProperties.file();
@@ -78,7 +80,8 @@ public class EnvironmentEditorConfiguration {
             clock,
             messages,
             environment,
-            managedOverrideMode
+            managedOverrideMode,
+            jsonMapperProvider.getIfAvailable()
         );
     }
 

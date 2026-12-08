@@ -91,18 +91,24 @@ public final class PrivateFileVault {
     public static void requireNoLinkOrReparseInChain(Path path) throws IOException {
         Objects.requireNonNull(path, "path");
         Path normalized = path.toAbsolutePath().normalize();
-        Path cursor = normalized.getRoot();
+        Path cursor = Objects.requireNonNull(normalized.getRoot(), "normalized path root");
         for (Path segment : normalized) {
-            cursor = cursor == null ? segment : cursor.resolve(segment);
-            BasicFileAttributes attrs;
-            try {
-                attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            } catch (NoSuchFileException missing) {
+            cursor = cursor.resolve(segment);
+            BasicFileAttributes attrs = readAttributesOrNull(cursor);
+            if (attrs == null) {
                 break;
             }
             if (attrs.isSymbolicLink() || attrs.isOther()) {
                 throw new UnsafeStorageException(cursor.toString(), "symbolic link or NTFS junction is not permitted");
             }
+        }
+    }
+
+    private static BasicFileAttributes readAttributesOrNull(Path path) throws IOException {
+        try {
+            return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return null;
         }
     }
 
@@ -182,14 +188,29 @@ public final class PrivateFileVault {
         return absolute;
     }
 
-    /** Ensures {@code directory} exists (created owner-only if missing) and is a valid non-link folder. */
+    /**
+     * Ensures {@code directory} exists (creating missing segments owner-only one segment at a time) and verifies
+     * every existing and newly created segment is a real non-link directory before descending further.
+     */
     public Path ensureDirectory(Path directory) throws IOException {
         Objects.requireNonNull(directory, "directory");
-        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-            storages.createFolder(directory);
+        Path normalized = directory.toAbsolutePath().normalize();
+        Path cursor = Objects.requireNonNull(normalized.getRoot(), "normalized path root");
+        for (Path segment : normalized) {
+            cursor = cursor.resolve(segment);
+            BasicFileAttributes attrs = readAttributesOrNull(cursor);
+            if (attrs == null) {
+                storages.createFolder(cursor);
+                attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            }
+            if (attrs.isSymbolicLink() || attrs.isOther()) {
+                throw new UnsafeStorageException(cursor.toString(), "symbolic link or NTFS junction is not permitted");
+            }
+            if (!attrs.isDirectory()) {
+                throw new UnsafeStorageException(cursor.toString(), "not a directory");
+            }
         }
-        requireDirectoryNonLink(directory);
-        storages.requireFolder(directory);
+        storages.requireFolder(normalized);
         return directory;
     }
 
@@ -318,7 +339,7 @@ public final class PrivateFileVault {
     /** Prepares an owner-only folder, translating storage policy failures into {@link IOException} for callers decoupled from {@code app}. */
     public void createPrivateFolderIo(Path dir) throws IOException {
         try {
-            storages.createFolder(dir);
+            ensureDirectory(dir);
         } catch (UnsafeStorageException ex) {
             throw new IOException(ex.getMessage(), ex);
         }

@@ -817,11 +817,13 @@ class EnvironmentFileEditorTest {
         assertThat(halfEmpty.saved()).isTrue();
         String rev4 = halfEmpty.revision();
 
-        // 5. Trailing and truncated JSON tokens after save & restart objects rejected as INVALID_JSON; null payloads rejected
+        // 5. Trailing, duplicate-key, wrong-key-name, and truncated JSON payloads rejected cleanly
         assertRefused(editor, null, "INVALID_JSON");
         assertRefused(editor, "{", "INVALID_JSON");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{", "INVALID_JSON");
         assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}} {}", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"acknowledged\":false,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}}", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"unknown\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}}", "INVALID_OPERATION_INPUT");
         assertThatThrownBy(() -> editor.restart(null))
             .isInstanceOf(AdminApiException.class)
             .extracting(ex -> ((AdminApiException) ex).code())
@@ -834,6 +836,10 @@ class EnvironmentFileEditorTest {
             .isInstanceOf(AdminApiException.class)
             .extracting(ex -> ((AdminApiException) ex).code())
             .isEqualTo("INVALID_JSON");
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev4 + "\",\"wrong\":true}"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_OPERATION_INPUT");
 
         // 6. Managed override mode with null springEnvironment falls back safely in runtimeBaseResolver()
         EnvironmentFileEditor nullSpringEnvManaged = new EnvironmentFileEditor(

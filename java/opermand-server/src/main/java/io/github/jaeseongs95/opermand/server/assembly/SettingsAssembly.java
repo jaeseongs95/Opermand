@@ -27,6 +27,7 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
@@ -361,12 +362,17 @@ public class SettingsAssembly {
     }
 
     @Bean
-    public VaultSecretStore vaultSecretStore(BridgeProperties properties, LocalFileSecretStore localFileSecretStore) {
+    public VaultSecretStore vaultSecretStore(
+        BridgeProperties properties,
+        LocalFileSecretStore localFileSecretStore,
+        ObjectProvider<JsonMapper> jsonMapperProvider
+    ) {
         return new VaultSecretStore(
             properties.vault().url(),
             properties.vault().mount(),
             properties.vault().token().ref(),
-            localFileSecretStore
+            localFileSecretStore,
+            jsonMapperProvider.getIfAvailable()
         );
     }
 

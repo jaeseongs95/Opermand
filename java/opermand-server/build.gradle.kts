@@ -70,10 +70,6 @@ val uiPlaywrightTest = tasks.register<Test>("uiPlaywrightTest") {
     }
 }
 
-tasks.withType<JavaCompile>().configureEach {
-    options.compilerArgs.add("-Xlint:-restricted")
-}
-
 tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }

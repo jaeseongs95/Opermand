@@ -52,6 +52,12 @@ public class JdbcClaimStore implements ClaimStore {
         return claimDeferred(id, expectedVersion, limits, at).get();
     }
 
+    /** Claims a migrated operation and returns the updated domain {@link Operation}, or empty when refused. */
+    public Optional<Operation> claimForImport(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
+        ClaimResult result = claim(id, expectedVersion, limits, at);
+        return result instanceof ClaimResult.Claimed claimed ? Optional.of(claimed.operation()) : Optional.empty();
+    }
+
     @Override
     public Supplier<ClaimResult> claimDeferred(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
         Optional<OperationRow> found = operations.findById(id.value()).filter(stored -> stored.state() == OperationState.QUEUED && stored.version() == expectedVersion);

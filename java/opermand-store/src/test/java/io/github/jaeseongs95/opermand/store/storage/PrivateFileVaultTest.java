@@ -11,6 +11,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -22,6 +23,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -224,6 +226,71 @@ class PrivateFileVaultTest {
             assertThat(Files.readString(realFile, StandardCharsets.UTF_8)).isEqualTo("secret");
         } finally {
             Files.deleteIfExists(linkedDir);
+        }
+    }
+
+    @Test
+    @DisplayName("ensureDirectory rejects regular-file ancestors and creates nested owner-only directories step-by-step")
+    void ensureDirectoryRejectsRegularFileAncestorsAndCreatesNestedFolders(@TempDir Path dir) throws IOException {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path regular = Files.writeString(dir.resolve("blocker.txt"), "not-a-dir", StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> vault.ensureDirectory(regular)).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.ensureDirectory(regular.resolve("child"))).isInstanceOf(UnsafeStorageException.class);
+
+        Path nested = dir.resolve("level-one").resolve("level-two");
+        assertThat(vault.ensureDirectory(nested)).isEqualTo(nested);
+        TestStorage.assertOwnerOnly(dir.resolve("level-one"));
+        TestStorage.assertOwnerOnly(nested);
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("ensureDirectory refuses Windows NTFS junction ancestors before creating any child folder inside the external target")
+    void ensureDirectoryRefusesNtfsJunctionWithoutSideEffects(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path externalTarget = Files.createDirectories(dir.resolve("external-target"));
+        Path junction = dir.resolve("junction-ancestor");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), externalTarget.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(p.waitFor()).as("mklink /J output: %s", out).isZero();
+        try {
+            assertThatThrownBy(() -> vault.ensureDirectory(junction.resolve("child")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("child"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            assertThatThrownBy(() -> vault.ensureDirectory(junction.resolve("deep").resolve("grandchild")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("deep"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            assertThatThrownBy(() -> vault.createPrivateFolderIo(junction.resolve("via-io")))
+                .isInstanceOf(IOException.class)
+                .hasCauseInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("via-io"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(junction);
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("ensureDirectory refuses POSIX symbolic-link ancestors before creating any child folder inside the external target")
+    void ensureDirectoryRefusesSymlinkWithoutSideEffects(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path externalTarget = Files.createDirectories(dir.resolve("external-target"));
+        Path symlink = Files.createSymbolicLink(dir.resolve("symlink-ancestor"), externalTarget);
+        try {
+            assertThatThrownBy(() -> vault.ensureDirectory(symlink.resolve("child")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("child"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            assertThatThrownBy(() -> vault.ensureDirectory(symlink.resolve("deep").resolve("grandchild")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("deep"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(symlink);
         }
     }
 

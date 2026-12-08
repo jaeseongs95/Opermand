@@ -413,7 +413,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             while ((read = in.read(buf)) >= 0) {
                 total += read;
                 if (total > maxBytes) {
-                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_ASSET_TOO_LARGE");
+                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_ASSET_TOO_LARGE.code());
                 }
                 out.write(buf, 0, read);
             }
@@ -465,7 +465,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+                throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
             }
             int status = response.statusCode();
             if (status >= 200 && status < 300) {
@@ -478,14 +478,14 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                 String location = response.headers().firstValue(HttpHeaders.LOCATION).orElse(null);
                 if (location == null || location.isBlank()) {
-                    throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+                    throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
                 }
                 current = current.resolve(location.trim());
                 continue;
             }
-            throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+            throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
         }
-        throw new AdminApiException(HttpStatus.BAD_GATEWAY, "RELEASE_DOWNLOAD_FAILED");
+        throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
     }
 
     private void validateDownloadUri(URI uri) {
@@ -514,7 +514,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
 
     static byte[] parseExpectedSha256(String checksumsText, String assetName) {
         if (checksumsText == null || checksumsText.isBlank()) {
-            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_CHECKSUMS_INVALID");
+            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_CHECKSUMS_INVALID.code());
         }
         String matchedHex = null;
         for (String line : checksumsText.split("\\R")) {
@@ -530,13 +530,13 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             String path = parsed.assetPath();
             if (assetName.equals(path) || path.endsWith("/" + assetName)) {
                 if (matchedHex != null) {
-                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_CHECKSUMS_INVALID");
+                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_CHECKSUMS_INVALID.code());
                 }
                 matchedHex = hex;
             }
         }
         if (matchedHex == null) {
-            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_CHECKSUMS_INVALID");
+            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_CHECKSUMS_INVALID.code());
         }
         return HexFormat.of().parseHex(matchedHex);
     }
@@ -579,7 +579,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         try (ZipFile zip = new ZipFile(jarFile.toFile(), StandardCharsets.UTF_8)) {
             ZipEntry manifestEntry = zip.getEntry("META-INF/MANIFEST.MF");
             if (manifestEntry == null) {
-                throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_JAR_INVALID");
+                throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code());
             }
             try (InputStream in = zip.getInputStream(manifestEntry)) {
                 Manifest manifest = new Manifest(in);
@@ -587,13 +587,13 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 String mainClass = attrs.getValue("Main-Class");
                 String startClass = attrs.getValue("Start-Class");
                 if (!EXPECTED_MAIN_CLASS.equals(mainClass) || !EXPECTED_START_CLASS.equals(startClass)) {
-                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_JAR_INVALID");
+                    throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code());
                 }
             }
         } catch (AdminApiException ex) {
             throw ex;
         } catch (IOException ex) {
-            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RELEASE_JAR_INVALID");
+            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code());
         }
     }
 

@@ -311,6 +311,12 @@ class VaultSecretStoreTest {
             exchange.getResponseBody().write(body);
             exchange.close();
         });
+        securityServer.createContext("/v1/secret/data/duplicate-key", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{\"value\":\"first\",\"value\":\"second\"}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         securityServer.start();
         try (VaultSecretStore secVault = VaultSecretStore.forLoopbackHttpTest(
             "http://127.0.0.1:" + securityServer.getAddress().getPort(), "secret", "secret://file/vault-token", tokenStore)) {
@@ -332,14 +338,20 @@ class VaultSecretStoreTest {
             assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/truncated-inner")))
                 .isInstanceOf(SecretResolutionException.class)
                 .hasMessageContaining("valid JSON");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/duplicate-key")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid JSON");
         } finally {
             securityServer.stop(0);
         }
 
-        // Caller-supplied RestClient.Builder has no owned HttpClient; closing is a safe no-op.
+        // Caller-supplied RestClient.Builder and JsonMapper constructors work cleanly; external RestClient has no owned HttpClient.
         try (VaultSecretStore externalClientVault = new VaultSecretStore(
-            "https://vault.example", "secret", "secret://file/vault-token", tokenStore, RestClient.builder())) {
+            "https://vault.example", "secret", "secret://file/vault-token", tokenStore, RestClient.builder());
+             VaultSecretStore injectedMapperVault = new VaultSecretStore(
+                 "https://vault.example", "secret", "secret://file/vault-token", tokenStore, tools.jackson.databind.json.JsonMapper.builder().build())) {
             assertThat(externalClientVault.provider()).isEqualTo("vault");
+            assertThat(injectedMapperVault.provider()).isEqualTo("vault");
         }
     }
 }

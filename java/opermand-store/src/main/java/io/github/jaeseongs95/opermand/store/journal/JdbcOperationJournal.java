@@ -63,6 +63,11 @@ public class JdbcOperationJournal implements OperationJournal {
         return accept(spec, admission, id, at, null, beforeInsert);
     }
 
+    /** Admits a migrated operation and returns the persisted domain {@link Operation} directly. */
+    public Operation acceptForImport(NewOperation spec, Admission admission, OperationId id, Instant at) {
+        return accept(spec, admission, id, at, () -> { }).operation();
+    }
+
     @Override
     public JournalInsert accept(NewOperation spec, Admission admission, OperationId id, Instant at, PreparedOperationAttachments prepared, Runnable beforeInsert) {
         return acceptDeferred(spec, admission, id, at, prepared, beforeInsert).get();

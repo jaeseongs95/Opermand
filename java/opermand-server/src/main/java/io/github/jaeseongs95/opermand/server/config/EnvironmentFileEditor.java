@@ -38,11 +38,10 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.PropertySourcesPropertyResolver;
 import org.springframework.http.HttpStatus;
 import tools.jackson.core.JacksonException;
-import tools.jackson.core.JsonParser;
-import tools.jackson.core.JsonToken;
-import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.StreamReadFeature;
-import tools.jackson.core.json.JsonFactory;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -80,7 +79,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
 
     static final int MAX_ENV_FILE_BYTES = 262_144;
     private static final int MAX_VALUE_BYTES = 8192;
-    private static final JsonFactory JSON = JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
+    private static final Set<String> SAVE_REQUEST_KEYS = Set.of("expectedRevision", "acknowledged", "changes");
+    private static final Set<String> RESTART_REQUEST_KEYS = Set.of("expectedRevision", "acknowledged");
     private static final SystemdEnvCodec ENV_CODEC = new SystemdEnvCodec();
 
     /** Atomic file replacement seam for deterministic write-failure testing. */
@@ -100,6 +100,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     private final Environment springEnvironment;
     private final boolean managedOverrideMode;
     private final FileReplacer fileReplacer;
+    private final JsonMapper jsonMapper;
     private final SecureRandom secureRandom = new SecureRandom();
     private final byte[] revisionHmacKey = randomKey32(secureRandom);
     private final Object envLock = new Object();
@@ -125,7 +126,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             messages,
             null,
             false,
-            EnvironmentFileEditor::atomicMove
+            EnvironmentFileEditor::atomicMove,
+            null
         );
     }
 
@@ -152,7 +154,37 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             messages,
             springEnvironment,
             managedOverrideMode,
-            EnvironmentFileEditor::atomicMove
+            EnvironmentFileEditor::atomicMove,
+            null
+        );
+    }
+
+    public EnvironmentFileEditor(
+        Path envFile,
+        Path backupDir,
+        SettingsKeys settingsKeys,
+        PrivateStorages privateStorages,
+        StartupFailureGuard startupFailureGuard,
+        RestartRequester restartRequester,
+        Clock clock,
+        PortalMessages messages,
+        Environment springEnvironment,
+        boolean managedOverrideMode,
+        JsonMapper jsonMapper
+    ) {
+        this(
+            envFile,
+            backupDir,
+            settingsKeys,
+            privateStorages,
+            startupFailureGuard,
+            restartRequester,
+            clock,
+            messages,
+            springEnvironment,
+            managedOverrideMode,
+            EnvironmentFileEditor::atomicMove,
+            jsonMapper
         );
     }
 
@@ -178,7 +210,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             messages,
             null,
             false,
-            fileReplacer
+            fileReplacer,
+            null
         );
     }
 
@@ -193,7 +226,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         PortalMessages messages,
         Environment springEnvironment,
         boolean managedOverrideMode,
-        FileReplacer fileReplacer
+        FileReplacer fileReplacer,
+        JsonMapper jsonMapper
     ) {
         this.envFile = Objects.requireNonNull(envFile, "envFile").toAbsolutePath().normalize();
         this.backupDir = Objects.requireNonNull(backupDir, "backupDir").toAbsolutePath().normalize();
@@ -206,6 +240,15 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         this.springEnvironment = springEnvironment;
         this.managedOverrideMode = managedOverrideMode;
         this.fileReplacer = Objects.requireNonNull(fileReplacer, "fileReplacer");
+        this.jsonMapper = strictJsonMapper(jsonMapper);
+    }
+
+    private static JsonMapper strictJsonMapper(JsonMapper base) {
+        JsonMapper.Builder builder = (base != null ? base : JsonMapper.shared()).rebuild();
+        return builder
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
     }
 
     @Override
@@ -579,123 +622,75 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     }
 
     private SaveRequest parseSaveRequest(String rawJsonBody) {
-        requireNonBlankJson(rawJsonBody);
-        String expectedRevision = null;
-        Boolean acknowledged = null;
-        Map<String, String> changes = null;
-        try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), rawJsonBody)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-            }
-            while (parser.nextToken() != JsonToken.END_OBJECT) {
-                if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
-                    throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-                }
-                String field = parser.currentName();
-                JsonToken valToken = parser.nextToken();
-                switch (field) {
-                    case "expectedRevision" -> {
-                        if (valToken != JsonToken.VALUE_STRING) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        expectedRevision = parser.getString();
-                    }
-                    case "acknowledged" -> {
-                        if (valToken != JsonToken.VALUE_TRUE && valToken != JsonToken.VALUE_FALSE) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        acknowledged = valToken == JsonToken.VALUE_TRUE;
-                    }
-                    case "changes" -> {
-                        if (valToken != JsonToken.START_OBJECT) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        changes = readStringOrNullMap(parser);
-                    }
-                    default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                }
-            }
-            if (parser.nextToken() != null) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-            }
-        } catch (AdminApiException ex) {
-            throw ex;
-        } catch (JacksonException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-        }
-        if (expectedRevision == null || acknowledged == null || changes == null) {
+        JsonNode root = parseRootObject(rawJsonBody);
+        requireExactKeys(root, SAVE_REQUEST_KEYS);
+        String expectedRevision = requireStringField(root, "expectedRevision");
+        boolean acknowledged = requireBooleanField(root, "acknowledged");
+        JsonNode changesNode = root.get("changes");
+        if (!changesNode.isObject()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
-        return new SaveRequest(expectedRevision, acknowledged, changes);
-    }
-
-    private static Map<String, String> readStringOrNullMap(JsonParser parser) {
         Map<String, String> changes = new LinkedHashMap<>();
-        while (parser.nextToken() != JsonToken.END_OBJECT) {
-            if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-            }
-            String key = parser.currentName();
-            JsonToken valToken = parser.nextToken();
-            if (valToken == JsonToken.VALUE_NULL) {
-                changes.put(key, null);
-            } else if (valToken == JsonToken.VALUE_STRING) {
-                changes.put(key, parser.getString());
+        for (Map.Entry<String, JsonNode> entry : changesNode.properties()) {
+            JsonNode value = entry.getValue();
+            if (value.isNull()) {
+                changes.put(entry.getKey(), null);
+            } else if (value.isString()) {
+                changes.put(entry.getKey(), value.asString());
             } else {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
             }
         }
-        return changes;
+        return new SaveRequest(expectedRevision, acknowledged, changes);
     }
 
     private RestartRequest parseRestartRequest(String rawJsonBody) {
-        requireNonBlankJson(rawJsonBody);
-        String expectedRevision = null;
-        Boolean acknowledged = null;
-        try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), rawJsonBody)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-            }
-            while (parser.nextToken() != JsonToken.END_OBJECT) {
-                if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
-                    throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-                }
-                String field = parser.currentName();
-                JsonToken valToken = parser.nextToken();
-                switch (field) {
-                    case "expectedRevision" -> {
-                        if (valToken != JsonToken.VALUE_STRING) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        expectedRevision = parser.getString();
-                    }
-                    case "acknowledged" -> {
-                        if (valToken != JsonToken.VALUE_TRUE && valToken != JsonToken.VALUE_FALSE) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        acknowledged = valToken == JsonToken.VALUE_TRUE;
-                    }
-                    default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                }
-            }
-            if (parser.nextToken() != null) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-            }
-        } catch (AdminApiException ex) {
-            throw ex;
-        } catch (JacksonException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-        }
-        if (expectedRevision == null || acknowledged == null) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-        }
-        return new RestartRequest(expectedRevision, acknowledged);
+        JsonNode root = parseRootObject(rawJsonBody);
+        requireExactKeys(root, RESTART_REQUEST_KEYS);
+        return new RestartRequest(requireStringField(root, "expectedRevision"), requireBooleanField(root, "acknowledged"));
     }
 
-    private static void requireNonBlankJson(String rawJsonBody) {
+    private JsonNode parseRootObject(String rawJsonBody) {
         if (rawJsonBody == null || rawJsonBody.isBlank()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
         }
+        JsonNode root;
+        try {
+            root = jsonMapper.readTree(rawJsonBody);
+        } catch (JacksonException ex) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        if (root == null || !root.isObject()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        return root;
+    }
+
+    private static void requireExactKeys(JsonNode root, Set<String> expectedKeys) {
+        if (root.size() != expectedKeys.size()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        for (String key : expectedKeys) {
+            if (!root.has(key)) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            }
+        }
+    }
+
+    private static String requireStringField(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (!node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        return node.asString();
+    }
+
+    private static boolean requireBooleanField(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (!node.isBoolean()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        return node.booleanValue();
     }
 
     private String revisionMacHex(byte[] bytes) {

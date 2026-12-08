@@ -112,10 +112,18 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         }
     }
 
+    /**
+     * Wraps the JDK 25 JEP 472 {@code @Restricted} FFM library lookup; Java 25 provides no non-restricted API for loading native libraries.
+     */
+    @SuppressWarnings("restricted")
     static SymbolLookup libraryLookup(String name, Arena arena) {
         return SymbolLookup.libraryLookup(name, arena);
     }
 
+    /**
+     * Wraps the JDK 25 JEP 472 {@code @Restricted} FFM downcall binding; Java 25 provides no non-restricted API for native function handles.
+     */
+    @SuppressWarnings("restricted")
     static MethodHandle downcallHandle(
         Linker linker,
         MemorySegment symbol,
@@ -125,6 +133,10 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         return linker.downcallHandle(symbol, descriptor, options);
     }
 
+    /**
+     * Wraps the JDK 25 JEP 472 {@code @Restricted} FFM pointer reinterpretation; Java 25 provides no non-restricted API for sizing native pointers.
+     */
+    @SuppressWarnings("restricted")
     static MemorySegment reinterpretSegment(MemorySegment segment, long newSize, Arena arena) {
         return segment.reinterpret(newSize, arena, null);
     }
