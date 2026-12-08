@@ -27,6 +27,26 @@ export function invalidateSessionState() {
   return state.sessionSeq;
 }
 
+export function isAbortError(err) {
+  return Boolean(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+}
+
+export function createLinkedAbortController(parentSignal) {
+  const controller = new AbortController();
+  if (!parentSignal) {
+    return { controller, signal: controller.signal, dispose: () => {} };
+  }
+  if (parentSignal.aborted) {
+    controller.abort(parentSignal.reason);
+    return { controller, signal: controller.signal, dispose: () => {} };
+  }
+  const onParentAbort = () => controller.abort(parentSignal.reason);
+  parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  const dispose = () => parentSignal.removeEventListener('abort', onParentAbort);
+  controller.signal.addEventListener('abort', dispose, { once: true });
+  return { controller, signal: controller.signal, dispose };
+}
+
 export async function apiRequest(path, { method = 'GET', body = undefined, headers = {}, signal = undefined, keepalive = false, _retriedCsrf = false } = {}) {
   const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };

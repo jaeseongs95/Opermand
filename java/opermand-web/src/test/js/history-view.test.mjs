@@ -253,3 +253,79 @@ test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pag
   assert.equal(outputText, '가나다라마바');
   cleanupFn?.();
 });
+
+test('history view aborts in-flight fetches on route leave and aborts superseded filter queries', async () => {
+  // 1. Superseded filter change aborts prior /api/history AbortController
+  const historySignals = [];
+  let callIndex = 0;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ counts: {} });
+    if (url.startsWith('/api/history')) {
+      historySignals.push(opts.signal);
+      const idx = callIndex++;
+      if (idx === 0) return jsonResponse({ entries: [], nextCursor: null });
+      if (idx === 1) {
+        return new Promise((_, reject) => {
+          opts.signal.addEventListener('abort', () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        });
+      }
+      return jsonResponse({ entries: [], nextCursor: null });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  let cleanupFn = null;
+  const root = new FakeElement('div');
+  const routeController = new AbortController();
+  await renderHistoryView(root, {
+    registerCleanup: fn => { cleanupFn = fn; },
+    isStale: () => routeController.signal.aborted,
+    signal: routeController.signal,
+  });
+
+  const stateSelect = root.queryAll(n => n.tagName === 'SELECT')[1];
+  assert.ok(stateSelect);
+  stateSelect.value = 'failed';
+  for (const fn of stateSelect.listeners.get('change') || []) fn({});
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(historySignals.length, 2);
+  assert.equal(historySignals[1].aborted, false);
+
+  // Changing filter again before previous request settles must abort historySignals[1]
+  stateSelect.value = 'completed';
+  for (const fn of stateSelect.listeners.get('change') || []) fn({});
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(historySignals.length, 3);
+  assert.equal(historySignals[1].aborted, true, 'Superseded filter change must abort previous in-flight history request');
+  assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+
+  // 2. Route leave aborts active in-flight fetch via routeSignal
+  let routeSignalCaptured = null;
+  const routeCtrl2 = new AbortController();
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/targets') {
+      routeSignalCaptured = opts.signal;
+      return new Promise((_, reject) => {
+        opts.signal.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+  const root2 = new FakeElement('div');
+  const pending = renderHistoryView(root2, { isStale: () => routeCtrl2.signal.aborted, signal: routeCtrl2.signal });
+  await new Promise(r => setTimeout(r, 5));
+  assert.ok(routeSignalCaptured && !routeSignalCaptured.aborted);
+  routeCtrl2.abort();
+  await pending;
+  assert.equal(routeSignalCaptured.aborted, true);
+  cleanupFn?.();
+});

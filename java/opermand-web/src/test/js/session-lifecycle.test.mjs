@@ -398,3 +398,34 @@ test('handleSignOut failure restores logout button and renders error toast clean
   assert.equal(logoutBtn.disabled, false);
   assert.ok(toastRegion.children.some(n => (n.className || '').includes('error')));
 });
+
+test('devices, sessions, and reconciliation views propagate route AbortSignal and abort cleanly on navigation', async () => {
+  const { renderDevicesView, renderReconciliationView, renderSessionsView } = await import('../../main/resources/static/assets/views.js');
+
+  for (const [label, renderFn] of [
+    ['devices', renderDevicesView],
+    ['sessions', renderSessionsView],
+    ['reconciliation', renderReconciliationView],
+  ]) {
+    let capturedSignal = null;
+    const ctrl = new AbortController();
+    globalThis.fetch = async (url, opts = {}) => {
+      capturedSignal = opts.signal;
+      return new Promise((_, reject) => {
+        opts.signal.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    };
+    const root = new FakeElement('div');
+    const pending = renderFn(root, { isStale: () => ctrl.signal.aborted, signal: ctrl.signal });
+    await flush(5);
+    assert.ok(capturedSignal && !capturedSignal.aborted, `Expected active signal for ${label}`);
+    ctrl.abort();
+    await pending;
+    assert.equal(capturedSignal.aborted, true, `Expected aborted signal on route leave for ${label}`);
+    assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0, `No error alert after abort in ${label}`);
+  }
+});

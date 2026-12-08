@@ -388,6 +388,14 @@ class TargetManagementAdminControllerTest {
                 .content("{\"expectedVersion\":3,\"os\":\"linux\",\"profileMode\":\"direct\"}"))
             .andExpect(status().isOk());
         assertThat(port.lastUpdate.profileMode()).isEqualTo(ProfileMode.DIRECT);
+
+        // PUT /api/targets/manage/{id} explicitly rejects unsupported desktop block with 400 INVALID_TARGET_CONFIG
+        port.lastUpdate = null;
+        mvc.perform(put("/api/targets/manage/n1").principal(sessionAuth).session(freshSession).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expectedVersion\":4,\"os\":\"linux\",\"desktop\":{\"backend\":\"xvnc\"}}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_TARGET_CONFIG"));
+        assertThat(port.lastUpdate).isNull();
     }
 
     @ParameterizedTest

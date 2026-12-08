@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, reauthWithToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   createEmptyState,
@@ -27,6 +27,7 @@ export async function renderWorkView(
     onPendingCountChange,
     registerCleanup,
     isStale = () => false,
+    signal = undefined,
   } = {}
 ) {
   const statusSlot = el('div', { 'aria-live': 'polite' });
@@ -48,7 +49,9 @@ export async function renderWorkView(
   let autoTimer = null;
   let loadSeq = 0;
   let loadInFlight = false;
+  let loadAbort = null;
   let inspectSeq = 0;
+  let inspectAbort = null;
   let closeInspector = null;
   let lastTargetKey = '';
   const activePrompts = new Set();
@@ -58,6 +61,10 @@ export async function renderWorkView(
       globalThis.clearInterval(autoTimer);
       autoTimer = null;
     }
+    loadAbort?.controller.abort();
+    loadAbort = null;
+    inspectAbort?.controller.abort();
+    inspectAbort = null;
     activePrompts.clear();
     closeInspector?.();
     closeInspector = null;
@@ -120,9 +127,12 @@ export async function renderWorkView(
 
   async function inspectSource(opId, triggerEl) {
     const myInspectSeq = ++inspectSeq;
+    inspectAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    inspectAbort = linked;
     statusSlot.replaceChildren();
     try {
-      const src = await apiRequest(`/api/${opId}/source`);
+      const src = await apiRequest(`/api/${opId}/source`, { signal: linked.signal });
       if (isStale() || myInspectSeq !== inspectSeq) return;
       closeInspector?.();
       closeInspector = mountInspectorPanel(detailSlot, {
@@ -133,11 +143,13 @@ export async function renderWorkView(
         triggerEl,
       });
     } catch (err) {
-      if (!isStale() && myInspectSeq === inspectSeq) {
+      if (!isAbortError(err) && !isStale() && myInspectSeq === inspectSeq) {
         statusSlot.replaceChildren(alertBox('error', err.message));
         statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
         showToast(err.message, 'error', 4500);
       }
+    } finally {
+      linked.dispose();
     }
   }
 
@@ -315,14 +327,17 @@ export async function renderWorkView(
 
   async function load() {
     const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     loadInFlight = true;
     const selectedTarget = targetSelect.value;
     const qs = selectedTarget ? `?target=${encodeURIComponent(selectedTarget)}` : '';
     try {
       const [metrics, pending, targets] = await Promise.all([
-        apiRequest(`/api/automation-metrics${qs}`),
-        apiRequest(`/api/pending${qs}`),
-        apiRequest('/api/targets'),
+        apiRequest(`/api/automation-metrics${qs}`, { signal: linked.signal }),
+        apiRequest(`/api/pending${qs}`, { signal: linked.signal }),
+        apiRequest('/api/targets', { signal: linked.signal }),
       ]);
       if (isStale() || seq !== loadSeq) return;
       statusSlot.replaceChildren();
@@ -345,11 +360,12 @@ export async function renderWorkView(
       lastUpdatedEl.textContent = t('lastUpdated', { time: formatDateTime(Date.now()) });
       await onRefreshBanner?.();
     } catch (err) {
-      if (!isStale() && seq === loadSeq) {
+      if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         statusSlot.replaceChildren(alertBox('error', err.message));
         showToast(err.message, 'error', 4500);
       }
     } finally {
+      linked.dispose();
       if (seq === loadSeq) {
         loadInFlight = false;
       }

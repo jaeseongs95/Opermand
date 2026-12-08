@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, reauthWithToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   createLoadingState,
@@ -37,9 +37,10 @@ function unsupportedReasonText(reason) {
 
 export async function renderUpdatesView(
   root,
-  { registerCleanup, isStale = () => false, session = null, onSessionUpdated = null, onVersionUpdated = null } = {}
+  { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, onVersionUpdated = null } = {}
 ) {
   let loadSeq = 0;
+  let loadAbort = null;
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const statusCardSlot = el('div', {}, createLoadingState());
   const poller = createReadinessPoller({
@@ -50,7 +51,11 @@ export async function renderUpdatesView(
     onError: msg => showErrorFeedback(feedbackSlot, msg),
     isStale,
   });
-  registerCleanup?.(poller.stop);
+  registerCleanup?.(() => {
+    loadAbort?.controller.abort();
+    loadAbort = null;
+    poller.stop();
+  });
 
   const checkBtn = el('button', {
     id: 'updates-check-btn',
@@ -98,8 +103,11 @@ export async function renderUpdatesView(
 
   async function loadVersion(refresh = false) {
     const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`);
+      const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`, { signal: linked.signal });
       if (isStale() || seq !== loadSeq) return;
       onVersionUpdated?.(v);
 
@@ -154,7 +162,7 @@ export async function renderUpdatesView(
                     sawDowntime = true;
                   },
                   verifyReady: async () => {
-                    const ver = await apiRequest('/api/version?refresh=1');
+                    const ver = await apiRequest('/api/version?refresh=1', { signal });
                     if (ver?.currentVersion === targetVersion) {
                       return { state: 'ready' };
                     }
@@ -247,13 +255,15 @@ export async function renderUpdatesView(
           updateControls ? el('div', { className: 'actions inline-controls updates-cta-row' }, ...updateControls) : null
         )
       );
-    } catch {
-      if (!isStale() && seq === loadSeq) {
+    } catch (err) {
+      if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         onVersionUpdated?.({ __error: true });
         statusCardSlot.replaceChildren(
           el('section', { className: 'card' }, alertBox('error', t('versionUnavailable')))
         );
       }
+    } finally {
+      linked.dispose();
     }
   }
 

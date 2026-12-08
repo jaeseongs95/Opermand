@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -131,10 +131,12 @@ export async function renderHistoryView(root, options = {}) {
   return renderHistoryViewModule(root, options);
 }
 
-export async function renderDevicesView(root, { isStale = () => false, session = null, onSessionUpdated = null } = {}) {
+export async function renderDevicesView(root, { isStale = () => false, signal = undefined, session = null, onSessionUpdated = null } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const issuedSlot = el('div');
   const tableSlot = el('div', {}, createLoadingState());
+  let loadSeq = 0;
+  let loadAbort = null;
   const nameInput = el('input', {
     type: 'text',
     id: 'device-name-input',
@@ -224,9 +226,13 @@ export async function renderDevicesView(root, { isStale = () => false, session =
   );
 
   async function loadDevices() {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const data = await apiRequest('/api/devices');
-      if (isStale()) return;
+      const data = await apiRequest('/api/devices', { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
       const devices = data?.devices ?? [];
       if (!devices.length) {
         tableSlot.replaceChildren(createEmptyState({
@@ -288,19 +294,23 @@ export async function renderDevicesView(root, { isStale = () => false, session =
         }))
       )));
     } catch (err) {
-      if (!isStale()) {
+      if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         tableSlot.replaceChildren(alertBox('error', err.message));
       }
+    } finally {
+      linked.dispose();
     }
   }
 
   await loadDevices();
 }
 
-export async function renderReconciliationView(root, { onRefreshBanner, isStale = () => false } = {}) {
+export async function renderReconciliationView(root, { onRefreshBanner, isStale = () => false, signal = undefined } = {}) {
   const statusSlot = el('div', { 'aria-live': 'polite' });
   const summarySlot = el('div');
   const listSlot = el('div', {}, createLoadingState());
+  let loadSeq = 0;
+  let loadAbort = null;
   const refreshBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('refresh') });
   refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, load));
 
@@ -382,9 +392,13 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
   }
 
   async function load() {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const data = await apiRequest('/api/operations/reconciliation');
-      if (isStale()) return;
+      const data = await apiRequest('/api/operations/reconciliation', { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
       summarySlot.replaceChildren(el('p', {
         textContent: t('reconciliationSummary', {
           count: data.unknownCount,
@@ -443,9 +457,11 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
         }))
       )));
     } catch (err) {
-      if (!isStale()) {
+      if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         listSlot.replaceChildren(alertBox('error', err.message));
       }
+    } finally {
+      linked.dispose();
     }
   }
 

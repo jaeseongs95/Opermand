@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, reauthWithToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -189,6 +189,7 @@ export async function renderManagedTargetsPanel(
   container,
   {
     isStale = () => false,
+    signal = undefined,
     session = null,
     onSessionUpdated = null,
     onTargetsChanged = async () => {},
@@ -202,6 +203,7 @@ export async function renderManagedTargetsPanel(
   let inventory = null;
   let formMode = null; // null | 'new' | targetId
   let loadSeq = 0;
+  let loadAbort = null;
   const testResults = new Map();
 
   function showStepUpPrompt(retryFn, lockButtons = []) {
@@ -795,8 +797,11 @@ export async function renderManagedTargetsPanel(
 
   async function loadInventory() {
     const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const nextInventory = await apiRequest('/api/targets/manage');
+      const nextInventory = await apiRequest('/api/targets/manage', { signal: linked.signal });
       if (isStale() || seq !== loadSeq) return;
       inventory = nextInventory;
       renderCards();
@@ -810,12 +815,14 @@ export async function renderManagedTargetsPanel(
         }
       }
     } catch (err) {
-      if (isStale() || seq !== loadSeq) return;
+      if (isAbortError(err) || isStale() || seq !== loadSeq) return;
       if ((err.status === 403 || err.status === 404) && typeof loadFallbackTargets === 'function') {
         container.replaceChildren(loadFallbackTargets());
         return;
       }
       showErrorFeedback(feedbackSlot, err.message);
+    } finally {
+      linked.dispose();
     }
   }
 

@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, reauthWithToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
 import { renderManagedTargetsPanel } from './targets-manage.js';
@@ -99,7 +99,7 @@ function buildKeyboardActions(ev) {
 
 export async function renderServersView(
   root,
-  { registerCleanup = () => {}, isStale = () => false, session = null, onSessionUpdated = null, initialTab = null } = {}
+  { registerCleanup = () => {}, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const targetsSlot = el('div', {}, createLoadingState());
@@ -237,6 +237,7 @@ export async function renderServersView(
   function renderCapacityPanel(cap, targets) {
     let capacityVersion = cap.version;
     let metricsSeq = 0;
+    let metricsAbort = null;
     const capStatus = el('div', { 'aria-live': 'polite' });
     const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('saveCapacity') });
     const refreshLiveBtn = el('button', {
@@ -279,17 +280,24 @@ export async function renderServersView(
     async function loadLiveTargetMetrics() {
       if (!targets.length) return;
       const seq = ++metricsSeq;
-      const settled = await Promise.allSettled(
-        targets.map(tgt => apiRequest(`/api/automation-metrics?target=${encodeURIComponent(tgt.id)}`))
-      );
-      if (isStale() || seq !== metricsSeq) return;
-      targets.forEach((tgt, idx) => {
-        const res = settled[idx];
-        if (res.status === 'fulfilled' && res.value) {
-          lastMetricsByTarget.set(tgt.id, res.value);
-        }
-        updateLiveCell(tgt.id);
-      });
+      metricsAbort?.controller.abort();
+      const linked = createLinkedAbortController(signal);
+      metricsAbort = linked;
+      try {
+        const settled = await Promise.allSettled(
+          targets.map(tgt => apiRequest(`/api/automation-metrics?target=${encodeURIComponent(tgt.id)}`, { signal: linked.signal }))
+        );
+        if (isStale() || seq !== metricsSeq) return;
+        targets.forEach((tgt, idx) => {
+          const res = settled[idx];
+          if (res.status === 'fulfilled' && res.value) {
+            lastMetricsByTarget.set(tgt.id, res.value);
+          }
+          updateLiveCell(tgt.id);
+        });
+      } finally {
+        linked.dispose();
+      }
     }
 
     for (const tgt of targets) {
@@ -617,8 +625,22 @@ export async function renderServersView(
       syncSessionButtons();
       dStatus.replaceChildren();
       try {
-        const res = await apiRequest(`/api/desktop/${action}`, { method: 'POST', body: payload });
+        const reqOpts = { method: 'POST', body: payload };
+        if (action === 'status' || action === 'observe') {
+          reqOpts.signal = signal;
+        }
+        const res = await apiRequest(`/api/desktop/${action}`, reqOpts);
         if (isStale()) {
+          if (action === 'open' && res?.sessionId) {
+            const closeBody = res.epoch != null
+              ? { sessionId: res.sessionId, epoch: res.epoch }
+              : { sessionId: res.sessionId };
+            void apiRequest('/api/desktop/close', {
+              method: 'POST',
+              body: closeBody,
+              keepalive: true,
+            }).catch(() => null);
+          }
           syncTopbarLangLock(false);
           return false;
         }
@@ -632,7 +654,7 @@ export async function renderServersView(
         }
         return true;
       } catch (err) {
-        if (isStale()) {
+        if (isAbortError(err) || isStale()) {
           syncTopbarLangLock(false);
           return false;
         }
@@ -901,20 +923,33 @@ export async function renderServersView(
   }
 
   const desktopPanel = createDesktopPanel();
+  let siblingAbort = null;
+  let siblingSeq = 0;
 
   async function refreshSiblingPanels() {
-    const [targetsRes, capRes, policyRes] = await Promise.allSettled([
-      apiRequest('/api/targets'),
-      apiRequest('/api/capacity'),
-      apiRequest('/api/command-policy'),
-    ]);
-    if (isStale()) return;
+    const seq = ++siblingSeq;
+    siblingAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    siblingAbort = linked;
+    let targetsRes;
+    let capRes;
+    let policyRes;
+    try {
+      [targetsRes, capRes, policyRes] = await Promise.allSettled([
+        apiRequest('/api/targets', { signal: linked.signal }),
+        apiRequest('/api/capacity', { signal: linked.signal }),
+        apiRequest('/api/command-policy', { signal: linked.signal }),
+      ]);
+    } finally {
+      linked.dispose();
+    }
+    if (isStale() || seq !== siblingSeq) return { targetsRes, targets: [] };
 
     const targets = targetsRes.status === 'fulfilled' ? (targetsRes.value?.targets ?? []) : [];
 
     if (capRes.status === 'fulfilled') {
       renderCapacityPanel(capRes.value, targets);
-    } else {
+    } else if (!isAbortError(capRes.reason)) {
       capacityCard.replaceChildren(
         el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
         alertBox('error', capRes.reason?.message || 'Failed to load capacity')
@@ -932,8 +967,9 @@ export async function renderServersView(
         session,
         onSessionUpdated,
         isStale,
+        signal,
       });
-    } else {
+    } else if (!isAbortError(policyRes.reason)) {
       policyCard.replaceChildren(
         el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
         alertBox('error', policyRes.reason?.message || 'Failed to load command policy')
@@ -951,6 +987,7 @@ export async function renderServersView(
 
   await renderManagedTargetsPanel(targetsSlot, {
     isStale,
+    signal,
     session,
     onSessionUpdated,
     onOpenCapacityTab: () => selectTab('capacity', { focusTab: true }),

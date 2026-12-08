@@ -340,7 +340,7 @@ public class SessionProbeController {
                 session.invalidate();
             }
             if (response != null) {
-                persistentSessionService.clearSessionCookie(response);
+                persistentSessionService.clearAllSessionCookies(response);
             }
         }
         AdminPersistentSessionService.SessionsOverview overview = persistentSessionService.overview(revokedCurrent ? null : currentFamilyId);

@@ -797,3 +797,95 @@ test('refreshing sibling panels after a target change preserves active desktop s
     globalThis.document.getElementById = prevGetById;
   }
 });
+
+test('in-flight /api/desktop/open resolving after route leave closes the newly created session with keepalive', async () => {
+  const topbarLang = new FakeElement('select');
+  topbarLang.setAttribute('id', 'topbar-lang');
+  const prevGetById = globalThis.document.getElementById;
+  globalThis.document.getElementById = id => (id === 'topbar-lang' ? topbarLang : null);
+
+  let stale = false;
+  let cleanupFn = null;
+  let resolveOpen = null;
+  const closeRequests = [];
+
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/targets') {
+        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+      }
+      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+      if (url === '/api/capacity') return jsonResponse({ version: 1, queueCapacity: 10, maxConcurrency: 2, targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      if (url === '/api/desktop/open') {
+        return new Promise(resolve => {
+          resolveOpen = () => resolve(jsonResponse({ sessionId: 's-orphan', epoch: 3, state: 'active', targetId: 'desk-1', detail: 'ready' }));
+        });
+      }
+      if (url === '/api/desktop/close') {
+        closeRequests.push({ body: JSON.parse(opts.body), keepalive: Boolean(opts.keepalive) });
+        return jsonResponse({ sessionId: 's-orphan', epoch: 3, state: 'closed', detail: '{}' });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const root = new FakeElement('div');
+    await renderServersView(root, {
+      registerCleanup: fn => { cleanupFn = fn; },
+      isStale: () => stale,
+      initialTab: 'desktop',
+    });
+
+    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+
+    const openPromise = openBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.ok(typeof resolveOpen === 'function', 'Expected /api/desktop/open to be in flight');
+
+    // User leaves the route while /api/desktop/open is still pending
+    stale = true;
+    cleanupFn();
+    assert.equal(closeRequests.length, 0);
+
+    // Delayed /api/desktop/open response arrives after route leave -> must immediately close s-orphan
+    resolveOpen();
+    await openPromise;
+    await new Promise(r => setTimeout(r, 15));
+
+    assert.equal(closeRequests.length, 1, 'Expected immediate best-effort /api/desktop/close for orphaned session');
+    assert.deepEqual(closeRequests[0], { body: { sessionId: 's-orphan', epoch: 3 }, keepalive: true });
+    assert.equal(topbarLang.disabled, false);
+  } finally {
+    globalThis.document.getElementById = prevGetById;
+  }
+});
+
+test('renderServersView propagates route AbortSignal to initial panel loads and aborts superseded metrics refreshes', async () => {
+  const seenSignals = new Map();
+  const routeController = new AbortController();
+  globalThis.fetch = async (url, opts = {}) => {
+    seenSignals.set(url, opts.signal);
+    return new Promise((_, reject) => {
+      opts.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  const abortRoot = new FakeElement('div');
+  const pendingRender = renderServersView(abortRoot, {
+    isStale: () => routeController.signal.aborted,
+    signal: routeController.signal,
+  });
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(seenSignals.get('/api/targets') && !seenSignals.get('/api/targets').aborted);
+  assert.ok(seenSignals.get('/api/capacity') && !seenSignals.get('/api/capacity').aborted);
+  assert.ok(seenSignals.get('/api/command-policy') && !seenSignals.get('/api/command-policy').aborted);
+  routeController.abort();
+  await pendingRender;
+  assert.equal(seenSignals.get('/api/targets').aborted, true);
+  assert.equal(seenSignals.get('/api/capacity').aborted, true);
+  assert.equal(seenSignals.get('/api/command-policy').aborted, true);
+});

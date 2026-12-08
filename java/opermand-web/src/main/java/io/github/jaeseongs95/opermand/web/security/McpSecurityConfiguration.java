@@ -1,21 +1,33 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.URI;
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.UnsupportedCharsetException;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -36,6 +48,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class McpSecurityConfiguration {
 
     public static final String ROLE_MCP = "ROLE_MCP";
+    public static final long MAX_MCP_REQUEST_BYTES = 1_048_576L;
 
     @Bean
     public SecurityFilterChain mcpSecurityFilterChain(WebSecuritySettings settings, ObjectProvider<Clock> clockProvider) throws ServletException {
@@ -45,6 +58,7 @@ public class McpSecurityConfiguration {
         return new DefaultSecurityFilterChain(
             request -> true,
             new McpBearerFilter(settings, new LoginThrottle(clock)),
+            new McpRequestBodyLimitFilter(MAX_MCP_REQUEST_BYTES),
             awareFilter
         );
     }
@@ -71,6 +85,15 @@ public class McpSecurityConfiguration {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.getWriter().write("{\"code\":\"ORIGIN_REJECTED\"}");
+    }
+
+    private static void sendPayloadTooLarge(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpStatus.CONTENT_TOO_LARGE.value());
+        response.setContentType("application/json");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.getWriter().write("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
     }
 
     private static boolean isAllowedHostAndOrigin(HttpServletRequest request, WebSecuritySettings settings) {
@@ -219,6 +242,162 @@ public class McpSecurityConfiguration {
             }
             String token = header.substring(7).trim();
             return token.isEmpty() ? null : token;
+        }
+    }
+
+    /**
+     * Enforces an explicit byte ceiling on MCP request bodies via both {@code Content-Length} pre-check
+     * and bounded streaming reads before JSON-RPC deserialization.
+     */
+    static final class McpRequestBodyLimitFilter extends OncePerRequestFilter {
+        private static final int READ_BUFFER_SIZE = 8_192;
+
+        private final long maxBytes;
+
+        McpRequestBodyLimitFilter(long maxBytes) {
+            if (maxBytes <= 0L) {
+                throw new IllegalArgumentException("maxBytes must be positive");
+            }
+            this.maxBytes = maxBytes;
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+            String method = request.getMethod();
+            if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method) || "OPTIONS".equalsIgnoreCase(method)) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+            if (exceedsDeclaredContentLength(request)) {
+                sendPayloadTooLarge(response);
+                return;
+            }
+            byte[] bounded = readBoundedBody(request.getInputStream());
+            if (bounded == null) {
+                sendPayloadTooLarge(response);
+                return;
+            }
+            filterChain.doFilter(new BoundedBodyHttpServletRequest(request, bounded), response);
+        }
+
+        private boolean exceedsDeclaredContentLength(HttpServletRequest request) {
+            long contentLength = request.getContentLengthLong();
+            if (contentLength > maxBytes) {
+                return true;
+            }
+            if (contentLength < 0L) {
+                String rawHeader = request.getHeader(HttpHeaders.CONTENT_LENGTH);
+                if (rawHeader != null && !rawHeader.isBlank()) {
+                    try {
+                        long parsed = Long.parseLong(rawHeader.trim());
+                        return parsed > maxBytes;
+                    } catch (NumberFormatException ex) {
+                        return isOversizedPositiveDecimal(rawHeader.trim());
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static boolean isOversizedPositiveDecimal(String value) {
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private byte[] readBoundedBody(InputStream in) throws IOException {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[READ_BUFFER_SIZE];
+            long total = 0L;
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    return null;
+                }
+                out.write(buf, 0, read);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static final class BoundedBodyHttpServletRequest extends HttpServletRequestWrapper {
+        private final byte[] body;
+
+        private BoundedBodyHttpServletRequest(HttpServletRequest request, byte[] body) {
+            super(request);
+            this.body = body;
+        }
+
+        @Override
+        public int getContentLength() {
+            return body.length;
+        }
+
+        @Override
+        public long getContentLengthLong() {
+            return body.length;
+        }
+
+        @Override
+        public ServletInputStream getInputStream() {
+            return new ByteArrayServletInputStream(body);
+        }
+
+        @Override
+        public BufferedReader getReader() {
+            return new BufferedReader(new InputStreamReader(getInputStream(), resolveCharset()));
+        }
+
+        private Charset resolveCharset() {
+            String encoding = getCharacterEncoding();
+            if (encoding == null || encoding.isBlank()) {
+                return StandardCharsets.UTF_8;
+            }
+            try {
+                return Charset.forName(encoding);
+            } catch (IllegalCharsetNameException | UnsupportedCharsetException ex) {
+                return StandardCharsets.UTF_8;
+            }
+        }
+    }
+
+    private static final class ByteArrayServletInputStream extends ServletInputStream {
+        private final ByteArrayInputStream delegate;
+
+        private ByteArrayServletInputStream(byte[] body) {
+            this.delegate = new ByteArrayInputStream(body);
+        }
+
+        @Override
+        public int read() {
+            return delegate.read();
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) {
+            return delegate.read(b, off, len);
+        }
+
+        @Override
+        public boolean isFinished() {
+            return delegate.available() == 0;
+        }
+
+        @Override
+        public boolean isReady() {
+            return true;
+        }
+
+        @Override
+        public void setReadListener(ReadListener readListener) {
+            Objects.requireNonNull(readListener, "readListener");
+            throw new IllegalStateException("Async read listeners are only supported when async mode is started");
         }
     }
 }

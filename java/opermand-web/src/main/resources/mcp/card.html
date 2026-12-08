@@ -270,7 +270,7 @@
         <p class="intro" id="intro"></p>
       </div>
       <div class="head-tools">
-        <button type="button" id="lang-toggle" class="small" aria-label="Language">KO / EN</button>
+        <button type="button" id="lang-toggle" class="small">KO / EN</button>
         <p id="status" class="status" role="status">Connecting...</p>
       </div>
     </header>
@@ -303,6 +303,7 @@
           readOutput: 'Read Output',
           nextPage: 'Next Page',
           outputFormatLabel: 'Output format',
+          languageLabel: 'Language',
           formatText: 'Text',
           formatJson: 'JSON',
           downloadFile: 'Prepare Download',
@@ -367,6 +368,7 @@
           readOutput: '출력 읽기',
           nextPage: '다음 페이지',
           outputFormatLabel: '출력 형식',
+          languageLabel: '언어',
           formatText: '텍스트',
           formatJson: 'JSON',
           downloadFile: '다운로드 링크 생성',
@@ -684,7 +686,9 @@
       function render() {
         document.documentElement.lang = state.lang;
         $('footer-note').textContent = t('footerNote');
-        $('lang-toggle').textContent = state.lang === 'ko' ? 'EN / 한국어' : 'KO / English';
+        const langToggle = $('lang-toggle');
+        langToggle.textContent = state.lang === 'ko' ? 'EN / 한국어' : 'KO / English';
+        langToggle.setAttribute('aria-label', t('languageLabel'));
         $('eyebrow').textContent = state.meta.bridgeDisplayName || 'Opermand';
         $('meta-origin').textContent = state.meta.targetDisplayName || '';
 

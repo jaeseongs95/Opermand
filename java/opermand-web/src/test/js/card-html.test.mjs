@@ -302,3 +302,17 @@ test('card.html handles 0-byte upload without chunks, connects file label for/id
   assert.equal(toolNames.includes('ui-upload-chunk'), false, '0-byte upload must never call ui-upload-chunk');
   assert.equal(toolNames.includes('ui-upload-finish'), true);
 });
+
+test('card.html dynamically localizes #lang-toggle aria-label across English and Korean without static English markup', async () => {
+  assert.equal(html.includes('aria-label="Language"'), false, 'Static HTML must not hardcode English aria-label="Language"');
+  const { elements } = harness();
+  const langToggle = elements.get('lang-toggle');
+  assert.ok(langToggle);
+  assert.equal(langToggle.getAttribute('aria-label'), 'Language');
+
+  await langToggle.trigger('click');
+  assert.equal(langToggle.getAttribute('aria-label'), '언어');
+
+  await langToggle.trigger('click');
+  assert.equal(langToggle.getAttribute('aria-label'), 'Language');
+});

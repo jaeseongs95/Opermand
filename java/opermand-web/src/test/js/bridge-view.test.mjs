@@ -123,8 +123,9 @@ test('renderBridgeView omits release/update UI, hides duplicate BRIDGE_ADMIN_SES
   assert.equal(capPanel.hidden, false);
 });
 
-test('renderBridgeView submits edited settings with revision, handles OWNER_REAUTH_REQUIRED step-up, and surfaces errors cleanly', async () => {
+test('renderBridgeView submits edited settings with revision, sends acknowledged true/false accurately, handles step-up, and aborts on route leave', async () => {
   const saves = [];
+  const restarts = [];
   let needStepUp = true;
   let forceSaveError = false;
   globalThis.fetch = async (url, opts = {}) => {
@@ -141,6 +142,10 @@ test('renderBridgeView submits edited settings with revision, handles OWNER_REAU
       if (forceSaveError) return jsonResponse({ code: 'ENV_SAVE_FAILED', detail: 'bad setting' }, 400);
       if (needStepUp) return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
       return jsonResponse({ message: 'Saved environment cleanly.' });
+    }
+    if (url === '/api/environment/restart' && method === 'POST') {
+      restarts.push(JSON.parse(opts.body));
+      return jsonResponse({ restartRequested: false, message: 'No restart needed' });
     }
     if (url === '/api/session/reauth' && method === 'POST') {
       needStepUp = false;
@@ -175,6 +180,32 @@ test('renderBridgeView submits edited settings with revision, handles OWNER_REAU
     acknowledged: false,
   });
 
+  // Checking the restart-acknowledgement checkbox must transmit acknowledged: true on save and restart
+  const ackCheck = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')[0];
+  assert.ok(ackCheck, 'Expected acknowledgement checkbox');
+  ackCheck.checked = true;
+  await ackCheck.dispatch('change');
+  const inputAck = root.queryAll(n => n.tagName === 'INPUT' && n.className === 'env-control')[0];
+  inputAck.value = 'Opermand-Acked';
+  await inputAck.dispatch('input');
+  await root.queryAll(n => n.tagName === 'FORM')[0].dispatch('submit');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(saves.length, 3);
+  assert.deepEqual(saves[2], {
+    expectedRevision: 'rev-1234567890ab',
+    changes: { BRIDGE_DISPLAY_NAME: 'Opermand-Acked' },
+    acknowledged: true,
+  });
+
+  const ackCheck2 = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')[0];
+  ackCheck2.checked = true;
+  const restartBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Restart service')[0];
+  assert.ok(restartBtn);
+  await restartBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(restarts.length, 1);
+  assert.equal(restarts[0].acknowledged, true);
+
   // Error path renders alert feedback
   forceSaveError = true;
   const input2 = root.queryAll(n => n.tagName === 'INPUT' && n.className === 'env-control')[0];
@@ -183,4 +214,26 @@ test('renderBridgeView submits edited settings with revision, handles OWNER_REAU
   await root.queryAll(n => n.tagName === 'FORM')[0].dispatch('submit');
   await new Promise(r => setTimeout(r, 20));
   assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('ENV_SAVE_FAILED')));
+
+  // Route-leave AbortController aborts in-flight /api/environment load cleanly without rendering error alert
+  let capturedSignal = null;
+  const routeController = new AbortController();
+  globalThis.fetch = async (url, opts = {}) => {
+    capturedSignal = opts.signal;
+    return new Promise((_, reject) => {
+      opts.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  const abortRoot = new FakeElement('div');
+  const pending = renderBridgeView(abortRoot, { isStale: () => routeController.signal.aborted, signal: routeController.signal });
+  await new Promise(r => setTimeout(r, 5));
+  assert.ok(capturedSignal && !capturedSignal.aborted);
+  routeController.abort();
+  await pending;
+  assert.equal(capturedSignal.aborted, true);
+  assert.equal(abortRoot.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
 });

@@ -159,12 +159,18 @@ class SecurityUnitsTest {
         assertThat(signer.verifyCardTicket(card, "approval", "op-1")).isTrue();
         assertThat(signer.verifyCardTicket(card, "approval", "op-2")).isFalse();
 
-        // Fast format pre-validation: rejects wrong signature lengths and non-base64url characters, accepts valid shape
+        // Fast format pre-validation: rejects wrong signature lengths, non-base64url chars, and out-of-range epoch seconds
         long futureExp = clock.instant().plusSeconds(120).getEpochSecond();
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + ".short")).isFalse();
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "+")).isFalse();
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "/")).isFalse();
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "Az09-_".repeat(7) + "X")).isTrue();
+
+        for (String overflowTicket : List.of("999999999999999999." + "A".repeat(43), "-999999999999999999." + "A".repeat(43))) {
+            assertThat(signer.isValidUnexpiredDownloadTicketFormat(overflowTicket)).isFalse();
+            assertThat(signer.verifyDownloadTicket(overflowTicket, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+            assertThat(signer.verifyCardTicket(overflowTicket, "approval", "op-1")).isFalse();
+        }
     }
 
     @Test

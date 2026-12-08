@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, reauthWithToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -109,11 +109,13 @@ function defaultPlaceholder(meta) {
 
 export async function renderBridgeView(
   root,
-  { registerCleanup, isStale = () => false, session = null, onSessionUpdated = null, initialTab = null } = {}
+  { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const editorSlot = el('div', {}, createLoadingState());
   let activeTabKey = initialTab || 'general';
+  let loadSeq = 0;
+  let loadAbort = null;
   const poller = createReadinessPoller({
     root,
     feedbackSlot,
@@ -122,7 +124,11 @@ export async function renderBridgeView(
     onError: msg => showErrorFeedback(feedbackSlot, msg),
     isStale,
   });
-  registerCleanup?.(poller.stop);
+  registerCleanup?.(() => {
+    loadAbort?.controller.abort();
+    loadAbort = null;
+    poller.stop();
+  });
 
   root.replaceChildren(
     el('section', { className: 'card' },
@@ -184,9 +190,13 @@ export async function renderBridgeView(
   }
 
   async function loadEnv() {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const state = await apiRequest('/api/environment');
-      if (isStale()) return;
+      const state = await apiRequest('/api/environment', { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
 
       const inputs = new Map();
       const groupedEntries = new Map(ENV_GROUP_ORDER.map(g => [g.id, []]));
@@ -611,12 +621,14 @@ export async function renderBridgeView(
         el('section', { className: 'card env-editor-card' }, form)
       );
     } catch (err) {
-      if (isStale()) return;
+      if (isAbortError(err) || isStale() || seq !== loadSeq) return;
       if (err.status === 404) {
         editorSlot.replaceChildren(el('section', { className: 'card' }, alertBox('info', t('envUnavailable'))));
       } else {
         feedbackSlot.replaceChildren(alertBox('error', err.message));
       }
+    } finally {
+      linked.dispose();
     }
   }
 

@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, reauthWithToken, setCsrfToken } from './api.js';
+import { apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -93,7 +93,7 @@ function isMeaningfulTimestamp(iso) {
   return Number.isFinite(parsed) && parsed > 0;
 }
 
-export async function renderSessionsView(root, { session = null, onSessionUpdated = null, isStale = () => false } = {}) {
+export async function renderSessionsView(root, { session = null, onSessionUpdated = null, isStale = () => false, signal = undefined } = {}) {
   const activeLang = getLang();
   const feedbackSlot = el('div', { id: 'session-feedback', 'aria-live': 'polite' });
   const policyBody = el('div', {}, createLoadingState());
@@ -193,7 +193,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
   let policyUnavailable = false;
 
   try {
-    const policy = await apiRequest('/api/session/policy');
+    const policy = await apiRequest('/api/session/policy', { signal });
     if (isStale()) return;
     if (policy) {
       activeTtlMinutes = Number(policy.ttlMinutes) || activeTtlMinutes;
@@ -202,8 +202,8 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       if (policy.csrfToken) setCsrfToken(policy.csrfToken);
       if (Array.isArray(policy.activeSessions)) activeSessions = policy.activeSessions;
     }
-  } catch {
-    if (isStale()) return;
+  } catch (err) {
+    if (isAbortError(err) || isStale()) return;
     policyUnavailable = true;
     feedbackSlot.replaceChildren(alertBox('info', t('sessionPolicyUnavailable', {}, activeLang)));
   }

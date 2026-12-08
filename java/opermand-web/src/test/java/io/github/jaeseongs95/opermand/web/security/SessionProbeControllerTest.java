@@ -916,6 +916,65 @@ class SessionProbeControllerTest {
         assertThat(revokeSelfNoSessRes.revokedCurrent()).isTrue();
     }
 
+    @Test
+    @DisplayName("Self-revoke, revoke-all, and revokeCurrentSession clear both __Host- cookies with Secure even when request.isSecure() is false")
+    void sessionRevocationsClearBothHostCookiesWithSecureOnInsecureRequests() throws Exception {
+        Clock fixedClock = Clock.fixed(BASE_TIME, ZoneOffset.UTC);
+        var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
+        WebSecuritySettings cfg = settings(AdminAuthMode.TOKEN);
+        BrowserSessionAdapter adapter = new BrowserSessionAdapter(fixedClock, cfg, store);
+        AdminPersistentSessionService persistent = new AdminPersistentSessionService(cfg, store, fixedClock);
+        SessionProbeController controller = new SessionProbeController(cfg, adapter, providerOf(persistent));
+
+        // 1. Self-revoke on secure=false request clears BOTH __Host-portal-admin and __Host-portal-preauth with Secure (no duplicates)
+        var famSelf = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
+        MockHttpServletRequest selfRevokeReq = new MockHttpServletRequest("POST", "/api/session/revoke");
+        selfRevokeReq.setSecure(false);
+        selfRevokeReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, famSelf);
+        selfRevokeReq.setContentType("application/json");
+        selfRevokeReq.setContent(("{\"familyId\":\"" + famSelf.familyId() + "\"}").getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse selfRevokeRes = new MockHttpServletResponse();
+        assertThat(controller.revokeSession(selfRevokeReq, selfRevokeRes, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertDualHostCookieDeletion(selfRevokeRes.getHeaders("Set-Cookie"));
+
+        // 2. Revoke-all on secure=false request clears BOTH __Host-portal-admin and __Host-portal-preauth with Secure (no duplicates)
+        var famAll = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
+        MockHttpServletRequest revokeAllReq = new MockHttpServletRequest("POST", "/api/session/revoke-all");
+        revokeAllReq.setSecure(false);
+        revokeAllReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, famAll);
+        MockHttpServletResponse revokeAllRes = new MockHttpServletResponse();
+        assertThat(controller.revokeAllSessions(revokeAllReq, revokeAllRes, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertDualHostCookieDeletion(revokeAllRes.getHeaders("Set-Cookie"));
+
+        // 3. Direct revokeCurrentSession on secure=false request also clears BOTH cookies with Secure (no duplicates)
+        var famCurr = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
+        MockHttpServletRequest revokeCurrReq = new MockHttpServletRequest("POST", "/logout");
+        revokeCurrReq.setSecure(false);
+        revokeCurrReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, famCurr);
+        MockHttpServletResponse revokeCurrRes = new MockHttpServletResponse();
+        persistent.revokeCurrentSession(revokeCurrReq, revokeCurrRes);
+        assertDualHostCookieDeletion(revokeCurrRes.getHeaders("Set-Cookie"));
+    }
+
+    private static void assertDualHostCookieDeletion(List<String> setCookieHeaders) {
+        assertThat(setCookieHeaders).hasSize(2);
+        assertThat(setCookieHeaders)
+            .anySatisfy(h -> assertThat(h)
+                .startsWith(BrowserSessionAdapter.COOKIE_NAME + "=")
+                .contains("Path=/")
+                .contains("Max-Age=0")
+                .contains("Secure")
+                .contains("HttpOnly")
+                .contains("SameSite=Lax"))
+            .anySatisfy(h -> assertThat(h)
+                .startsWith(BrowserSessionAdapter.PREAUTH_COOKIE_NAME + "=")
+                .contains("Path=/")
+                .contains("Max-Age=0")
+                .contains("Secure")
+                .contains("HttpOnly")
+                .contains("SameSite=Lax"));
+    }
+
     private static Target dummyTarget(String id) {
         return new Target(
             new TargetId(id),

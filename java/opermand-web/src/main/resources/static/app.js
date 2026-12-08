@@ -380,13 +380,14 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
 
   switch (pathname) {
     case '/history':
-      await renderHistoryView(viewRoot, { navigate, registerCleanup, isStale });
+      await renderHistoryView(viewRoot, { navigate, registerCleanup, isStale, signal: routeSignal });
       break;
     case '/devices':
       await renderDevicesView(viewRoot, {
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
         isStale,
+        signal: routeSignal,
       });
       break;
     case '/sessions':
@@ -394,16 +395,22 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
         isStale,
+        signal: routeSignal,
       });
       break;
     case '/reconciliation':
-      await renderReconciliationView(viewRoot, { onRefreshBanner: refreshReconciliationBanner, isStale });
+      await renderReconciliationView(viewRoot, {
+        onRefreshBanner: () => refreshReconciliationBanner(isStale, routeSignal),
+        isStale,
+        signal: routeSignal,
+      });
       break;
     case '/servers':
     case '/settings':
       await renderServersView(viewRoot, {
         registerCleanup,
         isStale,
+        signal: routeSignal,
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
         initialTab: search.get('tab'),
@@ -413,6 +420,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       await renderBridgeView(viewRoot, {
         registerCleanup,
         isStale,
+        signal: routeSignal,
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
         initialTab: search.get('tab'),
@@ -422,6 +430,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       await renderUpdatesView(viewRoot, {
         registerCleanup,
         isStale,
+        signal: routeSignal,
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
         onVersionUpdated: ver => {
@@ -440,10 +449,11 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       await renderWorkView(viewRoot, {
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
-        onRefreshBanner: refreshReconciliationBanner,
+        onRefreshBanner: () => refreshReconciliationBanner(isStale, routeSignal),
         onPendingCountChange: updatePendingBadge,
         registerCleanup,
         isStale,
+        signal: routeSignal,
       });
       break;
   }

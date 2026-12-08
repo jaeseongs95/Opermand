@@ -7,6 +7,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
@@ -97,13 +98,14 @@ public class UiTicketSigner {
             return false;
         }
         long expEpoch;
+        Instant expiresAt;
         try {
             expEpoch = Long.parseLong(ticket.substring(0, dot));
-        } catch (NumberFormatException ex) {
+            expiresAt = Instant.ofEpochSecond(expEpoch);
+        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
             return false;
         }
         Instant now = clock.instant();
-        Instant expiresAt = Instant.ofEpochSecond(expEpoch);
         if (!expiresAt.isAfter(now)) {
             return false;
         }
@@ -155,13 +157,14 @@ public class UiTicketSigner {
         if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
             return false;
         }
-        long expEpoch;
+        Instant expiresAt;
         try {
-            expEpoch = Long.parseLong(ticket.substring(0, dot));
-        } catch (NumberFormatException ex) {
+            long expEpoch = Long.parseLong(ticket.substring(0, dot));
+            expiresAt = Instant.ofEpochSecond(expEpoch);
+        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
             return false;
         }
-        if (!Instant.ofEpochSecond(expEpoch).isAfter(clock.instant())) {
+        if (!expiresAt.isAfter(clock.instant())) {
             return false;
         }
         String sig = ticket.substring(dot + 1);

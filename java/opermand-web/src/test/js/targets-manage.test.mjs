@@ -429,3 +429,29 @@ test('target refresh button locks while fetching, preserves open edit form state
   assert.equal(refreshBtn.disabled, false);
   assert.equal(container.queryAll(n => n.id === 'tm-display')[0].value, 'Unsaved Custom Name');
 });
+
+test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-flight inventory fetch on route leave', async () => {
+  let capturedSignal = null;
+  const routeController = new AbortController();
+  globalThis.fetch = async (url, opts = {}) => {
+    capturedSignal = opts.signal;
+    return new Promise((_, reject) => {
+      opts.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  const container = new FakeElement('div');
+  const pending = renderManagedTargetsPanel(container, {
+    isStale: () => routeController.signal.aborted,
+    signal: routeController.signal,
+  });
+  await new Promise(r => setTimeout(r, 5));
+  assert.ok(capturedSignal && !capturedSignal.aborted);
+  routeController.abort();
+  await pending;
+  assert.equal(capturedSignal.aborted, true);
+  assert.equal(container.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+});

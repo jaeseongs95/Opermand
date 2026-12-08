@@ -336,7 +336,7 @@ public class AdminPersistentSessionService {
                 revokeByRawToken(present.value(), AdminSessionRevocationReason.LOGOUT);
             }
         }
-        clearSessionCookie(response);
+        clearAllSessionCookies(response);
     }
 
     /** Revokes one specific session family by ID (e.g., from the active sessions table). */
@@ -363,7 +363,7 @@ public class AdminPersistentSessionService {
         if (session != null) {
             session.invalidate();
         }
-        clearSessionCookie(response);
+        clearAllSessionCookies(response);
         LOG.info("Revoked all live admin sessions count={} by={}", count, actor);
         return count;
     }
@@ -427,7 +427,17 @@ public class AdminPersistentSessionService {
     }
 
     public void clearSessionCookie(HttpServletResponse response) {
-        ResponseCookie cleared = ResponseCookie.from(BrowserSessionAdapter.COOKIE_NAME, "")
+        clearHostCookie(response, BrowserSessionAdapter.COOKIE_NAME);
+    }
+
+    /** Emits deletion headers for both {@code __Host-portal-admin} and {@code __Host-portal-preauth} cookies with {@code Secure}. */
+    public void clearAllSessionCookies(HttpServletResponse response) {
+        clearHostCookie(response, BrowserSessionAdapter.COOKIE_NAME);
+        clearHostCookie(response, BrowserSessionAdapter.PREAUTH_COOKIE_NAME);
+    }
+
+    private static void clearHostCookie(HttpServletResponse response, String cookieName) {
+        ResponseCookie cleared = ResponseCookie.from(cookieName, "")
             .httpOnly(true)
             .secure(true)
             .sameSite("Lax")

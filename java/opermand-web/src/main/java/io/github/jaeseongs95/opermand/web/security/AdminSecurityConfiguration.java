@@ -137,8 +137,8 @@ public class AdminSecurityConfiguration {
                         persistentSessionService.revokeCurrentSession(req, res);
                     } else {
                         clearHostCookie(res, BrowserSessionAdapter.COOKIE_NAME);
+                        clearHostCookie(res, BrowserSessionAdapter.PREAUTH_COOKIE_NAME);
                     }
-                    clearHostCookie(res, BrowserSessionAdapter.PREAUTH_COOKIE_NAME);
                 })
                 .invalidateHttpSession(true)
                 .logoutSuccessHandler((req, res, auth) -> {

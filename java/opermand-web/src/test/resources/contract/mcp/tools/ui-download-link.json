@@ -1,7 +1,7 @@
 {
   "name": "ui-download-link",
   "description": "Owner UI only: get the authorized download link in private metadata.",
-  "descriptionSha256": "04673edad03e06935460fed36e56424bf0a215a78a2ce26e7345e384521b4e45",
+  "descriptionSha256": "30bde06e9e5cf9826170208527a6f231c6efe920d9828e28ffde0a7b9a9952b9",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

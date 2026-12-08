@@ -539,6 +539,7 @@ class AdminControllersCoverageTest {
         AtomicBoolean refuseDirectBegin = new AtomicBoolean();
         AtomicBoolean throwCloseVerified = new AtomicBoolean();
         AtomicBoolean returnUnassignedDownload = new AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger verifiedDownloadLookupCalls = new java.util.concurrent.atomic.AtomicInteger();
         AtomicReference<DirectTransferService.TransferStatusView> overrideStatus = new AtomicReference<>();
 
         DirectTransferService directTransfer = new DirectTransferService(
@@ -568,6 +569,7 @@ class AdminControllersCoverageTest {
 
             @Override
             public VerifiedDownload requireVerifiedDownload(OperationId operationId, OwnerId ownerFilter, java.util.function.BiPredicate<ArtifactRecord, Digest> beforeOpen) {
+                verifiedDownloadLookupCalls.incrementAndGet();
                 VerifiedDownload v = buildVerified(operationId);
                 beforeOpen.test(v.artifact(), v.sha256());
                 return v;
@@ -752,8 +754,16 @@ class AdminControllersCoverageTest {
         returnUnassignedDownload.set(true);
         mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().isConflict());
         mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
-        mvc.perform(get("/downloads/" + dlOpId + "/" + "a".repeat(32))).andExpect(status().isForbidden());
-        mvc.perform(get("/downloads/" + dlOpId + "/" + "a".repeat(32) + "?ticket=1." + "A".repeat(43))).andExpect(status().isForbidden());
+        int lookupsBeforePrecheck = verifiedDownloadLookupCalls.get();
+        String dlPath = "/downloads/" + dlOpId + "/" + "a".repeat(32);
+        mvc.perform(get(dlPath)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(head(dlPath)).andExpect(status().isForbidden());
+        mvc.perform(get(dlPath + "?ticket=1." + "A".repeat(43))).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get(dlPath + "?ticket=999999999999999999." + "A".repeat(43))).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(head(dlPath + "?ticket=-999999999999999999." + "A".repeat(43))).andExpect(status().isForbidden());
+        assertThat(verifiedDownloadLookupCalls.get())
+            .as("Missing, expired, and overflow download tickets must be rejected before any store/DB lookup")
+            .isEqualTo(lookupsBeforePrecheck);
         returnUnassignedDownload.set(false);
 
         throwCloseVerified.set(true);

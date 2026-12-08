@@ -64,7 +64,7 @@ public class TargetManagementAdminController {
         "privateKeyAction", "privateKey", "passwordAction", "password", "passphraseAction", "passphrase",
         "readProfile", "writeProfile",
         "allowedRoot", "posixPython", "windowsWorkdir", "windowsPython",
-        "queueCapacity", "maxConcurrency", "desktop"
+        "queueCapacity", "maxConcurrency"
     );
 
     private final TargetManagementPort port;

@@ -665,3 +665,80 @@ test('work view step-up checks live session expiry before mounting prompt and mu
   assert.equal(approveBtn.disabled, false);
   assert.equal(denyBtn.disabled, false);
 });
+
+test('work view aborts prior in-flight load on superseded target change and aborts on route leave', async () => {
+  toastRegion.replaceChildren();
+  const pendingSignals = [];
+  let loadCount = 0;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url.startsWith('/api/pending')) {
+      pendingSignals.push(opts.signal);
+      const current = loadCount++;
+      if (current === 1) {
+        return new Promise((_, reject) => {
+          opts.signal.addEventListener('abort', () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        });
+      }
+      return jsonResponse([]);
+    }
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }, { id: 'beta', os: 'linux' }] });
+    return jsonResponse({}, 404);
+  };
+
+  let cleanupFn = null;
+  const routeController = new AbortController();
+  const root = new FakeElement('div');
+  await renderWorkView(root, {
+    registerCleanup: fn => { cleanupFn = fn; },
+    isStale: () => routeController.signal.aborted,
+    signal: routeController.signal,
+  });
+  assert.equal(pendingSignals.length, 1);
+
+  const targetSelect = root.queryAll(n => n.tagName === 'SELECT')[0];
+  targetSelect.value = 'alpha';
+  targetSelect.dispatch('change');
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(pendingSignals.length, 2);
+  assert.equal(pendingSignals[1].aborted, false);
+
+  // Changing target again aborts superseded in-flight request cleanly
+  targetSelect.value = 'beta';
+  targetSelect.dispatch('change');
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(pendingSignals.length, 3);
+  assert.equal(pendingSignals[1].aborted, true, 'Superseded target filter change must abort previous load');
+  assert.equal(toastRegion.children.some(n => n.className.includes('error')), false);
+
+  // Route leave aborts in-flight fetch cleanly
+  const routeCtrl2 = new AbortController();
+  let leaveSignal = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url.startsWith('/api/pending')) leaveSignal = opts.signal;
+    return new Promise((_, reject) => {
+      opts.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  const root2 = new FakeElement('div');
+  const pending2 = renderWorkView(root2, {
+    registerCleanup: () => {},
+    isStale: () => routeCtrl2.signal.aborted,
+    signal: routeCtrl2.signal,
+  });
+  await new Promise(r => setTimeout(r, 5));
+  assert.ok(leaveSignal && !leaveSignal.aborted);
+  routeCtrl2.abort();
+  await pending2;
+  assert.equal(leaveSignal.aborted, true);
+  cleanupFn?.();
+});

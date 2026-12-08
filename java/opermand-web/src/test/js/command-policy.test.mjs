@@ -183,20 +183,63 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   await new Promise(r => setTimeout(r, 20));
   assert.ok(toastRegion.children.some(n => n.className.includes('error')));
 
-  // Invalid JSON structure rejected before mutating draftDoc, preserving existing target rules
+  // Invalid JSON structures (including non-array or non-string commands/deniedCommands) are rejected
+  // cleanly before mutating draftDoc, preserving existing target rules and subsequent form clicks.
   const root2 = new FakeElement('div');
   renderCommandPolicyPanel(root2, {
-    targets: [{ id: 'alpha', os: 'linux' }],
-    policySnapshot: { revision: 1, policy: { targets: [{ target: 'alpha', allowedCommands: ['ls'], deniedCommands: [] }] } },
+    targets: [{ id: 'alpha', platform: 'linux' }, { id: 'beta', platform: 'linux' }],
+    policySnapshot: {
+      revision: 1,
+      policy: {
+        targets: [{ targetId: 'alpha', os: 'linux', commands: ['ls', 'uptime'], deniedCommands: ['rm'] }],
+      },
+    },
     session: { mode: 'token', authenticated: true },
   });
-  const jsonArea2 = root2.queryAll(n => n.tagName === 'TEXTAREA').find(t => (t.value || '').includes('"alpha"'));
-  assert.ok(jsonArea2);
-  jsonArea2.value = '{"targets":"bad"}';
+  const jsonArea2 = root2.queryAll(n => n.tagName === 'TEXTAREA').find(t => (t.value || '').includes('"targetId"'));
+  assert.ok(jsonArea2, 'Expected advanced JSON textarea');
   const applyBtn = root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Apply JSON to editor')[0];
-  await applyBtn.click();
-  assert.ok(root2.queryAll(n => n.getAttribute('role') === 'alert').length > 0);
-  // Visual form must still work cleanly and keep alpha rule intact
-  const addRuleBtn = root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent.includes('alpha'))[0];
-  assert.ok(addRuleBtn || root2.queryAll(n => n.tagName === 'OPTION' && n.value === 'alpha').length > 0);
+  assert.ok(applyBtn);
+
+  const invalidPayloads = [
+    '{"targets":"bad"}',
+    '{"targets":[{"targetId":"alpha","os":"linux","commands":"bad","deniedCommands":[]}]}',
+    '{"targets":[{"targetId":"alpha","os":"linux","commands":[123],"deniedCommands":[]}]}',
+    '{"targets":[{"targetId":"alpha","os":"linux","commands":[],"deniedCommands":"bad"}]}',
+  ];
+  for (const badJson of invalidPayloads) {
+    jsonArea2.value = badJson;
+    await applyBtn.click();
+    const alerts = root2.queryAll(n => n.getAttribute('role') === 'alert');
+    assert.equal(alerts.length, 1, `Expected single validation alert for ${badJson}`);
+    assert.match(alerts[0].textContent, /Invalid command policy JSON/, `Expected schema validation error, not raw TypeError for ${badJson}`);
+
+    // Existing alpha rule must stay intact in the visual form
+    const allowArea = root2.queryAll(n => n.tagName === 'TEXTAREA' && n !== jsonArea2)[0];
+    assert.equal(allowArea.value, 'ls\nuptime', `Original commands must be preserved after ${badJson}`);
+    assert.equal(
+      root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent.includes('alpha')).length,
+      0,
+      'Alpha rule must still exist so Add rule for alpha is not shown'
+    );
+  }
+
+  // Subsequent Add rule for beta and Remove target rule clicks must work cleanly without throwing
+  const addBetaBtn = root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent.includes('beta'))[0];
+  assert.ok(addBetaBtn, 'Expected Add rule for beta button');
+  await addBetaBtn.click();
+  const ruleSelectAfterAdd = root2.queryAll(n => n.tagName === 'SELECT')[0];
+  assert.equal(ruleSelectAfterAdd.children.length, 2, 'Adding beta rule must succeed cleanly after rejected JSON');
+  assert.ok(ruleSelectAfterAdd.children.some(o => o.textContent.includes('alpha')));
+  assert.ok(ruleSelectAfterAdd.children.some(o => o.textContent.includes('beta')));
+
+  const removeBtn = root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Remove target rule')[0];
+  assert.ok(removeBtn);
+  await removeBtn.click();
+  const confirmRemoveBtn = root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Confirm remove rule')[0];
+  assert.ok(confirmRemoveBtn);
+  await confirmRemoveBtn.click();
+  const ruleSelectAfterRemove = root2.queryAll(n => n.tagName === 'SELECT')[0];
+  assert.equal(ruleSelectAfterRemove.children.length, 1);
+  assert.ok(ruleSelectAfterRemove.children[0].textContent.includes('alpha'));
 });
