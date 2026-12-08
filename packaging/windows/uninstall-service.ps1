@@ -75,6 +75,49 @@ function Resolve-SafeLocalPath {
     return $fullPath
 }
 
+function Assert-SafePurgeTarget {
+    param([Parameter(Mandatory = $true)][string]$FullPath)
+    $normalized = $FullPath.TrimEnd('\', '/')
+    if ($FullPath -match '^[A-Za-z]:[\\/]?$' -or $normalized -match '^[A-Za-z]:$') {
+        throw "Refusing to purge drive root directory: $FullPath"
+    }
+    $forbidden = @(
+        $env:SystemRoot,
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)},
+        $env:ProgramData,
+        (Join-Path $env:SystemDrive 'Users'),
+        $env:USERPROFILE
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.TrimEnd('\', '/') }
+    foreach ($root in $forbidden) {
+        if ($normalized.Equals($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to purge protected system root directory: $FullPath"
+        }
+    }
+}
+
+function Assert-NoNestedReparsePoints {
+    param([Parameter(Mandatory = $true)][string]$RootPath)
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($RootPath)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        $dirAttrs = [System.IO.File]::GetAttributes($dir)
+        if (($dirAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Refusing reparse point / symbolic link / junction in path: $dir"
+        }
+        foreach ($entry in [System.IO.Directory]::EnumerateFileSystemEntries($dir)) {
+            $attrs = [System.IO.File]::GetAttributes($entry)
+            if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Refusing reparse point / symbolic link / junction in path: $entry"
+            }
+            if (($attrs -band [System.IO.FileAttributes]::Directory) -ne 0) {
+                $stack.Push($entry)
+            }
+        }
+    }
+}
+
 Assert-SafeServiceName -Name $ServiceName
 
 $resolvedPrunsrv = Resolve-SafeLocalPath -InputPath $PrunsrvPath -Label 'PrunsrvPath'
@@ -102,7 +145,9 @@ if ($null -ne $existingService) {
 
 if ($PurgeData) {
     $resolvedDataRoot = Resolve-SafeLocalPath -InputPath $DataRoot -Label 'DataRoot'
+    Assert-SafePurgeTarget -FullPath $resolvedDataRoot
     if (Test-Path -LiteralPath $resolvedDataRoot -PathType Container) {
+        Assert-NoNestedReparsePoints -RootPath $resolvedDataRoot
         Remove-Item -LiteralPath $resolvedDataRoot -Recurse -Force
         Write-Output "Purged data directory '$resolvedDataRoot'."
     }

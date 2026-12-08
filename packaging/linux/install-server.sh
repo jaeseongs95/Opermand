@@ -41,6 +41,11 @@ if [[ -z "$JAR_SRC" ]]; then
     exit 2
 fi
 
+if [[ "$JAR_SRC" == -* ]]; then
+    echo "Error: JAR path must not start with '-': $JAR_SRC" >&2
+    exit 2
+fi
+
 if [[ ! -f "$JAR_SRC" || -L "$JAR_SRC" ]]; then
     echo "Error: JAR must be a regular, non-symlink file: $JAR_SRC" >&2
     exit 1
@@ -49,12 +54,6 @@ fi
 if [[ -n "$SHA256_EXPECTED" ]]; then
     if ! [[ "$SHA256_EXPECTED" =~ ^[A-Fa-f0-9]{64}$ ]]; then
         echo "Error: SHA256_EXPECTED must be a 64-character hex digest." >&2
-        exit 1
-    fi
-    ACTUAL_SHA="$(sha256sum "$JAR_SRC" | awk '{print tolower($1)}')"
-    EXPECTED_LOWER="$(printf '%s' "$SHA256_EXPECTED" | tr '[:upper:]' '[:lower:]')"
-    if [[ "$ACTUAL_SHA" != "$EXPECTED_LOWER" ]]; then
-        echo "Error: SHA-256 verification failed for $JAR_SRC" >&2
         exit 1
     fi
 fi
@@ -67,6 +66,14 @@ refuse_symlink() {
 }
 
 if [[ "$DRY_RUN" == "true" ]]; then
+    if [[ -n "$SHA256_EXPECTED" ]]; then
+        ACTUAL_SHA="$(sha256sum -- "$JAR_SRC" | awk '{print tolower($1)}')"
+        EXPECTED_LOWER="$(printf '%s' "$SHA256_EXPECTED" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$ACTUAL_SHA" != "$EXPECTED_LOWER" ]]; then
+            echo "Error: SHA-256 verification failed for $JAR_SRC" >&2
+            exit 1
+        fi
+    fi
     printf '[dry-run] Would ensure user/group %s:%s\n' "$SERVICE_USER" "$SERVICE_GROUP"
     printf '[dry-run] Would install JAR %s -> %s (0640)\n' "$JAR_SRC" "$INSTALL_JAR"
     printf '[dry-run] Would provision %s (0700) and %s (0750 root:%s)\n' "$DATA_DIR" "$ENV_DIR" "$SERVICE_GROUP"
@@ -126,14 +133,22 @@ chmod 0750 "$ENV_DIR"
 refuse_symlink "$INSTALL_JAR"
 refuse_symlink "$SYSTEMD_UNIT"
 JAR_STAGE_DIR=$(mktemp -d /usr/lib/.opermand-stage.XXXXXX)
-trap 'rm -rf "$JAR_STAGE_DIR"' EXIT INT TERM
-chown root:root "$JAR_STAGE_DIR"
-chmod 0700 "$JAR_STAGE_DIR"
-install -m 0640 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$JAR_SRC" "$JAR_STAGE_DIR/opermand.jar"
-mv -f "$JAR_STAGE_DIR/opermand.jar" "$INSTALL_JAR"
-rmdir "$JAR_STAGE_DIR"
+trap 'rm -rf -- "$JAR_STAGE_DIR"' EXIT INT TERM
+chown -- root:root "$JAR_STAGE_DIR"
+chmod 0700 -- "$JAR_STAGE_DIR"
+install -m 0640 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$JAR_SRC" "$JAR_STAGE_DIR/opermand.jar"
+if [[ -n "$SHA256_EXPECTED" ]]; then
+    ACTUAL_SHA="$(sha256sum -- "$JAR_STAGE_DIR/opermand.jar" | awk '{print tolower($1)}')"
+    EXPECTED_LOWER="$(printf '%s' "$SHA256_EXPECTED" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$ACTUAL_SHA" != "$EXPECTED_LOWER" ]]; then
+        echo "Error: SHA-256 verification failed for staged $JAR_SRC" >&2
+        exit 1
+    fi
+fi
+mv -f -- "$JAR_STAGE_DIR/opermand.jar" "$INSTALL_JAR"
+rmdir -- "$JAR_STAGE_DIR"
 trap - EXIT INT TERM
-install -m 0644 -o root -g root "$UNIT_SRC" "$SYSTEMD_UNIT"
+install -m 0644 -o root -g root -- "$UNIT_SRC" "$SYSTEMD_UNIT"
 
 refuse_symlink "$ENV_FILE"
 if [[ ! -f "$ENV_FILE" ]]; then
