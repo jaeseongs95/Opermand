@@ -118,5 +118,16 @@ class ImportRunnerUnitTest {
         });
         dryRunner.run(new DefaultApplicationArguments());
         assertThat(dryReport.errorMessage()).contains("could not be read for the dry run").contains("store corrupt");
+
+        // Regular file at attachments path prevents snapshot -> aborts before writing or deleting any data
+        Path badAttachmentsRoot = tempDir.resolve("bad-att-root");
+        StorageRoots badRoots = new StorageRoots(badAttachmentsRoot.resolve("artifacts"), badAttachmentsRoot.resolve("outputs"));
+        Files.createDirectories(badRoots.attachments().getParent());
+        Files.writeString(badRoots.attachments(), "not-a-directory", StandardCharsets.UTF_8);
+        MigrationReport snapFailReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput snapInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, snapFailReport);
+        new ImportRunner(snapInput, () -> { }, new EmptyHistory(), null, null, badRoots).run(new DefaultApplicationArguments());
+        assertThat(snapFailReport.errorMessage()).contains("inspect existing attachments");
+        assertThat(Files.readString(badRoots.attachments())).isEqualTo("not-a-directory");
     }
 }

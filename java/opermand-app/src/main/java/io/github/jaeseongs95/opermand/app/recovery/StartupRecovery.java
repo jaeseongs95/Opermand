@@ -137,8 +137,8 @@ public class StartupRecovery implements StartupStep {
             desktopLeases.expireAllOpenOnStartup();
         }
         List<Operation> queued = Objects.requireNonNull(
-            readTx.execute(status -> queueView.inStates(Set.of(OperationState.QUEUED), new TargetFilter.AnyTarget(),
-                limitsSource.currentLimits().queueCapacity().value())), "queued");
+            readTx.execute(status -> queueView.fetchInStates(Set.of(OperationState.QUEUED), new TargetFilter.AnyTarget(),
+                limitsSource.currentLimits().queueCapacity().value())), "queued").get();
         for (Operation item : queued) {
             timers.arm(item);
         }

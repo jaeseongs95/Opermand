@@ -19,6 +19,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -379,6 +381,29 @@ class ArtifactStartupCheckTest {
         assertThat(payloads.stored()).isEmpty();
         assertThat(Files.readAllBytes(target)).isEqualTo(new byte[] {9, 9});
         Files.delete(target);
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("an unprivileged Windows NTFS junction (mklink /J) inside artifacts is refused without touching the target")
+    void aWindowsNtfsJunctionInsideArtifactsIsRefusedWithoutFollowing() throws Exception {
+        payloads.stored();
+        Path outside = Files.createDirectory(roots.artifacts().getParent().resolve("junction-outside"));
+        Path outsideFile = Files.write(outside.resolve("keep.bin"), new byte[] {42});
+        ArtifactId id = new ArtifactId("f".repeat(48));
+        Path junction = roots.artifacts().resolve(id.value());
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), outside.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+        try {
+            assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+            assertThat(Files.readAllBytes(outsideFile)).isEqualTo(new byte[] {42});
+        } finally {
+            Files.deleteIfExists(junction);
+            FileSystemUtils.deleteRecursively(outside);
+        }
     }
 
     private ArtifactId readyWithFile(ArtifactSpec spec, byte[] bytes) {

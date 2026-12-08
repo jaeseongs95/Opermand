@@ -135,6 +135,8 @@ class UtcJdbcConversions {
 
     private static final class ConnectionHandler implements InvocationHandler {
 
+        private static final Object UNHANDLED = new Object();
+
         private final Connection target;
 
         ConnectionHandler(Connection target) {
@@ -143,39 +145,66 @@ class UtcJdbcConversions {
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            Object objectResult = handleObjectMethod(proxy, target, method, args);
+            if (objectResult != UNHANDLED) {
+                return objectResult;
+            }
             Object result = invokeTarget(target, method, args);
+            Connection connProxy = proxy instanceof Connection c ? c : target;
             if (result instanceof CallableStatement callable) {
-                return wrapStatement(callable, CallableStatement.class);
+                return wrapStatement(callable, CallableStatement.class, connProxy);
             }
             if (result instanceof PreparedStatement prepared) {
-                return wrapStatement(prepared, PreparedStatement.class);
+                return wrapStatement(prepared, PreparedStatement.class, connProxy);
             }
             if (result instanceof Statement statement) {
-                return wrapStatement(statement, Statement.class);
+                return wrapStatement(statement, Statement.class, connProxy);
             }
             return result;
         }
 
-        private static <T extends Statement> T wrapStatement(T statement, Class<T> iface) {
+        private static Object handleObjectMethod(Object proxy, Object target, Method method, Object[] args) {
+            if (method.getDeclaringClass() != Object.class) {
+                return UNHANDLED;
+            }
+            return switch (method.getName()) {
+                case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> target.toString();
+                default -> UNHANDLED;
+            };
+        }
+
+        private static <T extends Statement> T wrapStatement(T statement, Class<T> iface, Connection connectionProxy) {
             return iface.cast(Proxy.newProxyInstance(UtcTimestampDataSource.class.getClassLoader(), new Class<?>[] {iface},
-                new StatementHandler(statement)));
+                new StatementHandler(statement, connectionProxy)));
         }
     }
 
     private static final class StatementHandler implements InvocationHandler {
 
         private final Statement target;
+        private final Connection connectionProxy;
 
-        StatementHandler(Statement target) {
+        StatementHandler(Statement target, Connection connectionProxy) {
             this.target = target;
+            this.connectionProxy = connectionProxy;
         }
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            Object objectResult = ConnectionHandler.handleObjectMethod(proxy, target, method, args);
+            if (objectResult != ConnectionHandler.UNHANDLED) {
+                return objectResult;
+            }
+            if ("getConnection".equals(method.getName()) && (args == null || args.length == 0)) {
+                return connectionProxy;
+            }
             Object result = invokeTarget(target, method, args);
             if (result instanceof ResultSet rs) {
+                Statement stmtProxy = proxy instanceof Statement s ? s : target;
                 return Proxy.newProxyInstance(UtcTimestampDataSource.class.getClassLoader(), new Class<?>[] {ResultSet.class},
-                    new ResultSetHandler(rs));
+                    new ResultSetHandler(rs, stmtProxy));
             }
             return result;
         }
@@ -184,15 +213,24 @@ class UtcJdbcConversions {
     private static final class ResultSetHandler implements InvocationHandler {
 
         private final ResultSet target;
+        private final Statement statementProxy;
         private boolean[] timestampColumns;
         private String[] columnLabels;
 
-        ResultSetHandler(ResultSet target) {
+        ResultSetHandler(ResultSet target, Statement statementProxy) {
             this.target = target;
+            this.statementProxy = statementProxy;
         }
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            Object objectResult = ConnectionHandler.handleObjectMethod(proxy, target, method, args);
+            if (objectResult != ConnectionHandler.UNHANDLED) {
+                return objectResult;
+            }
+            if ("getStatement".equals(method.getName()) && (args == null || args.length == 0)) {
+                return statementProxy;
+            }
             if ("getObject".equals(method.getName()) && args != null && args.length == 1) {
                 if (args[0] instanceof Integer index && isTimestampColumn(index)) {
                     return target.getObject(index, LocalDateTime.class);

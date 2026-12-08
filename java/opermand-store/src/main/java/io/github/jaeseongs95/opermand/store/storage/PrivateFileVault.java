@@ -9,13 +9,16 @@ import java.nio.file.CopyOption;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.SecureRandom;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -25,7 +28,10 @@ import java.util.function.LongConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 
 /**
  * Shared owner-only private file operations backing artifact payloads, command output files, and encrypted operation attachments.
@@ -71,12 +77,118 @@ public final class PrivateFileVault {
         this.retryWait = Objects.requireNonNull(retryWait, "retryWait");
     }
 
-    /** Ensures {@code directory} exists (created owner-only if missing) and is a valid folder. */
+    /** Standard owner-only storages (POSIX permissions first, then Windows ACL). */
+    public static PrivateStorages defaultStorages() {
+        return new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+    }
+
+    /** Standard vault configured with {@link #defaultStorages()}. */
+    public static PrivateFileVault defaultVault() {
+        return new PrivateFileVault(defaultStorages());
+    }
+
+    /** Walks every existing ancestor segment from root to {@code path}, rejecting any symlink or NTFS junction. */
+    public static void requireNoLinkOrReparseInChain(Path path) throws IOException {
+        Objects.requireNonNull(path, "path");
+        Path normalized = path.toAbsolutePath().normalize();
+        Path cursor = normalized.getRoot();
+        for (Path segment : normalized) {
+            cursor = cursor == null ? segment : cursor.resolve(segment);
+            BasicFileAttributes attrs;
+            try {
+                attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            } catch (NoSuchFileException missing) {
+                break;
+            }
+            if (attrs.isSymbolicLink() || attrs.isOther()) {
+                throw new UnsafeStorageException(cursor.toString(), "symbolic link or NTFS junction is not permitted");
+            }
+        }
+    }
+
+    /** Rejects any existing symbolic link or Windows NTFS junction/reparse point at {@code path} or its ancestors. */
+    public static BasicFileAttributes requireNotLinkOrReparse(Path path) throws IOException {
+        requireNoLinkOrReparseInChain(path);
+        BasicFileAttributes attrs = Files.readAttributes(Objects.requireNonNull(path, "path"), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attrs.isSymbolicLink() || attrs.isOther()) {
+            throw new UnsafeStorageException(path.toString(), "symbolic link or NTFS junction is not permitted");
+        }
+        return attrs;
+    }
+
+    /** Verifies that {@code directory} (when present) and all existing ancestors are real directories, never symlinks or NTFS junctions. */
+    public void requireDirectoryNonLink(Path directory) throws IOException {
+        requireNoLinkOrReparseInChain(directory);
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        BasicFileAttributes attrs = requireNotLinkOrReparse(directory);
+        if (!attrs.isDirectory()) {
+            throw new UnsafeStorageException(directory.toString(), "not a directory");
+        }
+    }
+
+    /** Verifies that {@code file} and all existing ancestors are real regular entries, never symlinks, dangling links, or NTFS junctions. */
+    public void requireRegularNonLink(Path file) throws IOException {
+        requireNoLinkOrReparseInChain(file);
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UnsafeStorageException(file.toString(), "not a regular file");
+        }
+        BasicFileAttributes attrs = requireNotLinkOrReparse(file);
+        if (!attrs.isRegularFile()) {
+            throw new UnsafeStorageException(file.toString(), "not a regular file");
+        }
+    }
+
+    /** Reads a regular non-link file up to {@code maxBytes} bytes without following symlinks or NTFS junctions. */
+    public byte[] readBoundedRegularFile(Path file, int maxBytes) throws IOException {
+        requireRegularNonLink(file);
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+            long size = channel.size();
+            if (size > maxBytes) {
+                throw new IOException("File exceeds maximum allowed size (" + size + " > " + maxBytes + "): " + file.getFileName());
+            }
+            int len = (int) size;
+            byte[] out = new byte[len];
+            ByteBuffer buf = ByteBuffer.wrap(out);
+            while (buf.hasRemaining()) {
+                if (channel.read(buf) < 0) {
+                    break;
+                }
+            }
+            return buf.position() == len ? out : java.util.Arrays.copyOf(out, buf.position());
+        }
+    }
+
+    /** Atomically creates a brand-new owner-only file at {@code file} with {@code bytes}, verifying parent non-link safety. */
+    public Path createNewOwnerOnly(Path file, byte[] bytes) throws IOException {
+        Objects.requireNonNull(file, "file");
+        Objects.requireNonNull(bytes, "bytes");
+        Path absolute = file.toAbsolutePath();
+        Path parent = absolute.getParent();
+        if (parent != null) {
+            ensureDirectory(parent);
+        }
+        if (Files.exists(absolute, LinkOption.NOFOLLOW_LINKS)) {
+            throw new FileAlreadyExistsException(absolute.toString());
+        }
+        try (FileChannel channel = storages.open(absolute, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ByteBuffer buf = ByteBuffer.wrap(bytes);
+            while (buf.hasRemaining()) {
+                channel.write(buf);
+            }
+            channel.force(true);
+        }
+        return absolute;
+    }
+
+    /** Ensures {@code directory} exists (created owner-only if missing) and is a valid non-link folder. */
     public Path ensureDirectory(Path directory) throws IOException {
         Objects.requireNonNull(directory, "directory");
         if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
             storages.createFolder(directory);
         }
+        requireDirectoryNonLink(directory);
         storages.requireFolder(directory);
         return directory;
     }
@@ -124,6 +236,11 @@ public final class PrivateFileVault {
     /** Opens a private channel directly with the exact caller-supplied {@link OpenOption} set. */
     public FileChannel openChannel(Path file, Set<? extends OpenOption> options) throws IOException {
         return storages.open(Objects.requireNonNull(file, "file"), options);
+    }
+
+    /** Returns the underlying {@link PrivateStorages}. */
+    public PrivateStorages storages() {
+        return storages;
     }
 
     /**
@@ -195,6 +312,42 @@ public final class PrivateFileVault {
             } catch (FileAlreadyExistsException ex) {
                 LOG.debug("Quarantine target {} already occupied; trying next unique suffix", candidate.getFileName(), ex);
             }
+        }
+    }
+
+    /** Prepares an owner-only folder, translating storage policy failures into {@link IOException} for callers decoupled from {@code app}. */
+    public void createPrivateFolderIo(Path dir) throws IOException {
+        try {
+            storages.createFolder(dir);
+        } catch (UnsafeStorageException ex) {
+            throw new IOException(ex.getMessage(), ex);
+        }
+    }
+
+    /** Opens an owner-only channel, translating storage policy failures into {@link IOException} for callers decoupled from {@code app}. */
+    public FileChannel openPrivateIo(Path file, Set<? extends OpenOption> options) throws IOException {
+        try {
+            return storages.open(file, options);
+        } catch (UnsafeStorageException ex) {
+            throw new IOException(ex.getMessage(), ex);
+        }
+    }
+
+    /** Verifies a non-link directory, translating storage policy failures into {@link IOException}. */
+    public void requireDirectoryNonLinkIo(Path directory) throws IOException {
+        try {
+            requireDirectoryNonLink(directory);
+        } catch (UnsafeStorageException ex) {
+            throw new IOException(ex.getMessage(), ex);
+        }
+    }
+
+    /** Reads a bounded non-link regular file, translating storage policy failures into {@link IOException}. */
+    public byte[] readBoundedRegularFileIo(Path file, int maxBytes) throws IOException {
+        try {
+            return readBoundedRegularFile(file, maxBytes);
+        } catch (UnsafeStorageException ex) {
+            throw new IOException(ex.getMessage(), ex);
         }
     }
 

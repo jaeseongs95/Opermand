@@ -158,7 +158,7 @@ class KeychainCoverageTest {
         assertThat(freeCount.get()).isZero();
 
         try (Arena arena = Arena.ofConfined()) {
-            // 2. Oversized blob (> 128 KiB) -> NotFound and credFree called
+            // 2. Oversized blob (> 128 KiB) -> Unavailable (fail-closed) and credFree called
             MemorySegment oversizedCred = arena.allocate(layout);
             blobSize.set(oversizedCred, 0L, 128 * 1024 + 1);
             blobPtr.set(oversizedCred, 0L, arena.allocate(8));
@@ -167,7 +167,7 @@ class KeychainCoverageTest {
                 MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class, int.class, int.class, MemorySegment.class)
             ).bindTo(oversizedCred);
             assertThat(new WindowsCredReadKeychain(readOversized, freeStub).lookup("svc", "acct"))
-                .isInstanceOf(KeychainLookupResult.NotFound.class);
+                .isInstanceOf(KeychainLookupResult.Unavailable.class);
             assertThat(freeCount.get()).isGreaterThanOrEqualTo(1);
 
             // 3. Positive blobSize with NULL CredentialBlob pointer -> NotFound and credFree called

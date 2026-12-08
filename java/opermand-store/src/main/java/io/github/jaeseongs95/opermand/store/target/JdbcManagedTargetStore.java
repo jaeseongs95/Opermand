@@ -7,6 +7,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -22,6 +24,7 @@ import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
 import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
+import io.github.jaeseongs95.opermand.domain.target.DesktopBackend;
 import io.github.jaeseongs95.opermand.domain.target.DesktopGeometry;
 import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
 import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
@@ -48,11 +51,20 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     private record StateRow(long version, Instant updatedAt) {
     }
 
+    private static final int BATCH_SIZE = 200;
+
     private final JdbcClient jdbc;
+    private final JdbcOperations jdbcOperations;
     private final UtcTimestamps timestamps;
 
     public JdbcManagedTargetStore(JdbcClient jdbc, UtcTimestamps timestamps) {
+        this(jdbc, null, timestamps);
+    }
+
+    @Autowired
+    public JdbcManagedTargetStore(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
+        this.jdbcOperations = jdbcOperations;
         this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
     }
 
@@ -129,8 +141,8 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 String allowedRoot = rs.getString("allowed_root");
                 String windowsWorkdir = rs.getString("windows_workdir");
                 String windowsPython = rs.getString("windows_python");
-                Integer qCap = (Integer) rs.getObject("queue_capacity");
-                Integer maxConc = (Integer) rs.getObject("max_concurrency");
+                Integer qCap = readNullableInt(rs, "queue_capacity");
+                Integer maxConc = readNullableInt(rs, "max_concurrency");
 
                 WindowsRuntime windows = os == TargetOs.WINDOWS
                     ? new WindowsRuntime(
@@ -142,9 +154,9 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 DesktopSettings desktop = readDesktopSettings(
                     rs.getString("desktop_backend"),
                     rs.getInt("desktop_enabled") == 1,
-                    (Integer) rs.getObject("desktop_port"),
-                    (Integer) rs.getObject("desktop_width"),
-                    (Integer) rs.getObject("desktop_height"),
+                    readNullableInt(rs, "desktop_port"),
+                    readNullableInt(rs, "desktop_width"),
+                    readNullableInt(rs, "desktop_height"),
                     rs.getString("desktop_credential_ref")
                 );
 
@@ -183,6 +195,79 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
             .param("version", initial.version(), Types.BIGINT)
             .param("updatedAt", timestamps.write(initial.updatedAt()), Types.TIMESTAMP)
             .update();
+        if (jdbcOperations != null) {
+            jdbcOperations.batchUpdate(
+                """
+                INSERT INTO managed_profile (
+                    alias, owner_target_id, origin, host, port, username, trusted_host_key, via_alias,
+                    auth_method, key_ref, keychain_entry, workdir, access_mode, tty_mode, cert_flag,
+                    key_secret_id, password_secret_id, passphrase_secret_id, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                initial.profiles(),
+                BATCH_SIZE,
+                (ps, profile) -> {
+                    ConnectionProfile conn = profile.connection();
+                    ps.setString(1, profile.alias().value());
+                    ps.setString(2, profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null);
+                    ps.setString(3, profile.origin().name());
+                    ps.setString(4, conn.host());
+                    ps.setInt(5, conn.port());
+                    ps.setString(6, conn.user());
+                    ps.setString(7, conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null);
+                    ps.setString(8, conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null);
+                    ps.setString(9, conn.auth().name());
+                    ps.setString(10, conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null);
+                    ps.setString(11, profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null);
+                    ps.setString(12, conn.workdir() instanceof Setting.Given<String> g ? g.value() : null);
+                    ps.setString(13, conn.access().name());
+                    ps.setString(14, conn.tty().name());
+                    ps.setInt(15, profile.cert() ? 1 : 0);
+                    ps.setString(16, profile.keySecretId());
+                    ps.setString(17, profile.passwordSecretId());
+                    ps.setString(18, profile.passphraseSecretId());
+                    ps.setObject(19, timestamps.write(profile.updatedAt()), Types.TIMESTAMP);
+                }
+            );
+            jdbcOperations.batchUpdate(
+                """
+                INSERT INTO managed_target (
+                    id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag,
+                    os, posix_python, allowed_root, windows_workdir, windows_python, queue_capacity, max_concurrency,
+                    desktop_backend, desktop_enabled, desktop_port, desktop_width, desktop_height, desktop_credential_ref,
+                    updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                initial.targets(),
+                BATCH_SIZE,
+                (ps, targetRecord) -> {
+                    Target t = targetRecord.target();
+                    DesktopColumns desktop = toDesktopColumns(t.desktop());
+                    ps.setString(1, t.id().value());
+                    ps.setString(2, t.displayName().value());
+                    ps.setString(3, targetRecord.origin().name());
+                    ps.setString(4, t.readProfile().value());
+                    ps.setString(5, t.writeProfile().value());
+                    ps.setString(6, t.credentialRevision().value());
+                    ps.setInt(7, t.isEnabled() ? 1 : 0);
+                    ps.setString(8, t.os().name());
+                    ps.setString(9, t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null);
+                    ps.setString(10, t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null);
+                    ps.setString(11, t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null);
+                    ps.setString(12, t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null);
+                    ps.setObject(13, t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
+                    ps.setObject(14, t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
+                    ps.setString(15, desktop.backend());
+                    ps.setInt(16, desktop.enabled() ? 1 : 0);
+                    ps.setObject(17, desktop.port(), Types.INTEGER);
+                    ps.setObject(18, desktop.width(), Types.INTEGER);
+                    ps.setObject(19, desktop.height(), Types.INTEGER);
+                    ps.setString(20, desktop.credentialRef());
+                    ps.setObject(21, timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP);
+                }
+            );
+            return;
+        }
         for (ManagedProfileRecord profile : initial.profiles()) {
             upsertProfile(profile);
         }
@@ -429,22 +514,23 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     }
 
     private static DesktopColumns toDesktopColumns(DesktopSettings settings) {
+        DesktopBackend backend = DesktopBackend.of(settings);
         return switch (settings) {
-            case DesktopSettings.NoDesktop ignored -> new DesktopColumns("NONE", false, null, null, null, null);
+            case DesktopSettings.NoDesktop ignored -> new DesktopColumns(backend.wire(), false, null, null, null, null);
             case DesktopSettings.AttachedRfb rfb -> new DesktopColumns(
-                "RFB", rfb.enabled().isOn(), rfb.port(), rfb.geometry().width(), rfb.geometry().height(), null
+                backend.wire(), rfb.enabled().isOn(), rfb.port(), rfb.geometry().width(), rfb.geometry().height(), null
             );
             case DesktopSettings.ManagedXvnc xvnc -> new DesktopColumns(
-                "XVNC", xvnc.enabled().isOn(), null, xvnc.geometry().width(), xvnc.geometry().height(), null
+                backend.wire(), xvnc.enabled().isOn(), null, xvnc.geometry().width(), xvnc.geometry().height(), null
             );
             case DesktopSettings.Rdp rdp -> new DesktopColumns(
-                "RDP", rdp.enabled().isOn(), null, rdp.geometry().width(), rdp.geometry().height(), rdp.credentialRef().text()
+                backend.wire(), rdp.enabled().isOn(), null, rdp.geometry().width(), rdp.geometry().height(), rdp.credentialRef().text()
             );
         };
     }
 
     private static DesktopSettings readDesktopSettings(
-        String backend,
+        String backendRaw,
         boolean enabled,
         Integer port,
         Integer width,
@@ -455,13 +541,23 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         DesktopGeometry geometry = width != null && height != null
             ? new DesktopGeometry(width, height)
             : DesktopGeometry.standard();
+        DesktopBackend backend;
+        try {
+            backend = DesktopBackend.fromWire(backendRaw);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException("Unsupported stored desktop backend: " + backendRaw, ex);
+        }
         return switch (backend) {
-            case "NONE" -> new DesktopSettings.NoDesktop();
-            case "RFB" -> new DesktopSettings.AttachedRfb(toggle, port != null ? port : 5900, geometry);
-            case "XVNC" -> new DesktopSettings.ManagedXvnc(toggle, geometry);
-            case "RDP" -> new DesktopSettings.Rdp(toggle, SecretReference.parse(credentialRef), geometry);
-            default -> throw new IllegalStateException("Unsupported stored desktop backend: " + backend);
+            case NONE -> new DesktopSettings.NoDesktop();
+            case RFB -> new DesktopSettings.AttachedRfb(toggle, port != null ? port : 5900, geometry);
+            case XVNC -> new DesktopSettings.ManagedXvnc(toggle, geometry);
+            case RDP -> new DesktopSettings.Rdp(toggle, SecretReference.parse(credentialRef), geometry);
         };
+    }
+
+    private static Integer readNullableInt(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        Object raw = rs.getObject(column);
+        return raw instanceof Number n ? n.intValue() : null;
     }
 
     private static String trimSecretId(String raw) {

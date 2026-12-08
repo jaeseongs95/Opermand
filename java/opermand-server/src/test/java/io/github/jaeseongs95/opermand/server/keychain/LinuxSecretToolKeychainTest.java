@@ -71,7 +71,7 @@ class LinuxSecretToolKeychainTest {
     }
 
     @Test
-    @DisplayName("runProcess drains >128 KiB stdout and stderr streams before waitFor without pipe deadlock")
+    @DisplayName("runProcess drains >128 KiB stdout/stderr without deadlock and fails closed with Unavailable on truncation")
     void runProcessDrainsLargeStdoutAndStderrWithoutDeadlock() throws Exception {
         String javaBin = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String cp = System.getProperty("java.class.path");
@@ -81,8 +81,37 @@ class LinuxSecretToolKeychainTest {
         );
         assertThat(output.timedOut()).isFalse();
         assertThat(output.exitCode()).isZero();
-        assertThat(output.stdout().length()).isGreaterThanOrEqualTo(64 * 1024);
+        assertThat(output.truncated()).isTrue();
+        assertThat(output.stdout().length()).isEqualTo(128 * 1024);
         assertThat(output.stdout()).startsWith("OK-");
+
+        MockEnvironment env = new MockEnvironment().withProperty("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
+        LinuxSecretToolKeychain truncatedKc = new LinuxSecretToolKeychain(env, true, (cmd, t) -> output);
+        KeychainLookupResult lookup = truncatedKc.lookup("ssh-mcp", "prod");
+        assertThat(lookup).isInstanceOf(KeychainLookupResult.Unavailable.class);
+        assertThat(((KeychainLookupResult.Unavailable) lookup).reason()).contains("exceeded maximum");
+    }
+
+    @Test
+    @DisplayName("runProcess propagates DBUS_SESSION_BUS_ADDRESS into the child process environment")
+    void runProcessPropagatesDbusEnvironment() throws Exception {
+        String javaBin = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String cp = System.getProperty("java.class.path");
+        LinuxSecretToolKeychain.CommandOutput output = LinuxSecretToolKeychain.runProcess(
+            List.of(javaBin, "-cp", cp, EchoDbusMain.class.getName()),
+            5L,
+            "unix:path=/tmp/test-dbus-bus"
+        );
+        assertThat(output.timedOut()).isFalse();
+        assertThat(output.exitCode()).isZero();
+        assertThat(output.truncated()).isFalse();
+        assertThat(output.stdout().trim()).isEqualTo("unix:path=/tmp/test-dbus-bus");
+    }
+
+    public static final class EchoDbusMain {
+        public static void main(String[] args) {
+            System.out.println(System.getenv("DBUS_SESSION_BUS_ADDRESS"));
+        }
     }
 
     public static final class LoudProcessMain {

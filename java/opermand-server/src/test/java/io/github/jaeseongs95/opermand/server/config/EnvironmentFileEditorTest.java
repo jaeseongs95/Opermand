@@ -26,11 +26,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
@@ -144,7 +147,7 @@ class EnvironmentFileEditorTest {
         String updatedContent = Files.readString(envFile, StandardCharsets.UTF_8);
         assertThat(updatedContent)
             .contains("BRIDGE_ADMIN_TOKEN=super-secret-admin-token")
-            .contains("BRIDGE_DISPLAY_NAME='Updated Bridge'")
+            .contains("BRIDGE_DISPLAY_NAME=\"Updated Bridge\"")
             .contains("BRIDGE_UI_ENABLED=true")
             .doesNotContain("BRIDGE_REQUEST_CAPACITY");
 
@@ -291,10 +294,12 @@ class EnvironmentFileEditorTest {
             }
         );
         String failRev = failingReplacerEditor.get().revision();
+        assertThat(guard.hasPending()).isFalse();
         assertThatThrownBy(() -> failingReplacerEditor.save(
             "{\"expectedRevision\":\"" + failRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"ShouldNotWrite\"}}"
         )).isInstanceOf(UncheckedIOException.class);
         assertThat(Files.readString(envFile, StandardCharsets.UTF_8)).isEqualTo(original);
+        assertThat(guard.hasPending()).isFalse();
         try (var files = Files.list(root)) {
             assertThat(files.map(p -> p.getFileName().toString()).toList()).noneMatch(name -> name.contains(".tmp-"));
         }
@@ -385,10 +390,17 @@ class EnvironmentFileEditorTest {
         );
         assertThatThrownBy(bigEditor::get).isInstanceOf(UncheckedIOException.class);
 
-        Path wideEnv = Files.writeString(root.resolve("wide.env"), "BRIDGE_DISPLAY_NAME=Wide\n", StandardCharsets.UTF_8);
+        Path wideEnv = root.resolve("wide.env");
+        writePrivateEnvFile(wideEnv, "BRIDGE_DISPLAY_NAME=Wide\n");
         PosixFileAttributeView posix = Files.getFileAttributeView(wideEnv, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
         if (posix != null) {
             posix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
+        } else {
+            Process icacls = new ProcessBuilder("icacls.exe", wideEnv.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
+                .redirectErrorStream(true)
+                .start();
+            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(icacls.exitValue()).isZero();
         }
         EnvironmentFileEditor wideEditor = new EnvironmentFileEditor(
             wideEnv,
@@ -518,7 +530,7 @@ class EnvironmentFileEditorTest {
         assertThat(saved.saved()).isTrue();
         assertOwnerOnlyPermissions(overrideFile);
         String disk = Files.readString(overrideFile, StandardCharsets.UTF_8);
-        assertThat(disk).contains("BRIDGE_DISPLAY_NAME='Updated Portal'").contains("BRIDGE_TRANSFER_MAX_BYTES=1024");
+        assertThat(disk).contains("BRIDGE_DISPLAY_NAME=\"Updated Portal\"").contains("BRIDGE_TRANSFER_MAX_BYTES=1024");
         assertThat(disk).doesNotContain("BRIDGE_ADMIN_TOKEN");
     }
 
@@ -570,7 +582,7 @@ class EnvironmentFileEditorTest {
             rev = reloaded.revision();
         }
         String disk = Files.readString(envFile, StandardCharsets.UTF_8);
-        assertThat(disk).contains("BRIDGE_DISPLAY_NAME='Ops'\\'' Portal'");
+        assertThat(disk).contains("BRIDGE_DISPLAY_NAME=\"Ops' Portal\"");
     }
 
     @Test
@@ -687,6 +699,67 @@ class EnvironmentFileEditorTest {
             reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), CLOCK, MESSAGES
         );
         assertThatThrownBy(oversizedEditor::get).isInstanceOf(UncheckedIOException.class);
+
+        // Integer.MAX_VALUE cap on capacities and 64 MiB cap on BRIDGE_TRANSFER_MAX_BYTES
+        String boundRev = editor.get().revision();
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + boundRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"2147483648\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + boundRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_MAX_CONCURRENCY\":\"2147483648\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + boundRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"67108865\",\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"134217728\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+
+        // Systemd-compatible round-trip with apostrophes, double quotes, backslashes, spaces, and '#' via SecretEnvFileLoader
+        Path rtEnv = root.resolve("roundtrip-special.env");
+        writePrivateEnvFile(rtEnv, "BRIDGE_DISPLAY_NAME=Init\n");
+        EnvironmentFileEditor rtEditor = new EnvironmentFileEditor(
+            rtEnv, root.resolve("rt-bak"), SettingsKeys.loadDefault(), PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("rt-data")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), CLOCK, MESSAGES
+        );
+        String rtRev = rtEditor.get().revision();
+        EnvironmentEditorPort.EnvironmentMutationView savedSpecial = rtEditor.save(
+            "{\"expectedRevision\":\"" + rtRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_DISPLAY_NAME\":\"Ops' Portal #1 \\\"beta\\\" \\\\ node\"}}"
+        );
+        assertThat(savedSpecial.saved()).isTrue();
+        Map<String, Object> reloaded = new SecretEnvFileLoader().parseFile(rtEnv);
+        assertThat(reloaded.get("BRIDGE_DISPLAY_NAME")).isEqualTo("Ops' Portal #1 \"beta\" \\ node");
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
+    void rejectsWindowsJunctionAncestor(@TempDir Path root) throws Exception {
+        Path realDir = Files.createDirectories(root.resolve("real-env-dir"));
+        writePrivateEnvFile(realDir.resolve("opermand.env"), "BRIDGE_DISPLAY_NAME=Real\n");
+        Path junction = root.resolve("junction-env-dir");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            junction.resolve("opermand.env"),
+            root.resolve("backups-junc"),
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-junc")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
     }
 
     private static void writePrivateEnvFile(Path file, String text) throws IOException {

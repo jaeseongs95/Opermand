@@ -2,8 +2,9 @@ package io.github.jaeseongs95.opermand.app.lifecycle;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,7 @@ import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
 
 /**
@@ -34,8 +36,6 @@ public class MaintenanceService {
     private final Clock clock;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
-    private final AtomicReference<String> reservedOwner = new AtomicReference<>();
-    private final AtomicReference<BaselineSnapshot> baseline = new AtomicReference<>();
 
     @Autowired
     public MaintenanceService(MaintenanceStore store, ObjectProvider<OperationQueueView> queueViewProvider, Clock clock,
@@ -77,40 +77,36 @@ public class MaintenanceService {
 
     public Status status(String owner) {
         String normalizedOwner = normalizeOptionalOwner(owner);
-        record Row(boolean occupied, Instant reservedAt) {
+        MaintenanceStore.Reservation row = readTx.execute(tx -> store.reservation().orElse(null));
+        if (row == null) {
+            return new Status(MaintenanceState.IDLE.wireValue(), false, null, null, OWNERSHIP);
         }
-        Row row = Objects.requireNonNull(readTx.execute(tx -> new Row(store.occupied(), store.reservedAt().orElse(null))), "status");
-        if (!row.occupied()) {
-            return new Status("idle", false, null, null, OWNERSHIP);
-        }
-        String holder = reservedOwner.get();
-        String state = (normalizedOwner != null && normalizedOwner.equals(holder)) ? "reserved-by-owner" : "reserved";
-        return new Status(state, true, row.reservedAt() != null ? row.reservedAt().toEpochMilli() : null, holder, OWNERSHIP);
+        String holder = row.ownerId();
+        MaintenanceState state = (normalizedOwner != null && normalizedOwner.equals(holder))
+            ? MaintenanceState.RESERVED_BY_OWNER
+            : MaintenanceState.RESERVED;
+        return new Status(state.wireValue(), true, row.reservedAt() != null ? row.reservedAt().toEpochMilli() : null, holder, OWNERSHIP);
     }
 
     public ReserveResult reserve(String owner) {
         String validOwner = requireOwner(owner);
         Instant now = clock.instant();
-        writeTx.executeWithoutResult(tx -> store.reserve(now));
-        reservedOwner.set(validOwner);
-        baseline.set(null);
+        writeTx.executeWithoutResult(tx -> store.reserve(now, validOwner));
         return new ReserveResult(true, OWNERSHIP);
     }
 
     public CaptureResult capturePreservation(String owner) {
         String validOwner = requireOwner(owner);
-        StateCounts counts = Objects.requireNonNull(readTx.execute(tx -> {
-            if (!store.occupied()) {
-                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+        Instant capturedAt = clock.instant();
+        writeTx.executeWithoutResult(tx -> {
+            MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
+            requireMatchingOwner(row.ownerId(), validOwner);
+            StateCounts counts = currentCounts();
+            if (counts.active() > 0) {
+                throw new RequestRefusedException(OperationErrorCode.OPERATION_PRESERVATION_NOT_IDLE);
             }
-            requireMatchingOwner(validOwner);
-            OperationQueueView queue = queueViewProvider.getIfAvailable();
-            return queue != null ? queue.counts() : StateCounts.none();
-        }), "counts");
-        if (counts.active() > 0) {
-            throw new RequestRefusedException(OperationErrorCode.OPERATION_PRESERVATION_NOT_IDLE);
-        }
-        baseline.set(new BaselineSnapshot(validOwner, clock.instant(), counts));
+            store.saveBaseline(validOwner, capturedAt, encodeCounts(counts));
+        });
         return new CaptureResult(true, OWNERSHIP);
     }
 
@@ -119,20 +115,16 @@ public class MaintenanceService {
         if (!BASELINE_PRESERVATION_CONTRACT.equals(contract)) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
-        StateCounts current = Objects.requireNonNull(readTx.execute(tx -> {
-            if (!store.occupied()) {
+        return Objects.requireNonNull(readTx.execute(tx -> {
+            MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
+            if (row.baselineCapturedAt() == null || row.baselineCountsJson() == null) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
-            requireMatchingOwner(validOwner);
-            OperationQueueView queue = queueViewProvider.getIfAvailable();
-            return queue != null ? queue.counts() : StateCounts.none();
-        }), "counts");
-        BaselineSnapshot captured = baseline.get();
-        if (captured == null || !captured.owner().equals(validOwner)) {
-            throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
-        }
-        boolean matched = captured.counts().equals(current);
-        return new CompareResult(matched, contract, captured.capturedAt().toEpochMilli(), current.open(), OWNERSHIP);
+            StateCounts captured = decodeCounts(row.baselineCountsJson());
+            StateCounts current = currentCounts();
+            boolean matched = captured.equals(current);
+            return new CompareResult(matched, contract, row.baselineCapturedAt().toEpochMilli(), current.open(), OWNERSHIP);
+        }), "compare");
     }
 
     public ReleaseResult release(String owner, boolean compareRequired, String contract) {
@@ -140,27 +132,89 @@ public class MaintenanceService {
         if (contract != null && !compareRequired) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
-        if (compareRequired) {
-            String effectiveContract = contract != null ? contract : BASELINE_PRESERVATION_CONTRACT;
-            CompareResult comparison = comparePreservation(validOwner, effectiveContract);
-            if (!comparison.matched()) {
-                throw new RequestRefusedException(OperationErrorCode.OPERATION_PRESERVATION_NOT_IDLE);
-            }
+        String effectiveContract = compareRequired ? (contract != null ? contract : BASELINE_PRESERVATION_CONTRACT) : null;
+        if (compareRequired && !BASELINE_PRESERVATION_CONTRACT.equals(effectiveContract)) {
+            throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
         writeTx.executeWithoutResult(tx -> {
-            requireMatchingOwner(validOwner);
-            store.release();
+            MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
+            if (compareRequired) {
+                if (row.baselineCapturedAt() == null || row.baselineCountsJson() == null) {
+                    throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+                }
+                StateCounts captured = decodeCounts(row.baselineCountsJson());
+                StateCounts current = currentCounts();
+                if (!captured.equals(current)) {
+                    throw new RequestRefusedException(OperationErrorCode.OPERATION_PRESERVATION_NOT_IDLE);
+                }
+            }
+            store.release(validOwner);
         });
-        reservedOwner.set(null);
-        baseline.set(null);
         return new ReleaseResult(true, OWNERSHIP, contract != null ? BASELINE_PRESERVATION_CONTRACT : null);
     }
 
-    private void requireMatchingOwner(String owner) {
-        String holder = reservedOwner.get();
+    private MaintenanceStore.Reservation requireActiveOwnedReservation(String validOwner) {
+        MaintenanceStore.Reservation row = store.reservation()
+            .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED));
+        requireMatchingOwner(row.ownerId(), validOwner);
+        return row;
+    }
+
+    private StateCounts currentCounts() {
+        OperationQueueView queue = queueViewProvider.getIfAvailable();
+        return queue != null ? queue.counts() : StateCounts.none();
+    }
+
+    private static void requireMatchingOwner(String holder, String owner) {
         if (holder != null && !holder.equals(owner)) {
             throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
         }
+    }
+
+    static String encodeCounts(StateCounts counts) {
+        StringBuilder sb = new StringBuilder("{");
+        boolean first = true;
+        for (OperationState state : OperationState.values()) {
+            Integer val = counts.counts().get(state);
+            if (val == null) {
+                continue;
+            }
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append('"').append(state.name()).append("\":").append(val);
+        }
+        return sb.append('}').toString();
+    }
+
+    static StateCounts decodeCounts(String json) {
+        if (json == null || json.isBlank()) {
+            throw new IllegalStateException("Maintenance baseline counts payload is missing");
+        }
+        String trimmed = json.trim();
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
+            throw new IllegalStateException("Maintenance baseline counts payload is malformed");
+        }
+        String body = trimmed.substring(1, trimmed.length() - 1).trim();
+        if (body.isEmpty()) {
+            return StateCounts.none();
+        }
+        EnumMap<OperationState, Integer> map = new EnumMap<>(OperationState.class);
+        for (String entry : body.split(",")) {
+            int colon = entry.indexOf(':');
+            if (colon <= 0) {
+                throw new IllegalStateException("Malformed baseline entry: " + entry);
+            }
+            String rawKey = entry.substring(0, colon).trim();
+            if (rawKey.length() < 2 || rawKey.charAt(0) != '"' || rawKey.charAt(rawKey.length() - 1) != '"') {
+                throw new IllegalStateException("Malformed baseline key: " + rawKey);
+            }
+            String key = rawKey.substring(1, rawKey.length() - 1);
+            int count = Integer.parseInt(entry.substring(colon + 1).trim());
+            map.put(OperationState.valueOf(key), count);
+        }
+        return new StateCounts(map);
     }
 
     private String requireOwner(String owner) {
@@ -177,9 +231,6 @@ public class MaintenanceService {
         }
         String trimmed = owner.trim();
         return trimmed.isEmpty() || trimmed.length() > 128 ? null : trimmed;
-    }
-
-    private record BaselineSnapshot(String owner, Instant capturedAt, StateCounts counts) {
     }
 
     public record Capabilities(String ownership, String baselineComparison) {

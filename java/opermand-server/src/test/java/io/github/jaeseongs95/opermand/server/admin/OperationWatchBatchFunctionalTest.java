@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.event.ChangeWaiters;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
@@ -120,8 +122,9 @@ class OperationWatchBatchFunctionalTest {
                 postJson(http, "/api/operations/watch", deviceAuth, watchReq1)
             );
 
-            // Give the DeferredResult waiter a moment to register, then deny op1.
-            Thread.sleep(250L);
+            // Deterministic wait until DeferredResult registers in ChangeWaiters, then deny op1.
+            ChangeWaiters waiters = portal.parent().getBean(ChangeWaiters.class);
+            awaitWaiterCount(waiters, 1);
             Reply deny1 = postJson(http, "/api/" + op1.id().value() + "/deny", ownerAuth, "{\"reason\":\"rejected\"}");
             assertThat(deny1.status()).isEqualTo(200);
 
@@ -145,10 +148,12 @@ class OperationWatchBatchFunctionalTest {
                 }
                 """.formatted(op2.version());
 
+            awaitWaiterCount(waiters, 0);
+
             CompletableFuture<Reply> revokedWatch = CompletableFuture.supplyAsync(() ->
                 postJson(http, "/api/operations/watch", deviceAuth, watchReq2)
             );
-            Thread.sleep(250L);
+            awaitWaiterCount(waiters, 1);
             Reply revokeReply = postJson(http, "/api/devices/" + deviceId + "/revoke", ownerAuth, "{}");
             assertThat(revokeReply.status()).isEqualTo(200);
 
@@ -213,5 +218,16 @@ class OperationWatchBatchFunctionalTest {
         props.put("spring.datasource.username", "sa");
         props.put("spring.datasource.password", "");
         return props;
+    }
+
+    private static void awaitWaiterCount(ChangeWaiters waiters, int expected) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (waiters.waiting() == expected) {
+                return;
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2));
+        }
+        assertThat(waiters.waiting()).isEqualTo(expected);
     }
 }

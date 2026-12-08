@@ -271,5 +271,32 @@ class VaultSecretStoreTest {
         } finally {
             nestedServer.stop(0);
         }
+
+        // Rejects 3xx HTTP redirects (X-Vault-Token SSRF guard) and >MAX_RESPONSE_BYTES payloads
+        HttpServer securityServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        securityServer.createContext("/v1/secret/data/redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "http://127.0.0.1:9/leak");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        securityServer.createContext("/v1/secret/data/oversized", exchange -> {
+            byte[] huge = ("{\"data\":{\"data\":{\"value\":\"" + "A".repeat(VaultSecretStore.MAX_RESPONSE_BYTES + 128) + "\"}}}")
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, huge.length);
+            exchange.getResponseBody().write(huge);
+            exchange.close();
+        });
+        securityServer.start();
+        try (VaultSecretStore secVault = VaultSecretStore.forLoopbackHttpTest(
+            "http://127.0.0.1:" + securityServer.getAddress().getPort(), "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/redirect")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("redirect");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/oversized")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("maximum allowed size");
+        } finally {
+            securityServer.stop(0);
+        }
     }
 }

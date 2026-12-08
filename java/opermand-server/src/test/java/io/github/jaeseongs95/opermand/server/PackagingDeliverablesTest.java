@@ -179,6 +179,7 @@ class PackagingDeliverablesTest {
     void windowsInstallersUseProcrunSafePathsAndLocaleIndependentSidsOnly() throws IOException {
         String installPs1 = readRepoFile("packaging/windows/install-service.ps1");
         assertThat(installPs1).contains("prunsrv");
+        assertThat(installPs1).contains("'--StartParams=--opermand.windows-service=true'");
         assertThat(installPs1).contains("'--JvmOptions=--enable-native-access=ALL-UNNAMED'");
         assertThat(installPs1).doesNotContain("--JvmOptions=\"");
         assertThat(installPs1).doesNotContain("if (Test-Path -LiteralPath $current)");

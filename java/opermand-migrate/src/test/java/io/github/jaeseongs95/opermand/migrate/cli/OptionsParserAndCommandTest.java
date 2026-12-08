@@ -89,6 +89,10 @@ class OptionsParserAndCommandTest {
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--unknown-budget=abc"}))
             .isInstanceOf(UsageException.class)
             .hasMessageContaining("at least 1");
+
+        Path semiTarget = tempDir.resolve("bad;INIT=RUNSCRIPT");
+        assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + semiTarget}))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

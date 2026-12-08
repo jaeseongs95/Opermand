@@ -135,5 +135,22 @@ class SqlBuilderDdlTranslationTest {
         assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, "/1")).isEqualTo("/1");
         assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, "-")).isEqualTo("-");
         assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, "/")).isEqualTo("/");
+
+        assertThat(SqlBuilder.generateHistoryTimestampType(Database.SQLSERVER)).isEqualTo("DATETIME2(6)");
+        for (Database db : Database.values()) {
+            assertThat(SqlBuilder.generateHistoryTimestampType(db)).isEqualTo(SqlDataType.TIMESTAMP.forDatabase(db));
+            assertThat(SqlBuilder.generateLongText(db)).isEqualTo(SqlDataType.LONG_TEXT.forDatabase(db));
+            assertThat(SqlDataType.TIMESTAMP_6.forDatabase(db)).isNotBlank();
+            assertThat(SqlDataType.OVERSIZED_VARCHAR.forDatabase(db, "VARCHAR(4096)")).isNotBlank();
+        }
+        assertThat(SqlDataType.OVERSIZED_VARCHAR.forDatabase(Database.ORACLE)).isEqualTo("CLOB");
+        assertThat(SqlDataType.OVERSIZED_VARCHAR.forDatabase(Database.POSTGRESQL)).isNull();
+        assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, "remote_path VARCHAR(4096)")).isEqualTo("remote_path CLOB");
+        assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, "CHECK (CHAR_LENGTH(name) >= 1)"))
+                .isEqualTo("CHECK (LENGTH(name) >= 1)");
+        assertThat(SqlBuilder.translateMigrationDdl(Database.SQLSERVER, "CHECK (CHAR_LENGTH(name) >= 1)"))
+                .isEqualTo("CHECK (LEN(name) >= 1)");
+        assertThat(SqlBuilder.translateMigrationDdl(Database.DB2, "CHECK (CHAR_LENGTH(name) >= 1)"))
+                .isEqualTo("CHECK (CHARACTER_LENGTH(name USING CODEUNITS32) >= 1)");
     }
 }

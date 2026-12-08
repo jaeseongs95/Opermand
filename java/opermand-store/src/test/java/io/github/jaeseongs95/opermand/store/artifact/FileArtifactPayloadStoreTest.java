@@ -27,6 +27,8 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -520,6 +522,38 @@ class FileArtifactPayloadStoreTest {
         ArtifactId failId = ids.next();
         alwaysDenied.append(failId, 0, new byte[] {7, 8});
         assertRefused(() -> alwaysDenied.quarantine(failId), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("an unprivileged Windows NTFS junction (mklink /J) as artifacts root or payload entry is refused with ARTIFACT_STORAGE_UNSAFE")
+    void ntfsJunctionRootAndEntryAreRefused(@TempDir Path dir) throws Exception {
+        Path realRoot = Files.createDirectory(dir.resolve("real-root"));
+        Path junctionRoot = dir.resolve("artifacts");
+        Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionRoot.toString(), realRoot.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p1.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p1.exitValue()).isZero();
+
+        FileArtifactPayloadStore junctionRootStore = storeIn(dir);
+        assertRefused(junctionRootStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> junctionRootStore.append(ids.next(), 0, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+
+        Path cleanDir = Files.createDirectory(dir.resolve("clean"));
+        FileArtifactPayloadStore cleanStore = storeIn(cleanDir);
+        cleanStore.stored();
+        Path outside = Files.createDirectory(cleanDir.resolve("outside"));
+        ArtifactId jId = ids.next();
+        Path junctionEntry = cleanDir.resolve("artifacts").resolve(jId.value());
+        Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionEntry.toString(), outside.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p2.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p2.exitValue()).isZero();
+
+        assertRefused(cleanStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> cleanStore.open(jId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
     }
 
     private FileArtifactPayloadStore storeIn(Path dir) {

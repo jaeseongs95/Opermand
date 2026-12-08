@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.store.output;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.slf4j.Logger;
@@ -9,7 +10,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.output.OutputId;
-import io.github.jaeseongs95.opermand.app.output.OutputLookup;
 import io.github.jaeseongs95.opermand.app.output.OutputManifest;
 import io.github.jaeseongs95.opermand.app.output.OutputManifestStore;
 import io.github.jaeseongs95.opermand.app.output.OutputPayloadStore;
@@ -83,8 +83,13 @@ public class OutputStartupCheck {
     }
 
     private void quarantineOrphans(Instant now) {
-        for (OutputId id : payloads.stored()) {
-            if (manifests.find(id, now) instanceof OutputLookup.Missing) {
+        Set<OutputId> stored = payloads.stored();
+        if (stored.isEmpty()) {
+            return;
+        }
+        Set<OutputId> known = manifests.knownIds(stored, now);
+        for (OutputId id : stored) {
+            if (!known.contains(id)) {
                 try {
                     payloads.quarantine(id);
                 } catch (RequestRefusedException e) {

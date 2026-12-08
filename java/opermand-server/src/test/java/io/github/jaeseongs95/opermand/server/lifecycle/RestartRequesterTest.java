@@ -78,6 +78,10 @@ class RestartRequesterTest {
 
         assertThat(lifecycle.isReady()).isFalse();
         lifecycle.onApplicationReady();
+        assertThat(lifecycle.isReady()).isFalse();
+        assertThat(guard.hasPending()).isTrue();
+
+        lifecycle.markPortalReady();
         assertThat(lifecycle.isReady()).isTrue();
         assertThat(guard.hasPending()).isFalse();
 

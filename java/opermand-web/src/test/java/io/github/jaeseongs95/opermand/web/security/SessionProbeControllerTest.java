@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -23,7 +24,18 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.web.csrf.DefaultCsrfToken;
 
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
+import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.domain.target.Target;
+import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
+import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 
 class SessionProbeControllerTest {
 
@@ -605,6 +617,61 @@ class SessionProbeControllerTest {
         assertThat(r8.stepUpFresh()).isTrue();
         var r12 = new SessionProbeController.SessionProbeResponse("token", true, "Bridge", "prod", true, "csrf", true, 900L, 1800L, 86400L, "2026-12-02T04:00:00Z", "2026-12-03T04:00:00Z");
         assertThat(r12.maxLifetimeSeconds()).isEqualTo(86400L);
+    }
+
+    @Test
+    @DisplayName("GET /api/session computes multiTarget dynamically from live ConfiguredTargets instead of stale startup settings")
+    void probeReflectsLiveConfiguredTargetsMultiTarget() {
+        BrowserSessionAdapter adapter = new BrowserSessionAdapter(Clock.fixed(BASE_TIME, ZoneOffset.UTC));
+        WebSecuritySettings staticSingle = new WebSecuritySettings(
+            AdminAuthMode.TOKEN,
+            SecretValue.of("mcp-token-0123456789"),
+            SecretValue.of(ADMIN_TOKEN),
+            "https://admin.opermand.test",
+            "",
+            "",
+            null,
+            "",
+            null,
+            "Opermand Test",
+            "prod",
+            false
+        );
+        List<Target> liveTargets = new ArrayList<>();
+        liveTargets.add(dummyTarget("t1"));
+        ConfiguredTargets configuredTargets = () -> List.copyOf(liveTargets);
+        SessionProbeController controller = new SessionProbeController(
+            staticSingle, adapter, null, null, null, providerOf(configuredTargets)
+        );
+
+        MockHttpSession session = new MockHttpSession();
+        adapter.markAuthenticated(session, BASE_TIME);
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/session");
+        req.setSession(session);
+
+        assertThat(controller.probe(req, ownerAuth()).multiTarget()).isFalse();
+        liveTargets.add(dummyTarget("t2"));
+        assertThat(controller.probe(req, ownerAuth()).multiTarget()).isTrue();
+        liveTargets.remove(1);
+        assertThat(controller.probe(req, ownerAuth()).multiTarget()).isFalse();
+    }
+
+    private static Target dummyTarget(String id) {
+        return new Target(
+            new TargetId(id),
+            new TargetDisplayName(id),
+            new ProfileAlias("ro"),
+            new ProfileAlias("rw"),
+            new ProfileAlias("rev1"),
+            Toggle.ON,
+            TargetOs.LINUX,
+            WindowsRuntime.none(),
+            Setting.unset(),
+            new CapacityOverride.Inherited(),
+            new CapacityOverride.Inherited(),
+            new DesktopSettings.NoDesktop(),
+            Setting.unset()
+        );
     }
 
     private static <T> org.springframework.beans.factory.ObjectProvider<T> providerOf(T instance) {

@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.store.output;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -33,6 +34,9 @@ interface CommandOutputRowRepository extends CrudRepository<CommandOutputRow, St
     List<CommandOutputRow> findByStateNotAndExpiresAtLessThanEqual(OutputState state, Instant now);
 
     List<CommandOutputRow> findByState(OutputState state);
+
+    @Query("SELECT id FROM command_output WHERE id IN (:ids)")
+    List<String> findExistingIds(@Param("ids") Collection<String> ids);
 
     Optional<CommandOutputRow> findByExecutionId(String executionId);
 

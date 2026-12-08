@@ -298,12 +298,13 @@ class GracefulShutdownDrainTest {
         };
 
         ClaimStore blockingClaims = mock(ClaimStore.class);
-        when(blockingClaims.claim(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+        when(blockingClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
             claimEntered.countDown();
             if (!allowClaimProceed.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError("allowClaimProceed latch timed out");
             }
-            return new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed(claimedOp);
+            return (java.util.function.Supplier<io.github.jaeseongs95.opermand.app.journal.ClaimResult>) () ->
+                new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed(claimedOp);
         });
 
         TaskExecutor asyncExecutor = task -> {
@@ -361,10 +362,10 @@ class GracefulShutdownDrainTest {
         CountDownLatch stuckClaimEntered = new CountDownLatch(1);
         CountDownLatch releaseStuckClaim = new CountDownLatch(1);
         ClaimStore stuckClaims = mock(ClaimStore.class);
-        when(stuckClaims.claim(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+        when(stuckClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
             stuckClaimEntered.countDown();
             releaseStuckClaim.await(5, TimeUnit.SECONDS);
-            return new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Contended();
+            return (java.util.function.Supplier<io.github.jaeseongs95.opermand.app.journal.ClaimResult>) io.github.jaeseongs95.opermand.app.journal.ClaimResult.Contended::new;
         });
         OperationScheduler oneClaimScheduler = mock(OperationScheduler.class);
         when(oneClaimScheduler.select(any()))

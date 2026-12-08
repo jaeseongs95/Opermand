@@ -68,5 +68,21 @@ class JdbcMaintenanceStoreTest {
         assertThat(store.occupied()).isFalse();
         store.reserve(T2);
         assertThat(store.occupied()).isTrue();
+        store.release();
+        assertThat(store.occupied()).isFalse();
+
+        // Persist owner and preservation baseline across reads; enforce owner check on atomic release
+        store.reserve(T1, "alice");
+        assertThat(store.reservation()).contains(new io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore.Reservation(
+            T1, "alice", null, null));
+        store.saveBaseline("alice", T2, "{}");
+        assertThat(store.reservation()).contains(new io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore.Reservation(
+            T1, "alice", T2, "{}"));
+        assertThatThrownBy(() -> savepoints.run(() -> store.saveBaseline("bob", T2, "{}")))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
+        assertThatThrownBy(() -> savepoints.run(() -> store.release("bob")))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
+        store.release("alice");
+        assertThat(store.occupied()).isFalse();
     }
 }

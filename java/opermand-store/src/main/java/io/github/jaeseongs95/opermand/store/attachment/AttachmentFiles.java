@@ -2,9 +2,14 @@ package io.github.jaeseongs95.opermand.store.attachment;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HashSet;
@@ -19,6 +24,7 @@ import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentUnreadableException;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
@@ -37,6 +43,7 @@ public class AttachmentFiles {
     private static final String QUARANTINE_FOLDER = "quarantine";
     private static final Pattern BUCKET_NAME = Pattern.compile("[a-f0-9]{2}");
     private static final Pattern ID_NAME = Pattern.compile("[a-f0-9]{48}");
+    static final int MAX_ATTACHMENT_BLOB_BYTES = 128 * 1024 * 1024;
 
     private final StorageRoots roots;
     private final PrivateFileVault vault;
@@ -75,21 +82,26 @@ public class AttachmentFiles {
         }
     }
 
-    /** Reads all bytes of the attachment blob; missing file raises {@link AttachmentUnreadableException.Reason#MISSING_FILE}. */
+    /** Reads all bytes of the attachment blob with non-link verification and bounded channel read; missing file raises {@link AttachmentUnreadableException.Reason#MISSING_FILE}. */
     public byte[] read(AttachmentId id, AttachmentRole role) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(role, "role");
         Path file = pathOf(id);
+        Path bucket = file.getParent();
         try {
-            if (!Files.exists(file)) {
+            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                 throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.MISSING_FILE,
                     "Attachment file is missing: " + id.value());
             }
-            return Files.readAllBytes(file);
+            if (bucket != null) {
+                vault.requireDirectoryNonLink(bucket);
+            }
+            vault.requireRegularNonLink(file);
+            return vault.readBoundedRegularFile(file, MAX_ATTACHMENT_BLOB_BYTES);
         } catch (NoSuchFileException e) {
             throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.MISSING_FILE,
                 "Attachment file is missing: " + id.value(), e);
-        } catch (IOException e) {
+        } catch (UnsafeStorageException | IOException e) {
             throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.IO_ERROR,
                 "Attachment file could not be read: " + id.value(), e);
         }
@@ -109,23 +121,31 @@ public class AttachmentFiles {
     public Set<AttachmentId> storedFilesOlderThan(Instant cutoff) {
         Objects.requireNonNull(cutoff, "cutoff");
         Path root = roots.attachments();
-        if (!Files.isDirectory(root)) {
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
             return Set.of();
         }
         Set<AttachmentId> found = new HashSet<>();
         try (Stream<Path> buckets = Files.list(root)) {
             for (Path bucket : buckets.toList()) {
                 Path bucketName = bucket.getFileName();
-                if (bucketName == null || !BUCKET_NAME.matcher(bucketName.toString()).matches() || !Files.isDirectory(bucket)) {
+                if (bucketName == null || !BUCKET_NAME.matcher(bucketName.toString()).matches()) {
+                    continue;
+                }
+                BasicFileAttributes bucketAttrs = Files.readAttributes(bucket, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!bucketAttrs.isDirectory() || bucketAttrs.isSymbolicLink() || bucketAttrs.isOther()) {
                     continue;
                 }
                 try (Stream<Path> entries = Files.list(bucket)) {
                     for (Path entry : entries.toList()) {
                         Path entryName = entry.getFileName();
-                        if (entryName == null || !ID_NAME.matcher(entryName.toString()).matches() || !Files.isRegularFile(entry)) {
+                        if (entryName == null || !ID_NAME.matcher(entryName.toString()).matches()) {
                             continue;
                         }
-                        Instant modified = Files.getLastModifiedTime(entry).toInstant();
+                        BasicFileAttributes entryAttrs = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                        if (!entryAttrs.isRegularFile() || entryAttrs.isSymbolicLink() || entryAttrs.isOther()) {
+                            continue;
+                        }
+                        Instant modified = entryAttrs.lastModifiedTime().toInstant();
                         if (!modified.isAfter(cutoff)) {
                             found.add(new AttachmentId(entryName.toString()));
                         }
@@ -144,7 +164,7 @@ public class AttachmentFiles {
         Path source = pathOf(id);
         Path quarantineDir = roots.attachments().resolve(QUARANTINE_FOLDER);
         try {
-            if (!Files.exists(source)) {
+            if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) {
                 return;
             }
             vault.quarantineUnique(source, quarantineDir, id.value());

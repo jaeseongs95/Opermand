@@ -29,6 +29,7 @@ import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * {@link EnvironmentPostProcessor} that loads editable runtime overrides from
@@ -82,11 +83,18 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
     public void loadInto(ConfigurableEnvironment environment, Path overrideFile) {
         Objects.requireNonNull(environment, "environment");
         Objects.requireNonNull(overrideFile, "overrideFile");
+        try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(overrideFile);
+        } catch (IOException | UnsafeStorageException ex) {
+            throw new IllegalStateException("Runtime override file link chain is unsafe: " + overrideFile, ex);
+        }
         if (!Files.exists(overrideFile, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        if (Files.isSymbolicLink(overrideFile) || !Files.isRegularFile(overrideFile, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Runtime override file must be a regular non-symlink file: " + overrideFile);
+        try {
+            new PrivateFileVault(privateStorages).requireRegularNonLink(overrideFile);
+        } catch (IOException | UnsafeStorageException ex) {
+            throw new IllegalStateException("Runtime override file must be a regular non-symlink file: " + overrideFile, ex);
         }
         byte[] raw = readBoundedOwnerOnly(overrideFile);
         Map<String, String> parsed = EnvironmentFileEditor.parseEnv(new String(raw, StandardCharsets.UTF_8));

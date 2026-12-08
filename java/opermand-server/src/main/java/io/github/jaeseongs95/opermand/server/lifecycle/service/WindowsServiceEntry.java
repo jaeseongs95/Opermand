@@ -1,12 +1,17 @@
 package io.github.jaeseongs95.opermand.server.lifecycle.service;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
+
+import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 
 /**
  * Apache Commons Daemon {@code procrun} {@code jvm}-mode entry point for running Opermand as a Windows Service.
@@ -26,10 +31,12 @@ public class WindowsServiceEntry {
 
     private static final AtomicReference<WindowsServiceEntry> ACTIVE = new AtomicReference<>();
     private static final AtomicBoolean SERVICE_MODE = new AtomicBoolean(false);
+    private static final AtomicReference<ServiceRunner> DEFAULT_RUNNER = new AtomicReference<>(WindowsServiceEntry::startDefaultPortal);
 
     private final ServiceRunner runner;
     private final CountDownLatch startedLatch = new CountDownLatch(1);
     private final CountDownLatch stopLatch = new CountDownLatch(1);
+    private final CountDownLatch stoppedLatch = new CountDownLatch(1);
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public WindowsServiceEntry(ServiceRunner runner) {
@@ -41,18 +48,41 @@ public class WindowsServiceEntry {
         return SERVICE_MODE.get();
     }
 
-    /** Static entry point invoked by procrun {@code --StartMethod=start}. */
+    /** Static entry point invoked by procrun {@code --StartMethod=start} or service-mode launcher. */
     public static void start(String[] args) throws Exception {
+        boolean autoRegistered = false;
         WindowsServiceEntry entry = ACTIVE.get();
         if (entry == null) {
-            throw new IllegalStateException("No WindowsServiceEntry runner has been registered");
+            WindowsServiceEntry defaultEntry = new WindowsServiceEntry(DEFAULT_RUNNER.get());
+            if (ACTIVE.compareAndSet(null, defaultEntry)) {
+                entry = defaultEntry;
+                autoRegistered = true;
+            } else {
+                entry = ACTIVE.get();
+            }
         }
         SERVICE_MODE.set(true);
         try {
             entry.startBlocking(args);
         } finally {
             SERVICE_MODE.set(false);
+            if (autoRegistered) {
+                ACTIVE.compareAndSet(entry, null);
+            }
         }
+    }
+
+    static void setDefaultRunnerForTest(ServiceRunner runner) {
+        DEFAULT_RUNNER.set(runner != null ? runner : WindowsServiceEntry::startDefaultPortal);
+    }
+
+    private static AutoCloseable startDefaultPortal(String[] args) {
+        return new PortalServerApplication().start(
+            args,
+            Map.of("opermand.lifecycle.exit-jvm-on-shutdown", "false"),
+            Map.of(),
+            Map.of()
+        );
     }
 
     /** Static entry point invoked by procrun {@code --StopMethod=stop}. */
@@ -74,6 +104,21 @@ public class WindowsServiceEntry {
         AutoCloseable handle = runner.start(safeArgs);
         running.set(true);
         startedLatch.countDown();
+        Thread shutdownHook = new CustomizableThreadFactory("opermand-win-service-shutdown").newThread(() -> {
+            signalStop();
+            try {
+                stoppedLatch.await(15L, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        boolean hookRegistered = false;
+        try {
+            Runtime.getRuntime().addShutdownHook(shutdownHook);
+            hookRegistered = true;
+        } catch (IllegalStateException shutdownInProgress) {
+            signalStop();
+        }
         try {
             stopLatch.await();
         } catch (InterruptedException ex) {
@@ -86,6 +131,14 @@ public class WindowsServiceEntry {
                     handle.close();
                 } catch (Exception ex) {
                     LOG.warn("Error closing service handle during Windows service shutdown", ex);
+                }
+            }
+            stoppedLatch.countDown();
+            if (hookRegistered) {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException shutdownInProgress) {
+                    LOG.debug("Skipping shutdown hook removal while JVM shutdown is active: {}", shutdownInProgress.getMessage());
                 }
             }
         }

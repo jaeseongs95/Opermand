@@ -96,7 +96,7 @@ class StartupRecoveryTest {
             .enqueue(new StartAuthority.Owner(), NOW);
 
         org.mockito.Mockito.doReturn(List.of(queued)).when(restart).recoverAfterRestart(NOW);
-        when(queueView.inStates(any(), any(), anyInt())).thenReturn(List.of(queued));
+        when(queueView.fetchInStates(any(), any(), anyInt())).thenReturn(() -> List.of(queued));
 
         assertThat(startup.recover()).containsExactly(queued);
         verify(events).changed(queued);

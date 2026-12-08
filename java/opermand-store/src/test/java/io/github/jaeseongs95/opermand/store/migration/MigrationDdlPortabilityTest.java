@@ -28,10 +28,10 @@ class MigrationDdlPortabilityTest {
     private static final Pattern ANY_TIMESTAMP = Pattern.compile("(?i)\\bTIMESTAMP(?:\\s*\\(\\s*6\\s*\\))?");
 
     @Test
-    @DisplayName("V1..V14 scripts translate cleanly for all seven Database dialects without altering raw script digests")
+    @DisplayName("V1..V19 scripts translate cleanly for all seven Database dialects without altering raw script digests")
     void translatesAllExpandScriptsAcrossSevenDialects() {
         List<MigrationScript> scripts = MigrationScript.load(Phase.EXPAND.location());
-        assertThat(scripts).hasSize(18);
+        assertThat(scripts).hasSize(19);
 
         for (MigrationScript script : scripts) {
             String rawText = script.text("TEXT");
@@ -55,12 +55,23 @@ class MigrationDdlPortabilityTest {
                         if (script.file().startsWith("V4__")) {
                             assertThat(translated).contains("\"POSITION\"");
                         }
+                        if (script.file().startsWith("V1__")) {
+                            assertThat(translated).contains("CLOB");
+                            assertThat(translated).contains("LENGTH(target_revision)");
+                        }
                     }
                     case SQLSERVER -> {
                         assertThat(ADD_COLUMN.matcher(unquotedAndNoStrings).find())
                             .as("SQL Server must not keep ADD COLUMN in " + script.file()).isFalse();
                         assertThat(ANY_TIMESTAMP.matcher(unquotedAndNoStrings).find())
                             .as("SQL Server must use DATETIME2(6) instead of TIMESTAMP in " + script.file()).isFalse();
+                        if (script.file().startsWith("V1__")) {
+                            assertThat(translated).contains("LEN(target_revision)");
+                            assertThat(translated).contains("CREATE UNIQUE INDEX uq_operation_ready_sequence ON operation (ready_sequence) WHERE ready_sequence IS NOT NULL");
+                        }
+                        if (script.file().startsWith("V2__")) {
+                            assertThat(translated).contains("CREATE UNIQUE INDEX uq_artifact_owner_key ON artifact (owner_id, operation_key) WHERE owner_id IS NOT NULL AND operation_key IS NOT NULL");
+                        }
                         if (script.file().startsWith("V7__")) {
                             assertThat(translated).contains("ALTER TABLE operation_result ADD exec_connected_at DATETIME2(6) NULL");
                         }
@@ -92,7 +103,19 @@ class MigrationDdlPortabilityTest {
                             assertThat(translated).contains("\"position\"");
                         }
                     }
-                    case H2, DB2 -> {
+                    case DB2 -> {
+                        if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
+                            assertThat(translated).contains("\"SCOPE\"");
+                        }
+                        if (script.file().startsWith("V1__")) {
+                            assertThat(translated).contains("CHARACTER_LENGTH(target_revision USING CODEUNITS32)");
+                            assertThat(translated).contains("CREATE UNIQUE INDEX uq_operation_ready_sequence ON operation (ready_sequence) EXCLUDE NULL KEYS");
+                        }
+                        if (script.file().startsWith("V4__")) {
+                            assertThat(translated).contains("\"POSITION\"");
+                        }
+                    }
+                    case H2 -> {
                         if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
                             assertThat(translated).contains("\"SCOPE\"");
                         }
@@ -127,7 +150,7 @@ class MigrationDdlPortabilityTest {
     void h2ExecutesTranslatedDdlAndUnquotedQueries() {
         DataSource db = freshDatabase();
         MigrationRunner runner = new MigrationRunner(CLOCK, db);
-        assertThat(runner.run(Phase.EXPAND)).isEqualTo(18);
+        assertThat(runner.run(Phase.EXPAND)).isEqualTo(19);
 
         JdbcTemplate jdbc = new JdbcTemplate(db);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM storage_budget WHERE scope = 'ARTIFACT'", Long.class)).isEqualTo(1L);
@@ -138,7 +161,9 @@ class MigrationDdlPortabilityTest {
     private static String translateScript(Database db, String script) {
         StringBuilder out = new StringBuilder();
         for (String statement : MigrationRunner.splitStatements(script)) {
-            out.append(SqlBuilder.translateMigrationDdl(db, statement)).append(";\n");
+            for (String translated : SqlBuilder.translateMigrationStatements(db, statement)) {
+                out.append(translated).append(";\n");
+            }
         }
         return out.toString();
     }

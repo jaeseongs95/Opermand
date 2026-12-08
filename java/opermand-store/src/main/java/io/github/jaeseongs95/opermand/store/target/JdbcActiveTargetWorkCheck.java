@@ -7,7 +7,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
 import io.github.jaeseongs95.opermand.app.target.ActiveTargetWorkCheck;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
@@ -40,14 +39,7 @@ public class JdbcActiveTargetWorkCheck implements ActiveTargetWorkCheck {
             .param("targetId", targetId.value(), Types.VARCHAR)
             .query(Long.class)
             .single();
-        long openLeases = 0L;
-        if (desktopLeases != null) {
-            for (DesktopLeaseRecord lease : desktopLeases.listOpen()) {
-                if (targetId.equals(lease.targetId())) {
-                    openLeases++;
-                }
-            }
-        }
+        long openLeases = desktopLeases != null ? desktopLeases.countOpenForTarget(targetId) : 0L;
         return new TargetBusyStatus(activeOps != null ? activeOps : 0L, openLeases);
     }
 }

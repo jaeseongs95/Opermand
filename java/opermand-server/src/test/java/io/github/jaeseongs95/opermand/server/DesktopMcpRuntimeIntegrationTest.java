@@ -315,23 +315,6 @@ class DesktopMcpRuntimeIntegrationTest {
             Clock clock,
             DesktopRuntimeSettings settings
         ) {
-            TargetSource rfbEnabledTargetSource = id -> {
-                TargetLookup lookup = targetSource.lookup(id);
-                if (lookup instanceof TargetLookup.Found found && "default".equals(id.value())) {
-                    Target orig = found.target().target();
-                    Target withRfb = new Target(
-                        orig.id(), orig.displayName(), orig.readProfile(), orig.writeProfile(),
-                        orig.credentialRevision(), orig.enabled(), orig.os(), orig.windows(),
-                        orig.posixPython(), orig.queueCapacity(), orig.maxConcurrency(),
-                        new DesktopSettings.AttachedRfb(Toggle.ON, 5901, DesktopGeometry.standard())
-                    );
-                    ResolvedTarget origResolved = found.target();
-                    return new TargetLookup.Found(new ResolvedTarget(
-                        withRfb, origResolved.reader(), origResolved.writer(), origResolved.revision(), origResolved.connection()
-                    ));
-                }
-                return lookup;
-            };
             RfbClientPort fakeRfb = new RfbClientPort() {
                 private boolean closed;
 
@@ -367,7 +350,7 @@ class DesktopMcpRuntimeIntegrationTest {
             };
             DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
                 leaseService,
-                rfbEnabledTargetSource,
+                targetSource,
                 (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
                     @Override
                     public int localPort() {

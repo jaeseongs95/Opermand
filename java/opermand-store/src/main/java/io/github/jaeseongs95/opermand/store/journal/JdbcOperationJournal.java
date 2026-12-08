@@ -65,15 +65,26 @@ public class JdbcOperationJournal implements OperationJournal {
 
     @Override
     public JournalInsert accept(NewOperation spec, Admission admission, OperationId id, Instant at, PreparedOperationAttachments prepared, Runnable beforeInsert) {
+        return acceptDeferred(spec, admission, id, at, prepared, beforeInsert).get();
+    }
+
+    @Override
+    public Supplier<JournalInsert> acceptDeferred(NewOperation spec, Admission admission, OperationId id, Instant at, PreparedOperationAttachments prepared,
+                                                  Runnable beforeInsert) {
         Optional<OperationRow> known = operations.findByRequestKey(spec.requestKey().value());
         if (known.isPresent()) {
-            return answerFor(known.orElseThrow(), spec);
+            OperationRow row = known.orElseThrow();
+            if (!spec.contractDigest().hex().equals(row.contractDigest())) {
+                throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
+            }
+            OperationStorage.LoadedOperation raw = storage.fetchRaw(row);
+            return () -> new JournalInsert.Existing(storage.hydrate(raw));
         }
         Long place = admission instanceof Admission.Queue ? operations.maxReadySequence() + 1 : null;
         beforeInsert.run();
         Operation created = Operation.admit(spec, id, at, admission);
         storage.insertNew(created, place, prepared);
-        return new JournalInsert.Inserted(created);
+        return () -> new JournalInsert.Inserted(created);
     }
 
     @Override
@@ -132,13 +143,5 @@ public class JdbcOperationJournal implements OperationJournal {
     @Override
     public List<OperationEvent> events(OperationId id) {
         return events.findByOperationIdOrderByVersionAsc(id.value()).stream().map(row -> new OperationEvent(row.version(), row.state(), row.occurredAt())).toList();
-    }
-
-    private JournalInsert answerFor(OperationRow row, NewOperation spec) {
-        Operation stored = storage.load(row);
-        if (!stored.hasContract(spec.contractDigest())) {
-            throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
-        }
-        return new JournalInsert.Existing(stored);
     }
 }

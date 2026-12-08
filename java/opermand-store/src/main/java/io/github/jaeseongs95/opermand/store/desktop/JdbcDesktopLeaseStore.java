@@ -75,6 +75,12 @@ public class JdbcDesktopLeaseStore implements DesktopLeaseStore {
     }
 
     @Override
+    public long countOpenForTarget(TargetId targetId) {
+        Objects.requireNonNull(targetId, "targetId");
+        return rows.countByTargetIdAndState(targetId.value(), DesktopLeaseState.OPEN);
+    }
+
+    @Override
     public long countOpen() {
         return rows.countByState(DesktopLeaseState.OPEN);
     }

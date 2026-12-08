@@ -144,7 +144,7 @@ class OperationIntakeTest {
 
         when(journal.fetchByRequestKey(spec.requestKey())).thenReturn(Optional::empty);
         when(judge.judge(spec, TARGET)).thenReturn(review);
-        when(journal.accept(eq(spec), eq(review), eq(OP_ID), eq(NOW), any(), any())).thenReturn(new JournalInsert.Inserted(pending));
+        when(journal.acceptDeferred(eq(spec), eq(review), eq(OP_ID), eq(NOW), any(), any())).thenReturn(() -> new JournalInsert.Inserted(pending));
 
         OperationIntake simple = new OperationIntake(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler,
             ConcurrencyLimits.defaults(), gate, audit, outcomes, writes, CLOCK);
@@ -181,7 +181,7 @@ class OperationIntakeTest {
         Operation differentWinner = Operation.admit(differentSpec, OP_ID, NOW, review);
 
         when(judge.judge(spec, TARGET)).thenReturn(review);
-        when(journal.accept(eq(spec), eq(review), eq(OP_ID), eq(NOW), any(), any())).thenThrow(new DuplicateKeyException("dup"));
+        when(journal.acceptDeferred(eq(spec), eq(review), eq(OP_ID), eq(NOW), any(), any())).thenThrow(new DuplicateKeyException("dup"));
 
         // 1. Winner vanished / ready_sequence collision -> OPERATION_VERSION_CONFLICT
         when(journal.fetchByRequestKey(spec.requestKey())).thenReturn(Optional::empty).thenReturn(Optional::empty);

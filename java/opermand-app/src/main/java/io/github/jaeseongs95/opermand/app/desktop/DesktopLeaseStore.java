@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
 
 /**
  * Storage port for persistent {@code desktop_lease} rows (stage 4 design B-13). Implementations declare no transaction boundary (Principles 4.4).
@@ -29,4 +30,15 @@ public interface DesktopLeaseStore {
     List<DesktopLeaseRecord> listOpen();
 
     long countOpen();
+
+    /** Counts currently open desktop leases bound to {@code targetId}. */
+    default long countOpenForTarget(TargetId targetId) {
+        long count = 0L;
+        for (DesktopLeaseRecord lease : listOpen()) {
+            if (targetId.equals(lease.targetId())) {
+                count++;
+            }
+        }
+        return count;
+    }
 }

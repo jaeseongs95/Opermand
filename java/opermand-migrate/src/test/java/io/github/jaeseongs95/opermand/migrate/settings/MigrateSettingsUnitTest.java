@@ -62,6 +62,17 @@ class MigrateSettingsUnitTest {
         Files.writeString(plan.out(), "# edited by operator\n", StandardCharsets.UTF_8);
         assertThat(writer.probe(plan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
         assertThat(writer.write(plan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
+
+        Path injectedPath = (Path) java.lang.reflect.Proxy.newProxyInstance(
+            Path.class.getClassLoader(),
+            new Class<?>[] {Path.class},
+            (proxy, method, args) -> switch (method.getName()) {
+                case "toAbsolutePath" -> proxy;
+                case "toString" -> "bad\ndata";
+                default -> null;
+            });
+        SettingsPlan injectedDirPlan = new SettingsPlanner().plan(envFile, tempDir.resolve("bad-out.env"), injectedPath);
+        assertThat(injectedDirPlan.hasProblems()).isTrue();
     }
 
     @Test

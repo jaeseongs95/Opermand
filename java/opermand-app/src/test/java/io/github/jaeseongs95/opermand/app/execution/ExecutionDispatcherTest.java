@@ -126,21 +126,21 @@ class ExecutionDispatcherTest {
         assertThat(dispatcher.step()).isFalse();
 
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, 1L));
-        when(claims.claim(eq(OP_1), eq(1L), any(), any())).thenThrow(new DuplicateKeyException("dup"));
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any())).thenThrow(new DuplicateKeyException("dup"));
         assertThat(dispatcher.step()).isTrue();
 
-        when(claims.claim(eq(OP_1), eq(1L), any(), any()))
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any()))
             .thenThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT));
         assertThat(dispatcher.step()).isTrue();
 
-        when(claims.claim(eq(OP_1), eq(1L), any(), any()))
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any()))
             .thenThrow(new RequestRefusedException(RequestErrorCode.OPERATIONS_UNAVAILABLE));
         assertThatThrownBy(dispatcher::step)
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(RequestErrorCode.OPERATIONS_UNAVAILABLE);
 
-        when(claims.claim(eq(OP_1), eq(1L), any(), any())).thenReturn(new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any())).thenReturn(() -> new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
         assertThat(dispatcher.step()).isFalse();
     }
 
@@ -155,7 +155,7 @@ class ExecutionDispatcherTest {
             }
             return new SchedulingDecision.Idle();
         });
-        when(claims.claim(eq(OP_1), eq(1L), any(), any())).thenReturn(new ClaimResult.NotQueued());
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any())).thenReturn(ClaimResult.NotQueued::new);
 
         ExecutionDispatcher dispatcher = createDispatcher(Runnable::run, List.of());
         dispatcher.open();
@@ -195,7 +195,7 @@ class ExecutionDispatcherTest {
 
         // TERMINATING -> settles as CANCELLED
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
-        when(claims.claim(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(new ClaimResult.Claimed(starting));
+        when(claims.claimDeferred(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(() -> new ClaimResult.Claimed(starting));
         when(journal.find(OP_1)).thenReturn(Optional.of(terminating));
         when(writes.store(any(), eq(terminating.version()))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -245,7 +245,7 @@ class ExecutionDispatcherTest {
 
         // Missing operation during settle
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
-        when(claims.claim(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(new ClaimResult.Claimed(starting));
+        when(claims.claimDeferred(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(() -> new ClaimResult.Claimed(starting));
         when(journal.find(OP_1)).thenReturn(Optional.empty());
         createDispatcher(Runnable::run, List.of(runner)).open();
         verify(writes, never()).store(any(), anyLong());

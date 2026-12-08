@@ -32,6 +32,7 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
@@ -160,13 +161,26 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
             if (read.size() > limits.maxOutputBytes()) {
                 throw damaged(id, "the spool is larger than an output may be");
             }
-            ByteBuffer bytes = ByteBuffer.allocate((int) read.size());
-            while (bytes.hasRemaining()) {
-                if (read.channel().read(bytes) < 0) {
+            StreamDigest streamDigest = StreamDigest.sha256();
+            ByteBuffer buffer = ByteBuffer.allocate(65536);
+            long totalRead = 0L;
+            while (totalRead < read.size()) {
+                buffer.clear();
+                long remaining = read.size() - totalRead;
+                if (remaining < buffer.capacity()) {
+                    buffer.limit((int) remaining);
+                }
+                int n = read.channel().read(buffer);
+                if (n < 0) {
                     throw damaged(id, "the spool ended before its size");
                 }
+                if (n == 0) {
+                    continue;
+                }
+                streamDigest.update(buffer.array(), 0, n);
+                totalRead += n;
             }
-            return digester.digest(bytes.array());
+            return streamDigest.finishSha256();
         } catch (IOException e) {
             throw new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, e);
         }

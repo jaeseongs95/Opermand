@@ -9,9 +9,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.util.ClassUtils;
 
+import io.github.jaeseongs95.opermand.app.capacity.CapacityService;
 import io.github.jaeseongs95.opermand.app.lifecycle.StartupProtection;
 import io.github.jaeseongs95.opermand.app.lifecycle.StartupStep;
 import io.github.jaeseongs95.opermand.app.recovery.StartupRecovery;
+import io.github.jaeseongs95.opermand.app.target.TargetManagementService;
 
 /**
  * The start-up steps of the whole product in the order {@code StartupSequence} runs them: the guard of the stores, then the reconciliation of the file stores
@@ -30,6 +32,12 @@ class StartupOrderTest {
     @Test
     @DisplayName("in the product the guard of the stores runs first, the reconciliation of the stores second, and the recovery of the journal, which opens the dispatcher, last")
     void theProductStartsTheStoresBeforeItOpensTheDispatcher() {
-        assertThat(steps).containsExactly(StartupProtection.class, StorageStartup.class, StartupRecovery.class);
+        assertThat(steps).containsExactly(
+            TargetManagementService.class,
+            CapacityService.class,
+            StartupProtection.class,
+            StorageStartup.class,
+            StartupRecovery.class
+        );
     }
 }

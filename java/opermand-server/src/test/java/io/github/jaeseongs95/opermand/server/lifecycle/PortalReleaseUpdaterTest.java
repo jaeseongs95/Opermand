@@ -16,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -613,9 +614,71 @@ class PortalReleaseUpdaterTest {
             Path backupPath = jarDir.resolve("opermand.jar.bak." + FIXED_CLOCK.instant().getEpochSecond());
             Files.deleteIfExists(backupPath);
             scheduledTask.get().run();
-            assertThat(guard.hasPending()).isFalse();
+            assertThat(guard.hasPending()).isTrue();
         } finally {
             refusedServer.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("protects current backup during clock regression, preserves marker if rollback fails, and rejects pinned-host ports/userInfo")
+    void protectsBackupOnClockRegressionPreservesMarkerOnRollbackFailureAndRejectsUnsafeUri(@TempDir Path root) throws Exception {
+        // 1. Pinned host URI rejects non-443 ports and userInfo
+        assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(
+            URI.create("https://github.com:8443/jaeseongs95/Opermand/releases/download/v4.3.5/opermand-server.jar"), null))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo(SelfUpdateReason.RELEASE_HOST_REJECTED.code());
+        assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(
+            URI.create("https://user@github.com/jaeseongs95/Opermand/releases/download/v4.3.5/opermand-server.jar"), null))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo(SelfUpdateReason.RELEASE_HOST_REJECTED.code());
+
+        // 2. Clock regression does not prune the newly created backupJar
+        Path libDir = Files.createDirectories(root.resolve("lib-clock"));
+        Files.writeString(libDir.resolve("opermand.jar.bak.5000"), "old1", StandardCharsets.UTF_8);
+        Files.writeString(libDir.resolve("opermand.jar.bak.4000"), "old2", StandardCharsets.UTF_8);
+        Path newBackup = Files.writeString(libDir.resolve("opermand.jar.bak.1000"), "current", StandardCharsets.UTF_8);
+        PortalReleaseUpdater.pruneOldBackups(libDir, "opermand.jar", 2, newBackup);
+        assertThat(Files.exists(newBackup)).isTrue();
+        assertThat(Files.exists(libDir.resolve("opermand.jar.bak.5000"))).isTrue();
+        assertThat(Files.exists(libDir.resolve("opermand.jar.bak.4000"))).isFalse();
+
+        // 3. Rollback failure preserves pending marker so next boot can recover
+        Path jarDir = Files.createDirectories(root.resolve("lib-rb"));
+        Path dataDir = Files.createDirectories(root.resolve("data-rb"));
+        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar-bytes".getBytes(StandardCharsets.UTF_8));
+        byte[] newJarBytes = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
+        String newSha = StreamDigest.sha256().update(newJarBytes).finishSha256().hex();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/download/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, (newSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/download/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, newJarBytes));
+        server.start();
+        try {
+            StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+            PortalReleaseUpdater updater = new PortalReleaseUpdater(
+                refresh -> available("3.3.0", "3.4.0"),
+                reason -> {
+                    try {
+                        Files.deleteIfExists(jarDir.resolve("opermand.jar.bak." + FIXED_CLOCK.instant().getEpochSecond()));
+                    } catch (IOException ignored) {
+                    }
+                    return new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("maintenance"));
+                },
+                new RestartGate(List.of()),
+                guard,
+                SupervisorKind.SYSTEMD,
+                immediateScheduler(),
+                FIXED_CLOCK,
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                currentJar,
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/download/")
+            );
+            updater.triggerUpdate("v3.4.0");
+            assertThat(guard.hasPending()).isTrue();
+        } finally {
+            server.stop(0);
         }
     }
 

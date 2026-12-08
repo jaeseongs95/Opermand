@@ -34,32 +34,58 @@ class MaintenanceServiceTest {
     private static final Clock CLOCK = Clock.fixed(T0, ZoneOffset.UTC);
 
     private static final class MemoryMaintenanceStore implements MaintenanceStore {
-        private Instant reservedAt;
+        private Reservation current;
 
         @Override
         public boolean occupied() {
-            return reservedAt != null;
+            return current != null;
         }
 
         @Override
         public Optional<Instant> reservedAt() {
-            return Optional.ofNullable(reservedAt);
+            return Optional.ofNullable(current).map(Reservation::reservedAt);
+        }
+
+        @Override
+        public Optional<Reservation> reservation() {
+            return Optional.ofNullable(current);
         }
 
         @Override
         public void reserve(Instant at) {
-            if (reservedAt != null) {
+            reserve(at, null);
+        }
+
+        @Override
+        public void reserve(Instant at, String ownerId) {
+            if (current != null) {
                 throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
             }
-            this.reservedAt = at;
+            this.current = new Reservation(at, ownerId, null, null);
+        }
+
+        @Override
+        public void saveBaseline(String ownerId, Instant capturedAt, String countsJson) {
+            if (current == null || (current.ownerId() != null && !current.ownerId().equals(ownerId))) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            this.current = new Reservation(current.reservedAt(), current.ownerId(), capturedAt, countsJson);
         }
 
         @Override
         public void release() {
-            if (reservedAt == null) {
+            if (current == null) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
-            this.reservedAt = null;
+            this.current = null;
+        }
+
+        @Override
+        public void release(String ownerId) {
+            if (current == null || (current.ownerId() != null && !current.ownerId().equals(ownerId))) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            this.current = null;
         }
     }
 
@@ -165,8 +191,14 @@ class MaintenanceServiceTest {
         MaintenanceService nullQueueService = new MaintenanceService(store, (OperationQueueView) null, CLOCK);
         nullQueueService.reserve("carol");
         assertThat(nullQueueService.capturePreservation("carol").captured()).isTrue();
-        assertThat(nullQueueService.comparePreservation("carol", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isTrue();
-        MaintenanceService.ReleaseResult plainRelease = nullQueueService.release("carol", false, null);
+        // Simulated restart with a new MaintenanceService instance retains persisted owner & baseline
+        MaintenanceService restarted = new MaintenanceService(store, queue, CLOCK);
+        assertThat(restarted.status("carol").status()).isEqualTo(MaintenanceState.RESERVED_BY_OWNER.wireValue());
+        assertThat(restarted.status("dave").status()).isEqualTo(MaintenanceState.RESERVED.wireValue());
+        assertThat(restarted.comparePreservation("carol", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isTrue();
+        assertThatThrownBy(() -> restarted.release("dave", true, MaintenanceService.BASELINE_PRESERVATION_CONTRACT))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
+        MaintenanceService.ReleaseResult plainRelease = restarted.release("carol", false, null);
         assertThat(plainRelease.released()).isTrue();
         assertThat(plainRelease.comparisonContract()).isNull();
     }

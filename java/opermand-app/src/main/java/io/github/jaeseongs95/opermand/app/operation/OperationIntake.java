@@ -217,7 +217,7 @@ public class OperationIntake {
         }
         JournalInsert inserted;
         try {
-            inserted = Objects.requireNonNull(writeTx.execute(status -> journal.accept(spec, admission, id, at, prepared, room)), "insert");
+            inserted = Objects.requireNonNull(writeTx.execute(status -> journal.acceptDeferred(spec, admission, id, at, prepared, room)), "insert").get();
         } catch (DuplicateKeyException e) {
             attachments.discard(prepared);
             // The write transaction rolled back cleanly (PostgreSQL-safe, no 25P02): check whether a peer won the request_key or ready_sequence in a fresh read-only transaction.

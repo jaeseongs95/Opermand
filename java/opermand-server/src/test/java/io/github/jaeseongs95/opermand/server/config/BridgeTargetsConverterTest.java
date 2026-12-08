@@ -8,10 +8,14 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
+import io.github.jaeseongs95.opermand.domain.target.DesktopGeometry;
+import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
 import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
+import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 
@@ -119,5 +123,72 @@ class BridgeTargetsConverterTest {
             """);
         assertThat(withNulls.targets()).hasSize(1);
         assertThat(withNulls.targets().get(0).windows().python()).isEqualTo(Setting.given(new WindowsPythonExecutable("C:\\Python312\\python.exe")));
+        assertThat(withNulls.targets().get(0).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
+    }
+
+    @Test
+    @DisplayName("strictly binds desktop blocks for rfb, xvnc, rdp, none, and null, and rejects invalid desktop configurations")
+    void bindsAndValidatesDesktopSettings() {
+        ConfiguredTargetList parsed = converter.convert("""
+            [
+              {
+                "id": "linux-rfb",
+                "readProfile": "ro",
+                "writeProfile": "rw",
+                "os": "linux",
+                "desktop": {"backend": "rfb", "enabled": true, "port": 5901, "width": 1280, "height": 720}
+              },
+              {
+                "id": "linux-xvnc",
+                "readProfile": "ro",
+                "writeProfile": "rw",
+                "os": "linux",
+                "desktop": {"backend": "xvnc", "enabled": false, "width": 1920, "height": 1080}
+              },
+              {
+                "id": "win-rdp",
+                "readProfile": "ro",
+                "writeProfile": "rw",
+                "os": "windows",
+                "desktop": {"backend": "rdp", "enabled": true, "credentialRef": "secret://file/rdp-cred"}
+              },
+              {
+                "id": "none-explicit",
+                "readProfile": "ro",
+                "writeProfile": "rw",
+                "desktop": {"backend": "none"}
+              },
+              {
+                "id": "null-desktop",
+                "readProfile": "ro",
+                "writeProfile": "rw",
+                "desktop": null
+              }
+            ]
+            """);
+        assertThat(parsed.targets().get(0).desktop())
+            .isEqualTo(new DesktopSettings.AttachedRfb(Toggle.ON, 5901, new DesktopGeometry(1280, 720)));
+        assertThat(parsed.targets().get(1).desktop())
+            .isEqualTo(new DesktopSettings.ManagedXvnc(Toggle.OFF, new DesktopGeometry(1920, 1080)));
+        assertThat(parsed.targets().get(2).desktop())
+            .isEqualTo(new DesktopSettings.Rdp(Toggle.ON, SecretReference.parse("secret://file/rdp-cred"), DesktopGeometry.standard()));
+        assertThat(parsed.targets().get(3).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
+        assertThat(parsed.targets().get(4).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
+
+        assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"desktop\":\"bad\"}]"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"desktop\":{\"backend\":\"rfb\"}}]"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("requires port");
+        assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"desktop\":{\"backend\":\"rfb\",\"port\":5900,\"width\":1280}}]"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("width and desktop.height");
+        assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"os\":\"windows\",\"desktop\":{\"backend\":\"xvnc\"}}]"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"os\":\"linux\",\"desktop\":{\"backend\":\"rdp\",\"credentialRef\":\"secret://file/x\"}}]"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"desktop\":{\"backend\":\"none\",\"unknown\":1}}]"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Unknown field");
     }
 }

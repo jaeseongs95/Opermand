@@ -244,7 +244,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                     command.windowsPython(),
                     command.queueCapacity(),
                     command.maxConcurrency(),
-                    new DesktopSettings.NoDesktop()
+                    command.desktop() != null ? command.desktop() : new DesktopSettings.NoDesktop()
                 );
                 validateResolvedTarget(target, profileMap);
 

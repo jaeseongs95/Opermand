@@ -269,6 +269,58 @@ class ChunkedAeadCodecEdgeCasesTest {
                     .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class, e -> assertThat(e.reason()).isEqualTo(Reason.TRUNCATED_FRAME));
         }
 
+        // 5. readRange prevents signed long overflow near Long.MAX_VALUE
+        try (FileChannel ch = FileChannel.open(partialFile, StandardOpenOption.READ)) {
+            assertThatThrownBy(() -> codec.readRange(ch, Scope.ARTIFACT, FILE_ID, Long.MAX_VALUE - 2L, 10))
+                    .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class, e -> assertThat(e.reason()).isEqualTo(Reason.TRUNCATED_FRAME));
+        }
+
+        // 6. Finalized writeAll stream seals total length and detects whole-chunk, empty-seal, and tampered-seal truncation
+        Path finalized = dir.resolve("finalized.bin");
+        byte[] twoFull = new byte[ChunkedAeadCodec.CHUNK_PLAIN_BYTES * 2];
+        twoFull[0] = 5;
+        twoFull[twoFull.length - 1] = 9;
+        try (FileChannel ch = FileChannel.open(finalized, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            codec.writeAll(ch, Scope.OUTPUT_OUT, FILE_ID, twoFull, new byte[0]);
+            assertThatThrownBy(() -> codec.append(ch, Scope.OUTPUT_OUT, FILE_ID, twoFull.length, new byte[] {1}))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> codec.truncate(ch, Scope.OUTPUT_OUT, FILE_ID, 10L))
+                    .isInstanceOf(IllegalStateException.class);
+        }
+        byte[] finalizedRaw = Files.readAllBytes(finalized);
+        // Strip the trailing 32-byte FINAL seal frame -> rejected as truncated or auth failure
+        Path missingSeal = Files.write(dir.resolve("missing-seal.bin"),
+                java.util.Arrays.copyOf(finalizedRaw, finalizedRaw.length - ChunkedAeadCodec.FRAME_OVERHEAD_BYTES));
+        try (FileChannel ch = FileChannel.open(missingSeal, StandardOpenOption.READ)) {
+            assertThatThrownBy(() -> codec.plaintextLength(ch, Scope.OUTPUT_OUT, FILE_ID))
+                    .isInstanceOf(CorruptedEncryptedPayloadException.class);
+        }
+        // Strip an entire full chunk while leaving header + seal intact -> seal AAD mismatch (AUTH_FAILED)
+        Path droppedChunk = dir.resolve("dropped-chunk.bin");
+        byte[] truncatedPlusSeal = new byte[finalizedRaw.length - (int) ChunkedAeadCodec.FULL_FRAME_BYTES];
+        int copyHead = finalizedRaw.length - (int) ChunkedAeadCodec.FULL_FRAME_BYTES - ChunkedAeadCodec.FRAME_OVERHEAD_BYTES;
+        System.arraycopy(finalizedRaw, 0, truncatedPlusSeal, 0, copyHead);
+        System.arraycopy(finalizedRaw, finalizedRaw.length - ChunkedAeadCodec.FRAME_OVERHEAD_BYTES, truncatedPlusSeal, copyHead, ChunkedAeadCodec.FRAME_OVERHEAD_BYTES);
+        Files.write(droppedChunk, truncatedPlusSeal);
+        try (FileChannel ch = FileChannel.open(droppedChunk, StandardOpenOption.READ)) {
+            assertThatThrownBy(() -> codec.plaintextLength(ch, Scope.OUTPUT_OUT, FILE_ID))
+                    .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class, e -> assertThat(e.reason()).isEqualTo(Reason.AUTH_FAILED));
+        }
+
+        // 7. Empty finalized writeAll has valid seal, and stripping it fails
+        Path emptyFinalized = dir.resolve("empty-finalized.bin");
+        try (FileChannel ch = FileChannel.open(emptyFinalized, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            codec.writeAll(ch, Scope.OUTPUT_OUT, FILE_ID, new byte[0], new byte[0]);
+            assertThat(codec.plaintextLength(ch, Scope.OUTPUT_OUT, FILE_ID)).isZero();
+        }
+        byte[] emptyRaw = Files.readAllBytes(emptyFinalized);
+        Path emptyNoSeal = Files.write(dir.resolve("empty-no-seal.bin"),
+                java.util.Arrays.copyOf(emptyRaw, emptyRaw.length - ChunkedAeadCodec.FRAME_OVERHEAD_BYTES));
+        try (FileChannel ch = FileChannel.open(emptyNoSeal, StandardOpenOption.READ)) {
+            assertThatThrownBy(() -> codec.plaintextLength(ch, Scope.OUTPUT_OUT, FILE_ID))
+                    .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class, e -> assertThat(e.reason()).isEqualTo(Reason.TRUNCATED_FRAME));
+        }
+
         // 5. Unexpected EOF during readFullyAt (channel reports header size larger than readable bytes)
         try (FileChannel raw = FileChannel.open(fullFile, StandardOpenOption.READ)) {
             FileChannel eofChannel = new EofOnReadFileChannel(raw);

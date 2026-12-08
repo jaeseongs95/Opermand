@@ -70,6 +70,14 @@ val uiPlaywrightTest = tasks.register<Test>("uiPlaywrightTest") {
     }
 }
 
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.add("-Xlint:-restricted")
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
+
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName = "opermand-server.jar"
     manifest {

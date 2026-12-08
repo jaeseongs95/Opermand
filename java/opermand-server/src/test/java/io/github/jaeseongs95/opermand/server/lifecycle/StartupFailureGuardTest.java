@@ -1,14 +1,19 @@
 package io.github.jaeseongs95.opermand.server.lifecycle;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class StartupFailureGuardTest {
 
@@ -69,5 +74,26 @@ class StartupFailureGuardTest {
         assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.200"))).isFalse();
         assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.300"))).isTrue();
         assertThat(Files.exists(latestBak)).isTrue();
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on pending marker target or backup ancestors")
+    void rejectsWindowsJunctionInMarkerPaths(@TempDir Path dir) throws Exception {
+        Path realDir = Files.createDirectories(dir.resolve("real"));
+        Path target = Files.writeString(realDir.resolve("opermand.env"), "A=1", StandardCharsets.UTF_8);
+        Path backup = Files.writeString(realDir.resolve("opermand.env.bak"), "A=0", StandardCharsets.UTF_8);
+        Path junction = dir.resolve("junction-dir");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        StartupFailureGuard guard = new StartupFailureGuard(dir.resolve("data"));
+        assertThatThrownBy(() -> guard.writePending(junction.resolve("opermand.env"), backup))
+            .isInstanceOf(UncheckedIOException.class);
+        assertThatThrownBy(() -> guard.writePending(target, junction.resolve("opermand.env.bak")))
+            .isInstanceOf(UncheckedIOException.class);
     }
 }

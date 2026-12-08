@@ -9,13 +9,15 @@ import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
-import java.util.function.Consumer;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainCredentialProvider;
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
@@ -110,13 +112,8 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         }
     }
 
-    static SymbolLookup libraryLookup(String name, Arena arena) throws Throwable {
-        MethodHandle mh = MethodHandles.lookup().findStatic(
-            SymbolLookup.class,
-            "libraryLookup",
-            MethodType.methodType(SymbolLookup.class, String.class, Arena.class)
-        );
-        return (SymbolLookup) mh.invoke(name, arena);
+    static SymbolLookup libraryLookup(String name, Arena arena) {
+        return SymbolLookup.libraryLookup(name, arena);
     }
 
     static MethodHandle downcallHandle(
@@ -124,33 +121,39 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         MemorySegment symbol,
         FunctionDescriptor descriptor,
         Linker.Option... options
-    ) throws Throwable {
-        MethodHandle mh = MethodHandles.lookup().findVirtual(
-            Linker.class,
-            "downcallHandle",
-            MethodType.methodType(MethodHandle.class, MemorySegment.class, FunctionDescriptor.class, Linker.Option[].class)
-        );
-        return (MethodHandle) mh.asFixedArity().invoke(linker, symbol, descriptor, options);
+    ) {
+        return linker.downcallHandle(symbol, descriptor, options);
     }
 
-    static MemorySegment reinterpretSegment(MemorySegment segment, long newSize, Arena arena) throws Throwable {
-        MethodHandle mh = MethodHandles.lookup().findVirtual(
-            MemorySegment.class,
-            "reinterpret",
-            MethodType.methodType(MemorySegment.class, long.class, Arena.class, Consumer.class)
-        );
-        return (MemorySegment) mh.invoke(segment, newSize, arena, null);
+    static MemorySegment reinterpretSegment(MemorySegment segment, long newSize, Arena arena) {
+        return segment.reinterpret(newSize, arena, null);
     }
 
     @Override
     public KeychainLookupResult lookup(String service, String account) {
         Objects.requireNonNull(service, "service");
         Objects.requireNonNull(account, "account");
+        if (!isSafeTargetComponent(service) || !isSafeTargetComponent(account)) {
+            return new KeychainLookupResult.Unavailable("Invalid Windows keychain attribute value");
+        }
         KeychainLookupResult first = readTarget(service + "/" + account);
         if (first instanceof KeychainLookupResult.NotFound) {
             return readTarget(service + ":" + account);
         }
         return first;
+    }
+
+    private static boolean isSafeTargetComponent(String value) {
+        if (value.isBlank()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x20 || c == 0x7f) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private KeychainLookupResult readTarget(String targetName) {
@@ -176,7 +179,11 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             try {
                 MemorySegment cred = reinterpretSegment(credRawPtr, CREDENTIAL_W_LAYOUT.byteSize(), arena);
                 int blobSize = (int) BLOB_SIZE_HANDLE.get(cred, 0L);
-                if (blobSize <= 0 || blobSize > MAX_CREDENTIAL_BLOB_BYTES) {
+                if (blobSize < 0 || blobSize > MAX_CREDENTIAL_BLOB_BYTES) {
+                    return new KeychainLookupResult.Unavailable(
+                        "Windows Credential blob size out of bounds (" + blobSize + " bytes)");
+                }
+                if (blobSize == 0) {
                     return new KeychainLookupResult.NotFound();
                 }
                 MemorySegment blobPtr = (MemorySegment) BLOB_PTR_HANDLE.get(cred, 0L);
@@ -202,6 +209,13 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     }
 
     static MemorySegment allocateWideString(Arena arena, String value) {
+        Objects.requireNonNull(value, "value");
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x20 || c == 0x7f) {
+                throw new IllegalArgumentException("Windows Credential target name must not contain NUL or control characters");
+            }
+        }
         byte[] utf16 = (value + "\0").getBytes(StandardCharsets.UTF_16LE);
         MemorySegment segment = arena.allocate(utf16.length, 2);
         segment.copyFrom(MemorySegment.ofArray(utf16));
@@ -209,9 +223,10 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     }
 
     static String decodeCredentialBlob(byte[] bytes) {
-        String text = looksLikeUtf16Le(bytes)
-            ? new String(bytes, StandardCharsets.UTF_16LE)
-            : new String(bytes, StandardCharsets.UTF_8);
+        if (bytes == null || bytes.length == 0) {
+            return "";
+        }
+        String text = decodeLossless(bytes);
         int end = text.length();
         while (end > 0 && text.charAt(end - 1) == '\0') {
             end--;
@@ -219,15 +234,41 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         return text.substring(0, end);
     }
 
-    private static boolean looksLikeUtf16Le(byte[] bytes) {
-        if (bytes.length < 2 || (bytes.length & 1) != 0) {
-            return false;
+    private static String decodeLossless(byte[] bytes) {
+        if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
+            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
         }
+        if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
+            return new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
+        }
+        if ((bytes.length & 1) != 0) {
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+        boolean hasNul = false;
+        boolean allAscii = true;
         for (byte b : bytes) {
             if (b == 0) {
-                return true;
+                hasNul = true;
+            }
+            if ((b & 0x80) != 0) {
+                allAscii = false;
             }
         }
-        return false;
+        if (hasNul) {
+            return new String(bytes, StandardCharsets.UTF_16LE);
+        }
+        if (allAscii) {
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+        // Even-length non-ASCII without 0x00 bytes: distinguish UTF-8 vs UTF-16LE (e.g., Hangul U+AC00..D7AF).
+        CharsetDecoder strictUtf8 = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        try {
+            CharBuffer decoded = strictUtf8.decode(ByteBuffer.wrap(bytes));
+            return decoded.toString();
+        } catch (CharacterCodingException notUtf8) {
+            return new String(bytes, StandardCharsets.UTF_16LE);
+        }
     }
 }

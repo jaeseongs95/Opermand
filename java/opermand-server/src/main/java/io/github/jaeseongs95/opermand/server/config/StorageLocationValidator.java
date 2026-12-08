@@ -53,12 +53,31 @@ public class StorageLocationValidator {
     }
 
     /**
+     * Validates a raw {@code BRIDGE_DATA_DIR} string before path resolution so UNC or Win32 device paths are
+     * rejected before any OS filesystem or SMB lookup.
+     */
+    public CheckResult validate(String rawDataDir) {
+        if (rawDataDir == null || rawDataDir.isBlank()) {
+            throw new IllegalArgumentException("BRIDGE_DATA_DIR must not be blank");
+        }
+        String trimmed = rawDataDir.trim();
+        if (isUncOrDevicePath(trimmed)) {
+            throw new UnsafeStorageException(trimmed, "UNC network share and Win32 device paths are not permitted for BRIDGE_DATA_DIR");
+        }
+        return validate(Path.of(trimmed));
+    }
+
+    /**
      * Validates that {@code dataDir} resides on a filesystem supporting POSIX or ACL views.
      *
      * @throws UnsafeStorageException when the filesystem cannot be probed or supports neither {@code posix} nor {@code acl}
      */
     public CheckResult validate(Path dataDir) {
         Objects.requireNonNull(dataDir, "dataDir");
+        String raw = dataDir.toString();
+        if (isUncOrDevicePath(raw)) {
+            throw new UnsafeStorageException(raw, "UNC network share and Win32 device paths are not permitted for BRIDGE_DATA_DIR");
+        }
         Path anchor = nearestExisting(dataDir);
         FileStore store;
         try {
@@ -100,6 +119,22 @@ public class StorageLocationValidator {
             return true;
         }
         return lower.startsWith("nfs") || lower.startsWith("smb") || lower.startsWith("cifs");
+    }
+
+    static boolean isUncOrDevicePath(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) {
+            return false;
+        }
+        String p = rawPath.trim();
+        if (p.length() >= 2) {
+            char c0 = p.charAt(0);
+            char c1 = p.charAt(1);
+            if ((c0 == '\\' || c0 == '/') && (c1 == '\\' || c1 == '/')) {
+                return true;
+            }
+        }
+        String upper = p.toUpperCase(Locale.ROOT).replace('/', '\\');
+        return upper.startsWith("\\\\?\\UNC\\") || upper.startsWith("\\\\.\\");
     }
 
     private static Path nearestExisting(Path path) {

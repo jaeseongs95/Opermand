@@ -530,6 +530,11 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
     }
 
     @Override
+    public boolean hasActiveTransfers() {
+        return artifacts.countActiveTransfers() > 0L;
+    }
+
+    @Override
     public List<ChunkDigest> chunks(ArtifactId id) {
         return chunks.findByArtifactIdOrderByChunkNo(id.value()).stream().map(mapper::toChunk).toList();
     }

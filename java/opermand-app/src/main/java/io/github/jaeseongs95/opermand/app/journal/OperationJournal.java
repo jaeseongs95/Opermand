@@ -45,6 +45,16 @@ public interface OperationJournal {
         return accept(spec, admission, id, at, beforeInsert);
     }
 
+    /**
+     * Performs intake DB checks/insert inside the caller's write transaction and returns a supplier that hydrates any pre-existing operation's
+     * attachments outside the transaction.
+     */
+    default Supplier<JournalInsert> acceptDeferred(NewOperation spec, Admission admission, OperationId id, Instant at, PreparedOperationAttachments prepared,
+                                                   Runnable beforeInsert) {
+        JournalInsert inserted = accept(spec, admission, id, at, prepared, beforeInsert);
+        return () -> inserted;
+    }
+
     /** {@code Optional} here has the one meaning "no such operation". */
     Optional<Operation> find(OperationId id);
 

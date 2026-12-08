@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.app.journal;
 
 import java.time.Instant;
+import java.util.function.Supplier;
 
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
@@ -20,4 +21,13 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 public interface ClaimStore {
 
     ClaimResult claim(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at);
+
+    /**
+     * Performs all claim SQL mutations inside the caller's write transaction and returns a supplier that hydrates the claimed {@code Operation}'s
+     * encrypted attachments outside the transaction.
+     */
+    default Supplier<ClaimResult> claimDeferred(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
+        ClaimResult result = claim(id, expectedVersion, limits, at);
+        return () -> result;
+    }
 }

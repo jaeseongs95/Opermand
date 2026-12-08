@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.store.journal;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -74,15 +77,54 @@ public class JdbcOperationQueueView implements OperationQueueView {
         }
         Map<TargetId, Integer> activeByTarget = new HashMap<>();
         Map<TargetId, Instant> lastStartedAt = new HashMap<>();
-        for (String target : targets) {
-            activeByTarget.put(new TargetId(target), (int) operations.countByTargetIdAndStateIn(target, OperationStorage.ACTIVE_STATES));
-            operations.findFirstByTargetIdAndStartedAtIsNotNullOrderByStartedAtDesc(target).ifPresent(row -> lastStartedAt.put(new TargetId(target), row.startedAt()));
-        }
         Set<FenceKey> fenced = new HashSet<>();
-        for (QueuedOperation entry : queued) {
-            if (entry.conflictKey() instanceof ConflictKey.Of key
-                && fences.countHolders(entry.targetId().value(), entry.targetRevision().hex(), digester.digestUtf8(key.value()).hex()) > 0) {
-                fenced.add(new FenceKey(entry.targetId(), entry.targetRevision(), key.value()));
+        if (!targets.isEmpty()) {
+            List<String> targetList = List.copyOf(targets);
+            List<String> activeStateNames = OperationStorage.ACTIVE_STATES.stream().map(OperationState::name).toList();
+            for (int start = 0; start < targetList.size(); start += 500) {
+                List<String> slice = targetList.subList(start, Math.min(start + 500, targetList.size()));
+                jdbc.sql("SELECT target_id, COUNT(*) AS cnt FROM operation WHERE target_id IN (:targets) AND state IN (:states) GROUP BY target_id")
+                    .param("targets", slice)
+                    .param("states", activeStateNames)
+                    .query(rs -> {
+                        activeByTarget.put(new TargetId(rs.getString("target_id")), Math.toIntExact(rs.getLong("cnt")));
+                    });
+                jdbc.sql("SELECT target_id, MAX(started_at) AS max_started_at FROM operation WHERE started_at IS NOT NULL AND target_id IN (:targets) GROUP BY target_id")
+                    .param("targets", slice)
+                    .query(rs -> {
+                        LocalDateTime maxStarted = rs.getObject("max_started_at", LocalDateTime.class);
+                        if (maxStarted != null) {
+                            lastStartedAt.put(new TargetId(rs.getString("target_id")), maxStarted.toInstant(ZoneOffset.UTC));
+                        }
+                    });
+            }
+            Set<String> conflictHashes = new LinkedHashSet<>();
+            for (QueuedOperation entry : queued) {
+                if (entry.conflictKey() instanceof ConflictKey.Of key) {
+                    conflictHashes.add(digester.digestUtf8(key.value()).hex());
+                }
+            }
+            if (!conflictHashes.isEmpty()) {
+                record HeldFence(String targetId, String revision, String hash) {
+                }
+                Set<HeldFence> heldFences = new HashSet<>();
+                List<String> hashList = List.copyOf(conflictHashes);
+                for (int start = 0; start < hashList.size(); start += 500) {
+                    List<String> slice = hashList.subList(start, Math.min(start + 500, hashList.size()));
+                    jdbc.sql("SELECT target_id, target_revision, conflict_digest FROM operation_fence WHERE conflict_digest IN (:hashes)")
+                        .param("hashes", slice)
+                        .query(rs -> {
+                            heldFences.add(new HeldFence(rs.getString("target_id"), rs.getString("target_revision"), rs.getString("conflict_digest")));
+                        });
+                }
+                for (QueuedOperation entry : queued) {
+                    if (entry.conflictKey() instanceof ConflictKey.Of key) {
+                        String hash = digester.digestUtf8(key.value()).hex();
+                        if (heldFences.contains(new HeldFence(entry.targetId().value(), entry.targetRevision().hex(), hash))) {
+                            fenced.add(new FenceKey(entry.targetId(), entry.targetRevision(), key.value()));
+                        }
+                    }
+                }
             }
         }
         int activeTotal = (int) operations.countByStateIn(OperationStorage.ACTIVE_STATES);
@@ -120,12 +162,18 @@ public class JdbcOperationQueueView implements OperationQueueView {
 
     @Override
     public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+        return fetchInStates(states, filter, limit).get();
+    }
+
+    @Override
+    public Supplier<List<Operation>> fetchInStates(Set<OperationState> states, TargetFilter filter, int limit) {
         Collection<OperationState> wanted = Set.copyOf(states);
         Pageable page = PageRequest.ofSize(limit);
         List<OperationRow> rows = switch (filter) {
             case TargetFilter.AnyTarget any -> operations.findByStateInOrderByCreatedAtAscIdAsc(wanted, page);
             case TargetFilter.OnlyTarget only -> operations.findByTargetIdAndStateInOrderByCreatedAtAscIdAsc(only.targetId().value(), wanted, page);
         };
-        return rows.stream().map(storage::load).toList();
+        List<OperationStorage.LoadedOperation> raw = storage.fetchRawBatch(rows);
+        return () -> raw.stream().map(storage::hydrate).toList();
     }
 }

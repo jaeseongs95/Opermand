@@ -1,8 +1,11 @@
 package io.github.jaeseongs95.opermand.app.output;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
@@ -41,6 +44,17 @@ public interface OutputManifestStore {
     List<OutputManifest> inState(OutputState state);
 
     void delete(OutputId id);
+
+    /** Returns the subset of {@code candidates} whose manifest rows exist in storage. */
+    default Set<OutputId> knownIds(Collection<OutputId> candidates, Instant now) {
+        Set<OutputId> found = new HashSet<>();
+        for (OutputId id : candidates) {
+            if (!(find(id, now) instanceof OutputLookup.Missing)) {
+                found.add(id);
+            }
+        }
+        return Set.copyOf(found);
+    }
 
     /** Reconciles the {@code storage_budget} quota row for outputs against live rows (called during startup recovery). */
     default void reconcileBudget() {

@@ -14,9 +14,12 @@ import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
+import io.github.jaeseongs95.opermand.domain.target.DesktopBackend;
+import io.github.jaeseongs95.opermand.domain.target.DesktopGeometry;
 import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
 import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
@@ -85,6 +88,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         String windowsWorkdir = null;
         CapacityOverride queueCapacity = new CapacityOverride.Inherited();
         CapacityOverride maxConcurrency = new CapacityOverride.Inherited();
+        DesktopSettings desktop = new DesktopSettings.NoDesktop();
 
         while (parser.nextToken() != JsonToken.END_OBJECT) {
             String field = parser.currentName();
@@ -110,7 +114,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
                 }
                 case "queueCapacity" -> queueCapacity = readCapacityOverride(parser, token, "queueCapacity");
                 case "maxConcurrency" -> maxConcurrency = readCapacityOverride(parser, token, "maxConcurrency");
-                case "desktop" -> parser.skipChildren();
+                case "desktop" -> desktop = readDesktop(parser, token);
                 default -> throw new IllegalArgumentException("Unknown field in BRIDGE_TARGETS entry: " + field);
             }
         }
@@ -154,7 +158,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
             posixPython,
             queueCapacity,
             maxConcurrency,
-            new DesktopSettings.NoDesktop(),
+            desktop,
             allowedRoot
         );
     }
@@ -214,6 +218,87 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
             throw new IllegalArgumentException(field + " must be an integer");
         }
         return new CapacityOverride.Explicit(new Capacity(parser.getIntValue()));
+    }
+
+    private static DesktopSettings readDesktop(JsonParser parser, JsonToken startToken) {
+        if (startToken == JsonToken.VALUE_NULL) {
+            return new DesktopSettings.NoDesktop();
+        }
+        if (startToken != JsonToken.START_OBJECT) {
+            throw new IllegalArgumentException("desktop must be a JSON object");
+        }
+        String backendRaw = null;
+        boolean enabled = true;
+        Integer port = null;
+        String credentialRef = null;
+        Integer width = null;
+        Integer height = null;
+        while (parser.nextToken() != JsonToken.END_OBJECT) {
+            String field = parser.currentName();
+            JsonToken token = parser.nextToken();
+            switch (field) {
+                case "backend" -> backendRaw = readOptionalString(parser, token);
+                case "enabled" -> enabled = readBoolean(parser, token, "desktop.enabled");
+                case "port" -> port = readOptionalInteger(parser, token, "desktop.port");
+                case "credentialRef" -> credentialRef = readOptionalString(parser, token);
+                case "width" -> width = readOptionalInteger(parser, token, "desktop.width");
+                case "height" -> height = readOptionalInteger(parser, token, "desktop.height");
+                default -> throw new IllegalArgumentException("Unknown field in desktop block: " + field);
+            }
+        }
+        if (backendRaw == null || backendRaw.isBlank()) {
+            if (!enabled && port == null && (credentialRef == null || credentialRef.isBlank()) && width == null && height == null) {
+                return new DesktopSettings.NoDesktop();
+            }
+            throw new IllegalArgumentException("desktop.backend is required");
+        }
+        DesktopBackend backend = DesktopBackend.fromWire(backendRaw);
+        if ((width == null) != (height == null)) {
+            throw new IllegalArgumentException("desktop.width and desktop.height must be specified together");
+        }
+        DesktopGeometry geometry = width != null ? new DesktopGeometry(width, height) : DesktopGeometry.standard();
+        return switch (backend) {
+            case NONE -> {
+                if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null || height != null) {
+                    throw new IllegalArgumentException("desktop backend 'none' does not accept port, credentialRef, or geometry");
+                }
+                yield new DesktopSettings.NoDesktop();
+            }
+            case RFB -> {
+                if (credentialRef != null && !credentialRef.isBlank()) {
+                    throw new IllegalArgumentException("desktop backend 'rfb' does not accept credentialRef");
+                }
+                if (port == null) {
+                    throw new IllegalArgumentException("desktop backend 'rfb' requires port");
+                }
+                yield new DesktopSettings.AttachedRfb(Toggle.of(enabled), port, geometry);
+            }
+            case XVNC -> {
+                if (port != null || (credentialRef != null && !credentialRef.isBlank())) {
+                    throw new IllegalArgumentException("desktop backend 'xvnc' does not accept port or credentialRef");
+                }
+                yield new DesktopSettings.ManagedXvnc(Toggle.of(enabled), geometry);
+            }
+            case RDP -> {
+                if (port != null) {
+                    throw new IllegalArgumentException("desktop backend 'rdp' does not accept port");
+                }
+                if (credentialRef == null || credentialRef.isBlank()) {
+                    throw new IllegalArgumentException("desktop backend 'rdp' requires credentialRef");
+                }
+                yield new DesktopSettings.Rdp(Toggle.of(enabled), SecretReference.parse(credentialRef.trim()), geometry);
+            }
+        };
+    }
+
+    private static Integer readOptionalInteger(JsonParser parser, JsonToken token, String field) {
+        if (token == JsonToken.VALUE_NULL) {
+            return null;
+        }
+        if (token != JsonToken.VALUE_NUMBER_INT) {
+            throw new IllegalArgumentException(field + " must be an integer");
+        }
+        return parser.getIntValue();
     }
 
     private record WindowsParsed(String pythonExecutable, String workdir) {

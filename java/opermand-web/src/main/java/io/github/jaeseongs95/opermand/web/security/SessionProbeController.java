@@ -33,6 +33,7 @@ import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.json.JsonFactory;
 
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
 
@@ -53,9 +54,10 @@ public class SessionProbeController {
     private final AdminPersistentSessionService persistentSessionService;
     private final LoginThrottle loginThrottle;
     private final LoginRefusalRecorder refusalRecorder;
+    private final ConfiguredTargets configuredTargets;
 
     public SessionProbeController(WebSecuritySettings settings, BrowserSessionAdapter sessionAdapter) {
-        this(settings, sessionAdapter, null, null, null);
+        this(settings, sessionAdapter, null, null, null, null);
     }
 
     public SessionProbeController(
@@ -63,7 +65,17 @@ public class SessionProbeController {
         BrowserSessionAdapter sessionAdapter,
         ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
     ) {
-        this(settings, sessionAdapter, persistentSessionServiceProvider, null, null);
+        this(settings, sessionAdapter, persistentSessionServiceProvider, null, null, null);
+    }
+
+    public SessionProbeController(
+        WebSecuritySettings settings,
+        BrowserSessionAdapter sessionAdapter,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider,
+        ObjectProvider<LoginThrottle> loginThrottleProvider,
+        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider
+    ) {
+        this(settings, sessionAdapter, persistentSessionServiceProvider, loginThrottleProvider, refusalRecorderProvider, null);
     }
 
     @Autowired
@@ -72,13 +84,15 @@ public class SessionProbeController {
         BrowserSessionAdapter sessionAdapter,
         ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider,
         ObjectProvider<LoginThrottle> loginThrottleProvider,
-        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider
+        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider,
+        ObjectProvider<ConfiguredTargets> configuredTargetsProvider
     ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
         this.persistentSessionService = persistentSessionServiceProvider != null ? persistentSessionServiceProvider.getIfAvailable() : null;
         this.loginThrottle = loginThrottleProvider != null ? loginThrottleProvider.getIfAvailable() : null;
         this.refusalRecorder = refusalRecorderProvider != null ? refusalRecorderProvider.getIfAvailable() : null;
+        this.configuredTargets = configuredTargetsProvider != null ? configuredTargetsProvider.getIfAvailable() : null;
     }
 
     @GetMapping("/api/session")
@@ -129,12 +143,15 @@ public class SessionProbeController {
             sessionExpiresAt = expires != null ? expires.toString() : null;
             effectiveExpiresAt = sessionExpiresAt;
         }
+        boolean dynamicMultiTarget = configuredTargets != null
+            ? configuredTargets.entries().size() > 1
+            : settings.multiTarget();
         return new SessionProbeResponse(
             settings.authMode().wire(),
             true,
             settings.bridgeDisplayName(),
             settings.targetDisplayName(),
-            settings.multiTarget(),
+            dynamicMultiTarget,
             csrfTokenValue,
             stepUpFresh,
             windowSeconds,

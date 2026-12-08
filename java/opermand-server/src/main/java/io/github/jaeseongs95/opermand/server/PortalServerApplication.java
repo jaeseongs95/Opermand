@@ -12,10 +12,19 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.SimpleCommandLinePropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import io.github.jaeseongs95.opermand.server.config.SecretEnvFileLoader;
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
 
 /**
  * Executable entry point of Opermand 3.0.0: one non-web parent context ({@link PortalParentConfiguration}) and
@@ -25,6 +34,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 public final class PortalServerApplication {
 
     private static final Logger LOG = LoggerFactory.getLogger(PortalServerApplication.class);
+    static final String WINDOWS_SERVICE_FLAG = "--opermand.windows-service=true";
 
     private static final String MCP_EXCLUDES = String.join(",",
         "org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientAutoConfiguration",
@@ -52,19 +62,88 @@ public final class PortalServerApplication {
 
     public static void main(String[] args) {
         PortalServerApplication app = new PortalServerApplication();
+        if (hasWindowsServiceFlag(args)) {
+            try {
+                WindowsServiceEntry.start(stripWindowsServiceFlag(args));
+            } catch (Exception ex) {
+                LOG.error("Opermand Windows service startup failed", ex);
+                Path dataDir = resolveFailureDataDir(args);
+                int exitCode = app.resolveStartupFailureExitCode(dataDir, ex);
+                System.exit(exitCode);
+            }
+            return;
+        }
         try {
             app.start(args, Map.of("opermand.lifecycle.exit-jvm-on-shutdown", "true"), Map.of(), Map.of());
         } catch (RuntimeException ex) {
             LOG.error("Opermand startup failed", ex);
-            StandardEnvironment env = new StandardEnvironment();
-            String rawDataDir = env.getProperty("BRIDGE_DATA_DIR");
-            if (rawDataDir == null || rawDataDir.isBlank()) {
-                rawDataDir = env.getProperty("bridge.data.dir");
-            }
-            Path dataDir = (rawDataDir != null && !rawDataDir.isBlank()) ? Path.of(rawDataDir.trim()) : null;
+            Path dataDir = resolveFailureDataDir(args);
             int exitCode = app.resolveStartupFailureExitCode(dataDir, ex);
             System.exit(exitCode);
         }
+    }
+
+    static Path resolveFailureDataDir(String[] args) {
+        return resolveFailureDataDir(args, new StandardEnvironment());
+    }
+
+    static Path resolveFailureDataDir(String[] args, Environment baseEnvironment) {
+        ConfigurableEnvironment env = new StandardEnvironment();
+        if (baseEnvironment instanceof ConfigurableEnvironment configurableBase) {
+            MutablePropertySources dst = env.getPropertySources();
+            dst.remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+            dst.remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+            for (PropertySource<?> ps : configurableBase.getPropertySources()) {
+                dst.addLast(ps);
+            }
+        } else if (baseEnvironment != null) {
+            Map<String, Object> fallback = new LinkedHashMap<>();
+            for (String key : new String[] {
+                "BRIDGE_DATA_DIR", "bridge.data.dir",
+                SecretEnvFileLoader.FILE_PROPERTY, "OPERMAND_SECRET_ENV_FILE"
+            }) {
+                String value = baseEnvironment.getProperty(key);
+                if (value != null) {
+                    fallback.put(key, value);
+                }
+            }
+            env.getPropertySources().addFirst(new MapPropertySource("base-environment", fallback));
+        }
+        String[] safeArgs = stripWindowsServiceFlag(args);
+        if (safeArgs.length > 0) {
+            env.getPropertySources().addFirst(new SimpleCommandLinePropertySource(safeArgs));
+        }
+        try {
+            new SecretEnvFileLoader().postProcessEnvironment(env, null);
+        } catch (RuntimeException ex) {
+            LOG.debug("Ignoring invalid secret env file while resolving startup failure dataDir: {}", ex.getMessage());
+        }
+        String rawDataDir = env.getProperty("BRIDGE_DATA_DIR");
+        if (rawDataDir == null || rawDataDir.isBlank()) {
+            rawDataDir = env.getProperty("bridge.data.dir");
+        }
+        return (rawDataDir != null && !rawDataDir.isBlank()) ? Path.of(rawDataDir.trim()) : null;
+    }
+
+    static boolean hasWindowsServiceFlag(String[] args) {
+        if (args == null) {
+            return false;
+        }
+        for (String arg : args) {
+            if (WINDOWS_SERVICE_FLAG.equals(arg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String[] stripWindowsServiceFlag(String[] args) {
+        if (args == null || args.length == 0) {
+            return new String[0];
+        }
+        return java.util.Arrays.stream(args)
+            .filter(arg -> arg != null && !WINDOWS_SERVICE_FLAG.equals(arg))
+            .toArray(String[]::new);
     }
 
     /** Launches the two-port Opermand server and returns the running handle. */
@@ -162,6 +241,7 @@ public final class PortalServerApplication {
             }
             admin = adminBuilder.run(safeArgs);
 
+            parent.publishEvent(new PortalLifecycle.ReadyEvent());
             started = true;
             return new RunningPortal(parent, mcp, admin);
         } finally {

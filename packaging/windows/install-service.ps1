@@ -221,6 +221,7 @@ $prunsrvArgs = @(
     "--Classpath=$installedJar",
     '--StartClass=org.springframework.boot.loader.launch.JarLauncher',
     '--StartMethod=main',
+    '--StartParams=--opermand.windows-service=true',
     '--StopMode=jvm',
     '--StopClass=java.lang.System',
     '--StopMethod=exit',

@@ -177,7 +177,7 @@ class McpAndAdminEdgeIntegrationTest {
                 "readProfile": "alpha_ro",
                 "writeProfile": "alpha_rw",
                 "os": "linux",
-                "desktop": { "enabled": true, "provider": "managed-xvnc" }
+                "desktop": { "enabled": true, "backend": "xvnc" }
               }
             ]
             """;
@@ -508,11 +508,11 @@ class McpAndAdminEdgeIntegrationTest {
             ownerA, key, resolved.target().id(), resolved.revision(), rpath,
             new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1)).artifact();
 
-        // Idempotent replay conflicts on owner, size, sha, overwrite, elevation, protocol, path
-        assertThatThrownBy(() -> directTransfer.beginUpload(
+        // Idempotent keys are isolated per owner, while same-owner parameter mismatches conflict
+        var otherOwnerArt = ((DirectTransferService.DirectBegin.Begun) directTransfer.beginUpload(
             ownerB, key, resolved.target().id(), resolved.revision(), rpath,
-            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
-            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+            new FileName("edge.bin"), payload.length, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1)).artifact();
+        assertThat(otherOwnerArt.id()).isNotEqualTo(art.id());
         assertThatThrownBy(() -> directTransfer.beginUpload(
             ownerA, key, resolved.target().id(), resolved.revision(), rpath,
             new FileName("edge.bin"), payload.length + 1, sha, OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1))

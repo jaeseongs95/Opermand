@@ -5,11 +5,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
@@ -18,6 +26,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 class SecretEnvFileLoaderTest {
 
@@ -26,13 +35,13 @@ class SecretEnvFileLoaderTest {
     @Test
     @DisplayName("Parses KEY=VALUE, export prefix, comments, blank lines, and single/double quotes into Spring Environment")
     void parsesEnvFileAndRegistersPropertySource(@TempDir Path dir) throws Exception {
-        Path envFile = Files.writeString(dir.resolve("opermand.env"), """
+        Path envFile = PrivateFileVault.defaultVault().createNewOwnerOnly(dir.resolve("opermand.env"), """
             # Comment line
 
             BRIDGE_MCP_PORT=39124
             export\tBRIDGE_ADMIN_TOKEN='single-quoted-secret'
             BRIDGE_DISPLAY_NAME="Opermand\\tLine\\r\\n\\"Quoted\\"\\\\End\\x"
-            """, StandardCharsets.UTF_8);
+            """.getBytes(StandardCharsets.UTF_8));
 
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(SecretEnvFileLoader.FILE_PROPERTY, envFile.toString())));
@@ -80,5 +89,62 @@ class SecretEnvFileLoaderTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Unterminated quote")
             .hasMessageNotContaining("unterminated-secret");
+
+        // Rejects oversized secret env files
+        Path oversized = PrivateFileVault.defaultVault().createNewOwnerOnly(
+            dir.resolve("oversized.env"),
+            ("BRIDGE_DISPLAY_NAME=" + "X".repeat(EnvironmentFileEditor.MAX_ENV_FILE_BYTES + 64) + "\n").getBytes(StandardCharsets.UTF_8)
+        );
+        assertThatThrownBy(() -> loader.loadInto(emptyEnv, oversized))
+            .isInstanceOf(RuntimeException.class);
+
+        // Rejects non-owner-only permissions on both POSIX and ACL filesystems
+        if (Files.getFileAttributeView(dir, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS) != null) {
+            Path loosePosix = dir.resolve("loose-secret.env");
+            Files.writeString(loosePosix, "BRIDGE_ADMIN_TOKEN=abc\n", StandardCharsets.UTF_8);
+            Files.setPosixFilePermissions(loosePosix, Set.of(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.OTHERS_READ
+            ));
+            assertThatThrownBy(() -> loader.loadInto(emptyEnv, loosePosix))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("owner-only");
+        } else if (Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS) != null) {
+            Path looseAcl = PrivateFileVault.defaultVault().createNewOwnerOnly(
+                dir.resolve("loose-secret.env"),
+                "BRIDGE_ADMIN_TOKEN=abc\n".getBytes(StandardCharsets.UTF_8)
+            );
+            Process icacls = new ProcessBuilder("icacls.exe", looseAcl.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
+                .redirectErrorStream(true)
+                .start();
+            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(icacls.exitValue()).isZero();
+            assertThatThrownBy(() -> loader.loadInto(emptyEnv, looseAcl))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("owner-only");
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("Rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directory")
+    void rejectsWindowsJunctionAncestor(@TempDir Path dir) throws Exception {
+        Path realDir = Files.createDirectories(dir.resolve("real-secret-dir"));
+        PrivateFileVault.defaultVault().createNewOwnerOnly(
+            realDir.resolve("opermand.env"),
+            "BRIDGE_ADMIN_TOKEN=hidden\n".getBytes(StandardCharsets.UTF_8)
+        );
+        Path junction = dir.resolve("junction-secret-dir");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, junction.resolve("opermand.env")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("unsafe");
     }
 }

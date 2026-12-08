@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
 import java.nio.file.FileSystems;
 import java.util.List;
 import java.util.Objects;
@@ -14,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.springframework.core.env.Environment;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainCredentialProvider;
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
@@ -35,18 +37,26 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         CommandOutput run(List<String> command, long timeoutSeconds) throws IOException, InterruptedException;
     }
 
-    record CommandOutput(int exitCode, String stdout, boolean timedOut) {
+    record CommandOutput(int exitCode, String stdout, boolean timedOut, boolean truncated) {
+        CommandOutput(int exitCode, String stdout, boolean timedOut) {
+            this(exitCode, stdout, timedOut, false);
+        }
+    }
+
+    record BoundedOutput(String text, boolean truncated) {
     }
 
     private final Environment environment;
     private final boolean posixSupported;
     private final CommandRunner runner;
 
+    private static final CommandRunner DEFAULT_RUNNER = LinuxSecretToolKeychain::runProcess;
+
     public LinuxSecretToolKeychain(Environment environment) {
         this(
             environment,
             FileSystems.getDefault().supportedFileAttributeViews().contains("posix"),
-            LinuxSecretToolKeychain::runProcess
+            DEFAULT_RUNNER
         );
     }
 
@@ -72,9 +82,12 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
         List<String> command = List.of("secret-tool", "lookup", "--", "service", service, "account", account);
         try {
-            CommandOutput output = runner.run(command, TIMEOUT_SECONDS);
+            CommandOutput output = runWithDbus(command, TIMEOUT_SECONDS, dbus);
             if (output.timedOut()) {
                 return new KeychainLookupResult.Unavailable("secret-tool timed out");
+            }
+            if (output.truncated()) {
+                return new KeychainLookupResult.Unavailable("secret-tool output exceeded maximum allowed size (" + MAX_STDOUT_BYTES + " bytes)");
             }
             if (output.exitCode() == 1) {
                 return new KeychainLookupResult.NotFound();
@@ -95,6 +108,14 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
     }
 
+    private CommandOutput runWithDbus(List<String> command, long timeoutSeconds, String dbus)
+            throws IOException, InterruptedException {
+        if (runner == DEFAULT_RUNNER) {
+            return runProcess(command, timeoutSeconds, dbus);
+        }
+        return runner.run(command, timeoutSeconds);
+    }
+
     static boolean isSafeAttributeValue(String value) {
         if (value.isBlank() || value.charAt(0) == '-') {
             return false;
@@ -109,33 +130,44 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     }
 
     static CommandOutput runProcess(List<String> command, long timeoutSeconds) throws IOException, InterruptedException {
+        return runProcess(command, timeoutSeconds, null);
+    }
+
+    static CommandOutput runProcess(List<String> command, long timeoutSeconds, String dbusSessionBusAddress)
+            throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
+        if (dbusSessionBusAddress != null && !dbusSessionBusAddress.isBlank()) {
+            pb.environment().put(DBUS_ENV, dbusSessionBusAddress);
+        }
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
         Process process = pb.start();
+        SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-");
+        drainExecutor.setVirtualThreads(true);
         try {
             process.getOutputStream().close();
-            // Drain stdout concurrently before waitFor so secrets or chatter >64 KiB never deadlock the pipe buffer.
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> {
+            // Drain stdout on a dedicated virtual thread before waitFor so secrets >64 KiB never deadlock the pipe or occupy commonPool.
+            CompletableFuture<BoundedOutput> stdoutFuture = CompletableFuture.supplyAsync(() -> {
                 try (InputStream in = process.getInputStream()) {
-                    return readBoundedUtf8(in);
+                    return readBoundedOutput(in);
                 } catch (IOException e) {
                     throw new CompletionException(e);
                 }
-            });
+            }, drainExecutor);
             boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
                 stdoutFuture.cancel(true);
-                return new CommandOutput(-1, "", true);
+                return new CommandOutput(-1, "", true, false);
             }
-            String stdout = awaitStdout(stdoutFuture, timeoutSeconds);
-            return new CommandOutput(process.exitValue(), stdout, false);
+            BoundedOutput stdout = awaitStdout(stdoutFuture, timeoutSeconds);
+            return new CommandOutput(process.exitValue(), stdout.text(), false, stdout.truncated());
         } finally {
             process.destroyForcibly();
         }
     }
 
-    private static String awaitStdout(CompletableFuture<String> future, long timeoutSeconds) throws IOException, InterruptedException {
+    private static BoundedOutput awaitStdout(CompletableFuture<BoundedOutput> future, long timeoutSeconds)
+            throws IOException, InterruptedException {
         try {
             return future.get(Math.max(1L, timeoutSeconds), TimeUnit.SECONDS);
         } catch (ExecutionException e) {
@@ -150,8 +182,13 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     }
 
     static String readBoundedUtf8(InputStream in) throws IOException {
+        return readBoundedOutput(in).text();
+    }
+
+    static BoundedOutput readBoundedOutput(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];
+        boolean truncated = false;
         while (true) {
             int n = in.read(buf);
             if (n < 0) {
@@ -159,11 +196,17 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
             }
             int remaining = MAX_STDOUT_BYTES - out.size();
             if (remaining > 0) {
-                out.write(buf, 0, Math.min(n, remaining));
+                int toWrite = Math.min(n, remaining);
+                out.write(buf, 0, toWrite);
+                if (n > remaining) {
+                    truncated = true;
+                }
+            } else if (n > 0) {
+                truncated = true;
             }
             // Keep draining beyond MAX_STDOUT_BYTES until EOF so the child process cannot block on a full pipe.
         }
-        return out.toString(StandardCharsets.UTF_8);
+        return new BoundedOutput(out.toString(StandardCharsets.UTF_8), truncated);
     }
 
     private static String stripTrailingNewlines(String value) {

@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.store.journal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.stereotype.Repository;
@@ -48,35 +49,41 @@ public class JdbcClaimStore implements ClaimStore {
 
     @Override
     public ClaimResult claim(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
+        return claimDeferred(id, expectedVersion, limits, at).get();
+    }
+
+    @Override
+    public Supplier<ClaimResult> claimDeferred(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
         Optional<OperationRow> found = operations.findById(id.value()).filter(stored -> stored.state() == OperationState.QUEUED && stored.version() == expectedVersion);
         if (found.isEmpty()) {
-            return new ClaimResult.NotQueued();
+            return ClaimResult.NotQueued::new;
         }
         OperationRow row = found.orElseThrow();
         TargetId target = new TargetId(row.targetId());
         String targetScope = TARGET_SCOPE_PREFIX + target.value();
         int globalSlot = freeSlot(GLOBAL_SCOPE, limits.globalConcurrency().value());
         if (globalSlot == 0) {
-            return new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY);
+            return () -> new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY);
         }
         int targetSlot = freeSlot(targetScope, limits.concurrencyOf(target).value());
         if (targetSlot == 0) {
-            return new ClaimResult.Saturated(SaturationReason.TARGET_CONCURRENCY);
+            return () -> new ClaimResult.Saturated(SaturationReason.TARGET_CONCURRENCY);
         }
         if (operations.countLiveUnknown() >= limits.unknownBudgetLimit().value()) {
-            return new ClaimResult.Saturated(SaturationReason.UNKNOWN_BUDGET);
+            return () -> new ClaimResult.Saturated(SaturationReason.UNKNOWN_BUDGET);
         }
-        Operation queued = storage.load(row);
-        // Guard against clock skew or an older pre-loop instant when the row's updatedAt is ahead of the caller's timestamp.
-        Instant effective = at.isBefore(queued.updatedAt()) ? queued.updatedAt() : at;
-        Operation claimed = queued.claim(effective);
+        OperationStorage.LoadedOperation raw = storage.fetchRaw(row);
+        Instant effective = at.isBefore(row.updatedAt()) ? row.updatedAt() : at;
         aggregates.insert(new OperationSlotRow(GLOBAL_SCOPE, globalSlot, row.id()));
         aggregates.insert(new OperationSlotRow(targetScope, targetSlot, row.id()));
         if (row.conflictKey() != null) {
             aggregates.insert(new OperationFenceRow(row.targetId(), row.targetRevision(), digester.digestUtf8(row.conflictKey()).hex(), row.id()));
         }
-        storage.persist(row, claimed, expectedVersion);
-        return new ClaimResult.Claimed(claimed);
+        OperationRow updatedRow = storage.persistClaim(row, effective, expectedVersion);
+        OperationStorage.LoadedOperation updatedRaw = new OperationStorage.LoadedOperation(
+            updatedRow, raw.command(), raw.source(), raw.upload(), raw.download(),
+            raw.decision(), raw.result(), raw.reconciliation(), raw.metadata());
+        return () -> new ClaimResult.Claimed(storage.hydrate(updatedRaw));
     }
 
     /** The smallest slot number from 1 to {@code limit} that is not taken in the scope, or 0 when every slot of the limit is taken. */

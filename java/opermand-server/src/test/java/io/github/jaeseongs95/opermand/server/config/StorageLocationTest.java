@@ -59,6 +59,33 @@ class StorageLocationTest {
             .hasMessageContaining("IOException");
     }
 
+    @Test
+    @DisplayName("rejects UNC, mixed-slash UNC, and Win32 device paths before any filesystem I/O")
+    void rejectsUncAndDevicePathsBeforeFilesystemIo(@TempDir Path dir) {
+        StorageLocationValidator noIoValidator = new StorageLocationValidator(path -> {
+            throw new AssertionError("Filesystem I/O should not execute for UNC/device path: " + path);
+        });
+
+        for (String unsafeRaw : new String[] {
+            "\\\\fileserver\\share\\opermand",
+            "//fileserver/share/opermand",
+            "\\/fileserver/share/opermand",
+            "/\\fileserver/share/opermand",
+            "\\\\?\\UNC\\fileserver\\share\\opermand",
+            "\\\\.\\PIPE\\opermand"
+        }) {
+            assertThatThrownBy(() -> noIoValidator.validate(unsafeRaw))
+                .isInstanceOf(UnsafeStorageException.class);
+        }
+
+        // Direct Path overload must also reject before any Files.* call even without invoking resolver
+        assertThatThrownBy(() -> noIoValidator.validate(Path.of("\\\\fileserver\\share\\opermand")))
+            .isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> noIoValidator.validate(Path.of("//fileserver/share/opermand")))
+            .isInstanceOf(UnsafeStorageException.class);
+        assertThat(StorageLocationValidator.isUncOrDevicePath(dir.toString())).isFalse();
+    }
+
     private static final class SyntheticFileStore extends FileStore {
 
         private final String name;

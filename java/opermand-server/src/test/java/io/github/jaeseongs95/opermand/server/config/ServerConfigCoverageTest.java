@@ -356,7 +356,7 @@ class ServerConfigCoverageTest {
         toFormat.put("K6", "a b");
         toFormat.put("K7", "plain");
         String formatted = EnvironmentFileEditor.formatEnv(toFormat);
-        assertThat(formatted).contains("K1=\n", "K2='a#b'\n", "K4='a'\\''b'\n", "K7=plain\n");
+        assertThat(formatted).contains("K1=\n", "K2=\"a#b\"\n", "K4=\"a'b\"\n", "K7=plain\n");
 
         // Save valid changes twice at the exact same clock instant to exercise backup filename collision suffix (-1.env)
         String rev1 = editor.get().revision();

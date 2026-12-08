@@ -1,14 +1,21 @@
 package io.github.jaeseongs95.opermand.server.secret;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import jakarta.annotation.PreDestroy;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -21,6 +28,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
 
 /**
@@ -28,26 +36,30 @@ import tools.jackson.core.json.JsonFactory;
  * Authenticates using the token referenced by {@code BRIDGE_VAULT_TOKEN_REF} (resolved via {@link LocalFileSecretStore}) and fails closed on HTTP,
  * transport, or payload errors without fallback or secret leakage.
  */
-public class VaultSecretStore implements SecretProvider {
+public class VaultSecretStore implements SecretProvider, AutoCloseable {
 
     public static final String SCHEME = "vault";
+    static final int MAX_RESPONSE_BYTES = 256 * 1024;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(15);
 
     private static final Pattern VAULT_MOUNT_PATTERN = Pattern.compile("^[A-Za-z0-9._-]+$");
-    private static final JsonFactory JSON = new JsonFactory();
+    private static final JsonFactory JSON = JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
     private final String vaultUrl;
     private final String mount;
     private final String tokenRef;
     private final LocalFileSecretStore tokenStore;
-    private final RestClient.Builder restClientBuilder;
+    private final RestClient restClient;
+    private final HttpClient ownedHttpClient;
     private final boolean allowLoopbackHttp;
 
     public VaultSecretStore(String vaultUrl, String mount, String tokenRef, LocalFileSecretStore tokenStore) {
-        this(vaultUrl, mount, tokenRef, tokenStore, RestClient.builder(), false);
+        this(vaultUrl, mount, tokenRef, tokenStore, null, false);
     }
 
     public VaultSecretStore(String vaultUrl, String mount, String tokenRef, LocalFileSecretStore tokenStore, RestClient.Builder restClientBuilder) {
-        this(vaultUrl, mount, tokenRef, tokenStore, restClientBuilder, false);
+        this(vaultUrl, mount, tokenRef, tokenStore, Objects.requireNonNull(restClientBuilder, "restClientBuilder"), false);
     }
 
     private VaultSecretStore(
@@ -62,12 +74,33 @@ public class VaultSecretStore implements SecretProvider {
         this.mount = (mount == null || mount.isBlank()) ? "secret" : trimSlashes(mount.trim());
         this.tokenRef = tokenRef != null ? tokenRef.trim() : "";
         this.tokenStore = Objects.requireNonNull(tokenStore, "tokenStore");
-        this.restClientBuilder = Objects.requireNonNull(restClientBuilder, "restClientBuilder");
         this.allowLoopbackHttp = allowLoopbackHttp;
+        RestClient.Builder effectiveBuilder;
+        if (restClientBuilder == null) {
+            this.ownedHttpClient = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(CONNECT_TIMEOUT)
+                .build();
+            JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(this.ownedHttpClient);
+            requestFactory.setReadTimeout(READ_TIMEOUT);
+            effectiveBuilder = RestClient.builder().requestFactory(requestFactory);
+        } else {
+            this.ownedHttpClient = null;
+            effectiveBuilder = restClientBuilder.clone();
+        }
+        this.restClient = effectiveBuilder.build();
     }
 
     static VaultSecretStore forLoopbackHttpTest(String vaultUrl, String mount, String tokenRef, LocalFileSecretStore tokenStore) {
-        return new VaultSecretStore(vaultUrl, mount, tokenRef, tokenStore, RestClient.builder(), true);
+        return new VaultSecretStore(vaultUrl, mount, tokenRef, tokenStore, null, true);
+    }
+
+    @Override
+    @PreDestroy
+    public void close() {
+        if (ownedHttpClient != null) {
+            ownedHttpClient.close();
+        }
     }
 
     @Override
@@ -102,13 +135,29 @@ public class VaultSecretStore implements SecretProvider {
         char[] tokenChars = tokenValue.reveal();
         String responseBody;
         try {
-            String baseUrl = trimTrailingSlash(vaultUrl);
-            RestClient client = restClientBuilder.clone().baseUrl(baseUrl).build();
-            responseBody = client.get()
-                .uri("/v1/{mount}/data/{name}", mount, reference.name())
+            String requestUri = trimTrailingSlash(vaultUrl) + "/v1/{mount}/data/{name}";
+            responseBody = restClient.get()
+                .uri(requestUri, mount, reference.name())
                 .header("X-Vault-Token", String.valueOf(tokenChars))
-                .retrieve()
-                .body(String.class);
+                .exchange((request, response) -> {
+                    int status = response.getStatusCode().value();
+                    if (status >= 300 && status < 400) {
+                        throw new SecretResolutionException(reference, "Vault HTTP redirect (" + status + ") is rejected");
+                    }
+                    if (status >= 400) {
+                        throw new SecretResolutionException(reference, "Vault returned HTTP " + status);
+                    }
+                    try (InputStream bodyStream = response.getBody()) {
+                        byte[] bytes = bodyStream.readNBytes(MAX_RESPONSE_BYTES + 1);
+                        if (bytes.length > MAX_RESPONSE_BYTES) {
+                            throw new SecretResolutionException(reference,
+                                "Vault response exceeds maximum allowed size (" + MAX_RESPONSE_BYTES + " bytes)");
+                        }
+                        return new String(bytes, StandardCharsets.UTF_8);
+                    }
+                });
+        } catch (SecretResolutionException ex) {
+            throw ex;
         } catch (RestClientResponseException ex) {
             throw new SecretResolutionException(reference, "Vault returned HTTP " + ex.getStatusCode().value());
         } catch (RestClientException ex) {
@@ -128,7 +177,22 @@ public class VaultSecretStore implements SecretProvider {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new SecretResolutionException(reference, "Vault response is not a JSON object");
             }
-            Map<String, String> entries = readKvV2Data(parser);
+            Map<String, String> entries = null;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
+                    throw new SecretResolutionException(reference, "Vault response is not valid JSON");
+                }
+                String field = parser.currentName();
+                JsonToken valToken = parser.nextToken();
+                if ("data".equals(field) && valToken == JsonToken.START_OBJECT) {
+                    entries = readOuterData(parser, reference);
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (parser.nextToken() != null) {
+                throw new SecretResolutionException(reference, "Vault response is not valid JSON");
+            }
             if (entries == null || entries.isEmpty()) {
                 throw new SecretResolutionException(reference, "Vault KV v2 response contains no secret data");
             }
@@ -143,43 +207,45 @@ public class VaultSecretStore implements SecretProvider {
                 throw new SecretResolutionException(reference, "Vault KV v2 response did not contain a non-empty secret value");
             }
             return SecretValue.of(candidate);
+        } catch (SecretResolutionException ex) {
+            throw ex;
         } catch (JacksonException ex) {
             throw new SecretResolutionException(reference, "Vault response is not valid JSON");
         }
     }
 
-    private static Map<String, String> readKvV2Data(JsonParser parser) {
+    private static Map<String, String> readOuterData(JsonParser parser, SecretReference reference) {
+        Map<String, String> entries = null;
         while (parser.nextToken() != JsonToken.END_OBJECT) {
-            String field = parser.currentName();
-            JsonToken token = parser.nextToken();
-            if ("data".equals(field) && token == JsonToken.START_OBJECT) {
-                return readOuterDataObject(parser);
+            if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
+                throw new SecretResolutionException(reference, "Vault response is not valid JSON");
             }
-            parser.skipChildren();
+            String field = parser.currentName();
+            JsonToken valToken = parser.nextToken();
+            if ("data".equals(field) && valToken == JsonToken.START_OBJECT) {
+                entries = readInnerDataStrings(parser, reference);
+            } else {
+                parser.skipChildren();
+            }
         }
-        return null;
+        return entries;
     }
 
-    private static Map<String, String> readOuterDataObject(JsonParser parser) {
+    private static Map<String, String> readInnerDataStrings(JsonParser parser, SecretReference reference) {
+        Map<String, String> entries = new LinkedHashMap<>();
         while (parser.nextToken() != JsonToken.END_OBJECT) {
-            String field = parser.currentName();
-            JsonToken token = parser.nextToken();
-            if ("data".equals(field) && token == JsonToken.START_OBJECT) {
-                Map<String, String> values = new LinkedHashMap<>();
-                while (parser.nextToken() != JsonToken.END_OBJECT) {
-                    String key = parser.currentName();
-                    JsonToken valToken = parser.nextToken();
-                    if (valToken == JsonToken.VALUE_STRING) {
-                        values.put(key, parser.getString());
-                    } else {
-                        parser.skipChildren();
-                    }
-                }
-                return values;
+            if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
+                throw new SecretResolutionException(reference, "Vault response is not valid JSON");
             }
-            parser.skipChildren();
+            String key = parser.currentName();
+            JsonToken valToken = parser.nextToken();
+            if (valToken == JsonToken.VALUE_STRING) {
+                entries.put(key, parser.getString());
+            } else {
+                parser.skipChildren();
+            }
         }
-        return null;
+        return entries;
     }
 
     private static String trimTrailingSlash(String url) {

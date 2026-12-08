@@ -318,7 +318,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
         ClaimResult result;
         try {
             Instant claimAt = clock.instant();
-            result = Objects.requireNonNull(writeTx.execute(status -> claims.claim(claim.id(), claim.expectedVersion(), limits, claimAt)), "claim");
+            result = Objects.requireNonNull(writeTx.execute(status -> claims.claimDeferred(claim.id(), claim.expectedVersion(), limits, claimAt)), "claim").get();
         } catch (DuplicateKeyException e) {
             // The write transaction rolled back cleanly (PostgreSQL-safe, no 25P02); another claim took the slot or conflict fence.
             result = new ClaimResult.Contended();

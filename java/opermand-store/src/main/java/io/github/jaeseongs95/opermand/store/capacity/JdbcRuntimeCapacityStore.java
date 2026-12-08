@@ -1,12 +1,16 @@
 package io.github.jaeseongs95.opermand.store.capacity;
 
+import java.sql.Types;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.data.relational.core.conversion.DbActionExecutionException;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.capacity.CapacityState;
@@ -24,18 +28,27 @@ public class JdbcRuntimeCapacityStore implements RuntimeCapacityStore {
 
     private static final int THE_ROW = 1;
     private static final long FIRST_VERSION = 1L;
+    private static final int BATCH_SIZE = 200;
 
     private final RuntimeCapacityRowRepository capacities;
     private final RuntimeCapacityTargetRowRepository targets;
     private final JdbcAggregateOperations aggregates;
     private final CapacityMapper mapper;
+    private final JdbcOperations jdbcOperations;
 
     public JdbcRuntimeCapacityStore(RuntimeCapacityRowRepository capacities, RuntimeCapacityTargetRowRepository targets, JdbcAggregateOperations aggregates,
                                     CapacityMapper mapper) {
+        this(capacities, targets, aggregates, mapper, null);
+    }
+
+    @Autowired
+    public JdbcRuntimeCapacityStore(RuntimeCapacityRowRepository capacities, RuntimeCapacityTargetRowRepository targets, JdbcAggregateOperations aggregates,
+                                    CapacityMapper mapper, JdbcOperations jdbcOperations) {
         this.capacities = capacities;
         this.targets = targets;
         this.aggregates = aggregates;
         this.mapper = mapper;
+        this.jdbcOperations = jdbcOperations;
     }
 
     @Override
@@ -72,9 +85,7 @@ public class JdbcRuntimeCapacityStore implements RuntimeCapacityStore {
             throw e;
         }
         targets.deleteAllTargets();
-        for (RuntimeCapacityTargetRow row : mapper.targetRows(next)) {
-            aggregates.insert(row);
-        }
+        insertTargetOverrides(mapper.targetRows(next));
         return new CapacityState(saved.version(), next.queueCapacity(), next.maxConcurrency(), next.targets());
     }
 
@@ -84,7 +95,35 @@ public class JdbcRuntimeCapacityStore implements RuntimeCapacityStore {
 
     private void insertFirst(CapacityState initial) {
         aggregates.insert(mapper.row(initial, FIRST_VERSION));
-        for (RuntimeCapacityTargetRow row : mapper.targetRows(initial)) {
+        insertTargetOverrides(mapper.targetRows(initial));
+    }
+
+    private void insertTargetOverrides(List<RuntimeCapacityTargetRow> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        if (jdbcOperations != null) {
+            jdbcOperations.batchUpdate(
+                "INSERT INTO runtime_capacity_target (target_id, queue_capacity, max_concurrency) VALUES (?, ?, ?)",
+                rows,
+                BATCH_SIZE,
+                (ps, row) -> {
+                    ps.setString(1, row.targetId());
+                    if (row.queueCapacity() != null) {
+                        ps.setInt(2, row.queueCapacity());
+                    } else {
+                        ps.setNull(2, Types.INTEGER);
+                    }
+                    if (row.maxConcurrency() != null) {
+                        ps.setInt(3, row.maxConcurrency());
+                    } else {
+                        ps.setNull(3, Types.INTEGER);
+                    }
+                }
+            );
+            return;
+        }
+        for (RuntimeCapacityTargetRow row : rows) {
             aggregates.insert(row);
         }
     }

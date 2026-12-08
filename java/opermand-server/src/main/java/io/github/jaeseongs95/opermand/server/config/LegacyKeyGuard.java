@@ -27,7 +27,7 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
 
     public static final String UPGRADE_GUIDE_SECTION = "Upgrade Guide — Settings Key Changes";
     public static final String DEFAULT_DATASOURCE_SOURCE = "opermandDefaultDataSource";
-    public static final int ORDER = SecretEnvFileLoader.ORDER + 10;
+    public static final int ORDER = SecretEnvFileLoader.ORDER + 20;
 
     private final SettingsKeys catalog;
 
@@ -96,7 +96,14 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
         if (dataDir == null || dataDir.isBlank()) {
             return;
         }
-        Path dbBase = Path.of(dataDir.trim()).toAbsolutePath().normalize().resolve("portal");
+        String trimmedDir = dataDir.trim();
+        for (int i = 0; i < trimmedDir.length(); i++) {
+            char c = trimmedDir.charAt(i);
+            if (c == ';' || c == '\r' || c == '\n' || c == '\0') {
+                throw new IllegalArgumentException("BRIDGE_DATA_DIR contains forbidden JDBC URI delimiter or control character");
+            }
+        }
+        Path dbBase = Path.of(trimmedDir).toAbsolutePath().normalize().resolve("portal");
         String jdbcUrl = "jdbc:h2:file:" + dbBase.toString().replace('\\', '/');
         environment.getPropertySources().addLast(new MapPropertySource(DEFAULT_DATASOURCE_SOURCE, Map.of("spring.datasource.url", jdbcUrl)));
     }

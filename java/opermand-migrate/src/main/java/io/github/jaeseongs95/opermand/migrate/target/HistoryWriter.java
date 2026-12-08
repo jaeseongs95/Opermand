@@ -34,10 +34,12 @@ public final class HistoryWriter {
     public void write(ImportPlan plan) {
         journal.accept(plan.spec(), plan.admission(), plan.id(), plan.createdAt(), () -> { });
         for (Step step : plan.steps()) {
-            Operation current = journal.find(plan.id()).orElseThrow(() -> new IllegalStateException("Operation " + plan.id().value() + " is not in the store after its intake"));
+            Operation current = journal.find(plan.id())
+                .orElseThrow(() -> new IllegalStateException("Operation " + plan.id().value() + " is not in the store after its intake"));
             if (step instanceof Step.Claim claim) {
                 claims.claim(plan.id(), current.version(), UNLIMITED, claim.at());
-                Operation claimed = journal.find(plan.id()).orElseThrow(() -> new IllegalStateException("Operation " + plan.id().value() + " vanished during its claim"));
+                Operation claimed = journal.find(plan.id())
+                    .orElseThrow(() -> new IllegalStateException("Operation " + plan.id().value() + " vanished during its claim"));
                 if (claimed.state() != OperationState.STARTING) {
                     throw new IllegalStateException("The store did not claim operation " + plan.id().value() + " (it is " + claimed.state() + ")");
                 }

@@ -1510,26 +1510,52 @@ class AdminControllersCoverageTest {
     }
 
     private static final class InMemoryMaintenanceStore implements MaintenanceStore {
-        private Instant reservedAt;
+        private Reservation current;
 
         @Override
         public boolean occupied() {
-            return reservedAt != null;
+            return current != null;
         }
 
         @Override
         public Optional<Instant> reservedAt() {
-            return Optional.ofNullable(reservedAt);
+            return Optional.ofNullable(current).map(Reservation::reservedAt);
+        }
+
+        @Override
+        public Optional<Reservation> reservation() {
+            return Optional.ofNullable(current);
         }
 
         @Override
         public void reserve(Instant at) {
-            this.reservedAt = at;
+            reserve(at, null);
+        }
+
+        @Override
+        public void reserve(Instant at, String ownerId) {
+            this.current = new Reservation(at, ownerId, null, null);
+        }
+
+        @Override
+        public void saveBaseline(String ownerId, Instant capturedAt, String countsJson) {
+            if (current == null || (current.ownerId() != null && !current.ownerId().equals(ownerId))) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            this.current = new Reservation(current.reservedAt(), current.ownerId(), capturedAt, countsJson);
         }
 
         @Override
         public void release() {
-            this.reservedAt = null;
+            this.current = null;
+        }
+
+        @Override
+        public void release(String ownerId) {
+            if (current == null || (current.ownerId() != null && !current.ownerId().equals(ownerId))) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            this.current = null;
         }
     }
 

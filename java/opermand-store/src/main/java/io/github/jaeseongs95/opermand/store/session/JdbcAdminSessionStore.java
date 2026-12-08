@@ -2,13 +2,20 @@ package io.github.jaeseongs95.opermand.store.session;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Savepoint;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -26,6 +33,7 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 @Repository
 public class JdbcAdminSessionStore implements AdminSessionStore {
 
+    private static final Logger LOG = LoggerFactory.getLogger(JdbcAdminSessionStore.class);
     private static final int POLICY_ROW_ID = 1;
 
     private static final String READ_POLICY_SQL = """
@@ -151,10 +159,17 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         """;
 
     private final JdbcClient jdbc;
+    private final JdbcOperations jdbcOperations;
     private final UtcTimestamps timestamps;
 
     public JdbcAdminSessionStore(JdbcClient jdbc, UtcTimestamps timestamps) {
+        this(jdbc, null, timestamps);
+    }
+
+    @Autowired
+    public JdbcAdminSessionStore(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
+        this.jdbcOperations = jdbcOperations;
         this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
     }
 
@@ -177,23 +192,59 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
             .param("updatedAt", timestamps.write(updatedAt))
             .update();
         if (updated == 0) {
-            try {
-                jdbc.sql(INSERT_POLICY_SQL)
-                    .param("id", POLICY_ROW_ID)
-                    .param("ttlMinutes", ttlMinutes)
-                    .param("updatedBy", updatedBy)
-                    .param("updatedAt", timestamps.write(updatedAt))
-                    .update();
-            } catch (DuplicateKeyException concurrent) {
-                jdbc.sql(UPDATE_POLICY_SQL)
-                    .param("id", POLICY_ROW_ID)
-                    .param("ttlMinutes", ttlMinutes)
-                    .param("updatedBy", updatedBy)
-                    .param("updatedAt", timestamps.write(updatedAt))
-                    .update();
+            if (jdbcOperations != null) {
+                jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
+                    Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
+                    try {
+                        jdbc.sql(INSERT_POLICY_SQL)
+                            .param("id", POLICY_ROW_ID)
+                            .param("ttlMinutes", ttlMinutes)
+                            .param("updatedBy", updatedBy)
+                            .param("updatedAt", timestamps.write(updatedAt))
+                            .update();
+                        if (savepoint != null) {
+                            releaseSavepointQuietly(conn, savepoint);
+                        }
+                    } catch (DuplicateKeyException concurrent) {
+                        if (savepoint != null) {
+                            conn.rollback(savepoint);
+                        }
+                        jdbc.sql(UPDATE_POLICY_SQL)
+                            .param("id", POLICY_ROW_ID)
+                            .param("ttlMinutes", ttlMinutes)
+                            .param("updatedBy", updatedBy)
+                            .param("updatedAt", timestamps.write(updatedAt))
+                            .update();
+                    }
+                    return null;
+                });
+            } else {
+                try {
+                    jdbc.sql(INSERT_POLICY_SQL)
+                        .param("id", POLICY_ROW_ID)
+                        .param("ttlMinutes", ttlMinutes)
+                        .param("updatedBy", updatedBy)
+                        .param("updatedAt", timestamps.write(updatedAt))
+                        .update();
+                } catch (DuplicateKeyException concurrent) {
+                    jdbc.sql(UPDATE_POLICY_SQL)
+                        .param("id", POLICY_ROW_ID)
+                        .param("ttlMinutes", ttlMinutes)
+                        .param("updatedBy", updatedBy)
+                        .param("updatedAt", timestamps.write(updatedAt))
+                        .update();
+                }
             }
         }
         return readPolicy().orElseThrow(() -> new IllegalStateException("admin_session_policy missing after save"));
+    }
+
+    private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
+        try {
+            conn.releaseSavepoint(savepoint);
+        } catch (SQLFeatureNotSupportedException ignored) {
+            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up: {}", ignored.getMessage());
+        }
     }
 
     @Override

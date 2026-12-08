@@ -46,6 +46,7 @@ public class ChunkedAeadCodec {
 
     static final byte[] MAGIC = {'P', 'A', 'E', '1'};
     static final byte VERSION = 1;
+    static final byte VERSION_FINALIZED = 2;
     public static final int CHUNK_PLAIN_BYTES = 16 * 1024;
     static final int IV_BYTES = 12;
     static final int GCM_TAG_BITS = 128;
@@ -80,7 +81,7 @@ public class ChunkedAeadCodec {
             return 0L;
         }
         Header header = readHeader(channel);
-        return plaintextLength(channel, header, fileSize);
+        return plaintextLength(channel, header, scope, fileId, fileSize);
     }
 
     /**
@@ -119,11 +120,14 @@ public class ChunkedAeadCodec {
             if (expectedPlainOffset != 0L) {
                 throw new IllegalStateException("Expected plaintext offset " + expectedPlainOffset + " does not match empty file");
             }
-            header = writeHeader(channel);
+            header = writeHeader(channel, VERSION);
             currentPlain = 0L;
         } else {
             header = readHeader(channel);
-            currentPlain = plaintextLength(channel, header, fileSize);
+            if (header.version() == VERSION_FINALIZED) {
+                throw new IllegalStateException("Cannot append to finalized PAE1 stream");
+            }
+            currentPlain = plaintextLength(channel, header, scope, fileId, fileSize);
             if (currentPlain != expectedPlainOffset) {
                 throw new IllegalStateException("Expected plaintext offset " + expectedPlainOffset + " does not match current " + currentPlain);
             }
@@ -164,7 +168,7 @@ public class ChunkedAeadCodec {
         Objects.requireNonNull(first, "first");
         Objects.requireNonNull(second, "second");
         channel.truncate(0L);
-        Header header = writeHeader(channel);
+        Header header = writeHeader(channel, VERSION_FINALIZED);
         long chunkIndex = 0L;
         byte[] pending = new byte[CHUNK_PLAIN_BYTES];
         int pendingLen = 0;
@@ -181,9 +185,15 @@ public class ChunkedAeadCodec {
                 }
             }
         }
+        long totalPlain = chunkIndex * CHUNK_PLAIN_BYTES + pendingLen;
+        long finalOffset;
         if (pendingLen > 0) {
             writeChunk(channel, header, scope, fileId, chunkIndex, Arrays.copyOf(pending, pendingLen));
+            finalOffset = frameOffset(header, chunkIndex) + FRAME_OVERHEAD_BYTES + pendingLen;
+        } else {
+            finalOffset = frameOffset(header, chunkIndex);
         }
+        writeFinalSeal(channel, header, scope, fileId, finalOffset, totalPlain);
         channel.force(true);
     }
 
@@ -206,7 +216,10 @@ public class ChunkedAeadCodec {
             throw new IllegalArgumentException("Cannot truncate empty file to " + targetPlainLength);
         }
         Header header = readHeader(channel);
-        long currentPlain = plaintextLength(channel, header, fileSize);
+        if (header.version() == VERSION_FINALIZED) {
+            throw new IllegalStateException("Cannot truncate finalized PAE1 stream");
+        }
+        long currentPlain = plaintextLength(channel, header, scope, fileId, fileSize);
         if (targetPlainLength > currentPlain) {
             throw new IllegalArgumentException("Target length " + targetPlainLength + " exceeds current length " + currentPlain);
         }
@@ -249,10 +262,10 @@ public class ChunkedAeadCodec {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.TRUNCATED_FRAME, "Encrypted file is empty");
         }
         Header header = readHeader(channel);
-        long totalPlain = plaintextLength(channel, header, fileSize);
-        if (plainOffset + plainLength > totalPlain) {
+        long totalPlain = plaintextLength(channel, header, scope, fileId, fileSize);
+        if (plainOffset > totalPlain || plainLength > totalPlain - plainOffset) {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.TRUNCATED_FRAME,
-                "Requested range [" + plainOffset + ", " + (plainOffset + plainLength) + ") exceeds plaintext size " + totalPlain);
+                "Requested range [" + plainOffset + ", +" + plainLength + ") exceeds plaintext size " + totalPlain);
         }
         if (plainLength == 0) {
             return new byte[0];
@@ -287,7 +300,7 @@ public class ChunkedAeadCodec {
                 return new DecryptedStream(new StreamingDecryptChannel(channel, null, scope, fileId, 0L), 0L);
             }
             Header header = readHeader(channel);
-            long totalPlain = plaintextLength(channel, header, fileSize);
+            long totalPlain = plaintextLength(channel, header, scope, fileId, fileSize);
             return new DecryptedStream(new StreamingDecryptChannel(channel, header, scope, fileId, totalPlain), totalPlain);
         } catch (IOException | RuntimeException e) {
             try {
@@ -303,7 +316,7 @@ public class ChunkedAeadCodec {
     public record DecryptedStream(ReadableByteChannel channel, long plaintextLength) {
     }
 
-    private Header writeHeader(FileChannel channel) throws IOException {
+    private Header writeHeader(FileChannel channel, byte version) throws IOException {
         AttachmentKeyring.KeyEntry active = keyring.activeKey();
         byte[] keyIdBytes = active.keyId().getBytes(StandardCharsets.UTF_8);
         if (keyIdBytes.length == 0 || keyIdBytes.length > 255) {
@@ -311,9 +324,9 @@ public class ChunkedAeadCodec {
         }
         int headerLength = FIXED_HEADER_PREFIX + keyIdBytes.length;
         ByteBuffer buf = ByteBuffer.allocate(headerLength);
-        buf.put(MAGIC).put(VERSION).putInt(CHUNK_PLAIN_BYTES).put((byte) keyIdBytes.length).put(keyIdBytes).flip();
+        buf.put(MAGIC).put(version).putInt(CHUNK_PLAIN_BYTES).put((byte) keyIdBytes.length).put(keyIdBytes).flip();
         writeFullyAt(channel, 0L, buf);
-        return new Header(active.keyId(), active.secretKey(), headerLength);
+        return new Header(version, active.keyId(), active.secretKey(), headerLength);
     }
 
     private Header readHeader(FileChannel channel) throws IOException {
@@ -331,7 +344,7 @@ public class ChunkedAeadCodec {
             }
         }
         byte ver = prefix.get();
-        if (ver != VERSION) {
+        if (ver != VERSION && ver != VERSION_FINALIZED) {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.INVALID_HEADER, "Unsupported PAE1 version: " + ver);
         }
         int chunkSize = prefix.getInt();
@@ -350,14 +363,31 @@ public class ChunkedAeadCodec {
         if (key.isEmpty()) {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.UNKNOWN_KEY, "Key " + keyId + " not found in keyring");
         }
-        return new Header(keyId, key.orElseThrow(), headerLength);
+        return new Header(ver, keyId, key.orElseThrow(), headerLength);
     }
 
-    private long plaintextLength(FileChannel channel, Header header, long fileSize) throws IOException {
+    private long plaintextLength(FileChannel channel, Header header, Scope scope, String fileId, long fileSize) throws IOException {
         long bodyBytes = fileSize - header.headerLength();
         if (bodyBytes < 0L) {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.INVALID_HEADER, "File shorter than PAE1 header");
         }
+        if (header.version() == VERSION_FINALIZED) {
+            if (bodyBytes < FRAME_OVERHEAD_BYTES) {
+                throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.TRUNCATED_FRAME,
+                    "Finalized PAE1 stream is missing its seal frame");
+            }
+            long dataBodyBytes = bodyBytes - FRAME_OVERHEAD_BYTES;
+            long totalPlain = computeDataPlaintextLength(channel, header, dataBodyBytes);
+            verifyFinalSeal(channel, header, scope, fileId, header.headerLength() + dataBodyBytes, totalPlain);
+            return totalPlain;
+        }
+        if (bodyBytes == 0L) {
+            return 0L;
+        }
+        return computeDataPlaintextLength(channel, header, bodyBytes);
+    }
+
+    private long computeDataPlaintextLength(FileChannel channel, Header header, long bodyBytes) throws IOException {
         if (bodyBytes == 0L) {
             return 0L;
         }
@@ -398,7 +428,7 @@ public class ChunkedAeadCodec {
         try {
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, header.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            cipher.updateAAD(aad(header.keyId(), scope, fileId, chunkIndex, plaintext.length));
+            cipher.updateAAD(aad(header.version(), header.keyId(), scope, fileId, chunkIndex, plaintext.length));
             sealed = cipher.doFinal(plaintext);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Failed to encrypt PAE1 chunk " + chunkIndex + " for " + fileId, e);
@@ -406,6 +436,50 @@ public class ChunkedAeadCodec {
         ByteBuffer frame = ByteBuffer.allocate(4 + IV_BYTES + sealed.length);
         frame.putInt(plaintext.length).put(iv).put(sealed).flip();
         writeFullyAt(channel, frameOffset(header, chunkIndex), frame);
+    }
+
+    private void writeFinalSeal(FileChannel channel, Header header, Scope scope, String fileId, long finalOffset, long totalPlain) throws IOException {
+        byte[] iv = new byte[IV_BYTES];
+        random.nextBytes(iv);
+        byte[] sealed;
+        try {
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+            cipher.init(Cipher.ENCRYPT_MODE, header.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.updateAAD(finalSealAad(header.version(), header.keyId(), scope, fileId, totalPlain));
+            sealed = cipher.doFinal(new byte[0]);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Failed to encrypt PAE1 final seal for " + fileId, e);
+        }
+        ByteBuffer frame = ByteBuffer.allocate(FRAME_OVERHEAD_BYTES);
+        frame.putInt(0).put(iv).put(sealed).flip();
+        writeFullyAt(channel, finalOffset, frame);
+    }
+
+    private void verifyFinalSeal(FileChannel channel, Header header, Scope scope, String fileId, long finalOffset, long totalPlain) throws IOException {
+        ByteBuffer frame = ByteBuffer.allocate(FRAME_OVERHEAD_BYTES);
+        readFullyAt(channel, finalOffset, frame);
+        frame.flip();
+        int declaredPlain = frame.getInt();
+        if (declaredPlain != 0) {
+            throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.TRUNCATED_FRAME,
+                "Final seal frame declared plainLen " + declaredPlain + " instead of 0");
+        }
+        byte[] iv = new byte[IV_BYTES];
+        frame.get(iv);
+        byte[] tag = new byte[GCM_TAG_BYTES];
+        frame.get(tag);
+        try {
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+            cipher.init(Cipher.DECRYPT_MODE, header.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.updateAAD(finalSealAad(header.version(), header.keyId(), scope, fileId, totalPlain));
+            cipher.doFinal(tag);
+        } catch (AEADBadTagException e) {
+            throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.AUTH_FAILED,
+                "PAE1 final seal authentication failed for " + fileId, e);
+        } catch (GeneralSecurityException e) {
+            throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.INVALID_HEADER,
+                "PAE1 final seal decryption failed for " + fileId, e);
+        }
     }
 
     private byte[] decryptChunk(FileChannel channel, Header header, Scope scope, String fileId, long chunkIndex, int expectedPlainLen) throws IOException {
@@ -425,7 +499,7 @@ public class ChunkedAeadCodec {
         try {
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, header.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            cipher.updateAAD(aad(header.keyId(), scope, fileId, chunkIndex, declaredPlain));
+            cipher.updateAAD(aad(header.version(), header.keyId(), scope, fileId, chunkIndex, declaredPlain));
             return cipher.doFinal(sealed);
         } catch (AEADBadTagException e) {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.AUTH_FAILED,
@@ -445,8 +519,12 @@ public class ChunkedAeadCodec {
         return (int) Math.min(CHUNK_PLAIN_BYTES, remaining);
     }
 
-    private static byte[] aad(String keyId, Scope scope, String fileId, long chunkIndex, int plainLen) {
-        return ("PAE1|" + VERSION + "|" + keyId + "|" + scope.name() + "|" + fileId + "|" + chunkIndex + "|" + plainLen).getBytes(StandardCharsets.UTF_8);
+    private static byte[] aad(byte version, String keyId, Scope scope, String fileId, long chunkIndex, int plainLen) {
+        return ("PAE1|" + version + "|" + keyId + "|" + scope.name() + "|" + fileId + "|" + chunkIndex + "|" + plainLen).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] finalSealAad(byte version, String keyId, Scope scope, String fileId, long totalPlain) {
+        return ("PAE1|" + version + "|" + keyId + "|" + scope.name() + "|" + fileId + "|FINAL|" + totalPlain).getBytes(StandardCharsets.UTF_8);
     }
 
     private static void readFullyAt(FileChannel channel, long position, ByteBuffer dst) throws IOException {
@@ -468,7 +546,7 @@ public class ChunkedAeadCodec {
         }
     }
 
-    private record Header(String keyId, SecretKey secretKey, int headerLength) {
+    private record Header(byte version, String keyId, SecretKey secretKey, int headerLength) {
     }
 
     private final class StreamingDecryptChannel implements ReadableByteChannel {

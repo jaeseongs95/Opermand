@@ -21,6 +21,7 @@ import java.nio.file.attribute.UserPrincipal;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -32,6 +33,7 @@ import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Resolves {@code secret://file/<name>} references from {@code BRIDGE_SECRET_STORE_DIR}.
@@ -86,8 +88,20 @@ public class LocalFileSecretStore implements SecretProvider {
         if (name.contains("..") || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
             throw new SecretResolutionException(reference, "Secret name must not contain path separators or traversal segments");
         }
-        if (Files.isSymbolicLink(storeDir) || !Files.isDirectory(storeDir, LinkOption.NOFOLLOW_LINKS)) {
+        try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(storeDir);
+        } catch (IOException | UnsafeStorageException ex) {
+            throw new SecretResolutionException(reference, "Symbolic links and NTFS junctions are not permitted in secret store", ex);
+        }
+        if (!Files.exists(storeDir, LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(storeDir, LinkOption.NOFOLLOW_LINKS)) {
             throw new SecretResolutionException(reference, "Secret store directory does not exist or is not a regular directory");
+        }
+        try {
+            new PrivateFileVault(privateStorages).requireDirectoryNonLink(storeDir);
+        } catch (UnsafeStorageException ex) {
+            throw new SecretResolutionException(reference, "Symbolic links and NTFS junctions are not permitted in secret store", ex);
+        } catch (IOException ex) {
+            throw new SecretResolutionException(reference, "Secret store directory does not exist or is not a regular directory", ex);
         }
         Path root;
         try {
@@ -101,14 +115,24 @@ public class LocalFileSecretStore implements SecretProvider {
         if (!candidate.startsWith(root) || !Objects.equals(candidate.getParent(), root)) {
             throw new SecretResolutionException(reference, "Resolved secret path escapes secret store directory");
         }
+        try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(candidate);
+        } catch (IOException | UnsafeStorageException ex) {
+            throw new SecretResolutionException(reference, "Symbolic links and NTFS junctions are not permitted in the secret store", ex);
+        }
         if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
             throw new SecretResolutionException(reference, "Secret file not found");
         }
-        if (Files.isSymbolicLink(candidate)) {
-            throw new SecretResolutionException(reference, "Symbolic links are not permitted in the secret store");
-        }
-        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-            throw new SecretResolutionException(reference, "Secret entry is not a regular file");
+        try {
+            new PrivateFileVault(privateStorages).requireRegularNonLink(candidate);
+        } catch (UnsafeStorageException ex) {
+            String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase(Locale.ROOT) : "";
+            if (msg.contains("symbolic link") || msg.contains("junction")) {
+                throw new SecretResolutionException(reference, "Symbolic links and NTFS junctions are not permitted in the secret store", ex);
+            }
+            throw new SecretResolutionException(reference, "Secret entry is not a regular file", ex);
+        } catch (IOException ex) {
+            throw new SecretResolutionException(reference, "Secret entry is not a regular file", ex);
         }
         verifyOwnerOnlyFile(root, candidate, reference);
 

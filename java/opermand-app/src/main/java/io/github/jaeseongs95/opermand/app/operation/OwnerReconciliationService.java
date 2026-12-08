@@ -85,14 +85,14 @@ public class OwnerReconciliationService implements OwnerReconciliation {
     @Override
     public List<Operation> awaiting(TargetFilter target, int limit) {
         Objects.requireNonNull(target, "target");
-        return Objects.requireNonNull(readTx.execute(status -> queueView.inStates(Set.of(OperationState.UNKNOWN), target, limit)), "awaiting");
+        return Objects.requireNonNull(readTx.execute(status -> queueView.fetchInStates(Set.of(OperationState.UNKNOWN), target, limit)), "awaiting").get();
     }
 
     @Override
     public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(evidence, "evidence");
-        Operation current = readTx.execute(status -> journal.find(id).orElse(null));
+        Operation current = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "operation").get().orElse(null);
         if (current == null) {
             return new ReconcileOutcome.NotFound(id);
         }
@@ -112,7 +112,7 @@ public class OwnerReconciliationService implements OwnerReconciliation {
             if (e.code() != OperationErrorCode.OPERATION_VERSION_CONFLICT) {
                 throw e;
             }
-            Operation latest = Objects.requireNonNull(readTx.execute(status -> journal.find(id).orElseThrow()), "latest");
+            Operation latest = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "latest").get().orElseThrow();
             return new ReconcileOutcome.Conflicted(latest);
         }
         writes.announce(stored);

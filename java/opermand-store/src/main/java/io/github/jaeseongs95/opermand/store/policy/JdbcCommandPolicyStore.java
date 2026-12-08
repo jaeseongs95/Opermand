@@ -6,8 +6,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
@@ -30,20 +32,29 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 public class JdbcCommandPolicyStore implements CommandPolicyStore {
 
     private static final int THE_ROW = 1;
+    private static final int BATCH_SIZE = 200;
 
     private final CommandPolicyRowRepository policies;
     private final PolicyRuleRowRepository rules;
     private final PolicyNameRowRepository names;
     private final JdbcAggregateOperations aggregates;
     private final PolicyMapper mapper;
+    private final JdbcOperations jdbcOperations;
 
     public JdbcCommandPolicyStore(CommandPolicyRowRepository policies, PolicyRuleRowRepository rules, PolicyNameRowRepository names,
                                   JdbcAggregateOperations aggregates, PolicyMapper mapper) {
+        this(policies, rules, names, aggregates, mapper, null);
+    }
+
+    @Autowired
+    public JdbcCommandPolicyStore(CommandPolicyRowRepository policies, PolicyRuleRowRepository rules, PolicyNameRowRepository names,
+                                  JdbcAggregateOperations aggregates, PolicyMapper mapper, JdbcOperations jdbcOperations) {
         this.policies = policies;
         this.rules = rules;
         this.names = names;
         this.aggregates = aggregates;
         this.mapper = mapper;
+        this.jdbcOperations = jdbcOperations;
     }
 
     /** The revision and the child rows are read in one snapshot owned by the calling service transaction. */
@@ -93,11 +104,44 @@ public class JdbcCommandPolicyStore implements CommandPolicyStore {
         names.deleteAllNames();
         rules.deleteAllRules();
         try {
-            for (PolicyRuleRow row : mapper.ruleRows(next, nextRuleRevisions)) {
-                aggregates.insert(row);
-            }
-            for (PolicyNameRow row : mapper.nameRows(next)) {
-                aggregates.insert(row);
+            List<PolicyRuleRow> ruleRows = mapper.ruleRows(next, nextRuleRevisions);
+            List<PolicyNameRow> nameRows = mapper.nameRows(next);
+            if (jdbcOperations != null) {
+                jdbcOperations.batchUpdate(
+                    "INSERT INTO command_policy_rule (target_id, target_connection, rule_revision, profile, os, automatic_uploads, automatic_downloads, automatic_sudo, test_server, source_contract) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ruleRows,
+                    BATCH_SIZE,
+                    (ps, row) -> {
+                        ps.setString(1, row.targetId());
+                        ps.setString(2, row.targetConnection());
+                        ps.setLong(3, row.ruleRevision());
+                        ps.setString(4, row.profile());
+                        ps.setString(5, row.os().name());
+                        ps.setString(6, row.automaticUploads().name());
+                        ps.setString(7, row.automaticDownloads().name());
+                        ps.setString(8, row.automaticSudo().name());
+                        ps.setString(9, row.testServer().name());
+                        ps.setString(10, row.sourceContract().name());
+                    }
+                );
+                jdbcOperations.batchUpdate(
+                    "INSERT INTO command_policy_name (target_id, list_kind, position, command_name) VALUES (?, ?, ?, ?)",
+                    nameRows,
+                    BATCH_SIZE,
+                    (ps, row) -> {
+                        ps.setString(1, row.targetId());
+                        ps.setString(2, row.listKind().name());
+                        ps.setInt(3, row.position());
+                        ps.setString(4, row.commandName());
+                    }
+                );
+            } else {
+                for (PolicyRuleRow row : ruleRows) {
+                    aggregates.insert(row);
+                }
+                for (PolicyNameRow row : nameRows) {
+                    aggregates.insert(row);
+                }
             }
         } catch (DuplicateKeyException e) {
             // Not a conflict that a new read resolves: the revision was won in this transaction, so the document itself holds a key twice (CommandPolicyDocument refuses a

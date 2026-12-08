@@ -54,7 +54,7 @@ public class JdbcHistoryQuery implements HistoryQuery {
         };
         boolean more = rows.size() > pageSize;
         List<OperationRow> shown = more ? rows.subList(0, pageSize) : rows;
-        List<OperationStorage.LoadedOperation> loaded = shown.stream().map(storage::fetchRaw).toList();
+        List<OperationStorage.LoadedOperation> loaded = storage.fetchRawBatch(shown);
         HistoryCursor next = more ? new HistoryCursor.After(shown.get(shown.size() - 1).createdAt(), new OperationId(shown.get(shown.size() - 1).id())) : new HistoryCursor.End();
         return () -> new HistoryPage(loaded.stream().map(storage::hydrateForHistory).toList(), next);
     }

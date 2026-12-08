@@ -18,10 +18,13 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
@@ -177,19 +180,17 @@ class LocalFileSecretStoreTest {
         if (filePosix != null) {
             filePosix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
         } else {
-            AclFileAttributeView parentAcl = Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-            AclFileAttributeView wideFileAcl = Files.getFileAttributeView(wideFile, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-            if (parentAcl != null && wideFileAcl != null) {
-                wideFileAcl.setAcl(parentAcl.getAcl());
-            }
+            Process icacls = new ProcessBuilder("icacls.exe", wideFile.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
+                .redirectErrorStream(true)
+                .start();
+            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(icacls.exitValue()).isZero();
         }
         LocalFileSecretStore strictDirStore = new LocalFileSecretStore(strictDir);
-        if (filePosix != null) {
-            assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/wide-file")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("owner-only")
-                .hasMessageNotContaining("wide-secret-value");
-        }
+        assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/wide-file")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("owner-only")
+            .hasMessageNotContaining("wide-secret-value");
 
         PrivateStorage rejectingRule = new PrivateStorage() {
             @Override
@@ -230,5 +231,27 @@ class LocalFileSecretStoreTest {
         assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/subdir-entry")))
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("regular file");
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) without leaking secret target contents")
+    void rejectsWindowsJunctionWithoutLeaking(@TempDir Path dir) throws Exception {
+        Path realSecrets = createPrivateDir(dir);
+        Path secretFile = realSecrets.resolve("api-token");
+        writePrivateSecret(secretFile, "valid-win-secret");
+
+        Path junctionDir = dir.resolve("junction-secrets");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realSecrets.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        LocalFileSecretStore junctionStore = new LocalFileSecretStore(junctionDir);
+        assertThatThrownBy(() -> junctionStore.resolve(SecretReference.parse("secret://file/api-token")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("NTFS junctions")
+            .hasMessageNotContaining("valid-win-secret");
     }
 }
