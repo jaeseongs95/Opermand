@@ -102,13 +102,13 @@ public class HistoryService {
                 throw new RequestRefusedException(HistoryErrorCode.HISTORY_ENTRY_TOO_LARGE);
             }
             if (!shown.isEmpty() && bytes + weight > RESPONSE_BYTES) {
-                return new HistoryResult(shown, continuationAfter(shown.get(shown.size() - 1)));
+                return new HistoryResult(shown, continuationAfter(shown.getLast()));
             }
             shown.add(entry);
             bytes += weight;
         }
         if (listed.size() > shown.size()) {
-            return new HistoryResult(shown, continuationAfter(shown.get(shown.size() - 1)));
+            return new HistoryResult(shown, continuationAfter(shown.getLast()));
         }
         return new HistoryResult(shown, walk.resume());
     }
@@ -168,7 +168,9 @@ public class HistoryService {
     }
 
     private boolean isAsItRan(Operation operation, ResolvedTarget target) {
-        return operation.targetRevision().equals(target.revision()) && operation.profile().equals(target.target().writeProfile());
+        return operation.targetRevision().equals(target.revision())
+            && (operation.profile().equals(target.target().writeProfile())
+                || operation.profile().equals(target.target().readProfile()));
     }
 
     /** The UTF-8 bytes of the texts an operation carries, plus the fixed amount of an entry. */

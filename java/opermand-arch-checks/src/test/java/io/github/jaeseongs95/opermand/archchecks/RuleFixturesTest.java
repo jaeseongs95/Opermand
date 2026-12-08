@@ -34,10 +34,12 @@ class RuleFixturesTest {
     private static final ModuleTable FIXTURE_TABLE = new ModuleTable(FIXTURES + ".dir", Map.of("domain", Set.of(), "app", Set.of("domain")));
     /** The stage 3 fixtures mirror the product layout (s3.domain.target.TargetOs, s3.app.remote.RemoteExecutor, s3.ssh.exec ...), so the rules read them through a table. */
     private static final ModuleTable S3_TABLE = new ModuleTable(FIXTURES + ".s3",
-        Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"), "ssh", Set.of("app", "domain"), "web", Set.of("app", "domain")));
+        Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"), "ssh", Set.of("app", "domain"),
+            "desktop", Set.of("app", "domain"), "web", Set.of("app", "domain")));
     private static final ModuleTable PRODUCT_TABLE = ModuleTable.product();
     private static final Set<String> NEVER_FLAGGED = Set.of("Clean", "GoodApp", "PureDomain", "Counter", "GoodAdvice", "GoodController", "Answer", "Order", "GammaUser",
-        "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore", "GoodSampleMcpTool");
+        "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore", "GoodSampleMcpTool",
+        "DesktopRfbClientFixture", "StartupSequence");
     /** The sub-packages {@code alpha} and {@code beta} of this package depend on each other on purpose; {@code gamma} only uses {@code alpha}. */
     private static final String CYCLE_FIXTURES = FIXTURES + ".cycle";
 
@@ -240,17 +242,30 @@ class RuleFixturesTest {
     }
 
     @Test
-    @DisplayName("A-TX-BOUNDARY and A-TX-NO-FILE-IO catch TX misuse in store/web and file I/O in @Transactional while sparing CleanStore")
+    @DisplayName("A-TX-BOUNDARY and A-TX-NO-FILE-IO catch TX misuse in store/web and file I/O in @Transactional or programmatic TX callbacks")
     void a_txBoundary() {
         assertFlagsAndSparesCleanClasses(PortalRules.transactionBoundary(S3_TABLE),
-            "TransactionalStore", "TemplateStore", "TxManagerStore", "TransactionalWebController", "TransactionalFileIoService");
+            "TransactionalStore", "TemplateStore", "TxManagerStore", "TransactionalWebController",
+            "TransactionalFileIoService", "ProgrammaticTxFileIoService");
     }
 
     @Test
-    @DisplayName("A-MCP-TOOL catches misplaced, misnamed, and non-final McpTool implementations while sparing GoodSampleMcpTool")
+    @DisplayName("A-MCP-TOOL catches misplaced, misnamed, non-final McpTool and direct Sync/AsyncToolSpecification construction outside registrars")
     void a_mcpTool() {
         assertFlagsAndSparesCleanClasses(PortalRules.mcpTools(S3_TABLE),
-            "MisplacedMcpTool", "MutableSampleMcpTool", "BadNamedTool");
+            "MisplacedMcpTool", "MutableSampleMcpTool", "BadNamedTool", "DirectSyncToolSpecCaller");
+    }
+
+    @Test
+    @DisplayName("A-RFB-ISOLATION catches Vernacular access outside desktop.rfb while sparing desktop.rfb")
+    void a_rfbIsolation() {
+        assertFlagsAndSparesCleanClasses(PortalRules.rfb(S3_TABLE), "AppUsesVernacular");
+    }
+
+    @Test
+    @DisplayName("A-STARTUP-SEQUENCE catches extra SmartInitializingSingleton implementations outside StartupSequence")
+    void a_startupSequence() {
+        assertFlagsAndSparesCleanClasses(PortalRules.startupSequence(S3_TABLE), "ExtraSingletonInit");
     }
 
     @Test
@@ -290,6 +305,8 @@ class RuleFixturesTest {
         all.addAll(PortalRules.auditBoundary(S3_TABLE));
         all.addAll(PortalRules.transactionBoundary(S3_TABLE));
         all.addAll(PortalRules.mcpTools(S3_TABLE));
+        all.addAll(PortalRules.rfb(S3_TABLE));
+        all.addAll(PortalRules.startupSequence(S3_TABLE));
         assertThat(flagged(all)).doesNotContainAnyElementsOf(NEVER_FLAGGED);
     }
 

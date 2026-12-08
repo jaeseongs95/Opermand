@@ -26,6 +26,7 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionStage;
 import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.domain.operation.CaptureState;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.OutputState;
@@ -58,7 +59,9 @@ public final class OpenOutput implements OutputSink {
     private final TransactionOperations writeTx;
     private final ByteArrayOutputStream stdout = new ByteArrayOutputStream();
     private final ByteArrayOutputStream stderr = new ByteArrayOutputStream();
-    private final ByteArrayOutputStream arrival = new ByteArrayOutputStream();
+    private final StreamDigest arrivalDigest = StreamDigest.sha256();
+    private long arrivalBytes;
+    private boolean reservationExceeded;
 
     OpenOutput(OutputId id, long reservedBytes, OutputPayloadStore payloads, OutputManifestStore manifests, OutputRedactor redactor, JsonMapper json, Digester digester,
                Clock clock) {
@@ -72,7 +75,7 @@ public final class OpenOutput implements OutputSink {
         this.payloads = payloads;
         this.manifests = manifests;
         this.rendering = new OutputRendering(redactor, json);
-        this.digester = digester;
+        this.digester = Objects.requireNonNull(digester, "digester");
         this.clock = clock;
         this.writeTx = Objects.requireNonNull(writeTx, "writeTx");
     }
@@ -80,11 +83,18 @@ public final class OpenOutput implements OutputSink {
     @Override
     public synchronized SinkResult accept(StreamFrame frame) {
         byte[] data = frame.data();
+        if (data.length > reservedBytes - arrivalBytes) {
+            reservationExceeded = true;
+            IllegalStateException overflow = new IllegalStateException("The captured output exceeded its reservation");
+            LOG.warn("Output {} exceeded reserved limit ({} bytes); refusing additional bytes", id.value(), reservedBytes);
+            return new SinkResult.Failed(overflow);
+        }
         switch (frame.kind()) {
             case STDOUT -> stdout.writeBytes(data);
             case STDERR -> stderr.writeBytes(data);
         }
-        arrival.writeBytes(data);
+        arrivalDigest.update(data, 0, data.length);
+        arrivalBytes += data.length;
         try {
             payloads.append(id, frame);
             return new SinkResult.Accepted();
@@ -99,6 +109,9 @@ public final class OpenOutput implements OutputSink {
      */
     public synchronized ExecutionOutcome finish(ExecutionOutcome outcome) {
         try {
+            if (reservationExceeded) {
+                throw new IllegalStateException("The captured output is larger than its reservation");
+            }
             OutputRendering.Rendered rendered = rendering.render(stdout.toByteArray(), stderr.toByteArray());
             long size = rendered.size();
             if (size > reservedBytes) {
@@ -136,9 +149,9 @@ public final class OpenOutput implements OutputSink {
     }
 
     private StreamInfo.CompleteStream completeStream(ExecutionOutcome outcome) {
-        byte[] raw = arrival.toByteArray();
         boolean truncated = isTruncated(outcome.stdout()) || isTruncated(outcome.stderr());
-        return new StreamInfo.CompleteStream(raw.length, raw.length, digester.digest(raw), cursorOf(outcome.stdout(), stdout.size()), cursorOf(outcome.stderr(), stderr.size()),
+        return new StreamInfo.CompleteStream(arrivalBytes, arrivalBytes, arrivalDigest.finishSha256(), cursorOf(outcome.stdout(), stdout.size()),
+            cursorOf(outcome.stderr(), stderr.size()),
             truncated ? StreamInfo.Truncation.TRUNCATED : StreamInfo.Truncation.COMPLETE);
     }
 

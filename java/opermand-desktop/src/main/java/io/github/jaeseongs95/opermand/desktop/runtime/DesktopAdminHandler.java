@@ -134,7 +134,7 @@ public final class DesktopAdminHandler {
             observed.geometryRevision(),
             snap.nextInputSequence(),
             "image/png",
-            observed.pngBase64()
+            java.util.Base64.getEncoder().encodeToString(observed.pngBytes())
         ));
         return toOutcome("observe", snap, detail);
     }
@@ -147,8 +147,11 @@ public final class DesktopAdminHandler {
         long sequence = requirePositiveLong(payload, "sequence");
         String requestKey = requireText(payload, "requestKey");
         DesktopActions actions = parseActions(payload.get("actions"));
-        InputReceipt receipt = coordinator.input(ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions);
-        DesktopSessionSnapshot snap = coordinator.status(ownerId, sessionId, epoch);
+        DesktopSessionCoordinator.InputOutcome outcome = coordinator.inputWithSnapshot(
+            ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions
+        );
+        InputReceipt receipt = outcome.receipt();
+        DesktopSessionSnapshot snap = outcome.session();
         String detail = jsonMapper.writeValueAsString(new InputDetail(receipt.sequence(), receipt.requestKey(), receipt.state()));
         return toOutcome("input", snap, detail);
     }
@@ -173,10 +176,11 @@ public final class DesktopAdminHandler {
             }
             valueChars = payload.get("value").asString().toCharArray();
         }
-        InputReceipt receipt = coordinator.authenticate(
+        DesktopSessionCoordinator.InputOutcome outcome = coordinator.authenticateWithSnapshot(
             ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, authAction, confirmed, valueChars
         );
-        DesktopSessionSnapshot snap = coordinator.status(ownerId, sessionId, epoch);
+        InputReceipt receipt = outcome.receipt();
+        DesktopSessionSnapshot snap = outcome.session();
         String detail = jsonMapper.writeValueAsString(new InputDetail(receipt.sequence(), receipt.requestKey(), receipt.state()));
         return toOutcome("authenticate", snap, detail);
     }

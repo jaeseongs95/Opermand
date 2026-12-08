@@ -219,7 +219,7 @@ class TargetManagementServiceTest {
             Clock.fixed(NOW, ZoneOffset.UTC),
             seed
         );
-        svc.afterSingletonsInstantiated();
+        svc.run();
         assertThat(store.isInitialized()).isTrue();
 
         // 1. Attach direct Linux node via bastion jump host with write-only password (stored for _ro and _rw = 2 blobs)
@@ -291,7 +291,7 @@ class TargetManagementServiceTest {
             Clock.fixed(NOW, ZoneOffset.UTC),
             seed
         );
-        svc.afterSingletonsInstantiated();
+        svc.run();
 
         // Revision conflict
         assertThatThrownBy(() -> svc.attach(
@@ -632,7 +632,7 @@ class TargetManagementServiceTest {
             alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             ev -> {}, new InMemoryTxManager(jumpStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), jumpSeed
         );
-        jumpSvc.afterSingletonsInstantiated();
+        jumpSvc.run();
         assertThatThrownBy(() -> jumpSvc.attach(directAttach(1L, "cyc", "h.internal", "j1", null), "o"))
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
         assertThatThrownBy(() -> jumpSvc.attach(directAttach(1L, "deep", "h.internal", "c1", null), "o"))
@@ -715,7 +715,7 @@ class TargetManagementServiceTest {
             alias -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
             ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
-        svc.afterSingletonsInstantiated();
+        svc.run();
 
         // Bad targetId chars, blank/bad profile aliases, control chars in host, mismatched existing profiles -> INVALID_CONFIG
         for (TargetManagementPort.AttachTargetCommand bad : List.of(
@@ -779,7 +779,7 @@ class TargetManagementServiceTest {
             alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
-        casSvc.afterSingletonsInstantiated();
+        casSvc.run();
         assertThatThrownBy(() -> casSvc.attach(directAttach(3L, "race1", "h.internal", null, null), "owner"))
             .extracting(e -> ((TargetManagementException) e).error())
             .isEqualTo(TargetManagementError.REVISION_CONFLICT);
@@ -944,10 +944,136 @@ class TargetManagementServiceTest {
             alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             ev -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
-        dupSvc.afterSingletonsInstantiated();
+        dupSvc.run();
         loadCount.set(0);
         assertThatThrownBy(() -> dupSvc.attach(directAttach(7L, "racedup", "h.internal", null, null), "o"))
             .extracting(e -> ((TargetManagementException) e).error())
             .isEqualTo(TargetManagementError.ALREADY_EXISTS);
+    }
+
+    @Test
+    @DisplayName("evicts transitive 3-hop jump dependents, validates readProfile jump chains, and isolates deleteSecretsBestEffort failures")
+    void evictsTransitiveJumpDependentsAndIsolatesSecretDeleteFailures() {
+        ManagedProfileRecord j1 = new ManagedProfileRecord(
+            new ProfileAlias("j1"), null, TargetOrigin.MANAGED,
+            new ConnectionProfile("j1.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord j2 = new ManagedProfileRecord(
+            new ProfileAlias("j2"), null, TargetOrigin.MANAGED,
+            new ConnectionProfile("j2.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("j1")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord j3 = new ManagedProfileRecord(
+            new ProfileAlias("j3"), null, TargetOrigin.MANAGED,
+            new ConnectionProfile("j3.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("j2")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord leafRo = new ManagedProfileRecord(
+            new ProfileAlias("leaf_ro"), new TargetId("leaf"), TargetOrigin.MANAGED,
+            new ConnectionProfile("leaf.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("j3")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord leafRw = new ManagedProfileRecord(
+            new ProfileAlias("leaf_rw"), new TargetId("leaf"), TargetOrigin.MANAGED,
+            new ConnectionProfile("leaf.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("j3")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        io.github.jaeseongs95.opermand.domain.target.Target leafTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            new TargetId("leaf"),
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Leaf"),
+            new ProfileAlias("leaf_ro"), new ProfileAlias("leaf_rw"), new ProfileAlias("rev1"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            Setting.unset(), new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.NoDesktop(),
+            Setting.unset()
+        );
+        TargetSecretStore throwingDeleteSecrets = new TargetSecretStore() {
+            @Override public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) {
+                return alias.value() + "-" + kind.name();
+            }
+            @Override public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) {
+                return new SecretResolution.Missing();
+            }
+            @Override public void deleteIfExists(String secretId) {
+                throw new IllegalStateException("simulated secret store IO failure");
+            }
+        };
+        ManagedProfileRecord j1Holder = new ManagedProfileRecord(
+            new ProfileAlias("j1_ro"), new TargetId("bastion"), TargetOrigin.MANAGED,
+            new ConnectionProfile("j1.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        io.github.jaeseongs95.opermand.domain.target.Target bastionTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            new TargetId("bastion"),
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Bastion"),
+            new ProfileAlias("j1_ro"), new ProfileAlias("j1"), new ProfileAlias("rev1"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            Setting.unset(), new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.NoDesktop(),
+            Setting.unset()
+        );
+        ManagedTargetSnapshot fullSeed = new ManagedTargetSnapshot(1L, NOW, List.of(j1Holder, j1, j2, j3, leafRo, leafRw),
+            List.of(new ManagedTargetRecord(bastionTarget, TargetOrigin.MANAGED, NOW), new ManagedTargetRecord(leafTarget, TargetOrigin.MANAGED, NOW)));
+        LiveTargetRegistry registry = new LiveTargetRegistry(fullSeed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        List<ProfileAlias> evicted = new ArrayList<>();
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, throwingDeleteSecrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            evicted::add,
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(5L),
+            ev -> {},
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            fullSeed
+        );
+        svc.run();
+
+        // Updating bastion rotates j1 -> transitive dependents j2, j3, leaf_ro, leaf_rw must ALL be evicted
+        svc.update(new TargetId("bastion"), new TargetManagementPort.UpdateTargetCommand(
+            1L, "Bastion Edited", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null,
+            "j1_ro", "j1", null, null, null, null, null, null
+        ), "owner-1");
+        assertThat(evicted).contains(new ProfileAlias("j1"), new ProfileAlias("j2"), new ProfileAlias("j3"),
+            new ProfileAlias("leaf_ro"), new ProfileAlias("leaf_rw"));
+
+        // Invalid readProfile cycle in EXISTING_PROFILES mode must be refused before DB write
+        ManagedProfileRecord cyc1 = new ManagedProfileRecord(
+            new ProfileAlias("cyc1"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("cyc.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("cyc2")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord cyc2 = new ManagedProfileRecord(
+            new ProfileAlias("cyc2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("cyc2.internal", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("cyc1")),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedProfileRecord okRw = new ManagedProfileRecord(
+            new ProfileAlias("cyc_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("cyc.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW);
+        ManagedTargetSnapshot cycSeed = new ManagedTargetSnapshot(1L, NOW, List.of(cyc1, cyc2, okRw), List.of());
+        InMemoryTargetStore cycStore = new InMemoryTargetStore();
+        TargetManagementService cycSvc = new TargetManagementService(
+            new LiveTargetRegistry(cycSeed, new Sha256Digester()), cycStore, throwingDeleteSecrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {}, new InMemoryTxManager(cycStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), cycSeed
+        );
+        cycSvc.run();
+        assertThatThrownBy(() -> cycSvc.attach(new TargetManagementPort.AttachTargetCommand(
+            1L, "cyctgt", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, "cyc1", "cyc_rw", null, null, null, null, null, null
+        ), "owner-1")).isInstanceOf(TargetManagementException.class);
     }
 }

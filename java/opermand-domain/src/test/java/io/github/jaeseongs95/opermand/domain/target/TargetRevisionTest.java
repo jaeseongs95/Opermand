@@ -132,6 +132,23 @@ class TargetRevisionTest {
             .as("the jump profile names a jump host of its own that is not given").isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    @DisplayName("readJumps are validated and included in TargetRevision when present")
+    void readJumpsContributeToTargetRevision() {
+        Target base = TargetFixtures.linux("alpha");
+        ConnectionProfile reader = new ConnectionProfile("host.example.test", 22, "deploy", Setting.given("ssh-ed25519 AAAAC3Nza"),
+            Setting.given(new ProfileAlias("jump")), AuthMethod.KEY, Setting.given("key-ref-1"), Setting.unset(),
+            AccessMode.READ_ONLY, TtyMode.NO_TTY);
+        ConnectionProfile writer = behindJump("jump");
+        ConnectionProfile wJump = jumpHost("write-jump.example.test");
+        ConnectionProfile rJump1 = jumpHost("read-jump-1.example.test");
+        ConnectionProfile rJump2 = jumpHost("read-jump-2.example.test");
+
+        TargetRevision rev1 = TargetRevision.of(base, reader, writer, List.of(wJump), List.of(rJump1), digester);
+        TargetRevision rev2 = TargetRevision.of(base, reader, writer, List.of(wJump), List.of(rJump2), digester);
+        assertThat(rev1).isNotEqualTo(rev2);
+    }
+
     private static ConnectionProfile behindJump(String alias) {
         return new ConnectionProfile("host.example.test", 22, "deploy", Setting.given("ssh-ed25519 AAAAC3Nza"), Setting.given(new ProfileAlias(alias)), AuthMethod.KEY,
             Setting.given("key-ref-1"), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);

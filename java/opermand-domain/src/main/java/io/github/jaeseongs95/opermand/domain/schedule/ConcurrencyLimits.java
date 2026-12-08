@@ -99,6 +99,28 @@ public record ConcurrencyLimits(Capacity globalConcurrency, Capacity targetConcu
             observerCapacity);
     }
 
+    /** Removes any per-target concurrency override so {@code target} inherits {@link #targetConcurrency}. */
+    public ConcurrencyLimits withoutTargetConcurrency(TargetId target) {
+        if (!targetConcurrencyOverrides.containsKey(Objects.requireNonNull(target, "target"))) {
+            return this;
+        }
+        Map<TargetId, Capacity> overrides = new HashMap<>(targetConcurrencyOverrides);
+        overrides.remove(target);
+        return new ConcurrencyLimits(globalConcurrency, targetConcurrency, overrides, queueCapacity, targetQueueCapacity, targetQueueOverrides, unknownBudget,
+            observerCapacity);
+    }
+
+    /** Removes any per-target queue capacity override so {@code target} inherits {@link #targetQueueCapacity}. */
+    public ConcurrencyLimits withoutTargetQueueCapacity(TargetId target) {
+        if (!targetQueueOverrides.containsKey(Objects.requireNonNull(target, "target"))) {
+            return this;
+        }
+        Map<TargetId, Capacity> overrides = new HashMap<>(targetQueueOverrides);
+        overrides.remove(target);
+        return new ConcurrencyLimits(globalConcurrency, targetConcurrency, targetConcurrencyOverrides, queueCapacity, targetQueueCapacity, overrides, unknownBudget,
+            observerCapacity);
+    }
+
     /** The limits with an explicit budget for unknown operations; it no longer follows the global concurrency. */
     public ConcurrencyLimits withUnknownBudget(Capacity capacity) {
         return new ConcurrencyLimits(globalConcurrency, targetConcurrency, targetConcurrencyOverrides, queueCapacity, targetQueueCapacity, targetQueueOverrides,

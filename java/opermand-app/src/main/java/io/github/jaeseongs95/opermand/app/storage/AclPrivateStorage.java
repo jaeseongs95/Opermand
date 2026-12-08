@@ -50,7 +50,7 @@ public final class AclPrivateStorage implements PrivateStorage {
 
     @Autowired
     public AclPrivateStorage() {
-        this(path -> Files.getFileAttributeView(path, AclFileAttributeView.class));
+        this(path -> Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS));
     }
 
     public AclPrivateStorage(AclViewReader aclViewReader) {
@@ -73,7 +73,7 @@ public final class AclPrivateStorage implements PrivateStorage {
             try {
                 Files.createDirectory(path);
             } catch (FileAlreadyExistsException | AccessDeniedException notCreated) {
-                if (Files.isDirectory(path)) {
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                     continue;
                 }
                 throw notCreated;
@@ -113,7 +113,7 @@ public final class AclPrivateStorage implements PrivateStorage {
     /** Enforces strict owner-only ACLs on existing private key files: every ALLOW entry must match the file owner. */
     @Override
     public void verifyOwnerOnly(Path file) throws IOException {
-        if (!Files.isRegularFile(file)) {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new UnsafeStorageException(file.toString(), "not a regular file");
         }
         AclFileAttributeView aclView = aclViewReader.viewOf(file);

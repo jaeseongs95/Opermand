@@ -300,14 +300,6 @@ class DesktopMcpRuntimeIntegrationTest {
             .isInstanceOf(RequestRefusedException.class)
             .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_FOUND));
 
-        // 4. Empty or malformed base64 PNG payloads are refused as DESKTOP_INVALID_FRAME
-        assertThatThrownBy(() -> DesktopMcpBridge.decodePngBytes(""))
-            .isInstanceOf(RequestRefusedException.class)
-            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_FRAME));
-        assertThatThrownBy(() -> DesktopMcpBridge.decodePngBytes("!!!not-base64!!!"))
-            .isInstanceOf(RequestRefusedException.class)
-            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_FRAME));
-
         coordinator.closeAll();
     }
 

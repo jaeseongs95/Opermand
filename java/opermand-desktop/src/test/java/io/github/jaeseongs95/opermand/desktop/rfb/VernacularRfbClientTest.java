@@ -485,6 +485,108 @@ class VernacularRfbClientTest {
         }
     }
 
+    @Test
+    @DisplayName("GuardedRfbSocket blocks SecurityType.NONE downgrade and oversized pre-allocation headers")
+    void blocksRfbNoneSecurityAndOversizedHeadersOnWire() throws Exception {
+        RfbSessionOptions authRequired = new RfbSessionOptions(
+            false, 16, Duration.ofSeconds(5), Duration.ofSeconds(2),
+            io.github.jaeseongs95.opermand.app.remote.SecretValue.of("vncpass1")
+        );
+
+        // 1. RFB 3.3 offering SecurityType.NONE (1) when allowNoneSecurity=false -> DESKTOP_AUTH_FAILED
+        try (ServerSocket srv = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
+            Thread accept = Thread.ofVirtual().start(() -> {
+                try (Socket s = srv.accept()) {
+                    DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                    DataInputStream in = new DataInputStream(s.getInputStream());
+                    out.write("RFB 003.003\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    in.readFully(new byte[12]);
+                    out.writeInt(1); // NONE
+                    out.flush();
+                } catch (IOException ignored) {
+                }
+            });
+            assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource()))
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_AUTH_FAILED));
+            accept.join(2000);
+        }
+
+        // 2. RFB 3.8 offering ONLY SecurityType.NONE (1) when allowNoneSecurity=false -> DESKTOP_AUTH_FAILED
+        try (ServerSocket srv = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
+            Thread accept = Thread.ofVirtual().start(() -> {
+                try (Socket s = srv.accept()) {
+                    DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                    DataInputStream in = new DataInputStream(s.getInputStream());
+                    out.write("RFB 003.008\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    in.readFully(new byte[12]);
+                    out.writeByte(1); // count = 1
+                    out.writeByte(1); // NONE only
+                    out.flush();
+                } catch (IOException ignored) {
+                }
+            });
+            assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource()))
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_AUTH_FAILED));
+            accept.join(2000);
+        }
+
+        // 3. RFB 3.8 oversized failure reasonLength (10MB > 4096) rejected before buffer allocation
+        try (ServerSocket srv = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
+            Thread accept = Thread.ofVirtual().start(() -> {
+                try (Socket s = srv.accept()) {
+                    DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                    DataInputStream in = new DataInputStream(s.getInputStream());
+                    out.write("RFB 003.008\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    in.readFully(new byte[12]);
+                    out.writeByte(0); // security failed
+                    out.writeInt(10_000_000); // oversized reason length
+                    out.flush();
+                } catch (IOException ignored) {
+                }
+            });
+            assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource()))
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_FRAME));
+            accept.join(2000);
+        }
+
+        // 4. RFB 3.8 ServerInit oversized desktop name length (> 4096) rejected before byte[] allocation
+        try (ServerSocket srv = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
+            RfbSessionOptions allowNone = RfbSessionOptions.defaults(true);
+            Thread accept = Thread.ofVirtual().start(() -> {
+                try (Socket s = srv.accept()) {
+                    DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                    DataInputStream in = new DataInputStream(s.getInputStream());
+                    out.write("RFB 003.008\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    in.readFully(new byte[12]);
+                    out.writeByte(1);
+                    out.writeByte(1);
+                    out.flush();
+                    in.readUnsignedByte(); // security choice 1
+                    out.writeInt(0); // SecurityResult OK
+                    out.flush();
+                    in.readUnsignedByte(); // ClientInit
+                    out.writeShort(4);
+                    out.writeShort(3);
+                    out.write(new byte[16]); // PixelFormat
+                    out.writeInt(10_000_000); // huge nameLength
+                    out.flush();
+                } catch (IOException ignored) {
+                }
+            });
+            assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), allowNone, new CancelSource()))
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_FRAME));
+            accept.join(2000);
+        }
+    }
+
     private static final class EmbeddedRfbServer implements AutoCloseable {
         private final ServerSocket listener;
         private final SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("rfb-test-");

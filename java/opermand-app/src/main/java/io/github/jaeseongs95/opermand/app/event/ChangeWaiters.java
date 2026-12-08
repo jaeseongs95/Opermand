@@ -5,9 +5,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
 
@@ -16,6 +18,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource;
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -33,16 +36,21 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 public class ChangeWaiters {
 
     private final TaskScheduler scheduler;
-    private final ConcurrencyLimits limits;
+    private final ConcurrencyLimitsSource limitsSource;
     private final Clock clock;
     private final Object lock = new Object();
-    private final Map<OperationId, List<Waiter>> byOperation = new HashMap<>();
+    private final Map<OperationId, Set<Waiter>> byOperation = new HashMap<>();
     private int waiting;
 
-    public ChangeWaiters(TaskScheduler scheduler, ConcurrencyLimits limits, Clock clock) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public ChangeWaiters(TaskScheduler scheduler, ConcurrencyLimitsSource limitsSource, Clock clock) {
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
-        this.limits = Objects.requireNonNull(limits, "limits");
+        this.limitsSource = Objects.requireNonNull(limitsSource, "limitsSource");
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public ChangeWaiters(TaskScheduler scheduler, ConcurrencyLimits limits, Clock clock) {
+        this(scheduler, () -> Objects.requireNonNull(limits, "limits"), clock);
     }
 
     /**
@@ -75,16 +83,30 @@ public class ChangeWaiters {
         CompletableFuture<WaitResult> result = new CompletableFuture<>();
         Waiter waiter = new Waiter(Map.copyOf(targets), result);
         synchronized (lock) {
-            if (waiting >= limits.observerCapacity().value()) {
+            if (waiting >= limitsSource.currentLimits().observerCapacity().value()) {
                 throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_CAPACITY);
             }
             for (OperationId id : waiter.afterVersions.keySet()) {
-                byOperation.computeIfAbsent(id, key -> new ArrayList<>()).add(waiter);
+                byOperation.computeIfAbsent(id, key -> new LinkedHashSet<>()).add(waiter);
             }
             waiting++;
         }
         result.whenComplete((value, failure) -> forget(waiter));
-        waiter.timer = scheduler.schedule(() -> result.complete(new WaitResult.TimedOut()), clock.instant().plus(timeout));
+        ScheduledFuture<?> scheduled;
+        try {
+            scheduled = scheduler.schedule(() -> result.complete(new WaitResult.TimedOut()), clock.instant().plus(timeout));
+        } catch (RuntimeException ex) {
+            forget(waiter);
+            throw ex;
+        }
+        boolean cancelNow;
+        synchronized (lock) {
+            waiter.timer = scheduled;
+            cancelNow = !waiter.active;
+        }
+        if (cancelNow && scheduled != null) {
+            scheduled.cancel(false);
+        }
         cancel.whenRequested().thenRun(() -> result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED)));
         return result;
     }
@@ -101,7 +123,7 @@ public class ChangeWaiters {
     public void changed(OperationChanged event) {
         List<Waiter> due = new ArrayList<>();
         synchronized (lock) {
-            for (Waiter waiter : byOperation.getOrDefault(event.id(), List.of())) {
+            for (Waiter waiter : byOperation.getOrDefault(event.id(), Set.of())) {
                 Long after = waiter.afterVersions.get(event.id());
                 if (after != null && after < event.version()) {
                     due.add(waiter);
@@ -114,23 +136,24 @@ public class ChangeWaiters {
     }
 
     private void forget(Waiter waiter) {
+        ScheduledFuture<?> timer;
         synchronized (lock) {
             if (!waiter.active) {
                 return;
             }
             waiter.active = false;
             for (OperationId id : waiter.afterVersions.keySet()) {
-                List<Waiter> list = byOperation.get(id);
-                if (list != null) {
-                    list.remove(waiter);
-                    if (list.isEmpty()) {
+                Set<Waiter> waitersForOp = byOperation.get(id);
+                if (waitersForOp != null) {
+                    waitersForOp.remove(waiter);
+                    if (waitersForOp.isEmpty()) {
                         byOperation.remove(id);
                     }
                 }
             }
             waiting--;
+            timer = waiter.timer;
         }
-        ScheduledFuture<?> timer = waiter.timer;
         if (timer != null) {
             timer.cancel(false);
         }

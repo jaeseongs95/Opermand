@@ -3,8 +3,10 @@ package io.github.jaeseongs95.opermand.app.target;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -16,9 +18,13 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
-import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import io.github.jaeseongs95.opermand.app.lifecycle.StartupStep;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
@@ -55,7 +61,10 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
  * SSH session eviction, and atomic hot-reload of {@link LiveTargetRegistry}.
  * All file writes and deletions happen strictly outside {@link TransactionTemplate} boundaries ({@code A-TX-NO-FILE-IO}).
  */
-public class TargetManagementService implements TargetManagementPort, SmartInitializingSingleton {
+@Order(StartupStep.TARGETS)
+public class TargetManagementService implements TargetManagementPort, StartupStep {
+
+    private static final Logger LOG = LoggerFactory.getLogger(TargetManagementService.class);
 
     private static final int DIRECT_ID_MAX_CHARS = 29;
     private static final int MAX_HOST_CHARS = 253;
@@ -111,7 +120,7 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
     }
 
     @Override
-    public void afterSingletonsInstantiated() {
+    public void run() {
         ensureInitialized();
     }
 
@@ -299,8 +308,6 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
             List<String> createdSecrets = new ArrayList<>();
             List<String> obsoleteSecrets = new ArrayList<>();
             Set<ProfileAlias> aliasesToEvict = new LinkedHashSet<>();
-            aliasesToEvict.add(existingTarget.readProfile());
-            aliasesToEvict.add(existingTarget.writeProfile());
 
             try {
                 ProfileAlias nextReadAlias;
@@ -367,10 +374,6 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
                     profilesToUpsert.add(nextRw);
                     profileMap.put(nextRo.alias(), nextRo);
                     profileMap.put(nextRw.alias(), nextRw);
-                    aliasesToEvict.add(nextReadAlias);
-                    aliasesToEvict.add(nextWriteAlias);
-                    collectReverseJumpDependents(current.profiles(), nextReadAlias, aliasesToEvict);
-                    collectReverseJumpDependents(current.profiles(), nextWriteAlias, aliasesToEvict);
 
                     connectionOrSecretChanged = hasSecretUpdates(command)
                         || existingRo == null
@@ -390,8 +393,6 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
                     if (!profileMap.containsKey(nextReadAlias) || !profileMap.containsKey(nextWriteAlias)) {
                         throw invalidConfig("Referenced readProfile and writeProfile must exist");
                     }
-                    aliasesToEvict.add(nextReadAlias);
-                    aliasesToEvict.add(nextWriteAlias);
                     connectionOrSecretChanged = !nextReadAlias.equals(existingTarget.readProfile())
                         || !nextWriteAlias.equals(existingTarget.writeProfile());
                     // Clean up previously owned direct profiles if switching away from direct mode
@@ -404,6 +405,16 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
                         }
                     }
                 }
+                collectReverseJumpDependents(
+                    current.profiles(),
+                    List.of(
+                        existingTarget.readProfile(),
+                        existingTarget.writeProfile(),
+                        nextReadAlias,
+                        nextWriteAlias
+                    ),
+                    aliasesToEvict
+                );
 
                 // Re-validate jump chains & resolved targets across ALL targets referencing any modified profiles
                 ProfileAlias nextCredRev = connectionOrSecretChanged
@@ -779,7 +790,11 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
         }
         for (String secretId : secretIds) {
             if (secretId != null && !secretId.isEmpty()) {
-                secretStore.deleteIfExists(secretId);
+                try {
+                    secretStore.deleteIfExists(secretId);
+                } catch (RuntimeException ex) {
+                    LOG.warn("Best-effort secret cleanup failed; continuing without masking prior outcome", ex);
+                }
             }
         }
     }
@@ -892,9 +907,10 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
     private ResolvedTarget validateResolvedTarget(Target target, Map<ProfileAlias, ManagedProfileRecord> profileMap) {
         ManagedProfileRecord reader = Objects.requireNonNull(profileMap.get(target.readProfile()), "Referenced read profile is missing");
         ManagedProfileRecord writer = Objects.requireNonNull(profileMap.get(target.writeProfile()), "Referenced write profile is missing");
-        List<ConnectionProfile> jumps = validateJumpChain(target.writeProfile(), writer.connection().via(), profileMap);
+        List<ConnectionProfile> readJumps = validateJumpChain(target.readProfile(), reader.connection().via(), profileMap);
+        List<ConnectionProfile> writeJumps = validateJumpChain(target.writeProfile(), writer.connection().via(), profileMap);
         try {
-            return ResolvedTarget.of(target, reader.connection(), writer.connection(), jumps, digester);
+            return ResolvedTarget.of(target, reader.connection(), writer.connection(), writeJumps, readJumps, digester);
         } catch (IllegalArgumentException ex) {
             throw invalidConfig(ex.getMessage());
         }
@@ -977,12 +993,26 @@ public class TargetManagementService implements TargetManagementPort, SmartIniti
 
     private static void collectReverseJumpDependents(
         List<ManagedProfileRecord> allProfiles,
-        ProfileAlias changedAlias,
+        List<ProfileAlias> changedAliases,
         Set<ProfileAlias> toEvict
     ) {
-        for (ManagedProfileRecord p : allProfiles) {
-            if (p.connection().via() instanceof Setting.Given<ProfileAlias> given && given.value().equals(changedAlias)) {
-                toEvict.add(p.alias());
+        Deque<ProfileAlias> queue = new ArrayDeque<>();
+        Set<ProfileAlias> visited = new HashSet<>();
+        for (ProfileAlias alias : changedAliases) {
+            toEvict.add(alias);
+            if (visited.add(alias)) {
+                queue.add(alias);
+            }
+        }
+        while (!queue.isEmpty()) {
+            ProfileAlias current = queue.poll();
+            for (ManagedProfileRecord p : allProfiles) {
+                if (p.connection().via() instanceof Setting.Given<ProfileAlias> given && given.value().equals(current)) {
+                    toEvict.add(p.alias());
+                    if (visited.add(p.alias())) {
+                        queue.add(p.alias());
+                    }
+                }
             }
         }
     }

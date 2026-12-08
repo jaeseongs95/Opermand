@@ -42,17 +42,37 @@ public record TargetRevision(Digest value) {
      * @throws IllegalArgumentException when the jump profiles do not fit the {@code via} links of the profiles
      */
     public static TargetRevision of(Target target, ConnectionProfile reader, ConnectionProfile writer, List<ConnectionProfile> jumps, Digester digester) {
+        return of(target, reader, writer, jumps, List.of(), digester);
+    }
+
+    /**
+     * The revision of a target covering both the write jump chain and the read jump chain, nearest first:
+     * any change along either route produces a new target revision.
+     */
+    public static TargetRevision of(
+        Target target,
+        ConnectionProfile reader,
+        ConnectionProfile writer,
+        List<ConnectionProfile> writeJumps,
+        List<ConnectionProfile> readJumps,
+        Digester digester
+    ) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(reader, "reader");
         Objects.requireNonNull(writer, "writer");
-        Objects.requireNonNull(jumps, "jumps");
+        Objects.requireNonNull(writeJumps, "writeJumps");
+        Objects.requireNonNull(readJumps, "readJumps");
         Objects.requireNonNull(digester, "digester");
-        JumpChain chain = JumpChain.of(writer, jumps);
+        JumpChain writeChain = JumpChain.of(writer, writeJumps);
+        JumpChain readChain = readJumps.isEmpty() ? JumpChain.none() : JumpChain.of(reader, readJumps);
         CanonicalForm form = new CanonicalForm();
         target.describeTo(form);
         reader.describeTo(form, "reader");
         writer.describeTo(form, "writer");
-        chain.describeTo(form);
+        writeChain.describeTo(form);
+        if (!readJumps.isEmpty()) {
+            readChain.describeTo(form, "reader.jump");
+        }
         return new TargetRevision(form.digest(digester));
     }
 

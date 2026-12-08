@@ -178,6 +178,17 @@ class HistoryServiceTest {
         assertThat(page.next()).isInstanceOf(HistoryCursor.End.class);
     }
 
+    @Test
+    @DisplayName("reports TargetStatus.ACTIVE for read-only operations recorded under readProfile")
+    void readOnlyOperationsWithReadProfileStayActive() {
+        Targets registered = new Targets();
+        ProfileAlias readAlias = registered.current().target().readProfile();
+        Operation readOp = accept(99, KNOWN, registered.current().revision(), readAlias,
+            new CommandInput(new CommandText("ls -la"), new Utf8Text("caller"), new Utf8Text("display")));
+        HistoryService svc = new HistoryService(new ListQuery(List.of(readOp)), registered);
+        assertThat(svc.entry(readOp.id()).targetStatus()).isEqualTo(TargetStatus.ACTIVE);
+    }
+
     // ---- helpers ----
 
     private Operation command(int number, TargetId target, TargetRevision revision, ProfileAlias profile, String text) {

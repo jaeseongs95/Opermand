@@ -389,7 +389,7 @@ class PosixPrivateStorageTest {
         @Override
         public <A extends BasicFileAttributes> A readAttributes(Path path, Class<A> type, LinkOption... options) throws IOException {
             Path real = SimulatedPosixFs.unwrap(path);
-            if (options.length > 0 && state.pretendMissingOnExists.contains(real.toAbsolutePath())) {
+            if (options.length > 0 && state.pretendMissingOnExists.remove(real.toAbsolutePath())) {
                 throw new java.nio.file.NoSuchFileException(real.toString());
             }
             return real.getFileSystem().provider().readAttributes(real, type, options);

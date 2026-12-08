@@ -546,6 +546,36 @@ class DirectTransferServiceTest {
         assertThat(service.trackedArtifactKeyCount()).isEqualTo(1);
     }
 
+    @Test
+    void validatesChunkBoundsEarlyAndCompensatesDiskOnDbCommitFailure() {
+        // sequence = -1 refused before hashing or DB access
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, -1, new byte[]{1, 2}, DIGEST, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE));
+        org.mockito.Mockito.verifyNoInteractions(payloads);
+
+        ArtifactRecord staging1 = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 4, 1,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(staging1));
+        when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(1), any(), any()))
+            .thenThrow(new IllegalStateException("db commit failed"));
+        byte[] chunk = new byte[]{1, 2, 3};
+        Digest chunkDigest = new Sha256Digester().digest(chunk);
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 1, chunk, chunkDigest, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(IllegalStateException.class);
+        org.mockito.Mockito.verify(payloads).append(ART_ID, 4L, chunk);
+        org.mockito.Mockito.verify(payloads).truncate(ART_ID, 4L);
+
+        ArtifactRecord staging0 = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 0, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(staging0));
+        when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(0), any(), any()))
+            .thenThrow(new IllegalStateException("db commit failed at chunk 0"));
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, chunk, chunkDigest, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(IllegalStateException.class);
+        org.mockito.Mockito.verify(payloads).delete(ART_ID);
+    }
+
     private ArtifactRecord transferUploadRecord(OwnerId owner, ArtifactState state, long size, long received, int chunks,
                                                 ContentDigest content, ArtifactSubmission submission, ArtifactRetention retention, Instant expiresAt) {
         ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, size, new ArtifactOrigin.Transfer(owner),

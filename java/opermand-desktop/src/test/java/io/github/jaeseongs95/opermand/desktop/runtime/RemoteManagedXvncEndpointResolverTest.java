@@ -445,6 +445,48 @@ class RemoteManagedXvncEndpointResolverTest {
         return caught.get();
     }
 
+    @Test
+    @DisplayName("Enforces remote /tmp symlink check, binds expectedRevision, and releases disabled targets")
+    void enforcesRemoteTmpSafetyExpectedRevisionAndDisabledTeardown(@TempDir Path tmpDir) {
+        ResolvedTarget currentTarget = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
+        List<String> cmds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        RemoteExecutor recordingExecutor = (req, sink, ctrl) -> {
+            cmds.add(req.command().commandLine());
+            sink.accept(new StreamFrame(StreamKind.STDOUT,
+                "RFB_PORT=5930\nXVNC_DISPLAY=30\nXVNC_PID=51000\nXVNC_AUTH_DIR=/tmp/.opermand-vnc-xyz123\n".getBytes(StandardCharsets.UTF_8)));
+            return exitReport(0);
+        };
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+        RemoteManagedXvncEndpointResolver resolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Found(currentTarget), classifier, settings
+        );
+        assertThat(resolver.performsRemoteX11Preflight()).isTrue();
+
+        io.github.jaeseongs95.opermand.domain.target.TargetRevision staleRevision =
+            io.github.jaeseongs95.opermand.domain.target.TargetRevision.of("b".repeat(64));
+        assertThatThrownBy(() -> resolver.resolveEndpoint(currentTarget.target(), staleRevision, "sess-stale", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_TARGET));
+
+        DesktopSessionCoordinator.ManagedXvncEndpoint ep = resolver.resolveEndpoint(
+            currentTarget.target(), currentTarget.revision(), "sess-ok", new CancelSource()
+        );
+        assertThat(ep.rfbPort()).isEqualTo(5930);
+        assertThat(cmds.getFirst())
+            .contains("[ -d /tmp ] && [ ! -L /tmp ]")
+            .contains("[ -d /tmp/.X11-unix ] && [ ! -L /tmp/.X11-unix ]")
+            .contains("\"/tmp/.opermand-vnc-XXXXXX\"")
+            .doesNotContain("${TMPDIR");
+
+        // Release still executes remote teardown when target is disabled
+        RemoteManagedXvncEndpointResolver disabledRelease = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Disabled(id), classifier, settings
+        );
+        disabledRelease.releaseEndpoint(currentTarget.target(), currentTarget.revision(), ep);
+        assertThat(cmds).hasSize(2);
+        assertThat(cmds.get(1)).contains("kill -TERM 51000").contains("/tmp/.opermand-vnc-xyz123");
+    }
+
     private static ExecutionReport exitReport(int exitCode) {
         return new ExecutionReport(ExecutionOutcome.exited(exitCode, List.of()), timeline());
     }

@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.server;
 
-import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 
@@ -71,7 +70,7 @@ final class DesktopMcpBridge implements DesktopMcpPort {
     public ObservedFrame observe(OwnerId owner, String sessionId, long epoch) {
         try {
             ObserveResult observed = coordinator.observe(owner.value(), sessionId, epoch);
-            byte[] pngBytes = decodePngBytes(observed.pngBase64());
+            byte[] pngBytes = observed.pngBytes();
             DesktopSessionSnapshot snap = observed.session();
             FrameData frame = new FrameData(
                 snap.sessionId(),
@@ -220,17 +219,5 @@ final class DesktopMcpBridge implements DesktopMcpPort {
             return DesktopSessionStateWire.UNKNOWN;
         }
         return backend == DesktopLeaseBackend.RFB ? DesktopSessionStateWire.PRESERVED : DesktopSessionStateWire.TERMINATED;
-    }
-
-    static byte[] decodePngBytes(String pngBase64) {
-        try {
-            byte[] decoded = Base64.getDecoder().decode(pngBase64);
-            if (decoded.length == 0) {
-                throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_FRAME);
-            }
-            return decoded;
-        } catch (IllegalArgumentException ex) {
-            throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_FRAME, ex);
-        }
     }
 }

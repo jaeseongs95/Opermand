@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextClosedEvent;
@@ -22,12 +23,14 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource;
 import io.github.jaeseongs95.opermand.app.event.OperationEvents;
 import io.github.jaeseongs95.opermand.app.history.ExecutionTimelineStore;
 import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
+import io.github.jaeseongs95.opermand.app.operation.ExpiryTimers;
 import io.github.jaeseongs95.opermand.app.operation.OperationExpiry;
 import io.github.jaeseongs95.opermand.app.operation.OutcomeAudit;
 import io.github.jaeseongs95.opermand.app.operation.OperationWrites;
@@ -69,14 +72,16 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     private static final Logger LOG = LoggerFactory.getLogger(ExecutionDispatcher.class);
     /** The most claims, expiries and refusals one drain makes before it looks at the request flag again, so a store that keeps answering "contended" cannot spin forever. */
     private static final int MAX_STEPS = 1000;
+    private static final int MAX_SETTLE_CAS_ATTEMPTS = 5;
     private static final Duration DEFAULT_SHUTDOWN_DRAIN_TIMEOUT = Duration.ofSeconds(15);
 
     private final OperationJournal journal;
     private final OperationQueueView queueView;
     private final ClaimStore claims;
     private final OperationScheduler scheduler;
-    private final ConcurrencyLimits limits;
+    private final ConcurrencyLimitsSource limitsSource;
     private final OperationExpiry expiry;
+    private final ExpiryTimers expiryTimers;
     private final OperationWrites writes;
     private final OutcomeAudit outcomes;
     private final OperationEvents events;
@@ -96,31 +101,43 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     private Thread drainThread;
 
     @Autowired
-    public ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler, ConcurrencyLimits limits,
-                               OperationExpiry expiry, OperationWrites writes, OutcomeAudit outcomes, OperationEvents events, RunningExecutions running,
-                               DispatchChecks checks, ExecutionTimelineStore timelines, TaskExecutor executor, Clock clock, List<OperationRunner> operationRunners,
-                               PlatformTransactionManager transactionManager) {
-        this(journal, queueView, claims, scheduler, limits, expiry, writes, outcomes, events, running, checks, timelines, executor, clock, operationRunners,
-            readOnly(transactionManager), new TransactionTemplate(transactionManager));
+    public ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler,
+                               ConcurrencyLimitsSource limitsSource, OperationExpiry expiry, OperationWrites writes, OutcomeAudit outcomes,
+                               OperationEvents events, RunningExecutions running, DispatchChecks checks, ExecutionTimelineStore timelines,
+                               TaskExecutor executor, Clock clock, List<OperationRunner> operationRunners,
+                               ObjectProvider<ExpiryTimers> expiryTimersProvider, PlatformTransactionManager transactionManager) {
+        this(journal, queueView, claims, scheduler, limitsSource, expiry, expiryTimersProvider.getIfAvailable(), writes, outcomes, events, running,
+            checks, timelines, executor, clock, operationRunners, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
     public ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler, ConcurrencyLimits limits,
                                OperationExpiry expiry, OperationWrites writes, OutcomeAudit outcomes, OperationEvents events, RunningExecutions running,
                                DispatchChecks checks, ExecutionTimelineStore timelines, TaskExecutor executor, Clock clock, List<OperationRunner> operationRunners) {
-        this(journal, queueView, claims, scheduler, limits, expiry, writes, outcomes, events, running, checks, timelines, executor, clock, operationRunners,
+        this(journal, queueView, claims, scheduler, () -> Objects.requireNonNull(limits, "limits"), expiry, null, writes, outcomes, events, running,
+            checks, timelines, executor, clock, operationRunners,
             TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
-    private ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler, ConcurrencyLimits limits,
-                                OperationExpiry expiry, OperationWrites writes, OutcomeAudit outcomes, OperationEvents events, RunningExecutions running,
-                                DispatchChecks checks, ExecutionTimelineStore timelines, TaskExecutor executor, Clock clock, List<OperationRunner> operationRunners,
+    public ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler,
+                               ConcurrencyLimitsSource limitsSource, OperationExpiry expiry, OperationWrites writes, OutcomeAudit outcomes,
+                               OperationEvents events, RunningExecutions running, DispatchChecks checks, ExecutionTimelineStore timelines,
+                               TaskExecutor executor, Clock clock, List<OperationRunner> operationRunners) {
+        this(journal, queueView, claims, scheduler, limitsSource, expiry, null, writes, outcomes, events, running, checks, timelines, executor, clock,
+            operationRunners, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
+    }
+
+    private ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler,
+                                ConcurrencyLimitsSource limitsSource, OperationExpiry expiry, ExpiryTimers expiryTimers, OperationWrites writes,
+                                OutcomeAudit outcomes, OperationEvents events, RunningExecutions running, DispatchChecks checks,
+                                ExecutionTimelineStore timelines, TaskExecutor executor, Clock clock, List<OperationRunner> operationRunners,
                                 TransactionOperations readTx, TransactionOperations writeTx) {
         this.journal = journal;
         this.queueView = queueView;
         this.claims = claims;
         this.scheduler = scheduler;
-        this.limits = limits;
+        this.limitsSource = Objects.requireNonNull(limitsSource, "limitsSource");
         this.expiry = expiry;
+        this.expiryTimers = expiryTimers;
         this.writes = writes;
         this.outcomes = outcomes;
         this.events = events;
@@ -273,10 +290,11 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
 
     /** One decision of the scheduler and its action. True when something changed, so that the queue is asked again. */
     boolean step() {
+        ConcurrencyLimits limits = limitsSource.currentLimits();
         SchedulingDecision decision = Objects.requireNonNull(
             readTx.execute(status -> scheduler.select(queueView.schedulingView(limits, clock.instant(), limits.queueCapacity().value()))), "decision");
         return switch (decision) {
-            case SchedulingDecision.Claim claim -> claim(claim);
+            case SchedulingDecision.Claim claim -> claim(claim, limits);
             case SchedulingDecision.ExpireQueued expire -> expireAll(expire);
             case SchedulingDecision.Idle idle -> false;
             case SchedulingDecision.Saturated saturated -> false;
@@ -293,7 +311,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
         return expired > 0;
     }
 
-    private boolean claim(SchedulingDecision.Claim claim) {
+    private boolean claim(SchedulingDecision.Claim claim, ConcurrencyLimits limits) {
         if (drainInProgress && !open.get()) {
             return false;
         }
@@ -324,6 +342,9 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
 
     private void start(Operation claimed) {
         OperationId id = claimed.id();
+        if (expiryTimers != null) {
+            expiryTimers.cancel(id);
+        }
         CancelSource cancel = running.register(id);
         events.changed(claimed);
         try {
@@ -379,50 +400,76 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
      */
     private void refuseOrCancel(OperationId id, DispatchFailure failure) {
         Operation current = readTx.execute(status -> journal.find(id).orElse(null));
-        if (current == null) {
-            return;
-        }
-        Instant now = clock.instant();
-        Optional<Operation> next = switch (current.state()) {
-            case TERMINATING -> Optional.of(current.settle(ExecutionOutcome.notDispatched(ExecutionReason.CANCEL, List.of()), now));
-            case PENDING, QUEUED, STARTING -> Optional.of(current.refuseBeforeDispatch(failure, now));
-            case RUNNING, COMPLETED, FAILED, CANCELLED, DENIED, EXPIRED, UNKNOWN -> Optional.empty();
-        };
-        if (next.isEmpty()) {
-            return;
-        }
-        try {
-            outcomes.recordOutcome(writes.store(next.orElseThrow(), current.version()));
-        } catch (RequestRefusedException e) {
-            if (e.code() == OperationErrorCode.OPERATION_VERSION_CONFLICT) {
+        for (int attempt = 0; attempt < MAX_SETTLE_CAS_ATTEMPTS && current != null; attempt++) {
+            Instant now = clock.instant();
+            Optional<Operation> next = switch (current.state()) {
+                case TERMINATING -> Optional.of(current.settle(ExecutionOutcome.notDispatched(ExecutionReason.CANCEL, List.of()), now));
+                case PENDING, QUEUED, STARTING -> Optional.of(current.refuseBeforeDispatch(failure, now));
+                case RUNNING, COMPLETED, FAILED, CANCELLED, DENIED, EXPIRED, UNKNOWN -> Optional.empty();
+            };
+            if (next.isEmpty()) {
+                return;
+            }
+            try {
+                outcomes.recordOutcome(writes.store(next.orElseThrow(), current.version()));
+                return;
+            } catch (RequestRefusedException e) {
+                if (e.code() != OperationErrorCode.OPERATION_VERSION_CONFLICT) {
+                    throw e;
+                }
+                Operation reloaded = attempt + 1 < MAX_SETTLE_CAS_ATTEMPTS
+                    ? readTx.execute(status -> journal.find(id).orElse(null))
+                    : null;
+                if (reloaded != null && reloaded.version() > current.version() && reloaded.state().isActive()) {
+                    LOG.debug("Retrying refuseOrCancel for operation {} after concurrent transition to {} (v{} -> v{})",
+                        id.value(), reloaded.state(), current.version(), reloaded.version());
+                    current = reloaded;
+                    continue;
+                }
+                if (reloaded != null && !reloaded.state().isActive()) {
+                    return;
+                }
                 throw new RequestRefusedException(OperationErrorCode.OPERATION_DISPATCH_PERSISTENCE_FAILED, e);
             }
-            throw e;
         }
     }
 
     /**
-     * Settles the operation from the executor's outcome and stores its timeline in a single write attempt (Principles 4.4: no whole-transaction retry). A result that cannot
-     * be stored is {@code OPERATION_OUTCOME_PERSISTENCE_FAILED} and leaves the operation to recovery.
+     * Settles the operation from the executor's outcome and stores its timeline, retrying the optimistic CAS write if
+     * a concurrent non-terminal transition (such as cancel moving STARTING/RUNNING to TERMINATING) bumped the version.
      */
     private void settle(OperationId id, ExecutionReport report) {
         Operation current = readTx.execute(status -> journal.find(id).orElse(null));
-        if (current == null) {
+        for (int attempt = 0; attempt < MAX_SETTLE_CAS_ATTEMPTS && current != null; attempt++) {
+            if (!current.state().isActive()) {
+                LOG.warn("An operation was settled by something else while it ran; its outcome is not stored again");
+                return;
+            }
+            Operation settled = current.settle(report.outcome(), clock.instant());
+            Operation stored;
+            try {
+                stored = writes.store(settled, current.version());
+            } catch (RequestRefusedException e) {
+                if (e.code() == OperationErrorCode.OPERATION_VERSION_CONFLICT && attempt + 1 < MAX_SETTLE_CAS_ATTEMPTS) {
+                    Operation reloaded = readTx.execute(status -> journal.find(id).orElse(null));
+                    if (reloaded != null && reloaded.version() > current.version() && reloaded.state().isActive()) {
+                        LOG.debug("Retrying settle for operation {} after concurrent transition to {} (v{} -> v{})",
+                            id.value(), reloaded.state(), current.version(), reloaded.version());
+                        current = reloaded;
+                        continue;
+                    }
+                    if (reloaded != null && !reloaded.state().isActive()) {
+                        return;
+                    }
+                }
+                throw new RequestRefusedException(OperationErrorCode.OPERATION_OUTCOME_PERSISTENCE_FAILED, e);
+            } catch (RuntimeException e) {
+                throw new RequestRefusedException(OperationErrorCode.OPERATION_OUTCOME_PERSISTENCE_FAILED, e);
+            }
+            recordTimeline(id, report.timeline());
+            outcomes.recordOutcome(stored);
             return;
         }
-        if (!current.state().isActive()) {
-            LOG.warn("An operation was settled by something else while it ran; its outcome is not stored again");
-            return;
-        }
-        Operation settled = current.settle(report.outcome(), clock.instant());
-        Operation stored;
-        try {
-            stored = writes.store(settled, current.version());
-        } catch (RuntimeException e) {
-            throw new RequestRefusedException(OperationErrorCode.OPERATION_OUTCOME_PERSISTENCE_FAILED, e);
-        }
-        recordTimeline(id, report.timeline());
-        outcomes.recordOutcome(stored);
     }
 
     private void recordTimeline(OperationId id, ExecutionTimeline timeline) {

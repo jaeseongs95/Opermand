@@ -140,7 +140,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(obs1.width()).isEqualTo(800);
         assertThat(obs1.height()).isEqualTo(600);
         assertThat(obs1.geometryRevision()).isEqualTo(1L);
-        assertThat(obs1.pngBase64()).isNotBlank();
+        assertThat(obs1.pngBytes()).isNotEmpty();
 
         // Input sequence 1 + deduplication
         String key1 = "input-req-1";
@@ -678,10 +678,10 @@ class DesktopSessionCoordinatorTest {
         }
         assertThat(coordinator.close(OWNER_1, opened.sessionId(), opened.epoch()).teardown().isClean()).isTrue();
 
-        // Closing concurrently via transport failure while reapExpiredSessions() waits for ioLock hits post-lock !closed check
+        // Active observe releases ioLock during frame wait so reap/close never deadlock; idle reap skips active observe
         FakeRfbClient baseClient2 = new FakeRfbClient(classifier);
-        java.util.concurrent.CountDownLatch observeEnteredIoLock = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch allowObserveToDispose = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch observeStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowObserveToReturn = new java.util.concurrent.CountDownLatch(1);
         RfbClientPort failingOnObserveClient = new RfbClientPort() {
             @Override public void sendInput(DesktopActions actions) { baseClient2.sendInput(actions); }
             @Override public boolean releaseHeldInputs() { return baseClient2.releaseHeldInputs(); }
@@ -690,9 +690,9 @@ class DesktopSessionCoordinatorTest {
             @Override public void close() { baseClient2.close(); }
             @Override public DesktopFrame observe(Duration timeout) {
                 clock.advance(Duration.ofSeconds(150));
-                observeEnteredIoLock.countDown();
+                observeStarted.countDown();
                 try {
-                    assertThat(allowObserveToDispose.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    assertThat(allowObserveToReturn.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 }
@@ -710,29 +710,15 @@ class DesktopSessionCoordinatorTest {
             java.util.concurrent.Future<ObserveResult> obsFuture = exec2.submit(
                 () -> coord2.observe(OWNER_1, s2.sessionId(), s2.epoch())
             );
-            assertThat(observeEnteredIoLock.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            java.util.concurrent.atomic.AtomicReference<Thread> reapThread2 = new java.util.concurrent.atomic.AtomicReference<>();
-            java.util.concurrent.Future<Integer> reapFuture2 = exec2.submit(() -> {
-                reapThread2.set(Thread.currentThread());
-                return coord2.reapExpiredSessions();
-            });
-            long dl2 = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            while (System.nanoTime() < dl2) {
-                Thread t = reapThread2.get();
-                if (t != null && t.getState() == Thread.State.BLOCKED) {
-                    break;
-                }
-                Thread.onSpinWait();
-            }
-            assertThat(reapThread2.get()).isNotNull();
-            assertThat(reapThread2.get().getState()).isEqualTo(Thread.State.BLOCKED);
-            allowObserveToDispose.countDown();
+            assertThat(observeStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(coord2.reapExpiredSessions()).isZero();
+            assertThat(coord2.activeSessionCount()).isEqualTo(1);
+            allowObserveToReturn.countDown();
             assertThatThrownBy(() -> obsFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
                 .hasCauseInstanceOf(DesktopFailureException.class);
-            assertThat(reapFuture2.get(5, java.util.concurrent.TimeUnit.SECONDS)).isZero();
             assertThat(coord2.activeSessionCount()).isZero();
         } finally {
-            allowObserveToDispose.countDown();
+            allowObserveToReturn.countDown();
             exec2.shutdownNow();
         }
         // Absolute expiresAt overrides extended idleExpiresAt in reapExpiredSessions
@@ -1688,5 +1674,68 @@ class DesktopSessionCoordinatorTest {
         assertThat(coord.reapExpiredSessions()).isZero();
         DesktopSessionSnapshot third = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-4-0000000001"));
         assertThat(third.state()).isEqualTo("open");
+        assertThat(leaseStore.findBySessionId(first.sessionId()))
+            .isPresent()
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
+    }
+
+    @Test
+    @DisplayName("Duplicate open awaits OPENING handshake and inputWithSnapshot returns atomic updated sequence")
+    void duplicateOpenAwaitsOpeningHandshakeAndInputWithSnapshot(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget rfb = resolvedRfbTarget("linux-rfb-conc", 5906, Toggle.ON);
+        java.util.concurrent.CountDownLatch openEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowOpenFinish = new java.util.concurrent.CountDownLatch(1);
+        RemoteForwarder okForwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            @Override public int localPort() { return 45906; }
+            @Override public CleanupState release() { return CleanupState.COMPLETE; }
+        });
+        RfbClientFactory gatedRfb = (h, p, o, c) -> {
+            openEntered.countDown();
+            try {
+                assertThat(allowOpenFinish.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return new FakeRfbClient(classifier);
+        };
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
+        DesktopSessionCoordinator coord = new DesktopSessionCoordinator(
+            leaseService, id -> new TargetLookup.Found(rfb), okForwarder, gatedRfb,
+            registry, new X11PreflightCheck(tmpDir, classifier), classifier, digester, clock, testSettings(tmpDir)
+        );
+        RequestKey sameKey = new RequestKey("op-conc-open-0000001");
+        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<DesktopSessionSnapshot> f1 = exec.submit(
+                () -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), sameKey)
+            );
+            assertThat(openEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            java.util.concurrent.Future<DesktopSessionSnapshot> f2 = exec.submit(
+                () -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), sameKey)
+            );
+            assertThatThrownBy(() -> f2.get(50, java.util.concurrent.TimeUnit.MILLISECONDS))
+                .isInstanceOf(java.util.concurrent.TimeoutException.class);
+            allowOpenFinish.countDown();
+            DesktopSessionSnapshot s1 = f1.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            DesktopSessionSnapshot s2 = f2.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(s2.sessionId()).isEqualTo(s1.sessionId());
+
+            ObserveResult obs = coord.observe(OWNER_1, s1.sessionId(), s1.epoch());
+            DesktopSessionCoordinator.InputOutcome outcome = coord.inputWithSnapshot(
+                OWNER_1, s1.sessionId(), s1.epoch(), obs.frameId(), obs.geometryRevision(), 1L, "inp-atomic-1",
+                new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))
+            );
+            assertThat(outcome.receipt().sequence()).isEqualTo(1L);
+            assertThat(outcome.session().nextInputSequence()).isEqualTo(2L);
+            assertThat(outcome.session().lastInputReceipt()).isEqualTo(outcome.receipt());
+            coord.close(OWNER_1, s1.sessionId(), s1.epoch());
+            assertThat(registry.teardownSession(s1.sessionId(), false).closedForwards()).isZero();
+        } finally {
+            allowOpenFinish.countDown();
+            exec.shutdownNow();
+        }
     }
 }

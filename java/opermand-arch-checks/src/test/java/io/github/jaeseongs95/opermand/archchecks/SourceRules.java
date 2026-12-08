@@ -26,6 +26,7 @@ final class SourceRules {
     }
 
     private static final Pattern PROJECT_DEPENDENCY = Pattern.compile("project\\(\":opermand-([a-z-]+)\"\\)");
+    private static final Pattern LOMBOK_PATTERN = Pattern.compile("\\blombok\\b");
     private static final Pattern SWALLOWED_CATCH = Pattern.compile(
         "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{\\s*+(?:(?://[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)\\s*+)*+\\}"
     );
@@ -51,7 +52,7 @@ final class SourceRules {
                 if (text.contains("\"os.name\"")) {
                     violations.add(new Violation("A-OS", file, "refers to os.name (Principles 1.1: no operating system judgement)"));
                 }
-                if (Pattern.compile("\\blombok\\b").matcher(text).find()) {
+                if (LOMBOK_PATTERN.matcher(text).find()) {
                     violations.add(new Violation("A-LOMBOK", file, "refers to lombok (Principles 8.2)"));
                 }
                 if (SWALLOWED_CATCH.matcher(text).find()) {
@@ -89,7 +90,7 @@ final class SourceRules {
             while (matcher.find()) {
                 String used = matcher.group(1);
                 if (!table.mayUse().get(module).contains(used)) {
-                    violations.add(new Violation("A-DIR", buildFile, "opermand-" + module + " depends on portal-" + used + " (Principles 3.2)"));
+                    violations.add(new Violation("A-DIR", buildFile, "opermand-" + module + " depends on opermand-" + used + " (Principles 3.2)"));
                 }
             }
         }

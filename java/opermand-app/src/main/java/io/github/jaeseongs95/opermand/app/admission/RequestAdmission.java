@@ -75,7 +75,23 @@ public class RequestAdmission {
             waiter = new Waiter(clock.instant().plus(limits.maxWait()));
             queue.addLast(waiter);
         }
-        waiter.timer = scheduler.schedule(() -> leave(waiter, CapacityErrorCode.REQUEST_QUEUE_TIMEOUT), waiter.deadline);
+        ScheduledFuture<?> scheduled;
+        try {
+            scheduled = scheduler.schedule(() -> leave(waiter, CapacityErrorCode.REQUEST_QUEUE_TIMEOUT), waiter.deadline);
+        } catch (RuntimeException ex) {
+            synchronized (lock) {
+                queue.remove(waiter);
+            }
+            throw ex;
+        }
+        boolean cancelNow;
+        synchronized (lock) {
+            waiter.timer = scheduled;
+            cancelNow = waiter.done;
+        }
+        if (cancelNow && scheduled != null) {
+            scheduled.cancel(false);
+        }
         cancel.whenRequested().thenRun(() -> leave(waiter, CapacityErrorCode.REQUEST_ABORTED));
         return waiter.future;
     }
@@ -92,6 +108,9 @@ public class RequestAdmission {
         synchronized (lock) {
             closed = true;
             refused = new ArrayList<>(queue);
+            for (Waiter w : refused) {
+                w.done = true;
+            }
             queue.clear();
         }
         for (Waiter waiter : refused) {
@@ -105,6 +124,9 @@ public class RequestAdmission {
         boolean removed;
         synchronized (lock) {
             removed = queue.remove(waiter);
+            if (removed) {
+                waiter.done = true;
+            }
         }
         if (removed) {
             waiter.future.completeExceptionally(new RequestRefusedException(code));
@@ -120,6 +142,7 @@ public class RequestAdmission {
             Instant now = clock.instant();
             while (!queue.isEmpty() && active < limits.maxActive().value()) {
                 Waiter waiter = queue.pollFirst();
+                waiter.done = true;
                 if (now.isBefore(waiter.deadline)) {
                     active++;
                     granted.add(waiter);
@@ -153,6 +176,7 @@ public class RequestAdmission {
 
         private final Instant deadline;
         private final CompletableFuture<AdmissionTicket> future = new CompletableFuture<>();
+        private boolean done;
         private volatile ScheduledFuture<?> timer;
 
         private Waiter(Instant deadline) {

@@ -5,7 +5,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -113,15 +112,42 @@ public final class DesktopSessionCoordinator {
     /** Optional resolver providing and cleaning up the target loopback RFB endpoint for managed Xvnc sessions. */
     @FunctionalInterface
     public interface ManagedXvncEndpointResolver {
+        default boolean performsRemoteX11Preflight() {
+            return false;
+        }
+
         int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel);
 
         default ManagedXvncEndpoint resolveEndpoint(Target target, String sessionId, CancelSource cancel) {
             return new ManagedXvncEndpoint(resolveLoopbackRfbPort(target, sessionId, cancel));
         }
 
+        default ManagedXvncEndpoint resolveEndpoint(
+            Target target,
+            TargetRevision expectedRevision,
+            String sessionId,
+            CancelSource cancel
+        ) {
+            return resolveEndpoint(target, sessionId, cancel);
+        }
+
         default void releaseEndpoint(Target target, ManagedXvncEndpoint endpoint) {
             // Default no-op for test doubles implementing only resolveLoopbackRfbPort.
         }
+
+        default void releaseEndpoint(Target target, TargetRevision targetRevision, ManagedXvncEndpoint endpoint) {
+            releaseEndpoint(target, endpoint);
+        }
+    }
+
+    /** Atomic pairing of an input dispatch receipt with the updated session snapshot. */
+    public record InputOutcome(InputReceipt receipt, DesktopSessionSnapshot session) {
+    }
+
+    private enum SessionLifecycle {
+        OPENING,
+        READY,
+        CLOSED
     }
 
     private static final class LiveSession {
@@ -151,6 +177,10 @@ public final class DesktopSessionCoordinator {
         private Digest lastInputDigest;
         private InputReceipt lastInputReceipt;
         private boolean closed;
+        private volatile boolean expired;
+        private SessionLifecycle lifecycle = SessionLifecycle.OPENING;
+        private final java.util.concurrent.CompletableFuture<Void> readyFuture = new java.util.concurrent.CompletableFuture<>();
+        private int activeObserveCount;
         private TeardownReceipt teardownReceipt;
 
         private LiveSession(
@@ -261,7 +291,7 @@ public final class DesktopSessionCoordinator {
         ResolvedTarget resolved = requireTargetAt(targetId, expectedRevision);
         Target target = resolved.target();
         DesktopLeaseBackend backend = resolveBackend(target);
-        if (backend == DesktopLeaseBackend.XVNC) {
+        if (backend == DesktopLeaseBackend.XVNC && !xvncEndpointResolver.performsRemoteX11Preflight()) {
             x11PreflightCheck.verify();
         } else if (backend == DesktopLeaseBackend.RDP) {
             throw new DesktopFailureException(
@@ -299,8 +329,9 @@ public final class DesktopSessionCoordinator {
 
         reserveLiveSlot(fresh);
         boolean completed = false;
+        Throwable openFailure = null;
         try {
-            ManagedXvncEndpoint endpoint = resolveEndpoint(target, lease.sessionId(), cancelSource);
+            ManagedXvncEndpoint endpoint = resolveEndpoint(target, expectedRevision, lease.sessionId(), cancelSource);
             fresh.managedEndpoint = endpoint;
             int remotePort = endpoint.rfbPort();
             ExecutionLimits forwardLimits = new ExecutionLimits(
@@ -336,22 +367,32 @@ public final class DesktopSessionCoordinator {
                 fresh.client = client;
                 fresh.readiness = client.readState(clock.instant());
                 fresh.idleExpiresAt = minInstant(fresh.expiresAt, clock.instant().plus(settings.idleTtl()));
+                fresh.lifecycle = SessionLifecycle.READY;
             }
+            fresh.readyFuture.complete(null);
             completed = true;
             return snapshotOf(fresh);
         } catch (DesktopFailureException ex) {
             if (ex.errorCode() == DesktopErrorCode.DESKTOP_START_TIMEOUT && !lease.expiresAt().isAfter(clock.instant())) {
-                throw new DesktopFailureException(classifier.leaseExpired(), ex);
+                DesktopFailureException expiredEx = new DesktopFailureException(classifier.leaseExpired(), ex);
+                openFailure = expiredEx;
+                throw expiredEx;
             }
+            openFailure = ex;
             throw ex;
         } catch (DispatchRefusedException ex) {
-            throw new DesktopFailureException(
+            DesktopFailureException staleEx = new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_STALE_TARGET, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
                 ex
             );
+            openFailure = staleEx;
+            throw staleEx;
+        } catch (RuntimeException | Error ex) {
+            openFailure = ex;
+            throw ex;
         } finally {
             if (!completed) {
-                cleanupFailedOpen(fresh);
+                cleanupFailedOpen(fresh, openFailure);
             }
         }
     }
@@ -359,54 +400,119 @@ public final class DesktopSessionCoordinator {
     /** Reads the current status of an open session, verifying owner, epoch, target, and expiration. */
     public DesktopSessionSnapshot status(String ownerId, String sessionId, long epoch) {
         LiveSession session = requireLiveSession(ownerId, sessionId, epoch);
-        synchronized (session.ioLock) {
-            ensureActive(session);
-            requireTargetAt(session.targetId, session.targetRevision);
-            Instant now = clock.instant();
-            session.readiness = session.client.readState(now);
-            session.idleExpiresAt = minInstant(session.expiresAt, now.plus(settings.idleTtl()));
-            return snapshotOf(session);
+        boolean expiredToPersist = false;
+        try {
+            synchronized (session.ioLock) {
+                ensureActive(session);
+                requireTargetAt(session.targetId, session.targetRevision);
+                Instant now = clock.instant();
+                session.readiness = session.client.readState(now);
+                session.idleExpiresAt = minInstant(session.expiresAt, now.plus(settings.idleTtl()));
+                return snapshotOf(session);
+            }
+        } catch (DesktopFailureException ex) {
+            if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED) {
+                expiredToPersist = true;
+            }
+            throw ex;
+        } finally {
+            if (expiredToPersist) {
+                expirePersistentLeaseQuietly(session.sessionId);
+            }
         }
     }
 
     /** Captures a PNG framebuffer observation and updates the active frame/geometry metadata. */
     public ObserveResult observe(String ownerId, String sessionId, long epoch) {
         LiveSession session = requireLiveSession(ownerId, sessionId, epoch);
-        synchronized (session.ioLock) {
-            ensureActive(session);
-            requireTargetAt(session.targetId, session.targetRevision);
-            DesktopFrame frame;
-            try {
-                frame = session.client.observe(settings.observeTimeout());
-            } catch (DesktopFailureException ex) {
-                if (!session.expiresAt.isAfter(clock.instant()) || !session.idleExpiresAt.isAfter(clock.instant())) {
-                    disposeLocked(session, false);
+        RfbClientPort activeClient;
+        boolean enteredObserve = false;
+        boolean persistExpired = false;
+        boolean persistClosed = false;
+        try {
+            synchronized (session.ioLock) {
+                ensureActive(session);
+                requireTargetAt(session.targetId, session.targetRevision);
+                activeClient = session.client;
+                session.activeObserveCount++;
+                enteredObserve = true;
+            }
+            DesktopFrame frame = activeClient.observe(settings.observeTimeout());
+            synchronized (session.ioLock) {
+                session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
+                enteredObserve = false;
+                if (session.expired || !session.expiresAt.isAfter(clock.instant())) {
+                    disposeLocked(session, false, true);
+                    persistExpired = true;
+                    throw new DesktopFailureException(classifier.leaseExpired());
+                }
+                ensureActive(session);
+                Instant now = clock.instant();
+                session.frameSequence++;
+                session.lastFrameId = session.sessionId + ":" + session.frameSequence;
+                session.lastWidth = frame.width();
+                session.lastHeight = frame.height();
+                session.lastGeometryRevision = frame.geometryRevision();
+                session.readiness = session.client.readState(now);
+                session.idleExpiresAt = minInstant(session.expiresAt, now.plus(settings.idleTtl()));
+                return new ObserveResult(
+                    snapshotOf(session),
+                    session.lastFrameId,
+                    frame.width(),
+                    frame.height(),
+                    frame.geometryRevision(),
+                    frame.pngBytes()
+                );
+            }
+        } catch (DesktopFailureException ex) {
+            synchronized (session.ioLock) {
+                if (enteredObserve) {
+                    session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
+                    enteredObserve = false;
+                }
+                if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED || session.expired) {
+                    disposeLocked(session, false, true);
+                    persistExpired = true;
                     throw new DesktopFailureException(classifier.leaseExpired(), ex);
                 }
-                if (ex.errorCode() != DesktopErrorCode.DESKTOP_TIMEOUT) {
-                    disposeLocked(session, false);
+                if (!session.expiresAt.isAfter(clock.instant())
+                    || (!session.closed && !session.idleExpiresAt.isAfter(clock.instant()))) {
+                    disposeLocked(session, false, true);
+                    persistExpired = true;
+                    throw new DesktopFailureException(classifier.leaseExpired(), ex);
                 }
-                throw ex;
+                if (ex.errorCode() != DesktopErrorCode.DESKTOP_TIMEOUT && !session.closed) {
+                    disposeLocked(session, false, false);
+                    persistClosed = true;
+                }
             }
-            ensureActive(session);
-            Instant now = clock.instant();
-            session.frameSequence++;
-            session.lastFrameId = session.sessionId + ":" + session.frameSequence;
-            session.lastWidth = frame.width();
-            session.lastHeight = frame.height();
-            session.lastGeometryRevision = frame.geometryRevision();
-            session.readiness = session.client.readState(now);
-            session.idleExpiresAt = minInstant(session.expiresAt, now.plus(settings.idleTtl()));
-            String pngBase64 = Base64.getEncoder().encodeToString(frame.pngBytes());
-            return new ObserveResult(
-                snapshotOf(session),
-                session.lastFrameId,
-                frame.width(),
-                frame.height(),
-                frame.geometryRevision(),
-                pngBase64
-            );
+            throw ex;
+        } finally {
+            if (enteredObserve) {
+                synchronized (session.ioLock) {
+                    session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
+                }
+            }
+            if (persistExpired) {
+                expirePersistentLeaseQuietly(session.sessionId);
+            } else if (persistClosed) {
+                closePersistentLeaseQuietly(session.sessionId, session.epoch);
+            }
         }
+    }
+
+    /** Dispatches validated GUI input actions and returns the receipt and updated snapshot atomically. */
+    public InputOutcome inputWithSnapshot(
+        String ownerId,
+        String sessionId,
+        long epoch,
+        String frameId,
+        long geometryRevision,
+        long sequence,
+        String requestKey,
+        DesktopActions actions
+    ) {
+        return dispatchInput(ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions, false);
     }
 
     /** Dispatches validated GUI input actions against the most recently observed frame and geometry. */
@@ -420,14 +526,14 @@ public final class DesktopSessionCoordinator {
         String requestKey,
         DesktopActions actions
     ) {
-        return dispatchInput(ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions, false);
+        return inputWithSnapshot(ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions).receipt();
     }
 
     /**
-     * Dispatches owner-only authentication actions ({@code sas} or one-time {@code credential}) and zeroes
-     * the caller's secret buffer immediately without storing a replayable receipt or digest.
+     * Dispatches owner-only authentication actions ({@code sas} or one-time {@code credential}), returning both
+     * the input receipt and updated session snapshot while zeroing the secret buffer immediately.
      */
-    public InputReceipt authenticate(
+    public InputOutcome authenticateWithSnapshot(
         String ownerId,
         String sessionId,
         long epoch,
@@ -476,6 +582,27 @@ public final class DesktopSessionCoordinator {
     }
 
     /**
+     * Dispatches owner-only authentication actions ({@code sas} or one-time {@code credential}) and zeroes
+     * the caller's secret buffer immediately without storing a replayable receipt or digest.
+     */
+    public InputReceipt authenticate(
+        String ownerId,
+        String sessionId,
+        long epoch,
+        String frameId,
+        long geometryRevision,
+        long sequence,
+        String requestKey,
+        String authAction,
+        boolean confirmed,
+        char[] secretValue
+    ) {
+        return authenticateWithSnapshot(
+            ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, authAction, confirmed, secretValue
+        ).receipt();
+    }
+
+    /**
      * Closes a desktop session, releases held inputs, closes and confirms teardown of all owned SSH local
      * forwards, transitions the persistent lease, and returns an explicit {@link CloseResult}.
      */
@@ -496,29 +623,38 @@ public final class DesktopSessionCoordinator {
                 classifier.classify(DesktopErrorCode.DESKTOP_STALE_LEASE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
+        boolean persistExpired = false;
+        CloseResult result;
         synchronized (session.ioLock) {
             Instant now = clock.instant();
             if (!session.closed && (!session.expiresAt.isAfter(now) || !session.idleExpiresAt.isAfter(now))) {
-                disposeLocked(session, false);
-                throw new DesktopFailureException(classifier.leaseExpired());
+                disposeLocked(session, false, true);
+                persistExpired = true;
+                result = null;
+            } else {
+                TeardownReceipt receipt = disposeLocked(session, true, false);
+                DesktopSessionSnapshot snapshot = new DesktopSessionSnapshot(
+                    session.sessionId,
+                    session.epoch,
+                    "closed",
+                    session.targetId.value(),
+                    session.targetRevision.hex(),
+                    session.expiresAt.toEpochMilli(),
+                    session.idleExpiresAt.toEpochMilli(),
+                    session.backend,
+                    session.readiness,
+                    session.inputSequence + 1L,
+                    session.lastInputReceipt
+                );
+                result = new CloseResult(snapshot, receipt);
             }
-            TeardownReceipt receipt = disposeLocked(session, true);
-            closePersistentLeaseQuietly(sessionId, epoch);
-            DesktopSessionSnapshot snapshot = new DesktopSessionSnapshot(
-                session.sessionId,
-                session.epoch,
-                "closed",
-                session.targetId.value(),
-                session.targetRevision.hex(),
-                session.expiresAt.toEpochMilli(),
-                session.idleExpiresAt.toEpochMilli(),
-                session.backend,
-                session.readiness,
-                session.inputSequence + 1L,
-                session.lastInputReceipt
-            );
-            return new CloseResult(snapshot, receipt);
         }
+        if (persistExpired) {
+            expirePersistentLeaseQuietly(sessionId);
+            throw new DesktopFailureException(classifier.leaseExpired());
+        }
+        closePersistentLeaseQuietly(sessionId, epoch);
+        return result;
     }
 
     /** Closes every live session belonging to {@code ownerId}. */
@@ -533,9 +669,9 @@ public final class DesktopSessionCoordinator {
         List<TeardownReceipt> receipts = new ArrayList<>(matching.size());
         for (LiveSession session : matching) {
             synchronized (session.ioLock) {
-                receipts.add(disposeLocked(session, true));
-                closePersistentLeaseQuietly(session.sessionId, session.epoch);
+                receipts.add(disposeLocked(session, true, false));
             }
+            closePersistentLeaseQuietly(session.sessionId, session.epoch);
         }
         return List.copyOf(receipts);
     }
@@ -547,9 +683,9 @@ public final class DesktopSessionCoordinator {
         List<TeardownReceipt> receipts = new ArrayList<>(all.size());
         for (LiveSession session : all) {
             synchronized (session.ioLock) {
-                receipts.add(disposeLocked(session, true));
-                closePersistentLeaseQuietly(session.sessionId, session.epoch);
+                receipts.add(disposeLocked(session, true, false));
             }
+            closePersistentLeaseQuietly(session.sessionId, session.epoch);
         }
         receipts.addAll(forwardRegistry.teardownAll());
         return List.copyOf(receipts);
@@ -559,7 +695,7 @@ public final class DesktopSessionCoordinator {
         return sessions.size();
     }
 
-    private InputReceipt dispatchInput(
+    private InputOutcome dispatchInput(
         String ownerId,
         String sessionId,
         long epoch,
@@ -580,61 +716,77 @@ public final class DesktopSessionCoordinator {
             );
         }
         LiveSession session = requireLiveSession(ownerId, sessionId, epoch);
-        synchronized (session.ioLock) {
-            ensureActive(session);
-            requireTargetAt(session.targetId, session.targetRevision);
-            Digest requestDigest = privateInput ? null : digestInput(frameId, geometryRevision, actions);
-            if (sequence == session.inputSequence) {
-                if (privateInput || session.lastInputDigest == null) {
+        boolean persistExpired = false;
+        boolean persistClosed = false;
+        try {
+            synchronized (session.ioLock) {
+                ensureActive(session);
+                requireTargetAt(session.targetId, session.targetRevision);
+                Digest requestDigest = privateInput ? null : digestInput(frameId, geometryRevision, actions);
+                if (sequence == session.inputSequence) {
+                    if (privateInput || session.lastInputDigest == null) {
+                        throw new DesktopFailureException(
+                            classifier.classify(DesktopErrorCode.DESKTOP_INPUT_SEQUENCE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                        );
+                    }
+                    if (!requestKey.equals(session.lastInputRequestKey) || !requestDigest.equals(session.lastInputDigest)) {
+                        throw new DesktopFailureException(
+                            classifier.classify(DesktopErrorCode.DESKTOP_INPUT_CONFLICT, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                        );
+                    }
+                    return new InputOutcome(session.lastInputReceipt, snapshotOf(session));
+                }
+                if (sequence != session.inputSequence + 1L) {
                     throw new DesktopFailureException(
                         classifier.classify(DesktopErrorCode.DESKTOP_INPUT_SEQUENCE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                     );
                 }
-                if (!requestKey.equals(session.lastInputRequestKey) || !requestDigest.equals(session.lastInputDigest)) {
+                if (requestKey.equals(session.lastInputRequestKey)) {
                     throw new DesktopFailureException(
                         classifier.classify(DesktopErrorCode.DESKTOP_INPUT_CONFLICT, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                     );
                 }
-                return session.lastInputReceipt;
+                if (session.lastFrameId == null
+                    || !frameId.equals(session.lastFrameId)
+                    || geometryRevision != session.lastGeometryRevision) {
+                    throw new DesktopFailureException(
+                        classifier.classify(DesktopErrorCode.DESKTOP_STALE_FRAME, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                    );
+                }
+                try {
+                    actions.validate(session.lastWidth, session.lastHeight);
+                } catch (IllegalArgumentException ex) {
+                    throw new DesktopFailureException(
+                        classifier.classify(DesktopErrorCode.DESKTOP_INVALID_INPUT, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
+                        ex
+                    );
+                }
+                session.inputSequence = sequence;
+                session.lastInputRequestKey = requestKey;
+                InputReceipt receipt = new InputReceipt(session.sessionId, sequence, requestKey, "sent");
+                session.lastInputDigest = requestDigest;
+                session.lastInputReceipt = privateInput ? null : receipt;
+                try {
+                    session.client.sendInput(actions);
+                } catch (RuntimeException ex) {
+                    disposeLocked(session, false, false);
+                    persistClosed = true;
+                    throw ex;
+                }
+                session.idleExpiresAt = minInstant(session.expiresAt, clock.instant().plus(settings.idleTtl()));
+                return new InputOutcome(receipt, snapshotOf(session));
             }
-            if (sequence != session.inputSequence + 1L) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_INPUT_SEQUENCE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
+        } catch (DesktopFailureException ex) {
+            if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED) {
+                persistExpired = true;
             }
-            if (requestKey.equals(session.lastInputRequestKey)) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_INPUT_CONFLICT, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
+            throw ex;
+        } finally {
+            if (persistExpired) {
+                expirePersistentLeaseQuietly(session.sessionId);
+            } else if (persistClosed) {
+                closePersistentLeaseQuietly(session.sessionId, session.epoch);
             }
-            if (session.lastFrameId == null
-                || !frameId.equals(session.lastFrameId)
-                || geometryRevision != session.lastGeometryRevision) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_STALE_FRAME, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
-            }
-            try {
-                actions.validate(session.lastWidth, session.lastHeight);
-            } catch (IllegalArgumentException ex) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_INVALID_INPUT, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
-                    ex
-                );
-            }
-            session.inputSequence = sequence;
-            session.lastInputRequestKey = requestKey;
-            InputReceipt receipt = new InputReceipt(session.sessionId, sequence, requestKey, "sent");
-            session.lastInputDigest = requestDigest;
-            session.lastInputReceipt = privateInput ? null : receipt;
-            try {
-                session.client.sendInput(actions);
-            } catch (RuntimeException ex) {
-                disposeLocked(session, false);
-                throw ex;
-            }
-            session.idleExpiresAt = minInstant(session.expiresAt, clock.instant().plus(settings.idleTtl()));
-            return receipt;
         }
     }
 
@@ -666,14 +818,47 @@ public final class DesktopSessionCoordinator {
                 classifier.classify(DesktopErrorCode.DESKTOP_NOT_FOUND, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
-        synchronized (existing.ioLock) {
-            ensureActive(existing);
-            return snapshotOf(existing);
+        if (!existing.readyFuture.isDone()) {
+            try {
+                existing.readyFuture.get(settings.connectTimeout().toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException ex) {
+                throw new DesktopFailureException(classifier.startTimeout(), ex);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new DesktopFailureException(
+                    classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
+                    ex
+                );
+            } catch (java.util.concurrent.ExecutionException ex) {
+                if (ex.getCause() instanceof DesktopFailureException failureEx) {
+                    throw failureEx;
+                }
+                throw new DesktopFailureException(
+                    classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""),
+                    ex.getCause()
+                );
+            }
+        }
+        boolean expiredToPersist = false;
+        try {
+            synchronized (existing.ioLock) {
+                ensureActive(existing);
+                return snapshotOf(existing);
+            }
+        } catch (DesktopFailureException ex) {
+            if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED) {
+                expiredToPersist = true;
+            }
+            throw ex;
+        } finally {
+            if (expiredToPersist) {
+                expirePersistentLeaseQuietly(existing.sessionId);
+            }
         }
     }
 
     /**
-     * Reaps expired and idle-timed-out desktop sessions, releasing capacity and closing leases outside {@code admissionLock}
+     * Reaps expired and idle-timed-out desktop sessions, releasing capacity and expiring leases outside {@code admissionLock}
      * to maintain the global {@code session.ioLock -> admissionLock} lock order.
      */
     public int reapExpiredSessions() {
@@ -692,14 +877,15 @@ public final class DesktopSessionCoordinator {
                     continue;
                 }
                 Instant checkNow = clock.instant();
-                if (session.expiresAt.isAfter(checkNow) && session.idleExpiresAt.isAfter(checkNow)) {
+                if (session.expiresAt.isAfter(checkNow)
+                    && (session.activeObserveCount > 0 || session.idleExpiresAt.isAfter(checkNow))) {
                     continue;
                 }
-                disposeLocked(session, false);
+                disposeLocked(session, false, true);
                 disposed = true;
             }
             if (disposed) {
-                closePersistentLeaseQuietly(session.sessionId, session.epoch);
+                expirePersistentLeaseQuietly(session.sessionId);
                 reaped++;
             }
         }
@@ -732,18 +918,38 @@ public final class DesktopSessionCoordinator {
         }
     }
 
-    private void cleanupFailedOpen(LiveSession fresh) {
-        synchronized (fresh.ioLock) {
-            disposeLocked(fresh, false);
+    private void cleanupFailedOpen(LiveSession fresh, Throwable openFailure) {
+        boolean expiredOpen = openFailure instanceof DesktopFailureException dfe
+            && dfe.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED;
+        if (openFailure != null && !fresh.readyFuture.isDone()) {
+            fresh.readyFuture.completeExceptionally(openFailure);
         }
-        closePersistentLeaseQuietly(fresh.sessionId, fresh.epoch);
+        synchronized (fresh.ioLock) {
+            disposeLocked(fresh, false, expiredOpen);
+        }
+        if (expiredOpen) {
+            expirePersistentLeaseQuietly(fresh.sessionId);
+        } else {
+            closePersistentLeaseQuietly(fresh.sessionId, fresh.epoch);
+        }
     }
 
-    private TeardownReceipt disposeLocked(LiveSession session, boolean attemptInputRelease) {
+    private TeardownReceipt disposeLocked(LiveSession session, boolean attemptInputRelease, boolean expired) {
         if (session.teardownReceipt != null) {
             return session.teardownReceipt;
         }
         session.closed = true;
+        if (expired) {
+            session.expired = true;
+        }
+        session.lifecycle = SessionLifecycle.CLOSED;
+        if (!session.readyFuture.isDone()) {
+            session.readyFuture.completeExceptionally(new DesktopFailureException(
+                expired
+                    ? classifier.leaseExpired()
+                    : classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+            ));
+        }
         session.cancelSource.cancel();
         boolean releaseSent = false;
         if (attemptInputRelease && session.client != null) {
@@ -757,7 +963,7 @@ public final class DesktopSessionCoordinator {
         TeardownReceipt receipt = forwardRegistry.teardownSession(session.sessionId, releaseSent);
         if (session.managedEndpoint != null && session.backend == DesktopLeaseBackend.XVNC) {
             try {
-                xvncEndpointResolver.releaseEndpoint(session.target, session.managedEndpoint);
+                xvncEndpointResolver.releaseEndpoint(session.target, session.targetRevision, session.managedEndpoint);
             } catch (RuntimeException ex) {
                 LOG.warn("Failed to tear down managed Xvnc process for session {}", session.sessionId, ex);
             }
@@ -767,6 +973,7 @@ public final class DesktopSessionCoordinator {
             sessions.remove(session.sessionId, session);
             activeResources.remove(session.resourceKey, session.sessionId);
         }
+        forwardRegistry.forgetSession(session.sessionId);
         return receipt;
     }
 
@@ -847,18 +1054,21 @@ public final class DesktopSessionCoordinator {
     }
 
     private void ensureActive(LiveSession session) {
-        if (session.closed) {
+        if (session.expired) {
+            throw new DesktopFailureException(classifier.leaseExpired());
+        }
+        if (session.closed || session.lifecycle != SessionLifecycle.READY) {
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
         Instant now = clock.instant();
         if (!session.expiresAt.isAfter(now) || !session.idleExpiresAt.isAfter(now)) {
-            disposeLocked(session, false);
+            disposeLocked(session, false, true);
             throw new DesktopFailureException(classifier.leaseExpired());
         }
         if (session.client == null || session.client.isClosed()) {
-            disposeLocked(session, false);
+            disposeLocked(session, false, false);
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
             );
@@ -926,10 +1136,16 @@ public final class DesktopSessionCoordinator {
         };
     }
 
-    private ManagedXvncEndpoint resolveEndpoint(Target target, String sessionId, CancelSource cancelSource) {
+    private ManagedXvncEndpoint resolveEndpoint(
+        Target target,
+        TargetRevision expectedRevision,
+        String sessionId,
+        CancelSource cancelSource
+    ) {
         return switch (target.desktop()) {
             case DesktopSettings.AttachedRfb rfb -> new ManagedXvncEndpoint(rfb.port());
-            case DesktopSettings.ManagedXvnc ignored -> xvncEndpointResolver.resolveEndpoint(target, sessionId, cancelSource);
+            case DesktopSettings.ManagedXvnc ignored ->
+                xvncEndpointResolver.resolveEndpoint(target, expectedRevision, sessionId, cancelSource);
             case DesktopSettings.NoDesktop ignored -> throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_NOT_CONFIGURED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
@@ -937,6 +1153,14 @@ public final class DesktopSessionCoordinator {
                 classifier.classify(DesktopErrorCode.DESKTOP_RDP_CLIENT_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         };
+    }
+
+    private void expirePersistentLeaseQuietly(String sessionId) {
+        try {
+            leaseService.expireIfOpen(sessionId);
+        } catch (RuntimeException ex) {
+            LOG.debug("Lease expire during cleanup for session {} yielded {}", sessionId, ex.getMessage());
+        }
     }
 
     private DesktopLeaseRecord openPersistentLease(

@@ -190,6 +190,17 @@ public class DesktopLeaseService {
         return Objects.requireNonNull(writeTx.execute(status -> store.expireAllOpen(now)), "expiredCount");
     }
 
+    /** Transitions an active open lease to {@code EXPIRED} on deadline or idle timeout; returns true if updated. */
+    public boolean expireIfOpen(String sessionId) {
+        Objects.requireNonNull(sessionId, "sessionId");
+        DesktopLeaseRecord current = readTx.execute(status -> store.findBySessionId(sessionId).orElse(null));
+        if (current == null || current.state() != DesktopLeaseState.OPEN) {
+            return false;
+        }
+        Instant now = clock.instant();
+        return Boolean.TRUE.equals(writeTx.execute(status -> store.expireIfOpen(sessionId, current.version(), now)));
+    }
+
     private DesktopLeaseRecord handleExisting(DesktopLeaseRecord existing, OwnerId owner, Digest inputDigest) {
         if (!owner.equals(existing.owner())) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);

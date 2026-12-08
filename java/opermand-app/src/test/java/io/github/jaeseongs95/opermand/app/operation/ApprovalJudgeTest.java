@@ -274,14 +274,8 @@ class ApprovalJudgeTest {
         assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), target))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
         assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), target))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
 
-        ResolvedTarget rootSlashLinux = ResolvedTarget.of(
-            new Target(ID, new TargetDisplayName("Slash Root Linux"), READ, WRITE, new ProfileAlias("cred1"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
-                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop(),
-                Setting.given(new PosixRemotePath("///"))),
-            profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER
-        );
-        assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE)), rootSlashLinux))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
-        assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), rootSlashLinux))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        assertThatThrownBy(() -> new PosixRemotePath("///"))
+            .isInstanceOf(IllegalArgumentException.class);
 
         ResolvedTarget winBare = windowsTarget(null);
         ResolvedTarget winConfined = windowsTarget("C:\\Work\\Allowed");

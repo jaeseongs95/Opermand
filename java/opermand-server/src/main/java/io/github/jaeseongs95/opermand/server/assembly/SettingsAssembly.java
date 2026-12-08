@@ -190,6 +190,22 @@ public class SettingsAssembly {
     }
 
     @Bean
+    public io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource concurrencyLimitsSource(
+        ConcurrencyLimits baseLimits,
+        ObjectProvider<io.github.jaeseongs95.opermand.app.capacity.CapacityService> capacityServiceProvider,
+        io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets configuredTargets
+    ) {
+        io.github.jaeseongs95.opermand.app.capacity.CapacityService service = capacityServiceProvider.getIfAvailable();
+        if (service != null) {
+            service.bindBaseLimits(baseLimits);
+            return service;
+        }
+        return () -> io.github.jaeseongs95.opermand.app.capacity.CapacityService.mergeTargetOverrides(
+            baseLimits, configuredTargets.entries()
+        );
+    }
+
+    @Bean
     public AdmissionLimits admissionLimits() {
         return AdmissionLimits.defaults();
     }
@@ -264,6 +280,7 @@ public class SettingsAssembly {
     }
 
     @Bean
+    @org.springframework.core.annotation.Order(io.github.jaeseongs95.opermand.app.lifecycle.StartupStep.TARGETS)
     @ConditionalOnMissingBean(io.github.jaeseongs95.opermand.app.target.TargetManagementPort.class)
     public TargetManagementService targetManagementService(
         LiveTargetRegistry targetSource,

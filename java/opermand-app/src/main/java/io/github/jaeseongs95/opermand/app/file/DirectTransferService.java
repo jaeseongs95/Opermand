@@ -305,6 +305,9 @@ public class DirectTransferService {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(expectedProtocol, "expectedProtocol");
+        if (sequence < 0) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
+        }
         if (bytes.length < 1 || bytes.length > ChunkDigest.MAX_CHUNK_BYTES) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
         }
@@ -342,9 +345,23 @@ public class DirectTransferService {
         if (record.receivedBytes() + bytes.length > record.spec().sizeBytes()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
         }
-        payloads.append(id, record.receivedBytes(), bytes);
-        return Objects.requireNonNull(writeTx.execute(status -> registry.appendIdempotent(id, sequence, chunk, clock.instant().plus(times.upload()))),
-            "appended");
+        long previousBytes = record.receivedBytes();
+        payloads.append(id, previousBytes, bytes);
+        try {
+            return Objects.requireNonNull(writeTx.execute(status -> registry.appendIdempotent(id, sequence, chunk, clock.instant().plus(times.upload()))),
+                "appended");
+        } catch (RuntimeException ex) {
+            try {
+                if (previousBytes == 0L) {
+                    payloads.delete(id);
+                } else {
+                    payloads.truncate(id, previousBytes);
+                }
+            } catch (RuntimeException cleanupEx) {
+                ex.addSuppressed(cleanupEx);
+            }
+            throw ex;
+        }
     }
 
     /** Reads the status of a transfer upload and any submitted operation. */

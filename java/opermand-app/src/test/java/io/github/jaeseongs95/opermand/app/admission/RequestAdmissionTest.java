@@ -216,4 +216,40 @@ class RequestAdmissionTest {
         // Detach after release is a no-op
         holder.detach();
     }
+
+    @Test
+    @DisplayName("rolls back queued waiter on TaskRejectedException and cancels late timer if already promoted")
+    void rollsBackOnSchedulerRejectAndCancelsTimerIfAlreadyPromoted() {
+        org.springframework.scheduling.TaskScheduler rejectingScheduler = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
+        org.mockito.Mockito.when(rejectingScheduler.schedule(org.mockito.ArgumentMatchers.any(Runnable.class), org.mockito.ArgumentMatchers.any(java.time.Instant.class)))
+            .thenThrow(new org.springframework.core.task.TaskRejectedException("full"));
+        RequestAdmission rejecting = new RequestAdmission(new AdmissionLimits(new Capacity(1), 2, Duration.ofSeconds(10), 0),
+            rejectingScheduler, Clock.fixed(java.time.Instant.parse("2026-11-17T00:00:00Z"), java.time.ZoneOffset.UTC));
+        AdmissionTicket held = granted(rejecting.acquire(new CancelSource()));
+        assertThatThrownBy(() -> rejecting.acquire(new CancelSource()))
+            .isInstanceOf(org.springframework.core.task.TaskRejectedException.class);
+        assertThat(rejecting.snapshot().queued()).isZero();
+        held.release();
+
+        java.util.concurrent.atomic.AtomicBoolean timerCancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<AdmissionTicket> holderRef = new java.util.concurrent.atomic.AtomicReference<>();
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.ScheduledFuture<Object> mockFuture = org.mockito.Mockito.mock(java.util.concurrent.ScheduledFuture.class);
+        org.mockito.Mockito.when(mockFuture.cancel(false)).thenAnswer(inv -> {
+            timerCancelled.set(true);
+            return true;
+        });
+        org.springframework.scheduling.TaskScheduler promoteDuringSchedule = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
+        org.mockito.Mockito.when(promoteDuringSchedule.schedule(org.mockito.ArgumentMatchers.any(Runnable.class), org.mockito.ArgumentMatchers.any(java.time.Instant.class)))
+            .thenAnswer(inv -> {
+                holderRef.get().release();
+                return mockFuture;
+            });
+        RequestAdmission race = new RequestAdmission(new AdmissionLimits(new Capacity(1), 2, Duration.ofSeconds(10), 0),
+            promoteDuringSchedule, Clock.fixed(java.time.Instant.parse("2026-11-17T00:00:00Z"), java.time.ZoneOffset.UTC));
+        holderRef.set(granted(race.acquire(new CancelSource())));
+        AdmissionTicket second = granted(race.acquire(new CancelSource()));
+        assertThat(timerCancelled.get()).isTrue();
+        second.release();
+    }
 }

@@ -25,7 +25,7 @@ class PrivateStoragesDanglingLinkTest {
     @Test
     @Tag("fs-links")
     @DisplayName("a link without a target where the private file should be is left as it is and then refused as 'not a regular file', not as NoSuchFileException")
-    void aDanglingLinkIsNotARegularFile(@TempDir Path folder) {
+    void aDanglingLinkIsNotARegularFile(@TempDir Path folder) throws IOException {
         Path link = folder.resolve("known_hosts");
         boolean linked;
         try {
@@ -41,5 +41,14 @@ class PrivateStoragesDanglingLinkTest {
         assertThat(Files.isSymbolicLink(link)).as("the link was not replaced").isTrue();
         assertThat(Files.exists(folder.resolve("missing-target"))).as("and its target was not created through it").isFalse();
         assertThatThrownBy(() -> storages.requireRegularFile(link)).isInstanceOf(UnsafeStorageException.class).hasMessageContaining("not a regular file");
+
+        // Direct verifyOwnerOnly on PosixPrivateStorage / AclPrivateStorage refuses symlink without following it
+        Path realFile = Files.writeString(folder.resolve("real.key"), "secret");
+        Path validSym = folder.resolve("sym.key");
+        Files.createSymbolicLink(validSym, realFile);
+        assertThatThrownBy(() -> new PosixPrivateStorage().verifyOwnerOnly(validSym))
+            .isInstanceOf(UnsafeStorageException.class).hasMessageContaining("not a regular file");
+        assertThatThrownBy(() -> new AclPrivateStorage().verifyOwnerOnly(validSym))
+            .isInstanceOf(UnsafeStorageException.class).hasMessageContaining("not a regular file");
     }
 }

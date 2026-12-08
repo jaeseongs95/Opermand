@@ -52,7 +52,10 @@ public final class PosixPrivateStorage implements PrivateStorage {
     /** The rule of the product: the permissions are what the file store reports. */
     @Autowired
     public PosixPrivateStorage() {
-        this(path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS), Files::getPosixFilePermissions);
+        this(
+            path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS),
+            path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)
+        );
     }
 
     /**
@@ -84,7 +87,7 @@ public final class PosixPrivateStorage implements PrivateStorage {
             try {
                 Files.createDirectory(path, FOLDER_MODE);
             } catch (FileAlreadyExistsException | AccessDeniedException notCreated) {
-                if (Files.isDirectory(path)) {
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                     continue;
                 }
                 throw notCreated;
@@ -105,12 +108,17 @@ public final class PosixPrivateStorage implements PrivateStorage {
             return channel;
         }
         try {
-            requireOwnerOnly(file, List.of(file));
+            requireOwnerOnly(file, List.of());
         } catch (UnsafeStorageException e) {
             try {
                 channel.close();
             } catch (IOException closing) {
                 e.addSuppressed(closing);
+            }
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException cleanup) {
+                e.addSuppressed(cleanup);
             }
             throw e;
         }
@@ -120,7 +128,7 @@ public final class PosixPrivateStorage implements PrivateStorage {
     /** Enforces strict owner-only permissions (0600/0400: no group, other, or execute bits) on existing private key files. */
     @Override
     public void verifyOwnerOnly(Path file) throws IOException {
-        if (!Files.isRegularFile(file)) {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new UnsafeStorageException(file.toString(), "not a regular file");
         }
         Set<PosixFilePermission> permissions = existingFileReader.permissionsOf(file);

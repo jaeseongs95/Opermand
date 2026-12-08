@@ -14,7 +14,10 @@ import org.junit.jupiter.api.Test;
  */
 class TestIsolationTest {
 
-    private static final Pattern HOST_SESSION_VARIABLE = Pattern.compile("(CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_).*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HOST_SESSION_VARIABLE = Pattern.compile(
+        "(CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_|JEV_).*",
+        Pattern.CASE_INSENSITIVE
+    );
 
     @Test
     void noHostSessionVariableReachesTheTest() {
