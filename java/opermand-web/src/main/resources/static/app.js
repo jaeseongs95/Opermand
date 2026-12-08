@@ -1,5 +1,5 @@
 import { apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
-import { clearToasts, createLoadingState, el, makeReloadButton, runLocked } from './assets/dom.js';
+import { clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
 import {
   detectBrowserLang,
   getLang,
@@ -45,6 +45,7 @@ let lastVersionData = null;
 let lastReconciliationData = null;
 let lastPendingCount = 0;
 let renderSeq = 0;
+let routeAbortController = null;
 
 function detectedLanguageLabel(lang) {
   return detectBrowserLang() === 'ko' ? t('langNameKo', {}, lang) : t('langNameEn', {}, lang);
@@ -261,7 +262,10 @@ function updateChrome(session) {
   }
 }
 
-async function refreshReconciliationBanner() {
+let recBannerSeq = 0;
+
+async function refreshReconciliationBanner(isStale = () => false, signal = undefined) {
+  const seq = ++recBannerSeq;
   if (!currentSession?.authenticated) {
     lastReconciliationData = null;
     reconciliationBanner.hidden = true;
@@ -269,10 +273,12 @@ async function refreshReconciliationBanner() {
     return;
   }
   try {
-    const rec = await apiRequest('/api/operations/reconciliation');
+    const rec = await apiRequest('/api/operations/reconciliation', { signal });
+    if (isStale() || seq !== recBannerSeq) return;
     lastReconciliationData = rec;
     renderReconciliationBanner(rec);
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError' || isStale() || seq !== recBannerSeq) return;
     lastReconciliationData = null;
     reconciliationBanner.hidden = true;
     updateUnknownBadge(null);
@@ -314,6 +320,9 @@ function runRegisteredCleanup() {
 async function renderCurrentRoute({ moveFocus = false } = {}) {
   const seq = ++renderSeq;
   const isStale = () => seq !== renderSeq;
+  routeAbortController?.abort();
+  routeAbortController = new AbortController();
+  const routeSignal = routeAbortController.signal;
   runRegisteredCleanup();
   applyPreferences();
 
@@ -363,10 +372,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
     viewRoot.replaceChildren(el('section', { className: 'card' }, createLoadingState()));
     globalThis.scrollTo?.(0, 0);
   }
-  await refreshReconciliationBanner();
-  if (isStale()) {
-    return;
-  }
+  const bannerPromise = refreshReconciliationBanner(isStale, routeSignal);
 
   const registerCleanup = fn => {
     globalThis.__opermandViewCleanup = fn;
@@ -441,6 +447,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       });
       break;
   }
+  await bannerPromise;
   if (!isStale() && moveFocus) {
     mainContent?.focus();
   }
@@ -524,7 +531,12 @@ if (topbarLang) {
 async function handleSignOut(triggerBtn) {
   await runLocked(triggerBtn, async () => {
     const preservedMode = currentSession?.mode || document.body?.dataset?.authMode || 'token';
-    await signOut();
+    try {
+      await signOut();
+    } catch (err) {
+      showToast(err?.message || t('signOutFailed'), 'error', 4500);
+      return;
+    }
     const postOutSeq = getSessionSeq();
     const refreshed = await probeSession({ force: true }).catch(() => ({ mode: preservedMode, authenticated: false }));
     if (postOutSeq !== getSessionSeq()) {

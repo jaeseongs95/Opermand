@@ -188,6 +188,9 @@ public class SessionProbeController {
         if (hasQueryString(request)) {
             return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
+        if (!isJsonContentType(request)) {
+            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        }
         if (settings.authMode() == AdminAuthMode.OIDC) {
             boolean fresh = family != null
                 ? sessionAdapter.isStepUpFresh(family.authTime(), settings.stepUpWindow())

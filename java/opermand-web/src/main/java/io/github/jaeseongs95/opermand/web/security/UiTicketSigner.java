@@ -132,6 +132,22 @@ public class UiTicketSigner {
 
     /** Verifies a scoped UI card capability token. */
     public boolean verifyCardTicket(String ticket, String scope, String subjectId) {
+        if (!isValidUnexpiredShape(ticket, 43)) {
+            return false;
+        }
+        int dot = ticket.indexOf('.');
+        String expPart = ticket.substring(0, dot);
+        String presentedSig = ticket.substring(dot + 1);
+        String expectedSig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expPart);
+        return MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /** Performs fast syntax and expiry pre-validation on a download ticket before any DB or file I/O. */
+    public boolean isValidUnexpiredDownloadTicketFormat(String ticket) {
+        return isValidUnexpiredShape(ticket, 43);
+    }
+
+    private boolean isValidUnexpiredShape(String ticket, int expectedSigLength) {
         if (ticket == null || ticket.isBlank()) {
             return false;
         }
@@ -148,9 +164,18 @@ public class UiTicketSigner {
         if (!Instant.ofEpochSecond(expEpoch).isAfter(clock.instant())) {
             return false;
         }
-        String presentedSig = ticket.substring(dot + 1);
-        String expectedSig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expEpoch);
-        return MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII));
+        String sig = ticket.substring(dot + 1);
+        if (sig.length() != expectedSigLength) {
+            return false;
+        }
+        for (int i = 0; i < sig.length(); i++) {
+            char c = sig.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String hmacHex(String message) {

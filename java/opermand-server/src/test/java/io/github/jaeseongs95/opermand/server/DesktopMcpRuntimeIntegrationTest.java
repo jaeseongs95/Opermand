@@ -41,6 +41,8 @@ import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFrame;
 import io.github.jaeseongs95.opermand.desktop.model.RfbClientPort;
 import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
+import io.github.jaeseongs95.opermand.desktop.runtime.DesktopActionOutcome;
+import io.github.jaeseongs95.opermand.desktop.runtime.DesktopAdminHandler;
 import io.github.jaeseongs95.opermand.desktop.runtime.RemoteManagedXvncEndpointResolver;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopRuntimeSettings;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
@@ -303,6 +305,68 @@ class DesktopMcpRuntimeIntegrationTest {
         coordinator.closeAll();
     }
 
+    private static DesktopSessionCoordinator createStubCoordinator(
+        DesktopLeaseService leaseService,
+        TargetSource targetSource,
+        DesktopFailureClassifier classifier,
+        Digester digester,
+        Clock clock,
+        DesktopRuntimeSettings settings
+    ) {
+        RfbClientPort fakeRfb = new RfbClientPort() {
+            private boolean closed;
+
+            @Override
+            public DesktopFrame observe(Duration timeout) {
+                return new DesktopFrame(640, 480, 1L, SAMPLE_PNG);
+            }
+
+            @Override
+            public void sendInput(DesktopActions actions) {
+                // No-op stub.
+            }
+
+            @Override
+            public boolean releaseHeldInputs() {
+                return true;
+            }
+
+            @Override
+            public DesktopReadiness readState(Instant observedAt) {
+                return DesktopReadiness.transportReady(observedAt);
+            }
+
+            @Override
+            public boolean isClosed() {
+                return closed;
+            }
+
+            @Override
+            public void close() {
+                closed = true;
+            }
+        };
+        return new DesktopSessionCoordinator(
+            leaseService,
+            targetSource,
+            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override
+                public int localPort() {
+                    return 45901;
+                }
+
+                @Override
+                public CleanupState release() {
+                    return CleanupState.COMPLETE;
+                }
+            }),
+            (h, p, o, c) -> fakeRfb,
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(settings.preflightTmpDir(), classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            classifier, digester, clock, settings
+        );
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class StubLiveDesktopMcpConfig {
         @Bean
@@ -315,59 +379,41 @@ class DesktopMcpRuntimeIntegrationTest {
             Clock clock,
             DesktopRuntimeSettings settings
         ) {
-            RfbClientPort fakeRfb = new RfbClientPort() {
-                private boolean closed;
+            return new DesktopMcpBridge(createStubCoordinator(leaseService, targetSource, classifier, digester, clock, settings));
+        }
+    }
 
-                @Override
-                public DesktopFrame observe(Duration timeout) {
-                    return new DesktopFrame(640, 480, 1L, SAMPLE_PNG);
-                }
-
-                @Override
-                public void sendInput(DesktopActions actions) {
-                    // No-op stub.
-                }
-
-                @Override
-                public boolean releaseHeldInputs() {
-                    return true;
-                }
-
-                @Override
-                public DesktopReadiness readState(Instant observedAt) {
-                    return DesktopReadiness.transportReady(observedAt);
-                }
-
-                @Override
-                public boolean isClosed() {
-                    return closed;
-                }
-
-                @Override
-                public void close() {
-                    closed = true;
-                }
-            };
-            DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-                leaseService,
-                targetSource,
-                (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
-                    @Override
-                    public int localPort() {
-                        return 45901;
-                    }
-
-                    @Override
-                    public CleanupState release() {
-                        return CleanupState.COMPLETE;
-                    }
-                }),
-                (h, p, o, c) -> fakeRfb,
-                new OwnedForwardRegistry(classifier, clock),
-                new X11PreflightCheck(settings.preflightTmpDir(), classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
-                classifier, digester, clock, settings
+    @Configuration(proxyBeanMethods = false)
+    static class StubLiveDesktopAdminConfig {
+        @Bean
+        @Primary
+        DesktopAdminPort stubLiveDesktopAdminPort(
+            DesktopLeaseService leaseService,
+            TargetSource targetSource,
+            DesktopFailureClassifier classifier,
+            Digester digester,
+            Clock clock,
+            DesktopRuntimeSettings settings,
+            JsonMapper jsonMapper
+        ) {
+            DesktopAdminHandler handler = new DesktopAdminHandler(
+                createStubCoordinator(leaseService, targetSource, classifier, digester, clock, settings),
+                classifier,
+                jsonMapper
             );
-            return new DesktopMcpBridge(coordinator);
+            return (action, payload, derivedOwnerId) -> {
+                DesktopActionOutcome out = handler.handle(action, payload, derivedOwnerId);
+                return new DesktopAdminPort.DesktopActionView(
+                    out.action(),
+                    out.sessionId(),
+                    out.epoch(),
+                    out.state(),
+                    out.targetId(),
+                    out.targetRevision(),
+                    out.expiresAt(),
+                    out.detail()
+                );
+            };
         }
     }
 
@@ -428,7 +474,7 @@ class DesktopMcpRuntimeIntegrationTest {
             Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
             Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
             new Class<?>[] {StubLiveDesktopMcpConfig.class},
-            new Class<?>[0]
+            new Class<?>[] {StubLiveDesktopAdminConfig.class}
         )) {
             // Parent context owns the single shared DesktopSessionCoordinator, live RemoteManagedXvncEndpointResolver, and both ports
             assertThat(portal.parent().getBeansOfType(DesktopSessionCoordinator.class)).hasSize(1);
@@ -492,7 +538,81 @@ class DesktopMcpRuntimeIntegrationTest {
             assertThat(closeData.path("releaseSent").asBoolean()).isTrue();
             assertThat(closeData.path("logout").asBoolean()).isFalse();
             assertThat(closeData.path("sessionState").asString()).isEqualTo("preserved");
+
+            // End-to-end Admin HTTP contract across all 6 /api/desktop/* endpoints against the live admin server
+            RestClient adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
+            String adminOpenBody = postAdminDesktop(adminHttp, "open", Map.of(
+                "target", "default",
+                "expectedTargetRevision", rev
+            ));
+            JsonNode adminOpen = JSON.readTree(adminOpenBody);
+            String adminSessId = adminOpen.path("sessionId").asString();
+            long adminEpoch = adminOpen.path("epoch").asLong();
+            assertThat(adminOpen.path("action").asString()).isEqualTo("open");
+            assertThat(adminOpen.path("state").asString()).isEqualTo("open");
+
+            JsonNode adminStatus = JSON.readTree(postAdminDesktop(adminHttp, "status", Map.of(
+                "sessionId", adminSessId,
+                "epoch", adminEpoch
+            )));
+            assertThat(adminStatus.path("action").asString()).isEqualTo("status");
+            assertThat(adminStatus.path("detail").asString()).isEqualTo("transport_ready");
+
+            JsonNode adminObserve = JSON.readTree(postAdminDesktop(adminHttp, "observe", Map.of(
+                "sessionId", adminSessId,
+                "epoch", adminEpoch
+            )));
+            assertThat(adminObserve.path("action").asString()).isEqualTo("observe");
+            JsonNode adminFrame = JSON.readTree(adminObserve.path("detail").asString());
+            String adminFrameId = adminFrame.path("frameId").asString();
+            long adminGeomRev = adminFrame.path("geometryRevision").asLong();
+            assertThat(adminFrame.path("width").asInt()).isEqualTo(640);
+            assertThat(adminFrame.path("height").asInt()).isEqualTo(480);
+
+            JsonNode adminInput = JSON.readTree(postAdminDesktop(adminHttp, "input", Map.of(
+                "sessionId", adminSessId,
+                "epoch", adminEpoch,
+                "frameId", adminFrameId,
+                "geometryRevision", adminGeomRev,
+                "sequence", 1,
+                "requestKey", "admin-e2e-input-1",
+                "actions", List.of(Map.of("type", "text", "text", "ok"))
+            )));
+            assertThat(adminInput.path("action").asString()).isEqualTo("input");
+            assertThat(JSON.readTree(adminInput.path("detail").asString()).path("state").asString()).isEqualTo("sent");
+
+            JsonNode adminAuth = JSON.readTree(postAdminDesktop(adminHttp, "authenticate", Map.of(
+                "sessionId", adminSessId,
+                "epoch", adminEpoch,
+                "frameId", adminFrameId,
+                "geometryRevision", adminGeomRev,
+                "sequence", 2,
+                "requestKey", "admin-e2e-sas-2",
+                "action", "sas",
+                "confirmed", true
+            )));
+            assertThat(adminAuth.path("action").asString()).isEqualTo("authenticate");
+            assertThat(JSON.readTree(adminAuth.path("detail").asString()).path("state").asString()).isEqualTo("sent");
+
+            JsonNode adminClose = JSON.readTree(postAdminDesktop(adminHttp, "close", Map.of(
+                "sessionId", adminSessId,
+                "epoch", adminEpoch
+            )));
+            assertThat(adminClose.path("action").asString()).isEqualTo("close");
+            assertThat(adminClose.path("state").asString()).isEqualTo("closed");
         }
+    }
+
+    private static String postAdminDesktop(RestClient adminHttp, String action, Map<String, Object> body) {
+        var response = adminHttp.post()
+            .uri("/api/desktop/" + action)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(body)
+            .retrieve()
+            .toEntity(String.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        return response.getBody();
     }
 
     private static ResolvedTarget resolvedTarget(String id, DesktopSettings desktop, Digester digester) {

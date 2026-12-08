@@ -9,6 +9,7 @@ import {
   makeStatusPill,
   mountLiveStepUp,
   runLocked,
+  showErrorFeedback,
   showToast,
 } from './dom.js';
 import { t } from './i18n.js';
@@ -118,6 +119,7 @@ export async function renderBridgeView(
     feedbackSlot,
     probeSession,
     onOnline: () => loadEnv(),
+    onError: msg => showErrorFeedback(feedbackSlot, msg),
     isStale,
   });
   registerCleanup?.(poller.stop);
@@ -130,13 +132,14 @@ export async function renderBridgeView(
     editorSlot
   );
 
-  function showStepUpPrompt(retryFn) {
-    void mountLiveStepUp(feedbackSlot, {
+  function showStepUpPrompt(retryFn, lockButtons = []) {
+    return mountLiveStepUp(feedbackSlot, {
       session,
       onSessionUpdated,
       probeSession,
       reauth: reauthWithToken,
       retryFn,
+      lockButtons,
       isStale,
     });
   }
@@ -528,9 +531,9 @@ export async function renderBridgeView(
         } catch (err) {
           if (isStale()) return;
           if (err.code === 'OWNER_REAUTH_REQUIRED') {
-            showStepUpPrompt(performRestart);
+            await showStepUpPrompt(performRestart, [restartBtn, saveBtn]);
           } else {
-            feedbackSlot.replaceChildren(alertBox('error', err.message));
+            showErrorFeedback(feedbackSlot, err.message);
           }
         }
       }
@@ -560,9 +563,9 @@ export async function renderBridgeView(
         } catch (err) {
           if (isStale()) return;
           if (err.code === 'OWNER_REAUTH_REQUIRED') {
-            showStepUpPrompt(() => performSave(changes));
+            await showStepUpPrompt(() => performSave(changes), [saveBtn, restartBtn]);
           } else {
-            feedbackSlot.replaceChildren(alertBox('error', err.message));
+            showErrorFeedback(feedbackSlot, err.message);
           }
         }
       }

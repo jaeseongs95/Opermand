@@ -181,6 +181,7 @@ public class AdminSystemController {
 
     @PostMapping("/api/command-policy/review")
     public PolicyReviewResponse reviewCommandPolicy(HttpServletRequest request) {
+        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
         JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
         helper.requireExactOrAllowedKeys(body, Set.of("policy", "expectedRevision"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         long expectedRevision = requireNonNegativeLong(body, "expectedRevision");
@@ -198,6 +199,7 @@ public class AdminSystemController {
 
     @PostMapping("/api/command-policy")
     public PolicySnapshotResponse setCommandPolicy(HttpServletRequest request, Authentication authentication) {
+        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
         helper.requireStepUp(request, authentication);
         JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
         helper.requireExactOrAllowedKeys(

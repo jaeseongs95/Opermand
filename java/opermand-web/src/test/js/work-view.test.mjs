@@ -247,10 +247,12 @@ test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bo
   ];
   const mutationCalls = [];
 
+  let sessionForceChecks = 0;
   globalThis.fetch = async (url, opts) => {
     const method = opts?.method || 'GET';
     const sentCsrf = opts?.headers?.['X-CSRF-TOKEN'] ?? null;
     if (url === '/api/session') {
+      sessionForceChecks += 1;
       return jsonResponse({ mode: 'oidc', authenticated: true, csrfToken: activeCsrf });
     }
     if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
@@ -298,6 +300,7 @@ test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bo
   assert.equal(alwaysFailCalls.length, 2, 'Must retry CSRF recovery at most once');
   assert.equal(alwaysFailCalls[0].sentCsrf, 'fresh-csrf-3');
   assert.equal(alwaysFailCalls[1].sentCsrf, 'fresh-csrf-always-fail');
+  assert.equal(sessionForceChecks, 3, 'Must perform exactly one CSRF refresh per mutation');
 
   const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
   const reloadBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page')[0];

@@ -468,7 +468,27 @@ export async function renderServersView(
       }
     }
 
-    registerCleanup(() => syncTopbarLangLock(false));
+    function closeDesktopOnLeave() {
+      const active = desktopSession;
+      if (active?.sessionId && active?.epoch != null) {
+        clearDesktopSession(t('desktopNoSessionHint'));
+        syncSessionButtons();
+        void apiRequest('/api/desktop/close', {
+          method: 'POST',
+          body: { sessionId: active.sessionId, epoch: active.epoch },
+          keepalive: true,
+        }).catch(() => null);
+      } else {
+        syncTopbarLangLock(false);
+      }
+    }
+
+    const onPageHide = () => closeDesktopOnLeave();
+    globalThis.addEventListener?.('pagehide', onPageHide);
+    registerCleanup(() => {
+      globalThis.removeEventListener?.('pagehide', onPageHide);
+      closeDesktopOnLeave();
+    });
 
     const openBtn = el('button', { type: 'button', className: 'btn small', textContent: t('desktopOpenBtn') });
     const statusBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopStatusBtn') });
@@ -607,6 +627,9 @@ export async function renderServersView(
           try { parsedDetail = JSON.parse(res.detail); } catch { /* ignore */ }
         }
         updateFrameView(res, parsedDetail, action);
+        if ((action === 'input' || action === 'authenticate') && payload?.sequence != null && lastFrame) {
+          lastFrame.nextInputSequence = Math.max(Number(lastFrame.nextInputSequence ?? 1), Number(payload.sequence) + 1);
+        }
         return true;
       } catch (err) {
         if (isStale()) {

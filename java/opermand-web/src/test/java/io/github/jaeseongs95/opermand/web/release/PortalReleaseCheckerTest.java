@@ -152,6 +152,44 @@ class PortalReleaseCheckerTest {
         // Negative TTL rejected
         assertThatThrownBy(() -> new PortalReleaseChecker(RestClient.create(), clock, "https://example.invalid", "3.0.0", Duration.ofSeconds(-1)))
             .isInstanceOf(IllegalArgumentException.class);
+
+        // Single-flight concurrency without holding monitor across network I/O + bounded timeout
+        HttpServer slowServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger concurrentHits = new AtomicInteger();
+        java.util.concurrent.CountDownLatch arrived = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            slowServer.createContext("/releases/latest", exchange -> {
+                concurrentHits.incrementAndGet();
+                arrived.countDown();
+                try {
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                byte[] bytes = "{\"tag_name\":\"v3.9.0\",\"draft\":false,\"prerelease\":false}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+                exchange.close();
+            });
+            slowServer.start();
+            String slowUrl = "http://127.0.0.1:" + slowServer.getAddress().getPort() + "/releases/latest";
+            RestClient timedClient = RestClient.builder().requestFactory(PortalReleaseChecker.defaultRequestFactory()).build();
+            PortalReleaseChecker singleFlightChecker = new PortalReleaseChecker(timedClient, clock, slowUrl, "3.0.0", Duration.ofMinutes(15));
+            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> f1 =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false));
+            assertThat(arrived.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> f2 =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false));
+            release.countDown();
+            assertThat(f1.get(5, java.util.concurrent.TimeUnit.SECONDS).latestVersion()).isEqualTo("3.9.0");
+            assertThat(f2.get(5, java.util.concurrent.TimeUnit.SECONDS).latestVersion()).isEqualTo("3.9.0");
+            assertThat(concurrentHits.get()).isEqualTo(1);
+        } finally {
+            release.countDown();
+            slowServer.stop(0);
+        }
     }
 
     private static final class MutableClock extends Clock {

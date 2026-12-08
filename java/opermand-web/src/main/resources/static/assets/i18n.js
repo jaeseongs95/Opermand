@@ -168,6 +168,7 @@ export const STRINGS = {
     reconcileFailed: 'Mark failed',
     reconcileNeverRan: 'Mark never ran',
     reconcileConfirmDetail: 'Confirm reconciling operation {id} as "{outcome}"? No remote command will be re-executed.',
+    reconcileConfirmAction: 'Confirm',
     reconcileSuccess: 'Reconciled {id} as {outcome}.',
 
     serversTitle: 'Servers, Command Policy & Capacity',
@@ -446,6 +447,8 @@ export const STRINGS = {
     versionUpdateUnsupportedGeneric: 'Automatic update is unavailable in this runtime ({reason}).',
     versionUpdateBusy: 'Update deferred while active operations or maintenance are running.',
     versionUpdateFailed: 'Update failed: {error}',
+    versionUpdateRollback: 'Service restarted on version {actual} instead of expected {expected}; update was rolled back or not applied.',
+    signOutFailed: 'Sign-out failed; please try again.',
     updatesTitle: 'Updates',
     updatesSubtitle: 'Check the latest Opermand release, review release notes, and apply verified updates cleanly.',
     updatesCurrentVersionLabel: 'Installed version',
@@ -687,6 +690,7 @@ export const STRINGS = {
     reconcileFailed: '실패로 정리',
     reconcileNeverRan: '미실행으로 정리',
     reconcileConfirmDetail: '작업 {id} 상태를 "{outcome}"(으)로 정리하시겠습니까? 원격 명령은 다시 실행되지 않습니다.',
+    reconcileConfirmAction: '확인',
     reconcileSuccess: '작업 {id} 상태를 {outcome} 항목으로 정리했습니다.',
 
     serversTitle: '서버 · 명령 정책 · 용량',
@@ -965,6 +969,8 @@ export const STRINGS = {
     versionUpdateUnsupportedGeneric: '이 런타임에서는 자동 업데이트를 사용할 수 없습니다 ({reason}).',
     versionUpdateBusy: '진행 중인 작업 또는 유지보수 때문에 업데이트를 시작할 수 없습니다.',
     versionUpdateFailed: '업데이트 실패: {error}',
+    versionUpdateRollback: '재기동 후 서비스 버전이 기대한 {expected} 대신 {actual}(으)로 유지되어 업데이트가 적용되지 않았거나 롤백되었습니다.',
+    signOutFailed: '로그아웃에 실패했습니다. 다시 시도해 주세요.',
     updatesTitle: '업데이트',
     updatesSubtitle: '최신 Opermand 릴리즈 상태를 확인하고 검증된 업데이트를 안전하게 적용합니다.',
     updatesCurrentVersionLabel: '현재 설치 버전',

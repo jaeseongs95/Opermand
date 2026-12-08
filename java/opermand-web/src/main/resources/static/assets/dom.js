@@ -326,6 +326,14 @@ export function renderSessionRecoveryAlert(
   );
 }
 
+export function showErrorFeedback(slot, message) {
+  if (!slot) return;
+  const text = String(message || 'Unexpected error');
+  slot.replaceChildren(alertBox('error', text));
+  slot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  showToast(text, 'error', 4500);
+}
+
 export function mountStepUpPrompt(feedbackSlot, {
   authMode = 'token',
   reauth,
@@ -397,11 +405,11 @@ export function mountStepUpPrompt(feedbackSlot, {
     try {
       await runLocked(verifyBtn, async () => {
         inlineErrSlot.replaceChildren();
+        let reauthOk = false;
         try {
           await reauth(tokenInput.value);
           if (isStale()) return;
-          closeOnce('verified');
-          await retryFn();
+          reauthOk = true;
         } catch (reauthErr) {
           if (isStale()) return;
           if (reauthErr?.code === 'SESSION_RELOAD_REQUIRED') {
@@ -453,6 +461,16 @@ export function mountStepUpPrompt(feedbackSlot, {
           feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
           showToast(msg, 'error', 4500);
           tokenInput.focus?.();
+        }
+        if (reauthOk && !isStale()) {
+          closeOnce('verified');
+          try {
+            await retryFn();
+          } catch (retryErr) {
+            if (!isStale()) {
+              showErrorFeedback(feedbackSlot, retryErr?.message || String(retryErr));
+            }
+          }
         }
       });
     } finally {
@@ -542,6 +560,7 @@ export function createReadinessPoller({
   feedbackSlot,
   probeSession,
   onOnline,
+  onError = null,
   isStale = () => false,
   intervalMs = 2000,
   maxAttempts = 30,
@@ -557,9 +576,15 @@ export function createReadinessPoller({
     pollInFlight = false;
   }
 
-  function start({ initialMessage = t('restartPolling'), onlineMessage = t('restartOnline') } = {}) {
+  function start({
+    initialMessage = t('restartPolling'),
+    onlineMessage = t('restartOnline'),
+    verifyReady = null,
+    onPollError = null,
+  } = {}) {
     stop();
     let attempts = 0;
+    let lastTimeoutMessage = t('restartTimeout');
     const statusMsg = alertBox('info', initialMessage);
     feedbackSlot.replaceChildren(statusMsg);
 
@@ -576,12 +601,14 @@ export function createReadinessPoller({
           type: 'button',
           className: 'btn secondary small',
           textContent: t('checkReadinessAgain'),
-          onClick: () => start({ initialMessage, onlineMessage }),
+          onClick: () => start({ initialMessage, onlineMessage, verifyReady, onPollError }),
         });
         feedbackSlot.replaceChildren(
-          alertBox('error', t('restartTimeout')),
+          alertBox('error', lastTimeoutMessage),
           el('div', { className: 'actions' }, retryBtn)
         );
+        feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        showToast(lastTimeoutMessage, 'error', 4500);
         return;
       }
       statusMsg.textContent = t('readinessProgress', { attempt: attempts, max: maxAttempts });
@@ -589,13 +616,34 @@ export function createReadinessPoller({
       try {
         const s = await probeSession();
         if (s && typeof s.authenticated === 'boolean' && !isStale()) {
+          if (typeof verifyReady === 'function') {
+            const check = await verifyReady(s);
+            if (isStale()) return;
+            if (check?.timeoutMessage) {
+              lastTimeoutMessage = check.timeoutMessage;
+            }
+            if (check?.state === 'failed') {
+              stop();
+              const errMsg = check.message || t('restartTimeout');
+              if (typeof onError === 'function') {
+                onError(errMsg);
+              } else {
+                feedbackSlot.replaceChildren(alertBox('error', errMsg));
+                showToast(errMsg, 'error', 4500);
+              }
+              return;
+            }
+            if (check?.state === 'pending') {
+              return;
+            }
+          }
           stop();
           feedbackSlot.replaceChildren(alertBox('success', onlineMessage));
           showToast(onlineMessage, 'success');
           await onOnline?.();
         }
-      } catch {
-        // Still restarting; keep polling cleanly.
+      } catch (err) {
+        onPollError?.(err);
       } finally {
         pollInFlight = false;
       }

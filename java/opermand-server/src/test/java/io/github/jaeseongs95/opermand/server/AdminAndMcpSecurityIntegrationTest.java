@@ -128,7 +128,7 @@ class AdminAndMcpSecurityIntegrationTest {
             assertThat(get(adminHttp, "/api/targets", "Bearer " + issued.token(), null).status()).isEqualTo(200);
             assertThat(postJson(adminHttp, "/api/" + OP_ID + "/download", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(404);
             assertThat(postJson(adminHttp, "/api/artifacts", "Bearer " + issued.token(), null, "{}").status()).isEqualTo(400);
-            assertThat(get(adminHttp, "/downloads/" + OP_ID + "/" + NONCE, null, null).status()).isEqualTo(404);
+            assertThat(get(adminHttp, "/downloads/" + OP_ID + "/" + NONCE, null, null).status()).isEqualTo(403);
 
             Reply deviceApprove = postJson(adminHttp, "/api/" + OP_ID + "/approve", "Bearer " + issued.token(), null, "{}");
             assertThat(deviceApprove.status()).isEqualTo(403);

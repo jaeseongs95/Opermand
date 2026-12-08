@@ -324,8 +324,77 @@ test('styles.css mobile breakpoint enforces >= 44px touch targets for inline car
     '.card-feedback input',
     '.step-up-prompt .btn',
     '.step-up-prompt input',
+    '.sidebar nav a',
+    '.tab-btn',
+    '#topbar-lang',
+    '.btn.small',
   ]) {
     assert.ok(mobileBlock.includes(selector), `Expected mobile 44px touch target selector ${selector} in styles.css`);
   }
   assert.match(mobileBlock, /min-height:\s*44px/);
+
+  // Every var(--token) referenced in styles.css must be defined in styles.css
+  const declared = new Set([...css.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map(m => m[1]));
+  const referenced = [...css.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)\s*[,)]/g)].map(m => m[1]);
+  const undefinedVars = referenced.filter(v => !declared.has(v));
+  assert.deepEqual(undefinedVars, [], 'styles.css must not reference undefined CSS variables');
+});
+
+test('reconciliation view replaces blocking confirm() with inline confirmation and mutually locks row buttons', async () => {
+  const { renderReconciliationView } = await import('../../main/resources/static/assets/views.js');
+  const origConfirm = globalThis.confirm;
+  let nativeConfirmCalled = false;
+  globalThis.confirm = () => {
+    nativeConfirmCalled = true;
+    return true;
+  };
+  const posted = [];
+  let ops = [{ id: 'f'.repeat(48), kind: 'command', target: 'alpha', finishedAt: '2026-12-07T00:00:00Z' }];
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/operations/reconciliation') {
+        return jsonResponse({ unknownCount: ops.length, budget: 32, saturated: false, operations: ops });
+      }
+      if (url.endsWith('/reconcile') && opts.method === 'POST') {
+        posted.push(JSON.parse(opts.body));
+        ops = [];
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({}, 404);
+    };
+    const root = new FakeElement('div');
+    await renderReconciliationView(root, { isStale: () => false });
+    const btnCompleted = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Confirm completed')[0];
+    const btnFailed = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Mark failed')[0];
+    const btnNever = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Mark never ran')[0];
+    assert.ok(btnCompleted && btnFailed && btnNever);
+
+    await btnCompleted.click();
+    assert.equal(nativeConfirmCalled, false, 'Reconcile must not call blocking globalThis.confirm()');
+    assert.equal(btnCompleted.disabled, true);
+    assert.equal(btnFailed.disabled, true);
+    assert.equal(btnNever.disabled, true);
+
+    const confirmBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Confirm')[0];
+    assert.ok(confirmBtn);
+    await confirmBtn.click();
+    await flush(20);
+    assert.deepEqual(posted, [{ outcome: 'completed' }]);
+  } finally {
+    globalThis.confirm = origConfirm;
+  }
+});
+
+test('handleSignOut failure restores logout button and renders error toast cleanly', async () => {
+  const logoutBtn = elementsById.get('logout-btn');
+  const toastRegion = elementsById.get('toast-region');
+  toastRegion.replaceChildren();
+  globalThis.fetch = async url => {
+    if (url === '/logout') throw new Error('network outage');
+    return jsonResponse({}, 404);
+  };
+  await logoutBtn.click();
+  await flush(15);
+  assert.equal(logoutBtn.disabled, false);
+  assert.ok(toastRegion.children.some(n => (n.className || '').includes('error')));
 });

@@ -590,7 +590,16 @@ class UiToolDefinitionsTest {
             "id", dlBlankOrigin.id().value(), "ticket", dlBlankTicket
         ));
         assertThat(dlBlankRes.isError()).isFalse();
-        assertThat(String.valueOf(dlBlankRes.meta().get("sshApproval"))).contains("https://127.0.0.1:39125/downloads/");
+        String url1 = String.valueOf(sshApprovalMeta(dlBlankRes).get("downloadUrl"));
+        assertThat(url1).contains("https://127.0.0.1:39125/downloads/");
+
+        // Re-issuing download link generates a distinct random nonce so prior ticket consumption never collides
+        CallToolResult dlReissuedRes = invokeRaw(blankOriginMulti.uiSpecs, "ui-download-link", Map.of(
+            "id", dlBlankOrigin.id().value(), "ticket", dlBlankTicket
+        ));
+        assertThat(dlReissuedRes.isError()).isFalse();
+        String url2 = String.valueOf(sshApprovalMeta(dlReissuedRes).get("downloadUrl"));
+        assertThat(url2).isNotEqualTo(url1);
 
         // Multi-target without "default" rejects omitted target in ui-upload-begin with TARGET_UNAVAILABLE
         String multiNoTargetTicket = blankOriginMulti.ticketSigner.signCardTicket("transfer", "upload::/tmp/x.bin:false:false", Duration.ofMinutes(5));

@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiPredicate;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -452,12 +453,27 @@ public class DirectTransferService {
 
     /** Finds and validates a completed download's artifact for capability download streaming. */
     public VerifiedDownload requireVerifiedDownload(OperationId operationId) {
-        return requireVerifiedDownload(operationId, null);
+        return requireVerifiedDownload(operationId, null, (artifact, sha256) -> true);
+    }
+
+    /** Finds and validates a completed download's artifact, verifying {@code beforeOpen} before opening the payload channel. */
+    public VerifiedDownload requireVerifiedDownload(OperationId operationId, BiPredicate<ArtifactRecord, Digest> beforeOpen) {
+        return requireVerifiedDownload(operationId, null, beforeOpen);
     }
 
     /** Finds and validates a completed download's artifact, enforcing {@code requiredOwner} when non-null. */
     public VerifiedDownload requireVerifiedDownload(OperationId operationId, OwnerId requiredOwner) {
+        return requireVerifiedDownload(operationId, requiredOwner, (artifact, sha256) -> true);
+    }
+
+    /** Finds and validates metadata and invokes {@code beforeOpen} before opening the payload channel. */
+    public VerifiedDownload requireVerifiedDownload(
+        OperationId operationId,
+        OwnerId requiredOwner,
+        BiPredicate<ArtifactRecord, Digest> beforeOpen
+    ) {
         Objects.requireNonNull(operationId, "operationId");
+        Objects.requireNonNull(beforeOpen, "beforeOpen");
         ArtifactRecord artifact = Objects.requireNonNull(readTx.execute(status -> {
             Operation op = requireJournal().find(operationId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
@@ -474,6 +490,9 @@ public class DirectTransferService {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
         }
         requireNotExpired(artifact, ArtifactErrorCode.ARTIFACT_EXPIRED);
+        if (!beforeOpen.test(artifact, sealed.sha256())) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
+        }
         return new VerifiedDownload(artifact, sealed.sha256(), payloads.open(artifact.id()));
     }
 

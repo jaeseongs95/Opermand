@@ -273,7 +273,10 @@ export function renderCommandPolicyPanel(
     }
   }
 
+  let reviewSeq = 0;
+
   reviewBtn.addEventListener('click', () => void runLocked(reviewBtn, async () => {
+    const seq = ++reviewSeq;
     feedbackSlot.replaceChildren();
     try {
       const parsed = JSON.parse(jsonArea.value);
@@ -281,6 +284,7 @@ export function renderCommandPolicyPanel(
         method: 'POST',
         body: { policy: parsed, expectedRevision: revision },
       });
+      if (isStale() || seq !== reviewSeq) return;
       reviewToken = rev.reviewToken;
       draftDoc = rev.policy;
       syncJsonFromDraft();
@@ -292,7 +296,9 @@ export function renderCommandPolicyPanel(
         changed: (rev.changedTargets || []).join(', ') || t('noneText'),
       })));
     } catch (err) {
-      feedbackSlot.replaceChildren(alertBox('error', err.message));
+      if (!isStale() && seq === reviewSeq) {
+        feedbackSlot.replaceChildren(alertBox('error', err.message));
+      }
     }
   }));
 
@@ -303,8 +309,13 @@ export function renderCommandPolicyPanel(
     onClick: () => {
       feedbackSlot.replaceChildren();
       try {
-        draftDoc = JSON.parse(jsonArea.value);
-        selectedIdx = draftDoc?.targets?.length ? 0 : -1;
+        const parsed = JSON.parse(jsonArea.value);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.targets)
+            || !parsed.targets.every(r => r && typeof r === 'object' && !Array.isArray(r))) {
+          throw new Error('Invalid command policy JSON: expected object with targets array.');
+        }
+        draftDoc = parsed;
+        selectedIdx = draftDoc.targets.length ? 0 : -1;
         confirmingRemoveIdx = -1;
         invalidateReview();
         renderVisualForm();

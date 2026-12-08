@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -134,10 +135,12 @@ public class AdminSecurityConfiguration {
                 .addLogoutHandler((req, res, auth) -> {
                     if (persistentSessionService != null) {
                         persistentSessionService.revokeCurrentSession(req, res);
+                    } else {
+                        clearHostCookie(res, BrowserSessionAdapter.COOKIE_NAME);
                     }
+                    clearHostCookie(res, BrowserSessionAdapter.PREAUTH_COOKIE_NAME);
                 })
                 .invalidateHttpSession(true)
-                .deleteCookies(BrowserSessionAdapter.COOKIE_NAME, BrowserSessionAdapter.PREAUTH_COOKIE_NAME)
                 .logoutSuccessHandler((req, res, auth) -> {
                     requestPolicy.applyStandardHeaders(res);
                     res.setStatus(HttpServletResponse.SC_FOUND);
@@ -162,6 +165,17 @@ public class AdminSecurityConfiguration {
 
         activeMethod.configure(http);
         return http.build();
+    }
+
+    private static void clearHostCookie(HttpServletResponse response, String cookieName) {
+        ResponseCookie cleared = ResponseCookie.from(cookieName, "")
+            .httpOnly(true)
+            .secure(true)
+            .sameSite("Lax")
+            .path("/")
+            .maxAge(0)
+            .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cleared.toString());
     }
 
     private AdminAuthMethod selectAuthMethod(List<AdminAuthMethod> methods, AdminAuthMode mode) {

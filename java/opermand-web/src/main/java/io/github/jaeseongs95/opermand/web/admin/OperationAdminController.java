@@ -25,9 +25,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
+import tools.jackson.databind.JsonNode;
 
 import io.github.jaeseongs95.opermand.app.event.WaitResult;
 import io.github.jaeseongs95.opermand.app.execution.SourcePlanRegistry;
@@ -66,6 +66,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 public class OperationAdminController {
 
     public static final int MAX_WATCH_BATCH_ITEMS = 64;
+    public static final int MAX_WATCH_BATCH_BYTES = 16_384;
     public static final long MAX_WATCH_WAIT_MS = 60_000L;
     public static final int MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL = 8;
 
@@ -151,11 +152,24 @@ public class OperationAdminController {
 
     @PostMapping("/api/operations/watch")
     public DeferredResult<ResponseEntity<Envelope<WatchBatchResponse>>> watchBatch(
-        @RequestBody WatchBatchRequest body,
         HttpServletRequest request,
         Authentication authentication
     ) {
         helper.requireNoQueryString(request, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
+        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
+        JsonNode root = helper.readJsonObject(
+            request,
+            MAX_WATCH_BATCH_BYTES,
+            "OPERATION_TOO_LARGE",
+            OperationErrorCode.INVALID_OPERATION_OBSERVER.name()
+        );
+        helper.requireExactOrAllowedKeys(
+            root,
+            Set.of("items"),
+            Set.of("waitMs"),
+            OperationErrorCode.INVALID_OPERATION_OBSERVER.name()
+        );
+        WatchBatchRequest body = parseWatchBatchRequest(root);
         List<NormalizedWatchItem> normalized = validateWatchBatch(body);
         long waitMs = body.waitMs() == null ? 0L : body.waitMs();
         if (waitMs < 0L || waitMs > MAX_WATCH_WAIT_MS) {
@@ -380,6 +394,55 @@ public class OperationAdminController {
             }
         });
         return deferred;
+    }
+
+    private WatchBatchRequest parseWatchBatchRequest(JsonNode root) {
+        JsonNode itemsNode = root.get("items");
+        if (itemsNode == null || !itemsNode.isArray()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
+        }
+        Long waitMs = null;
+        JsonNode waitNode = root.get("waitMs");
+        if (waitNode != null && !waitNode.isNull()) {
+            if (!waitNode.isIntegralNumber()) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
+            }
+            waitMs = waitNode.asLong();
+        }
+        List<WatchBatchItem> items = new ArrayList<>(itemsNode.size());
+        for (JsonNode entry : itemsNode) {
+            if (entry == null || !entry.isObject()) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
+            }
+            helper.requireExactOrAllowedKeys(
+                entry,
+                Set.of(),
+                Set.of("id", "operationKey", "afterVersion"),
+                OperationErrorCode.INVALID_OPERATION_OBSERVER.name()
+            );
+            String id = optionalWatchString(entry.get("id"));
+            String opKey = optionalWatchString(entry.get("operationKey"));
+            Long afterVersion = null;
+            JsonNode versionNode = entry.get("afterVersion");
+            if (versionNode != null && !versionNode.isNull()) {
+                if (!versionNode.isIntegralNumber()) {
+                    throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
+                }
+                afterVersion = versionNode.asLong();
+            }
+            items.add(new WatchBatchItem(id, opKey, afterVersion));
+        }
+        return new WatchBatchRequest(items, waitMs);
+    }
+
+    private static String optionalWatchString(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
+        }
+        return node.asString();
     }
 
     private List<NormalizedWatchItem> validateWatchBatch(WatchBatchRequest body) {

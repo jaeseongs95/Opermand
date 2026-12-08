@@ -317,29 +317,68 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
     el('section', { className: 'card' }, listSlot)
   );
 
-  async function reconcile(id, outcome, btn) {
-    const outcomeLabel = formatOpState(outcome);
-    if (!globalThis.confirm(t('reconcileConfirmDetail', { id: id.slice(0, 12), outcome: outcomeLabel }))) {
-      return;
-    }
+  async function submitReconcile(id, outcome, outcomeLabel, rowButtons, triggerBtn) {
     statusSlot.replaceChildren();
-    await runLocked(btn, async () => {
-      try {
-        await apiRequest(`/api/operations/${id}/reconcile`, { method: 'POST', body: { outcome } });
-        if (isStale()) return;
-        const msg = t('reconcileSuccess', { id: id.slice(0, 12), outcome: outcomeLabel });
-        statusSlot.replaceChildren(alertBox('success', msg));
-        showToast(msg, 'success');
-        await load();
-        await onRefreshBanner?.();
-      } catch (err) {
-        if (!isStale()) {
-          statusSlot.replaceChildren(alertBox('error', err.message));
-          statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-          showToast(err.message, 'error', 4500);
+    const siblingButtons = (rowButtons || []).filter(b => b && b !== triggerBtn);
+    for (const b of siblingButtons) b.disabled = true;
+    try {
+      await runLocked(triggerBtn, async () => {
+        try {
+          await apiRequest(`/api/operations/${id}/reconcile`, { method: 'POST', body: { outcome } });
+          if (isStale()) return;
+          const msg = t('reconcileSuccess', { id: id.slice(0, 12), outcome: outcomeLabel });
+          statusSlot.replaceChildren(alertBox('success', msg));
+          showToast(msg, 'success');
+          await load();
+          await onRefreshBanner?.();
+        } catch (err) {
+          if (!isStale()) {
+            statusSlot.replaceChildren(alertBox('error', err.message));
+            statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+            showToast(err.message, 'error', 4500);
+          }
         }
+      });
+    } finally {
+      for (const b of siblingButtons) {
+        if (b.isConnected) b.disabled = false;
       }
+    }
+  }
+
+  function promptReconcileConfirm(opId, outcome, rowButtons, triggerBtn, confirmSlot) {
+    const shortId = opId.slice(0, 12);
+    const outcomeLabel = formatOpState(outcome);
+    for (const b of rowButtons) b.disabled = true;
+    const confirmBtn = el('button', {
+      type: 'button',
+      className: outcome === 'failed' ? 'btn danger small' : 'btn small',
+      textContent: t('reconcileConfirmAction'),
     });
+    const cancelBtn = el('button', {
+      type: 'button',
+      className: 'btn secondary small',
+      textContent: t('cancelAction'),
+      onClick: () => {
+        confirmSlot.replaceChildren();
+        confirmSlot.hidden = true;
+        for (const b of rowButtons) {
+          if (b.isConnected) b.disabled = false;
+        }
+        triggerBtn?.focus?.();
+      },
+    });
+    confirmBtn.addEventListener('click', () => {
+      void submitReconcile(opId, outcome, outcomeLabel, [...rowButtons, confirmBtn, cancelBtn], confirmBtn);
+    });
+    confirmSlot.hidden = false;
+    confirmSlot.replaceChildren(
+      el('div', { className: 'inline-confirm-row', role: 'group', 'aria-label': t('reconcileConfirmDetail', { id: shortId, outcome: outcomeLabel }) },
+        el('p', { className: 'small-meta', textContent: t('reconcileConfirmDetail', { id: shortId, outcome: outcomeLabel }) }),
+        el('div', { className: 'actions inline-controls' }, confirmBtn, cancelBtn)
+      )
+    );
+    confirmBtn.focus?.();
   }
 
   async function load() {
@@ -368,6 +407,7 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
         )),
         el('tbody', {}, ...ops.map(op => {
           const shortId = op.id.slice(0, 12);
+          const confirmSlot = el('div', { className: 'inline-confirm-box', hidden: true });
           const btnCompleted = el('button', {
             type: 'button',
             className: 'btn small',
@@ -386,15 +426,19 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
             textContent: t('reconcileNeverRan'),
             'aria-label': `${t('reconcileNeverRan')} (${shortId})`,
           });
-          btnCompleted.addEventListener('click', () => void reconcile(op.id, 'completed', btnCompleted));
-          btnFailed.addEventListener('click', () => void reconcile(op.id, 'failed', btnFailed));
-          btnNever.addEventListener('click', () => void reconcile(op.id, 'never_ran', btnNever));
+          const rowButtons = [btnCompleted, btnFailed, btnNever];
+          btnCompleted.addEventListener('click', () => promptReconcileConfirm(op.id, 'completed', rowButtons, btnCompleted, confirmSlot));
+          btnFailed.addEventListener('click', () => promptReconcileConfirm(op.id, 'failed', rowButtons, btnFailed, confirmSlot));
+          btnNever.addEventListener('click', () => promptReconcileConfirm(op.id, 'never_ran', rowButtons, btnNever, confirmSlot));
           return el('tr', {},
             el('td', { 'data-label': t('colOperationId') }, el('code', { title: op.id, textContent: op.id })),
             el('td', { 'data-label': t('colKind'), textContent: formatOpKind(op.kind) }),
             el('td', { 'data-label': t('colTarget'), textContent: op.target }),
             el('td', { 'data-label': t('colFinished'), textContent: formatTime(op.finishedAt) }),
-            el('td', { 'data-label': t('colActions'), className: 'cell-action cell-action-multi' }, el('div', { className: 'actions inline-controls' }, btnCompleted, btnFailed, btnNever))
+            el('td', { 'data-label': t('colActions'), className: 'cell-action cell-action-multi' },
+              el('div', { className: 'actions inline-controls' }, btnCompleted, btnFailed, btnNever),
+              confirmSlot
+            )
           );
         }))
       )));

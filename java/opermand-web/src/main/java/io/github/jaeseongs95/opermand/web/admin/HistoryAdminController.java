@@ -39,6 +39,7 @@ public class HistoryAdminController {
 
     private static final Set<String> ALLOWED_PARAMS = Set.of("from", "to", "target", "state", "q", "cursor");
     private static final int MAX_QUERY_LENGTH = 256;
+    private static final int MAX_FILTER_SCAN_PAGES = 50;
     private static final Pattern CURSOR_PATTERN = Pattern.compile("^([0-9]{1,16}):([a-f0-9]{48})$");
 
     private final HistoryService historyService;
@@ -76,29 +77,53 @@ public class HistoryAdminController {
         }
         HistoryCursor cursor = parseCursor(request.getParameter("cursor"));
 
-        HistoryResult result = historyService.page(new HistoryFilter(states, targetFilter), cursor);
+        String needle = (search != null && !search.isBlank()) ? search.toLowerCase(Locale.ROOT) : null;
         List<HistoryItemView> items = new ArrayList<>();
-        for (HistoryEntry entry : result.entries()) {
-            Operation op = entry.operation();
-            long createdMs = op.createdAt().toEpochMilli();
-            if (fromMs != null && createdMs < fromMs) {
-                continue;
+        HistoryCursor currentCursor = cursor;
+        HistoryCursor next = new HistoryCursor.End();
+        for (int scan = 0; scan < MAX_FILTER_SCAN_PAGES; scan++) {
+            HistoryResult result = historyService.page(new HistoryFilter(states, targetFilter), currentCursor);
+            boolean reachedFromBoundary = false;
+            int consumed = 0;
+            for (HistoryEntry entry : result.entries()) {
+                consumed++;
+                Operation op = entry.operation();
+                long createdMs = op.createdAt().toEpochMilli();
+                if (fromMs != null && createdMs < fromMs) {
+                    reachedFromBoundary = true;
+                    break;
+                }
+                if (toMs != null && createdMs > toMs) {
+                    continue;
+                }
+                if (needle != null && !matchesSearch(op, needle)) {
+                    continue;
+                }
+                items.add(new HistoryItemView(
+                    entry.targetStatus().name().toLowerCase(Locale.ROOT),
+                    presenter.presentAdminOperationView(op, false, null)
+                ));
+                if (items.size() >= HistoryService.PAGE_SIZE) {
+                    HistoryCursor resume = (consumed < result.entries().size() || !(result.next() instanceof HistoryCursor.End))
+                        ? new HistoryCursor.After(op.createdAt(), op.id())
+                        : new HistoryCursor.End();
+                    return new HistoryPageResponse(items, formatCursor(resume));
+                }
             }
-            if (toMs != null && createdMs > toMs) {
-                continue;
+            if (reachedFromBoundary || result.next() instanceof HistoryCursor.End) {
+                next = new HistoryCursor.End();
+                break;
             }
-            if (search != null && !search.isBlank() && !matchesSearch(op, search.toLowerCase(Locale.ROOT))) {
-                continue;
-            }
-            items.add(new HistoryItemView(
-                entry.targetStatus().name().toLowerCase(Locale.ROOT),
-                presenter.presentAdminOperationView(op, false, null)
-            ));
+            next = result.next();
+            currentCursor = next;
         }
-        String nextCursor = result.next() instanceof HistoryCursor.After after
+        return new HistoryPageResponse(items, formatCursor(next));
+    }
+
+    private static String formatCursor(HistoryCursor cursor) {
+        return cursor instanceof HistoryCursor.After after
             ? after.createdAt().toEpochMilli() + ":" + after.id().value()
             : null;
-        return new HistoryPageResponse(items, nextCursor);
     }
 
     private Long parseOptionalEpoch(String raw) {

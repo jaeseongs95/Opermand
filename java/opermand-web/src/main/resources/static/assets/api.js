@@ -27,7 +27,7 @@ export function invalidateSessionState() {
   return state.sessionSeq;
 }
 
-export async function apiRequest(path, { method = 'GET', body = undefined, headers = {}, _retriedCsrf = false } = {}) {
+export async function apiRequest(path, { method = 'GET', body = undefined, headers = {}, signal = undefined, keepalive = false, _retriedCsrf = false } = {}) {
   const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };
   if (!reqHeaders['Accept-Language']) {
@@ -53,6 +53,8 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
     credentials: 'same-origin',
     headers: reqHeaders,
     body: payload,
+    signal,
+    ...(keepalive ? { keepalive: true } : {}),
   });
 
   const contentType = response.headers.get('content-type') || '';
@@ -61,11 +63,16 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
 
   if (!response.ok) {
     const code = parsed?.code || parsed?.title || `HTTP_${response.status}`;
-    if (isMutation && !_retriedCsrf && response.status === 403 && code === 'CSRF_REJECTED') {
+    if (isMutation && !_retriedCsrf && !signal?.aborted && response.status === 403 && code === 'CSRF_REJECTED') {
       const refreshed = await probeSession({ force: true }).catch(() => null);
+      if (signal?.aborted) {
+        const abortErr = new Error('The operation was aborted.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       if (refreshed?.authenticated && refreshed?.csrfToken && refreshed.csrfToken !== sentCsrf) {
         const retryHeaders = { ...headers, 'X-CSRF-TOKEN': refreshed.csrfToken };
-        return apiRequest(path, { method: upperMethod, body, headers: retryHeaders, _retriedCsrf: true });
+        return apiRequest(path, { method: upperMethod, body, headers: retryHeaders, signal, _retriedCsrf: true });
       }
       if (refreshed && refreshed.authenticated === false) {
         const unauthErr = new Error('UNAUTHENTICATED');

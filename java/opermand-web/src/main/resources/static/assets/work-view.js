@@ -47,6 +47,8 @@ export async function renderWorkView(
 
   let autoTimer = null;
   let loadSeq = 0;
+  let loadInFlight = false;
+  let inspectSeq = 0;
   let closeInspector = null;
   let lastTargetKey = '';
   const activePrompts = new Set();
@@ -68,7 +70,7 @@ export async function renderWorkView(
     }
     if (autoRefreshCheck.checked) {
       autoTimer = globalThis.setInterval(() => {
-        if (!document.hidden && root.isConnected && !isStale() && activePrompts.size === 0) {
+        if (!document.hidden && root.isConnected && !isStale() && activePrompts.size === 0 && !loadInFlight) {
           void load();
         }
       }, 10000);
@@ -117,10 +119,11 @@ export async function renderWorkView(
   }
 
   async function inspectSource(opId, triggerEl) {
+    const myInspectSeq = ++inspectSeq;
     statusSlot.replaceChildren();
     try {
       const src = await apiRequest(`/api/${opId}/source`);
-      if (isStale()) return;
+      if (isStale() || myInspectSeq !== inspectSeq) return;
       closeInspector?.();
       closeInspector = mountInspectorPanel(detailSlot, {
         title: t('sourceDetailTitle', { id: opId.slice(0, 12) }),
@@ -130,8 +133,9 @@ export async function renderWorkView(
         triggerEl,
       });
     } catch (err) {
-      if (!isStale()) {
+      if (!isStale() && myInspectSeq === inspectSeq) {
         statusSlot.replaceChildren(alertBox('error', err.message));
+        statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
         showToast(err.message, 'error', 4500);
       }
     }
@@ -311,6 +315,7 @@ export async function renderWorkView(
 
   async function load() {
     const seq = ++loadSeq;
+    loadInFlight = true;
     const selectedTarget = targetSelect.value;
     const qs = selectedTarget ? `?target=${encodeURIComponent(selectedTarget)}` : '';
     try {
@@ -343,6 +348,10 @@ export async function renderWorkView(
       if (!isStale() && seq === loadSeq) {
         statusSlot.replaceChildren(alertBox('error', err.message));
         showToast(err.message, 'error', 4500);
+      }
+    } finally {
+      if (seq === loadSeq) {
+        loadInFlight = false;
       }
     }
   }

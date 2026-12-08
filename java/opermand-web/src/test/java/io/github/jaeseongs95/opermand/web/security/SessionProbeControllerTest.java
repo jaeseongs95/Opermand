@@ -127,6 +127,8 @@ class SessionProbeControllerTest {
         adapter.markAuthenticated(staleOidcSession, BASE_TIME.minus(Duration.ofMinutes(20)));
         MockHttpServletRequest staleOidcReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         staleOidcReq.setSession(staleOidcSession);
+        staleOidcReq.setContentType("application/json");
+        staleOidcReq.setContent("{}".getBytes(StandardCharsets.UTF_8));
         assertProblem(oidcController.reauth(staleOidcReq, ownerAuth()), HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
 
         // 3. OIDC fresh step-up -> 200 OK
@@ -143,53 +145,76 @@ class SessionProbeControllerTest {
         // JSON body valid token -> 200 OK; query param token -> 400 INVALID_OPERATION_INPUT
         MockHttpServletRequest jsonOkReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         jsonOkReq.setSession(session);
+        jsonOkReq.setContentType("application/json");
         jsonOkReq.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
         assertThat(tokenController.reauth(jsonOkReq, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.OK);
 
         MockHttpServletRequest queryRejectReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         queryRejectReq.setSession(session);
+        queryRejectReq.setContentType("application/json");
         queryRejectReq.setQueryString("token=" + ADMIN_TOKEN);
         assertProblem(tokenController.reauth(queryRejectReq, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
         // Empty body -> 401 UNAUTHENTICATED
         MockHttpServletRequest emptyBodyReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         emptyBodyReq.setSession(session);
+        emptyBodyReq.setContentType("application/json");
         emptyBodyReq.setContent(new byte[0]);
         assertProblem(tokenController.reauth(emptyBodyReq, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
 
         // Oversized body (> 4096 bytes) -> 400 INVALID_OPERATION_INPUT
         MockHttpServletRequest oversizedReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         oversizedReq.setSession(session);
+        oversizedReq.setContentType("application/json");
         oversizedReq.setContent(("{\"token\":\"" + "a".repeat(5000) + "\"}").getBytes(StandardCharsets.UTF_8));
         assertProblem(tokenController.reauth(oversizedReq, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
         // Non-object JSON ([]) and malformed JSON ({bad) -> 400 INVALID_JSON
         MockHttpServletRequest arrayReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         arrayReq.setSession(session);
+        arrayReq.setContentType("application/json");
         arrayReq.setContent("[]".getBytes(StandardCharsets.UTF_8));
         assertProblem(tokenController.reauth(arrayReq, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
 
         MockHttpServletRequest malformedReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         malformedReq.setSession(session);
+        malformedReq.setContentType("application/json");
         malformedReq.setContent("{bad".getBytes(StandardCharsets.UTF_8));
         assertProblem(tokenController.reauth(malformedReq, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
 
         // Non-string token and unknown JSON property -> 400 INVALID_OPERATION_INPUT
         MockHttpServletRequest nonStringReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         nonStringReq.setSession(session);
+        nonStringReq.setContentType("application/json");
         nonStringReq.setContent("{\"token\":123}".getBytes(StandardCharsets.UTF_8));
         assertProblem(tokenController.reauth(nonStringReq, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
         MockHttpServletRequest unknownFieldReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         unknownFieldReq.setSession(session);
+        unknownFieldReq.setContentType("application/json");
         unknownFieldReq.setContent("{\"extra\":\"x\"}".getBytes(StandardCharsets.UTF_8));
         assertProblem(tokenController.reauth(unknownFieldReq, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
         // Wrong token value -> 401 UNAUTHENTICATED
         MockHttpServletRequest wrongTokenReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         wrongTokenReq.setSession(session);
+        wrongTokenReq.setContentType("application/json");
         wrongTokenReq.setContent("{\"token\":\"wrong-token-value-12345\"}".getBytes(StandardCharsets.UTF_8));
         assertProblem(tokenController.reauth(wrongTokenReq, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+
+        // Non-JSON Content-Type & non-identity Content-Encoding rejected with 415
+        MockHttpServletRequest plainReauthReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+        plainReauthReq.setSession(session);
+        plainReauthReq.setContentType("text/plain");
+        plainReauthReq.setContent("{\"token\":\"x\"}".getBytes(StandardCharsets.UTF_8));
+        assertProblem(tokenController.reauth(plainReauthReq, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+
+        MockHttpServletRequest gzipReauthReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+        gzipReauthReq.setSession(session);
+        gzipReauthReq.setContentType("application/json");
+        gzipReauthReq.addHeader("Content-Encoding", "gzip");
+        gzipReauthReq.setContent("{\"token\":\"x\"}".getBytes(StandardCharsets.UTF_8));
+        assertProblem(tokenController.reauth(gzipReauthReq, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
     }
 
     @Test
@@ -245,12 +270,14 @@ class SessionProbeControllerTest {
             MockHttpServletRequest badReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
             badReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam1);
             badReauth.setRemoteAddr("198.51.100.42");
+            badReauth.setContentType("application/json");
             badReauth.setContent("{\"token\":\"wrong-secret-token-value\"}".getBytes(StandardCharsets.UTF_8));
             assertProblem(controller.reauth(badReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         }
         MockHttpServletRequest lockedReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
         lockedReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam1);
         lockedReauth.setRemoteAddr("198.51.100.42");
+        lockedReauth.setContentType("application/json");
         lockedReauth.setContent("{\"token\":\"wrong-secret-token-value\"}".getBytes(StandardCharsets.UTF_8));
         assertProblem(controller.reauth(lockedReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.TOO_MANY_REQUESTS, "LOGIN_THROTTLED", true);
         assertThat(streakEvents).hasSize(LoginThrottle.FAILURE_THRESHOLD);
@@ -317,6 +344,7 @@ class SessionProbeControllerTest {
         revokedReauth.setSession(boundHttpSession);
         revokedReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam1);
         revokedReauth.setRemoteAddr("198.51.100.99");
+        revokedReauth.setContentType("application/json");
         revokedReauth.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
         MockHttpServletResponse revokedRes = new MockHttpServletResponse();
         assertProblem(controller.reauth(revokedReauth, revokedRes, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
@@ -340,6 +368,7 @@ class SessionProbeControllerTest {
         MockHttpServletRequest attrOnlyReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
         attrOnlyReauth.setSession(attrOnlySession);
         attrOnlyReauth.setRemoteAddr("198.51.100.100");
+        attrOnlyReauth.setContentType("application/json");
         attrOnlyReauth.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
         assertProblem(controller.reauth(attrOnlyReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         assertThat(stepUpUpdatedBeforeInvalidation.get()).isFalse();
@@ -398,6 +427,7 @@ class SessionProbeControllerTest {
         MockHttpServletRequest goodReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
         goodReauth.setSession(staleSession);
         goodReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam);
+        goodReauth.setContentType("application/json");
         goodReauth.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
         assertThat(controller.reauth(goodReauth, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.OK);
         var updatedFam = AdminPersistentSessionService.currentRecord(goodReauth).orElseThrow();
@@ -446,6 +476,8 @@ class SessionProbeControllerTest {
         oidcAdapter.markAuthenticated(oidcSession, BASE_TIME.minus(Duration.ofHours(1)));
         MockHttpServletRequest oidcReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
         oidcReauth.setSession(oidcSession);
+        oidcReauth.setContentType("application/json");
+        oidcReauth.setContent("{}".getBytes(StandardCharsets.UTF_8));
         assertProblem(oidcCtrl.reauth(oidcReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
         oidcAdapter.markAuthenticated(oidcSession, BASE_TIME);
         assertThat(oidcCtrl.reauth(oidcReauth, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -473,12 +505,14 @@ class SessionProbeControllerTest {
 
         MockHttpServletRequest hugeReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
         hugeReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+        hugeReauth.setContentType("application/json");
         hugeReauth.setContent(oversized);
         assertProblem(controller.reauth(hugeReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
         for (String badReauth : List.of("[]", "{", "{\"token\":123}", "{\"other\":\"x\"}", "{\"token\":\"a\"} trailing")) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/reauth");
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+            req.setContentType("application/json");
             req.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
             assertThat(controller.reauth(req, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }
@@ -509,6 +543,7 @@ class SessionProbeControllerTest {
         MockHttpServletRequest preThrottledReq = new MockHttpServletRequest("POST", "/api/session/reauth");
         preThrottledReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
         preThrottledReq.setRemoteAddr("203.0.113.77");
+        preThrottledReq.setContentType("application/json");
         preThrottledReq.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
         assertProblem(throttledCtrl.reauth(preThrottledReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.TOO_MANY_REQUESTS, "LOGIN_THROTTLED", true);
 
@@ -519,6 +554,8 @@ class SessionProbeControllerTest {
         var staleOidcFam = oidcPersistent.issueSession(new MockHttpServletRequest("POST", "/login/oidc"), new MockHttpServletResponse(), "owner-sub", AdminAuthMode.OIDC, BASE_TIME.minus(Duration.ofHours(1)));
         var freshOidcFam = oidcPersistent.issueSession(new MockHttpServletRequest("POST", "/login/oidc"), new MockHttpServletResponse(), "owner-sub", AdminAuthMode.OIDC, BASE_TIME);
         MockHttpServletRequest oidcPersistReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+        oidcPersistReq.setContentType("application/json");
+        oidcPersistReq.setContent("{}".getBytes(StandardCharsets.UTF_8));
         oidcPersistReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, staleOidcFam);
         assertProblem(oidcPersistCtrl.reauth(oidcPersistReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
         oidcPersistReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, freshOidcFam);

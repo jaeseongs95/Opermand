@@ -206,7 +206,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`);
           if (isStale() || dismissedByUser || seq !== inspectSeq || curOutSeq !== outSeq) return;
           text = reset ? (page.text || '') : (text + (page.text || ''));
-          offset = Number(page.nextCursor ?? text.length);
+          offset = Number(page.nextOffset ?? offset);
           const fmtSelect = el('select', { 'aria-label': t('outputFormatLabel') },
             el('option', { value: 'text', textContent: t('outputFormatText') }),
             el('option', { value: 'json', textContent: t('outputFormatJson') })
@@ -338,11 +338,39 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     try {
       const page = await apiRequest(`/api/history${qs ? `?${qs}` : ''}`);
       if (isStale() || seq !== historySeq) return;
+      const prevBtn = cursorStack.length > 0 ? el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('prevPage'),
+        onClick: () => {
+          const prevCursor = cursorStack.pop() ?? '';
+          currentCursor = prevCursor;
+          void runLocked(prevBtn, () => loadHistory(prevCursor));
+        },
+      }) : null;
+      const nextBtn = page?.nextCursor ? el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('loadNextPage'),
+        onClick: () => {
+          cursorStack.push(currentCursor);
+          currentCursor = page.nextCursor;
+          void runLocked(nextBtn, () => loadHistory(page.nextCursor));
+        },
+      }) : null;
+      const paginationBar = (prevBtn || nextBtn)
+        ? el('div', { className: 'row actions pagination-bar' },
+          el('span', { className: 'muted small-meta', textContent: t('pageIndicator', { page: cursorStack.length + 1 }) }),
+          el('div', { className: 'actions inline-controls' }, prevBtn, nextBtn)
+        )
+        : null;
+
       if (!page?.entries?.length) {
-        resultsSlot.replaceChildren(createEmptyState({
+        const empty = createEmptyState({
           title: t('noMatchingHistory'),
           description: t('noMatchingHistoryHint'),
-        }));
+        });
+        resultsSlot.replaceChildren(...(paginationBar ? [empty, paginationBar] : [empty]));
         return;
       }
       const table = el('table', { className: 'responsive-table', 'aria-label': t('historyTitle') },
@@ -376,37 +404,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         }))
       );
       const wrap = el('div', { className: 'table-wrap' }, table);
-
-      const prevBtn = cursorStack.length > 0 ? el('button', {
-        type: 'button',
-        className: 'btn secondary small',
-        textContent: t('prevPage'),
-        onClick: () => {
-          const prevCursor = cursorStack.pop() ?? '';
-          currentCursor = prevCursor;
-          void runLocked(prevBtn, () => loadHistory(prevCursor));
-        },
-      }) : null;
-      const nextBtn = page.nextCursor ? el('button', {
-        type: 'button',
-        className: 'btn secondary small',
-        textContent: t('loadNextPage'),
-        onClick: () => {
-          cursorStack.push(currentCursor);
-          currentCursor = page.nextCursor;
-          void runLocked(nextBtn, () => loadHistory(page.nextCursor));
-        },
-      }) : null;
-
-      if (prevBtn || nextBtn) {
-        const paginationBar = el('div', { className: 'row actions pagination-bar' },
-          el('span', { className: 'muted small-meta', textContent: t('pageIndicator', { page: cursorStack.length + 1 }) }),
-          el('div', { className: 'actions inline-controls' }, prevBtn, nextBtn)
-        );
-        resultsSlot.replaceChildren(wrap, paginationBar);
-      } else {
-        resultsSlot.replaceChildren(wrap);
-      }
+      resultsSlot.replaceChildren(...(paginationBar ? [wrap, paginationBar] : [wrap]));
     } catch (err) {
       if (!isStale() && seq === historySeq) {
         resultsSlot.replaceChildren(alertBox('error', err.message));

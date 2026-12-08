@@ -1,8 +1,11 @@
 package io.github.jaeseongs95.opermand.web.security;
 
 import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import jakarta.servlet.FilterChain;
@@ -61,6 +64,96 @@ public class McpSecurityConfiguration {
         response.setContentLength(0);
     }
 
+    private static void sendOriginRejected(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType("application/json");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.getWriter().write("{\"code\":\"ORIGIN_REJECTED\"}");
+    }
+
+    private static boolean isAllowedHostAndOrigin(HttpServletRequest request, WebSecuritySettings settings) {
+        String configuredOrigin = settings.adminOrigin();
+        String origin = request.getHeader(HttpHeaders.ORIGIN);
+        if (origin != null) {
+            if (configuredOrigin == null || configuredOrigin.isEmpty() || !configuredOrigin.equals(origin)) {
+                return false;
+            }
+        }
+        String rawHost = request.getHeader(HttpHeaders.HOST);
+        String host = rawHost != null ? extractHostOnly(rawHost) : normalizeHost(request.getServerName());
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        if ("localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host)) {
+            return true;
+        }
+        if (configuredOrigin != null && !configuredOrigin.isEmpty()) {
+            try {
+                String allowedHost = normalizeHost(URI.create(configuredOrigin).getHost());
+                return allowedHost != null && allowedHost.equals(host);
+            } catch (IllegalArgumentException ex) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static String extractHostOnly(String rawHost) {
+        String trimmed = rawHost.trim();
+        if (trimmed.isEmpty() || trimmed.indexOf('@') >= 0 || trimmed.indexOf('/') >= 0 || trimmed.indexOf('\\') >= 0) {
+            return null;
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isWhitespace(trimmed.charAt(i))) {
+                return null;
+            }
+        }
+        if (trimmed.startsWith("[")) {
+            int close = trimmed.indexOf(']');
+            if (close <= 1) {
+                return null;
+            }
+            String rest = trimmed.substring(close + 1);
+            if (!rest.isEmpty() && !isValidPortSuffix(rest)) {
+                return null;
+            }
+            return trimmed.substring(1, close).toLowerCase(Locale.ROOT);
+        }
+        int colon = trimmed.indexOf(':');
+        if (colon >= 0) {
+            if (trimmed.indexOf(':', colon + 1) >= 0 || !isValidPortSuffix(trimmed.substring(colon))) {
+                return null;
+            }
+            return trimmed.substring(0, colon).toLowerCase(Locale.ROOT);
+        }
+        return trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isValidPortSuffix(String rest) {
+        if (rest.length() < 2 || rest.charAt(0) != ':') {
+            return false;
+        }
+        for (int i = 1; i < rest.length(); i++) {
+            if (rest.charAt(i) < '0' || rest.charAt(i) > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String normalizeHost(String host) {
+        if (host == null) {
+            return null;
+        }
+        String trimmed = host.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length() > 2) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed.isEmpty() ? null : trimmed.toLowerCase(Locale.ROOT);
+    }
+
     private static final class McpBearerFilter extends OncePerRequestFilter {
         private final WebSecuritySettings settings;
         private final LoginThrottle throttle;
@@ -75,6 +168,10 @@ public class McpSecurityConfiguration {
             throws ServletException, IOException {
             response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
             response.setHeader("X-Content-Type-Options", "nosniff");
+            if (!isAllowedHostAndOrigin(request, settings)) {
+                sendOriginRejected(response);
+                return;
+            }
             if ("GET".equalsIgnoreCase(request.getMethod()) && "/health".equals(request.getServletPath())) {
                 filterChain.doFilter(request, response);
                 return;

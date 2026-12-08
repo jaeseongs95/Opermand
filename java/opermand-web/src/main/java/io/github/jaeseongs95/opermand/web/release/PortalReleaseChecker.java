@@ -3,16 +3,23 @@ package io.github.jaeseongs95.opermand.web.release;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import tools.jackson.core.JacksonException;
@@ -36,6 +43,8 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
 
     private static final Pattern SEMVER = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)$");
     private static final int MAX_RESPONSE_BYTES = 512 * 1024;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(8);
     private static final Logger LOG = LoggerFactory.getLogger(PortalReleaseChecker.class);
     private static final JsonFactory JSON = new JsonFactory();
 
@@ -45,16 +54,27 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
     private final String currentVersion;
     private final Duration cacheTtl;
 
-    private CachedCheck cached;
+    private volatile CachedCheck cached;
+    private final AtomicReference<CompletableFuture<ReleaseStatusView>> inFlight = new AtomicReference<>();
 
     public PortalReleaseChecker(RestClient.Builder restClientBuilder, Clock clock) {
         this(
-            Objects.requireNonNull(restClientBuilder, "restClientBuilder").build(),
+            Objects.requireNonNull(restClientBuilder, "restClientBuilder").clone().requestFactory(defaultRequestFactory()).build(),
             clock,
             DEFAULT_RELEASE_API_URL,
             AdminApiConfiguration.CURRENT_VERSION,
             DEFAULT_CACHE_TTL
         );
+    }
+
+    /** Creates an HTTP client request factory with bounded connect and read timeouts (&lt;= 10s). */
+    public static JdkClientHttpRequestFactory defaultRequestFactory() {
+        HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(CONNECT_TIMEOUT)
+            .build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
+        factory.setReadTimeout(READ_TIMEOUT);
+        return factory;
     }
 
     public PortalReleaseChecker(
@@ -75,16 +95,41 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
     }
 
     @Override
-    public synchronized ReleaseStatusView check(boolean refresh) {
+    public ReleaseStatusView check(boolean refresh) {
         Instant now = clock.instant();
-        if (!refresh && cached != null && now.isBefore(cached.expiresAt())) {
-            return cached.view();
+        CachedCheck existing = cached;
+        if (!refresh && existing != null && now.isBefore(existing.expiresAt())) {
+            return existing.view();
         }
-        ReleaseStatusView live = fetchLatest(now);
-        if (!"unavailable".equals(live.status())) {
-            cached = new CachedCheck(live, now.plus(cacheTtl));
+        CompletableFuture<ReleaseStatusView> created = new CompletableFuture<>();
+        if (inFlight.compareAndSet(null, created)) {
+            try {
+                ReleaseStatusView live = fetchLatest(now);
+                if (!"unavailable".equals(live.status())) {
+                    cached = new CachedCheck(live, now.plus(cacheTtl));
+                }
+                created.complete(live);
+                return live;
+            } catch (RuntimeException ex) {
+                ReleaseStatusView fallback = unavailable(now);
+                created.complete(fallback);
+                throw ex;
+            } finally {
+                inFlight.compareAndSet(created, null);
+            }
         }
-        return live;
+        CompletableFuture<ReleaseStatusView> shared = inFlight.get();
+        if (shared == null) {
+            return refresh ? fetchLatest(clock.instant()) : check(false);
+        }
+        try {
+            return shared.get(CONNECT_TIMEOUT.plus(READ_TIMEOUT).toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return unavailable(clock.instant());
+        } catch (ExecutionException | TimeoutException ex) {
+            return unavailable(clock.instant());
+        }
     }
 
     private ReleaseStatusView fetchLatest(Instant now) {

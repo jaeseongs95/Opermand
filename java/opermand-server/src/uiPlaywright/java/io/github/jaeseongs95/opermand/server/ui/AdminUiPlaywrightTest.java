@@ -223,6 +223,7 @@ class AdminUiPlaywrightTest {
                 assertThat(pendingCommand.textContent()).contains("uname -a");
                 assertThat(context.cookies(proxy.origin())).anySatisfy(c -> assertThat(c.name).isEqualTo("__Host-portal-admin"));
                 assertThat(page.locator("#view-root h2", new Page.LocatorOptions().setHasText("Recent Requests")).count()).isZero();
+                page.locator("#nav-reconciliation-link").waitFor();
                 assertThat(page.locator("#nav-reconciliation-link").isVisible()).isTrue();
                 if (screenshotDir != null) {
                     page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("02-work-light.png")).setFullPage(true));
@@ -243,7 +244,7 @@ class AdminUiPlaywrightTest {
                 recBanner.waitFor();
                 assertThat(recBanner.textContent()).contains("Blocked: 32/32");
 
-                // Follow banner link to /reconciliation, reconcile one item as completed after confirm dialog
+                // Follow banner link to /reconciliation, reconcile one item via non-blocking inline confirm
                 page.locator("#reconciliation-banner a[href='/reconciliation']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Unknown Operations Reconciliation")).waitFor();
                 Locator recSummary = page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 32 / 32"));
@@ -251,11 +252,8 @@ class AdminUiPlaywrightTest {
                 assertThat(recSummary.textContent()).contains("BLOCKED / SATURATED");
                 page.locator("#view-root table tbody tr").first().waitFor();
 
-                page.onceDialog(dialog -> {
-                    assertThat(dialog.message()).contains("Confirm reconciling");
-                    dialog.accept();
-                });
                 page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm completed")).first().click();
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm").setExact(true)).click();
                 page.locator(".alert.success").waitFor();
                 page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 31 / 32")).waitFor();
                 page.locator("#reconciliation-banner-text", new Page.LocatorOptions().setHasText("Warning: 31/32")).waitFor();
@@ -1003,18 +1001,21 @@ class AdminUiPlaywrightTest {
 
         @Bean("portalReleaseChecker")
         @org.springframework.context.annotation.Primary
-        ReleaseCheckPort portalReleaseChecker() {
-            return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "4.3.5",
-                "4.4.0",
-                true,
-                "update_available",
-                ReleaseCheckPort.DEFAULT_RELEASE_URL,
-                "2026-12-02T00:00:00Z",
-                1_764_640_000_000L,
-                true,
-                null
-            );
+        ReleaseCheckPort portalReleaseChecker(StubUpdateRecorder recorder) {
+            return refresh -> {
+                boolean updated = recorder.calls() > 0;
+                return new ReleaseCheckPort.ReleaseStatusView(
+                    updated ? "4.4.0" : "4.3.5",
+                    "4.4.0",
+                    !updated,
+                    updated ? "up_to_date" : "update_available",
+                    ReleaseCheckPort.DEFAULT_RELEASE_URL,
+                    "2026-12-02T00:00:00Z",
+                    1_764_640_000_000L,
+                    true,
+                    null
+                );
+            };
         }
 
         @Bean

@@ -182,4 +182,21 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   await form.dispatch('submit');
   await new Promise(r => setTimeout(r, 20));
   assert.ok(toastRegion.children.some(n => n.className.includes('error')));
+
+  // Invalid JSON structure rejected before mutating draftDoc, preserving existing target rules
+  const root2 = new FakeElement('div');
+  renderCommandPolicyPanel(root2, {
+    targets: [{ id: 'alpha', os: 'linux' }],
+    policySnapshot: { revision: 1, policy: { targets: [{ target: 'alpha', allowedCommands: ['ls'], deniedCommands: [] }] } },
+    session: { mode: 'token', authenticated: true },
+  });
+  const jsonArea2 = root2.queryAll(n => n.tagName === 'TEXTAREA').find(t => (t.value || '').includes('"alpha"'));
+  assert.ok(jsonArea2);
+  jsonArea2.value = '{"targets":"bad"}';
+  const applyBtn = root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Apply JSON to editor')[0];
+  await applyBtn.click();
+  assert.ok(root2.queryAll(n => n.getAttribute('role') === 'alert').length > 0);
+  // Visual form must still work cleanly and keep alpha rule intact
+  const addRuleBtn = root2.queryAll(n => n.tagName === 'BUTTON' && n.textContent.includes('alpha'))[0];
+  assert.ok(addRuleBtn || root2.queryAll(n => n.tagName === 'OPTION' && n.value === 'alpha').length > 0);
 });

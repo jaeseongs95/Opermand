@@ -8,6 +8,7 @@ import {
   makeStatusPill,
   mountLiveStepUp,
   runLocked,
+  showErrorFeedback,
 } from './dom.js';
 import { formatDateTime, t } from './i18n.js';
 
@@ -46,6 +47,7 @@ export async function renderUpdatesView(
     feedbackSlot,
     probeSession,
     onOnline: () => loadVersion(false),
+    onError: msg => showErrorFeedback(feedbackSlot, msg),
     isStale,
   });
   registerCleanup?.(poller.stop);
@@ -82,13 +84,14 @@ export async function renderUpdatesView(
     guideCard
   );
 
-  function showStepUpPrompt(retryFn) {
-    void mountLiveStepUp(feedbackSlot, {
+  function showStepUpPrompt(retryFn, lockButtons = []) {
+    return mountLiveStepUp(feedbackSlot, {
       session,
       onSessionUpdated,
       probeSession,
       reauth: reauthWithToken,
       retryFn,
+      lockButtons,
       isStale,
     });
   }
@@ -142,9 +145,33 @@ export async function renderUpdatesView(
                 confirming = false;
                 updateBtn.textContent = t('versionUpdateNow');
                 cancelBtn.hidden = true;
+                const targetVersion = res.toVersion || v.latestVersion;
+                let sawDowntime = false;
                 poller.start({
-                  initialMessage: t('versionUpdateTriggered', { version: v.latestVersion }),
-                  onlineMessage: t('versionUpdateCompleted', { version: res.toVersion || v.latestVersion }),
+                  initialMessage: t('versionUpdateTriggered', { version: targetVersion }),
+                  onlineMessage: t('versionUpdateCompleted', { version: targetVersion }),
+                  onPollError: () => {
+                    sawDowntime = true;
+                  },
+                  verifyReady: async () => {
+                    const ver = await apiRequest('/api/version?refresh=1');
+                    if (ver?.currentVersion === targetVersion) {
+                      return { state: 'ready' };
+                    }
+                    const actualVersion = ver?.currentVersion || v.currentVersion || '';
+                    if (sawDowntime && actualVersion) {
+                      return {
+                        state: 'failed',
+                        message: t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion }),
+                      };
+                    }
+                    return {
+                      state: 'pending',
+                      timeoutMessage: actualVersion
+                        ? t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion })
+                        : null,
+                    };
+                  },
                 });
               } else {
                 feedbackSlot.replaceChildren(alertBox('info', res?.message || t('versionUpdating')));
@@ -152,11 +179,11 @@ export async function renderUpdatesView(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performUpdate);
+                await showStepUpPrompt(performUpdate, [updateBtn, cancelBtn]);
               } else if (err.code === 'RESTART_BUSY') {
-                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateBusy')));
+                showErrorFeedback(feedbackSlot, t('versionUpdateBusy'));
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateFailed', { error: err.message })));
+                showErrorFeedback(feedbackSlot, t('versionUpdateFailed', { error: err.message }));
               }
             } finally {
               cancelBtn.disabled = false;

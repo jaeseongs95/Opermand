@@ -282,6 +282,7 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
   globalThis.document.getElementById = id => (id === 'topbar-lang' ? topbarLang : null);
 
   let statusCount = 0;
+  let closeCalls = 0;
   const inputPayloads = [];
   let cleanupFn = null;
   const frameDetail = JSON.stringify({
@@ -320,6 +321,7 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
         return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'active', detail: '{"sequence":1,"state":"accepted"}' });
       }
       if (url === '/api/desktop/close') {
+        closeCalls += 1;
         return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'closed', detail: '{}' });
       }
       return jsonResponse({}, 404);
@@ -451,22 +453,61 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
     assert.equal(topbarLang.disabled, false);
     assert.equal(topbarLang.getAttribute('aria-disabled'), null);
 
-    // Re-open then verify route cleanup unlocks #topbar-lang even without close click
+    // Re-open then verify route cleanup automatically calls /api/desktop/close and unlocks all controls
     await openBtn.click();
     await new Promise(r => setTimeout(r, 15));
     assert.equal(topbarLang.disabled, true);
     assert.equal(typeof cleanupFn, 'function');
     cleanupFn();
-    assert.equal(topbarLang.disabled, false);
-
-    // Close also keeps controls unlocked cleanly
-    await closeBtn.click();
     await new Promise(r => setTimeout(r, 15));
+    assert.equal(closeCalls, 1, 'Route leave cleanup must call /api/desktop/close');
+    assert.equal(topbarLang.disabled, false);
     assert.equal(targetSelect.disabled, false);
     assert.equal(openBtn.disabled, false);
+    assert.equal(closeBtn.disabled, true);
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
+});
+
+test('desktop input/authenticate advances nextInputSequence even if subsequent observe fails', async () => {
+  const frameDetail = JSON.stringify({
+    frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, mimeType: 'image/png', data: 'AAAA',
+  });
+  const sequences = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/targets') {
+      return jsonResponse({ targets: [{ id: 'alpha', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+    }
+    if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+    if (url === '/api/capacity') return jsonResponse({ targets: [] });
+    if (url === '/api/desktop/open') return jsonResponse({ sessionId: 's1', epoch: 1, state: 'open', detail: 'ready' });
+    if (url === '/api/desktop/observe') {
+      if (sequences.length === 1) return jsonResponse({ code: 'DESKTOP_TEMPORARY_ERROR' }, 500);
+      return jsonResponse({ sessionId: 's1', epoch: 1, state: 'open', detail: frameDetail });
+    }
+    if (url === '/api/desktop/input') {
+      const body = JSON.parse(opts.body);
+      sequences.push(body.sequence);
+      return jsonResponse({ sessionId: 's1', epoch: 1, state: 'open', detail: JSON.stringify({ sequence: body.sequence, state: 'sent' }) });
+    }
+    return jsonResponse({}, 404);
+  };
+  const root = new FakeElement('div');
+  await renderServersView(root, { isStale: () => false, initialTab: 'desktop' });
+  const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+  await deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0].click();
+  await new Promise(r => setTimeout(r, 10));
+  await deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh frame')[0].click();
+  await new Promise(r => setTimeout(r, 10));
+
+  const escBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Esc')[0];
+  await escBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  await escBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.deepEqual(sequences, [1, 2], 'Sequence must advance to 2 even when intermediate observe failed');
 });
 
 test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/404/500 terminal errors, showing unavailable only on unregistered 404', async () => {

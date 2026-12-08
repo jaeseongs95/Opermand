@@ -118,7 +118,28 @@ class SecurityChainsCoverageTest {
             assertThat(resp.getStatus()).isEqualTo(i >= 4 ? 429 : 401);
         }
 
-        // Valid MCP token succeeds and populates ROLE_MCP
+        // Cross-origin & disallowed Host rejected BEFORE LoginThrottle & /health bypass (never increments throttle)
+        for (int i = 0; i < 8; i++) {
+            MockHttpServletRequest evilOriginMcp = new MockHttpServletRequest("POST", "/mcp");
+            evilOriginMcp.setServletPath("/mcp");
+            evilOriginMcp.setRemoteAddr("198.51.100.11");
+            evilOriginMcp.addHeader(HttpHeaders.ORIGIN, "https://evil.example");
+            MockHttpServletResponse evilOriginResp = new MockHttpServletResponse();
+            bearerFilter.doFilter(evilOriginMcp, evilOriginResp, new MockFilterChain());
+            assertThat(evilOriginResp.getStatus()).isEqualTo(403);
+            assertThat(evilOriginResp.getContentAsString()).contains("ORIGIN_REJECTED");
+
+            MockHttpServletRequest evilHostHealth = new MockHttpServletRequest("GET", "/health");
+            evilHostHealth.setServletPath("/health");
+            evilHostHealth.setRemoteAddr("198.51.100.11");
+            evilHostHealth.addHeader(HttpHeaders.HOST, "rebinding.evil.example:39124");
+            MockHttpServletResponse evilHostResp = new MockHttpServletResponse();
+            bearerFilter.doFilter(evilHostHealth, evilHostResp, new MockFilterChain());
+            assertThat(evilHostResp.getStatus()).isEqualTo(403);
+            assertThat(evilHostResp.getContentAsString()).contains("ORIGIN_REJECTED");
+        }
+
+        // Valid MCP token succeeds and populates ROLE_MCP (proving rejected origins/hosts did NOT poison LoginThrottle)
         MockHttpServletRequest okReq = new MockHttpServletRequest("POST", "/mcp");
         okReq.setServletPath("/mcp");
         okReq.setRemoteAddr("198.51.100.11");
@@ -283,26 +304,41 @@ class SecurityChainsCoverageTest {
                 .andReturn();
             MockHttpSession authedSession = (MockHttpSession) loginRes.getRequest().getSession(false);
             assertThat(authedSession).isNotNull();
+            jakarta.servlet.http.Cookie loginCookie = loginRes.getResponse().getCookie(BrowserSessionAdapter.COOKIE_NAME);
+            assertThat(loginCookie).isNotNull();
 
-            // Valid session + matching Origin but missing CSRF -> 403 CSRF_REJECTED
+            // Active HttpSession without persistent cookie is rejected (401); valid session + cookie without CSRF -> 403 CSRF_REJECTED
             mvc.perform(post("/api/capacity").servletPath("/api/capacity")
                     .session(authedSession)
+                    .header(HttpHeaders.ORIGIN, ORIGIN))
+                .andExpect(status().isUnauthorized());
+            mvc.perform(post("/api/capacity").servletPath("/api/capacity")
+                    .session(authedSession)
+                    .cookie(loginCookie)
                     .header(HttpHeaders.ORIGIN, ORIGIN))
                 .andExpect(status().isForbidden());
 
             // Fetch real CSRF token via GET /api/session and logout with valid Origin & CSRF -> 302 /signed-out
-            String probeJson = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession))
+            String probeJson = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession).cookie(loginCookie))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
             String csrfToken = tools.jackson.databind.json.JsonMapper.builder().build().readTree(probeJson).path("csrfToken").asString();
             assertThat(csrfToken).isNotBlank();
 
-            mvc.perform(post("/logout").servletPath("/logout")
+            var logoutResult = mvc.perform(post("/logout").servletPath("/logout")
+                    .secure(false)
                     .session(authedSession)
+                    .cookie(loginCookie)
                     .header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken)
                     .header(HttpHeaders.ORIGIN, ORIGIN))
                 .andExpect(status().isFound())
-                .andExpect(header().string(HttpHeaders.LOCATION, "/signed-out"));
+                .andExpect(header().string(HttpHeaders.LOCATION, "/signed-out"))
+                .andReturn();
+            List<String> logoutCookies = logoutResult.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
+            assertThat(logoutCookies).hasSize(2);
+            assertThat(logoutCookies)
+                .anySatisfy(h -> assertThat(h).contains(BrowserSessionAdapter.COOKIE_NAME + "=").contains("Max-Age=0").contains("Secure").contains("HttpOnly").contains("SameSite=Lax"))
+                .anySatisfy(h -> assertThat(h).contains(BrowserSessionAdapter.PREAUTH_COOKIE_NAME + "=").contains("Max-Age=0").contains("Secure").contains("HttpOnly").contains("SameSite=Lax"));
 
             // Expired browser session on protected route -> 401 UNAUTHENTICATED; on public routes -> invalidated & allowed through
             MockHttpSession expProtected = new MockHttpSession();
@@ -361,19 +397,22 @@ class SecurityChainsCoverageTest {
                 .andExpect(status().isFound())
                 .andReturn();
             MockHttpSession stepUpSession = (MockHttpSession) reauthLogin.getRequest().getSession(false);
-            String stepUpProbe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(stepUpSession))
+            jakarta.servlet.http.Cookie stepUpCookie = reauthLogin.getResponse().getCookie(BrowserSessionAdapter.COOKIE_NAME);
+            assertThat(stepUpCookie).isNotNull();
+            String stepUpProbe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(stepUpSession).cookie(stepUpCookie))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             var stepUpNode1 = tools.jackson.databind.json.JsonMapper.builder().build().readTree(stepUpProbe1);
             assertThat(stepUpNode1.path("stepUpFresh").asBoolean()).isTrue();
             String stepCsrf = stepUpNode1.path("csrfToken").asString();
 
             clock.advance(Duration.ofMinutes(20));
-            String stepUpProbe2 = mvc.perform(get("/api/session").servletPath("/api/session").session(stepUpSession))
+            String stepUpProbe2 = mvc.perform(get("/api/session").servletPath("/api/session").session(stepUpSession).cookie(stepUpCookie))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat(tools.jackson.databind.json.JsonMapper.builder().build().readTree(stepUpProbe2).path("stepUpFresh").asBoolean()).isFalse();
 
             String refreshed = mvc.perform(post("/api/session/reauth").servletPath("/api/session/reauth")
                     .session(stepUpSession)
+                    .cookie(stepUpCookie)
                     .header(AdminSecurityConfiguration.CSRF_HEADER_NAME, stepCsrf)
                     .header(HttpHeaders.ORIGIN, ORIGIN)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)

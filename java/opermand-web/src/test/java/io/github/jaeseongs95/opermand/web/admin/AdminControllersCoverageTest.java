@@ -400,6 +400,16 @@ class AdminControllersCoverageTest {
                 .andExpect(status().isBadRequest());
         }
 
+        // Command policy review & set reject wrong Content-Type / Content-Encoding with 415
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.TEXT_PLAIN).content("{}"))
+            .andExpect(status().isUnsupportedMediaType());
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).header("Content-Encoding", "gzip").content("{}"))
+            .andExpect(status().isUnsupportedMediaType());
+        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.TEXT_PLAIN).content("{}"))
+            .andExpect(status().isUnsupportedMediaType());
+        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).header("Content-Encoding", "gzip").content("{}"))
+            .andExpect(status().isUnsupportedMediaType());
+
         // Command policy review & set: valid (explicit Linux & Windows rules, omitted connection fallback, null/explicit toggles & source contracts)
         mvc.perform(get("/api/command-policy")).andExpect(status().isOk());
         String connHex = defTarget.connection().hex();
@@ -538,6 +548,13 @@ class AdminControllersCoverageTest {
                     return custom;
                 }
                 return super.status(id, ownerFilter);
+            }
+
+            @Override
+            public VerifiedDownload requireVerifiedDownload(OperationId operationId, OwnerId ownerFilter, java.util.function.BiPredicate<ArtifactRecord, Digest> beforeOpen) {
+                VerifiedDownload v = buildVerified(operationId);
+                beforeOpen.test(v.artifact(), v.sha256());
+                return v;
             }
 
             @Override
@@ -718,7 +735,9 @@ class AdminControllersCoverageTest {
 
         returnUnassignedDownload.set(true);
         mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().isConflict());
-        mvc.perform(head(dlUrl)).andExpect(status().isConflict());
+        mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
+        mvc.perform(get("/downloads/" + dlOpId + "/" + "a".repeat(32))).andExpect(status().isForbidden());
+        mvc.perform(get("/downloads/" + dlOpId + "/" + "a".repeat(32) + "?ticket=1." + "A".repeat(43))).andExpect(status().isForbidden());
         returnUnassignedDownload.set(false);
 
         throwCloseVerified.set(true);
@@ -1205,6 +1224,40 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/history?q=op_src_key_000000001")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(1));
         mvc.perform(get("/api/history?q=default")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(4));
         mvc.perform(get("/api/history?q=unmatched-needle")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
+
+        // HistoryAdminController multi-page filtered scan skips empty newer pages so older matching entries appear on page 1
+        for (int i = 0; i < 25; i++) {
+            String hex = String.format("%048x", 0x9000 + i);
+            Instant ts = NOW.plusSeconds(100L + i);
+            Operation noise = Operation.restore(new OperationSnapshot(
+                new OperationId(hex),
+                new RequestKey("noise_op_key_" + String.format("%06d", i)),
+                new OwnerId("owner"),
+                defTarget.target().id(),
+                defTarget.revision(),
+                OperationKind.COMMAND,
+                new CommandInput(new CommandText("echo noise"), new Utf8Text(""), new Utf8Text("")),
+                SHA,
+                ts,
+                new Deadline.None(),
+                new ConflictKey.None(),
+                OperationState.COMPLETED,
+                2L,
+                ts,
+                ApprovalMode.NOT_DECIDED,
+                new DecisionRecord.NoDecision(),
+                new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, ts),
+                RecoveryReason.NONE,
+                new CancellationRequest.NotRequested(),
+                defTarget.target().writeProfile(),
+                AuditState.NONE,
+                null
+            ));
+            journal.put(noise);
+        }
+        mvc.perform(get("/api/history?state=COMPLETED&q=up-file.bin"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries.length()").value(1));
         mvc.perform(get("/api/history?target=default&from=" + (NOW.toEpochMilli() + 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
         mvc.perform(get("/api/history?to=" + (NOW.toEpochMilli() - 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
         mvc.perform(get("/api/history?cursor=" + NOW.toEpochMilli() + ":" + opCmdId.value())).andExpect(status().isOk());
@@ -1298,6 +1351,13 @@ class AdminControllersCoverageTest {
             .content("{\"items\":[{\"id\":\"bad\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":-1}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.TEXT_PLAIN)
+            .content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType());
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .header("Content-Encoding", "gzip").content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType());
+        String hugeWatchBody = "{\"items\":[{\"operationKey\":\"" + "k".repeat(17_000) + "\"}]}";
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content(hugeWatchBody)).andExpect(status().isContentTooLarge());
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest());
     }

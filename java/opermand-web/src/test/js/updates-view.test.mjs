@@ -234,3 +234,58 @@ test('renderUpdatesView ignores stale out-of-order version responses and errors 
   assert.equal(updates.at(-1)?.latestVersion, '4.5.0', 'Stale initial response must not overwrite newer onVersionUpdated');
   assert.equal(root.queryAll(n => n.id === 'updates-apply-btn').length, 1, 'Stale initial response must not remove apply button');
 });
+
+test('renderUpdatesView detects version rollback after restart downtime and surfaces rollback error instead of success', async () => {
+  let versionCalls = 0;
+  let sessionCalls = 0;
+  let cleanupFn = null;
+  const origSetInterval = globalThis.setInterval;
+  const scheduled = [];
+  globalThis.setInterval = fn => {
+    scheduled.push(fn);
+    return scheduled.length;
+  };
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url.startsWith('/api/version') && (opts.method || 'GET') === 'GET') {
+        versionCalls += 1;
+        return jsonResponse({
+          currentVersion: '4.3.4',
+          latestVersion: '4.4.0',
+          updateAvailable: true,
+          status: 'update_available',
+          checkedAt: '2026-12-07T12:00:00Z',
+          selfUpdateSupported: true,
+        });
+      }
+      if (url === '/api/version/update') {
+        return jsonResponse({ status: 'RESTARTING', fromVersion: '4.3.4', toVersion: '4.4.0', restartScheduled: true });
+      }
+      if (url === '/api/session') {
+        sessionCalls += 1;
+        if (sessionCalls === 1) throw new Error('Connection refused while restarting');
+        return jsonResponse({ mode: 'token', authenticated: true });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const root = new FakeElement('div');
+    await renderUpdatesView(root, { registerCleanup: fn => { cleanupFn = fn; }, isStale: () => false });
+    const applyBtn = root.queryAll(n => n.id === 'updates-apply-btn')[0];
+    await applyBtn.click();
+    await applyBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+
+    assert.equal(scheduled.length, 1);
+    await scheduled[0](); // Poll 1: downtime error
+    await scheduled[0](); // Poll 2: comes back up still on 4.3.4 -> rollback error
+
+    const alerts = root.queryAll(n => n.getAttribute('role') === 'alert').map(n => n.textContent);
+    assert.ok(alerts.some(t => t.includes('4.3.4') && t.includes('4.4.0')));
+    assert.equal(alerts.some(t => t.includes('restarted cleanly')), false);
+    assert.ok(versionCalls >= 2);
+  } finally {
+    cleanupFn?.();
+    globalThis.setInterval = origSetInterval;
+  }
+});

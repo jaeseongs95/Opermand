@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.web.mcp.tool;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,7 @@ public final class UiDownloadLinkMcpTool implements McpTool {
     private final OperationJournal journal;
     private final DirectTransferService directTransfers;
     private final UiTicketSigner ticketSigner;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     public UiDownloadLinkMcpTool(
         McpEnvelopeFormatter formatter,
@@ -84,7 +87,9 @@ public final class UiDownloadLinkMcpTool implements McpTool {
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             }
-            String nonce = sha256.hex().substring(0, 32);
+            byte[] nonceBytes = new byte[16];
+            secureRandom.nextBytes(nonceBytes);
+            String nonce = HexFormat.of().formatHex(nonceBytes);
             Operation op = journal.find(opId).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
             if (!callerOwner.equals(op.owner())) {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);

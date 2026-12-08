@@ -7,6 +7,7 @@ import {
   makeStatusPill,
   mountLiveStepUp,
   runLocked,
+  showErrorFeedback,
   showToast,
 } from './dom.js';
 import { t } from './i18n.js';
@@ -200,15 +201,17 @@ export async function renderManagedTargetsPanel(
   const listSlot = el('div');
   let inventory = null;
   let formMode = null; // null | 'new' | targetId
+  let loadSeq = 0;
   const testResults = new Map();
 
-  function showStepUpPrompt(retryFn) {
-    void mountLiveStepUp(feedbackSlot, {
+  function showStepUpPrompt(retryFn, lockButtons = []) {
+    return mountLiveStepUp(feedbackSlot, {
       session,
       onSessionUpdated,
       probeSession,
       reauth: reauthWithToken,
       retryFn,
+      lockButtons,
       isStale,
     });
   }
@@ -521,9 +524,9 @@ export async function renderManagedTargetsPanel(
       } catch (err) {
         if (isStale()) return;
         if (err.code === 'OWNER_REAUTH_REQUIRED') {
-          showStepUpPrompt(submitForm);
+          await showStepUpPrompt(submitForm, [saveBtn]);
         } else {
-          formErrorSlot.replaceChildren(alertBox('error', err.message));
+          showErrorFeedback(formErrorSlot, err.message);
         }
       }
     }
@@ -580,16 +583,17 @@ export async function renderManagedTargetsPanel(
 
   function renderCards() {
     const targets = inventory?.targets ?? [];
+    const refreshBtn = el('button', {
+      type: 'button',
+      id: 'target-refresh-btn',
+      className: 'btn secondary small',
+      textContent: t('refresh'),
+    });
+    refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, loadInventory));
     const headerRow = el('div', { className: 'section-header' },
       el('p', { className: 'muted small-meta', textContent: t('registeredTargets', { count: targets.length }) }),
       el('div', { className: 'actions inline-controls' },
-        el('button', {
-          type: 'button',
-          id: 'target-refresh-btn',
-          className: 'btn secondary small',
-          textContent: t('refresh'),
-          onClick: () => void loadInventory(),
-        }),
+        refreshBtn,
         el('button', {
           type: 'button',
           id: 'target-add-btn',
@@ -661,9 +665,9 @@ export async function renderManagedTargetsPanel(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performDetach);
+                await showStepUpPrompt(performDetach, [confirmDetachBtn]);
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', err.message));
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -699,9 +703,9 @@ export async function renderManagedTargetsPanel(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performTest);
+                await showStepUpPrompt(performTest, [testBtn]);
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', err.message));
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -731,9 +735,9 @@ export async function renderManagedTargetsPanel(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performToggle);
+                await showStepUpPrompt(performToggle, [toggleBtn]);
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', err.message));
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -790,21 +794,28 @@ export async function renderManagedTargetsPanel(
   }
 
   async function loadInventory() {
+    const seq = ++loadSeq;
     try {
-      inventory = await apiRequest('/api/targets/manage');
-      if (isStale()) return;
+      const nextInventory = await apiRequest('/api/targets/manage');
+      if (isStale() || seq !== loadSeq) return;
+      inventory = nextInventory;
       renderCards();
       if (formMode && formMode !== 'new') {
         const currentTarget = (inventory?.targets ?? []).find(x => x.id === formMode);
-        renderForm(currentTarget || null);
+        if (!currentTarget) {
+          formMode = null;
+          renderForm(null);
+        } else if (!formSlot.querySelector?.('#target-manage-form') && !formSlot.children?.length) {
+          renderForm(currentTarget);
+        }
       }
     } catch (err) {
-      if (isStale()) return;
+      if (isStale() || seq !== loadSeq) return;
       if ((err.status === 403 || err.status === 404) && typeof loadFallbackTargets === 'function') {
         container.replaceChildren(loadFallbackTargets());
         return;
       }
-      feedbackSlot.replaceChildren(alertBox('error', err.message));
+      showErrorFeedback(feedbackSlot, err.message);
     }
   }
 
