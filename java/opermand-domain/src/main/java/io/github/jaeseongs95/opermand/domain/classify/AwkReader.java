@@ -89,7 +89,7 @@ final class AwkReader {
             }
             for (String target : awk.pipedInto()) {
                 List<Segment> stage = tokenizer.segments(target, dialect);
-                if (!stage.isEmpty() && carriers.readsProgramFromStdin(stage.get(0).words())) {
+                if (!stage.isEmpty() && carriers.readsProgramFromStdin(stage.getFirst().words())) {
                     return true;
                 }
             }
@@ -200,7 +200,7 @@ final class AwkReader {
                 tokens.add(AwkToken.string(value.toString()));
                 continue;
             }
-            if (c == '/' && regexCanStart(tokens.isEmpty() ? AwkToken.NONE : tokens.get(tokens.size() - 1))) {
+            if (c == '/' && regexCanStart(tokens.isEmpty() ? AwkToken.NONE : tokens.getLast())) {
                 i++;
                 boolean inBracket = false;
                 while (i < n) {

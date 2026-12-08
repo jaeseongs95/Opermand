@@ -8,6 +8,8 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -53,7 +55,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
     private static final String PROBE_REQUEST = "keepalive@openssh.com";
 
     /** A slot's content: a live session, or the diagnosis of the connection that failed. */
-    private sealed interface SlotValue permits SlotValue.Live, SlotValue.Down {
+    sealed interface SlotValue permits SlotValue.Live, SlotValue.Down {
         record Live(PooledSession session) implements SlotValue {
         }
 
@@ -88,6 +90,10 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         this.reap = reap;
     }
 
+    Map<ProfileAlias, CompletableFuture<SlotValue>> slots() {
+        return slots;
+    }
+
     /** Starts the sweep that closes idle sessions (VR-416, VR-419: a session with no channel in use that rested for {@code idleAfter}). */
     @Override
     public void afterPropertiesSet() {
@@ -97,8 +103,8 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
     /** One sweep: a live session nobody leases and nobody used for {@code idleAfter} leaves the pool and is closed; a session with a channel in use is left alone. */
     void closeIdleSessions() {
         for (CompletableFuture<SlotValue> slot : slots.values()) {
-            if (slot.isDone() && slot.join() instanceof SlotValue.Live live && live.session().restedFor(reap.idleAfter())) {
-                live.session().unfit();
+            if (slot.isDone() && slot.join() instanceof SlotValue.Live live) {
+                live.session().tryRetireIfIdle(reap.idleAfter());
             }
         }
     }
@@ -153,6 +159,10 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             return new Pick.Stale();
         }
         if (!pooled.tryAcquirePermit()) {
+            if (!pooled.isOpen()) {
+                pooled.unfit();
+                return new Pick.Stale();
+            }
             return new Pick.Ready(new AcquireResult.NoChannelPermit());
         }
         if (pooled.retired()) {
@@ -214,8 +224,8 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         }
     }
 
-    private SlotValue live(ProfileAlias alias, CompletableFuture<SlotValue> slot, ConnectOutcome.Connected connected) {
-        boolean tty = connected.hops().get(connected.hops().size() - 1).profile().tty() == TtyMode.TTY;
+    SlotValue.Live live(ProfileAlias alias, CompletableFuture<SlotValue> slot, ConnectOutcome.Connected connected) {
+        boolean tty = connected.hops().getLast().profile().tty() == TtyMode.TTY;
         PooledSession pooled = new PooledSession(connected.session(), connected.client(), tty, settings.channelPermits(), settings.consecutiveOpenRejections(), clock,
             retiring -> discard(alias, slot, retiring));
         connected.session().addSessionListener(new SessionListener() {
@@ -242,7 +252,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
     }
 
     /** The probe of pilot P3-2: a global request that wants a reply. Any reply is alive; an I/O error or a timeout is dead. */
-    private boolean isAlive(PooledSession pooled) {
+    boolean isAlive(PooledSession pooled) {
         ClientSession session = pooled.session();
         try {
             Buffer request = session.createBuffer(SshConstants.SSH_MSG_GLOBAL_REQUEST);
@@ -272,18 +282,21 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         }
     }
 
-    /** Closes every live session when the application context closes. */
+    /** Closes every live and in-flight session when the application context closes. */
     @Override
     public void destroy() {
         ScheduledFuture<?> running = sweep;
         if (running != null) {
             running.cancel(false);
         }
-        for (CompletableFuture<SlotValue> slot : slots.values()) {
-            if (slot.isDone() && slot.join() instanceof SlotValue.Live live) {
-                live.session().stop();
-            }
-        }
+        List<CompletableFuture<SlotValue>> snapshot = List.copyOf(slots.values());
         slots.clear();
+        for (CompletableFuture<SlotValue> slot : snapshot) {
+            slot.whenComplete((val, err) -> {
+                if (val instanceof SlotValue.Live live) {
+                    live.session().stop();
+                }
+            });
+        }
     }
 }

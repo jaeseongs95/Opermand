@@ -26,6 +26,7 @@ import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -49,6 +50,7 @@ import org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceW
 import org.apache.sshd.common.session.SessionListener;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
 
@@ -331,11 +333,9 @@ class SessionBoundaryTest {
         Hop hop = new Hop(ALIAS, profile("127.0.0.1", 22, "u"), new SshCredential.Agent());
 
         SshSessionPool poolDiscard = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, rejecting, noopScheduler(), SessionReapSettings.defaults());
-        java.lang.reflect.Method liveMethod = SshSessionPool.class.getDeclaredMethod("live", ProfileAlias.class, java.util.concurrent.CompletableFuture.class, ConnectOutcome.Connected.class);
-        liveMethod.setAccessible(true);
 
         ClientSession deadSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), false, false);
-        liveMethod.invoke(poolDiscard, ALIAS, new java.util.concurrent.CompletableFuture<>(), new ConnectOutcome.Connected(countingClient, deadSess, List.of(hop)));
+        poolDiscard.live(ALIAS, new java.util.concurrent.CompletableFuture<>(), new ConnectOutcome.Connected(countingClient, deadSess, List.of(hop)));
         assertThat(stoppedCount.get()).isEqualTo(1);
 
         // 4b. live() with TTY profile + isAlive() returning true on responsive session + closeIdleSessions & destroy with pending/live slots
@@ -350,11 +350,9 @@ class SessionBoundaryTest {
                 default -> null;
             });
         SshSessionPool poolAlive = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, Runnable::run, noopScheduler(), SessionReapSettings.defaults());
-        Object liveSlotVal = liveMethod.invoke(poolAlive, ALIAS, new java.util.concurrent.CompletableFuture<>(), new ConnectOutcome.Connected(countingClient, responsiveSess, List.of(ttyHop)));
-        java.lang.reflect.Method isAliveMethod = SshSessionPool.class.getDeclaredMethod("isAlive", PooledSession.class);
-        isAliveMethod.setAccessible(true);
-        PooledSession livePooled = (PooledSession) liveSlotVal.getClass().getMethod("session").invoke(liveSlotVal);
-        assertThat(isAliveMethod.invoke(poolAlive, livePooled)).isEqualTo(true);
+        SshSessionPool.SlotValue.Live liveSlotVal = poolAlive.live(ALIAS, new java.util.concurrent.CompletableFuture<>(), new ConnectOutcome.Connected(countingClient, responsiveSess, List.of(ttyHop)));
+        PooledSession livePooled = liveSlotVal.session();
+        assertThat(poolAlive.isAlive(livePooled)).isTrue();
         poolAlive.closeIdleSessions();
         poolAlive.destroy();
 
@@ -389,5 +387,59 @@ class SessionBoundaryTest {
             lease1.discard();
             lease1.close();
         }
+    }
+
+    @Test
+    @DisplayName("HopIdentities zeroes PEM buffers on exception, PooledSession serializes retire vs lease, and destroy stops in-flight connections")
+    void hopIdentitiesZeroesPemAndPoolSerializesIdleRetirement(@TempDir Path tempDir) throws Exception {
+        SshSettings settings = new SshSettings(Duration.ofSeconds(5), Duration.ofSeconds(5), 3, Duration.ofSeconds(30),
+            Duration.ofSeconds(2), 1, 2, AdapterFixture.defaultSettings().hostKeyMode(), tempDir.resolve("known_hosts"));
+        // 1. Both malformed UTF-16 encoding failure and invalid PEM still zero the PEM char[] buffer
+        char[] malformedPem = new char[] {'\uD800'};
+        assertThatThrownBy(() -> HopIdentities.encodePemAndClear(malformedPem)).isInstanceOf(IOException.class);
+        assertThat(malformedPem).containsOnly('\0');
+
+        Hop hop = new Hop(ALIAS, profile("127.0.0.1", 22, "u"),
+            new SshCredential.PrivateKey(SecretValue.of("-----BEGIN OPENSSH PRIVATE KEY-----\ninvalid-pem-body\n-----END OPENSSH PRIVATE KEY-----"),
+                Setting.unset(), Setting.unset()));
+        HopIdentities identities = new HopIdentities(new HopRouting(List.of(hop)), new ConnectAttempt());
+        ClientSession liveSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true, false);
+        assertThatThrownBy(() -> identities.loadKeys(liveSess)).isInstanceOf(Exception.class);
+
+        // 2. PooledSession tryRetireIfIdle cannot retire when a permit is leased
+        java.util.concurrent.atomic.AtomicBoolean unfitCalled = new java.util.concurrent.atomic.AtomicBoolean();
+        SshClient dummyClient = new SshClient() {
+            @Override public void stop() { unfitCalled.set(true); }
+        };
+        PooledSession ps = new PooledSession(liveSess, dummyClient, false, 1, 3, FIXED_CLOCK, s -> unfitCalled.set(true));
+        assertThat(ps.tryAcquirePermit()).isTrue();
+        assertThat(ps.tryRetireIfIdle(Duration.ZERO)).isFalse();
+        assertThat(ps.retired()).isFalse();
+        assertThat(unfitCalled.get()).isFalse();
+        ps.release();
+        assertThat(ps.tryRetireIfIdle(Duration.ZERO)).isTrue();
+        assertThat(ps.retired()).isTrue();
+
+        // 3. SshSessionPool.destroy() attaches completion cleanup to in-flight connect slots
+        java.util.concurrent.atomic.AtomicInteger lateClientStopped = new java.util.concurrent.atomic.AtomicInteger();
+        SshClient lateClient = new SshClient() {
+            @Override public void stop() { lateClientStopped.incrementAndGet(); }
+        };
+        SshSessionPool poolInflight = new SshSessionPool(
+            settings,
+            new SessionConnector(new ProxyJumpResolver(a -> { throw new RuntimeException("unused"); }, (a, p) -> { throw new AssertionError(); }),
+                new MinaClientFactory(settings, new SshAlgorithmPolicy()),
+                new io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy(settings,
+                    new io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles(new io.github.jaeseongs95.opermand.app.storage.PrivateStorages(List.of(
+                        new io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage(),
+                        new io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage())))),
+                settings),
+            FIXED_CLOCK, Runnable::run, noopScheduler(), SessionReapSettings.defaults());
+        var inflightSlot = new java.util.concurrent.CompletableFuture<SshSessionPool.SlotValue>();
+        poolInflight.slots().put(ALIAS, inflightSlot);
+        poolInflight.destroy();
+        assertThat(poolInflight.slots()).isEmpty();
+        inflightSlot.complete(poolInflight.live(ALIAS, inflightSlot, new ConnectOutcome.Connected(lateClient, liveSess, List.of(hop))));
+        assertThat(lateClientStopped.get()).isEqualTo(1);
     }
 }

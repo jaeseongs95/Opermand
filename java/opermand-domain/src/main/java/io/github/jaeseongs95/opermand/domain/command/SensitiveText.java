@@ -134,7 +134,7 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isTokenSeparator(char c) {
-        return Character.isWhitespace(c) || c == '\u00a0' || c == '\ufeff' || TOKEN_DELIMITERS.indexOf(c) >= 0;
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\ufeff' || TOKEN_DELIMITERS.indexOf(c) >= 0;
     }
 
     private static boolean isSensitiveRawToken(String raw) {
@@ -185,14 +185,21 @@ public record SensitiveText(String value) {
         if (token.isEmpty()) {
             return false;
         }
-        if (isSensitivePathOrList(token)) {
+        if (isSensitivePathOrAtFile(token)) {
             return true;
         }
         int eq = token.indexOf('=');
-        if (eq >= 0 && eq + 1 < token.length() && isSensitivePathOrList(token.substring(eq + 1))) {
+        if (eq >= 0 && eq + 1 < token.length() && isSensitivePathOrAtFile(token.substring(eq + 1))) {
             return true;
         }
         return isSensitiveAttachedShortOption(token);
+    }
+
+    private static boolean isSensitivePathOrAtFile(String candidate) {
+        if (isSensitivePathOrList(candidate)) {
+            return true;
+        }
+        return candidate.startsWith("@") && candidate.length() > 1 && isSensitivePathOrList(candidate.substring(1));
     }
 
     /**
@@ -304,7 +311,8 @@ public record SensitiveText(String value) {
         while (start < len) {
             int colon = candidate.indexOf(':', start);
             if (colon > start && candidate.startsWith("://", colon) && isUriScheme(candidate, start, colon)) {
-                colon = candidate.indexOf(':', colon + 3);
+                int pathSlash = candidate.indexOf('/', colon + 3);
+                colon = pathSlash >= 0 ? candidate.indexOf(':', pathSlash) : -1;
             }
             int end = colon < 0 ? len : colon;
             if (end > start && hasSensitiveUriPath(candidate.substring(start, end))) {
@@ -488,8 +496,8 @@ public record SensitiveText(String value) {
             segments.add(seg);
             return;
         }
-        if (!segments.isEmpty() && canPopSegment(segments.get(segments.size() - 1))) {
-            segments.remove(segments.size() - 1);
+        if (!segments.isEmpty() && canPopSegment(segments.getLast())) {
+            segments.removeLast();
         } else if (!absolute) {
             segments.add("..");
         }
@@ -516,7 +524,7 @@ public record SensitiveText(String value) {
         if (hasGlobWildcard(lower) && (absolute || lower.indexOf('/') >= 0 || lower.startsWith("~") || lower.startsWith("."))) {
             return true;
         }
-        String base = segments.get(segments.size() - 1);
+        String base = segments.getLast();
         return isSensitiveSystemPath(segments, hasSlash)
             || isSensitiveDirectoryPath(segments)
             || isSensitiveFileName(base);
@@ -537,7 +545,7 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isSensitiveSystemPath(List<String> segments, boolean hasSlash) {
-        String first = segments.get(0);
+        String first = segments.getFirst();
         if (segments.size() == 1) {
             return hasSlash && ("etc".equals(first) || "proc".equals(first));
         }

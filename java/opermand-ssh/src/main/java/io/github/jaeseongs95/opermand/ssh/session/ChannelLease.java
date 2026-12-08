@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.ssh.session;
 
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.sshd.client.session.ClientSession;
 
@@ -24,6 +25,11 @@ public final class ChannelLease implements AutoCloseable {
     /** True when the channel is to get a terminal: the profile of the target says {@code tty} (2.x: {@code xterm-256color}, 200 columns, 50 lines; VR-434). */
     public boolean tty() {
         return pooled.tty();
+    }
+
+    /** Attempts to reserve an auxiliary channel permit on the same non-retired session (e.g. for remote process-tree cleanup). */
+    public Optional<ChannelLease> tryAcquireAuxiliary() {
+        return pooled.tryAcquirePermit() ? Optional.of(new ChannelLease(pooled)) : Optional.empty();
     }
 
     /** The server opened the channel: the run of refusals ends. */

@@ -5,6 +5,10 @@ import io.github.jaeseongs95.opermand.app.remote.SshCredential;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
@@ -75,28 +79,59 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
             return List.of();
         }
         char[] pem = key.pem().reveal();
-        byte[] bytes = String.valueOf(pem).getBytes(StandardCharsets.UTF_8);
-        Arrays.fill(pem, '\0');
-        FilePasswordProvider passphrase = FilePasswordProvider.EMPTY;
-        if (key.passphrase() instanceof Setting.Given<SecretValue> given) {
-            char[] characters = given.value().reveal();
-            passphrase = FilePasswordProvider.of(String.valueOf(characters));
-            Arrays.fill(characters, '\0');
-        }
-        Iterable<KeyPair> keys = SecurityUtils.loadKeyPairIdentities(session, NamedResource.ofName(hop.alias().value()), new ByteArrayInputStream(bytes), passphrase);
-        Arrays.fill(bytes, (byte) 0);
-        if (keys == null) {
-            return List.of();
-        }
-        if (key.certificate() instanceof Setting.Given<String> certSetting && !certSetting.value().isBlank()) {
-            OpenSshCertificate certificate = parseCertificate(session, certSetting.value());
-            List<KeyPair> pairs = new ArrayList<>();
-            for (KeyPair pair : keys) {
-                pairs.add(new KeyPair(certificate, pair.getPrivate()));
+        byte[] bytes = null;
+        char[] passphraseChars = null;
+        try {
+            bytes = encodePemAndClear(pem);
+            FilePasswordProvider passphrase = FilePasswordProvider.EMPTY;
+            if (key.passphrase() instanceof Setting.Given<SecretValue> given) {
+                passphraseChars = given.value().reveal();
+                passphrase = FilePasswordProvider.of(String.valueOf(passphraseChars));
             }
-            return List.copyOf(pairs);
+            Iterable<KeyPair> keys = SecurityUtils.loadKeyPairIdentities(
+                session, NamedResource.ofName(hop.alias().value()), new ByteArrayInputStream(bytes), passphrase);
+            if (keys == null) {
+                return List.of();
+            }
+            if (key.certificate() instanceof Setting.Given<String> certSetting && !certSetting.value().isBlank()) {
+                OpenSshCertificate certificate = parseCertificate(session, certSetting.value());
+                List<KeyPair> pairs = new ArrayList<>();
+                for (KeyPair pair : keys) {
+                    pairs.add(new KeyPair(certificate, pair.getPrivate()));
+                }
+                return List.copyOf(pairs);
+            }
+            return keys;
+        } finally {
+            Arrays.fill(pem, '\0');
+            if (bytes != null) {
+                Arrays.fill(bytes, (byte) 0);
+            }
+            if (passphraseChars != null) {
+                Arrays.fill(passphraseChars, '\0');
+            }
         }
-        return keys;
+    }
+
+    static byte[] encodePemAndClear(char[] pem) throws IOException {
+        byte[] bufferBacking = null;
+        try {
+            CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+            ByteBuffer encoded = encoder.encode(CharBuffer.wrap(pem));
+            if (encoded.hasArray()) {
+                bufferBacking = encoded.array();
+            }
+            byte[] bytes = new byte[encoded.remaining()];
+            encoded.get(bytes);
+            return bytes;
+        } finally {
+            Arrays.fill(pem, '\0');
+            if (bufferBacking != null) {
+                Arrays.fill(bufferBacking, (byte) 0);
+            }
+        }
     }
 
     private static OpenSshCertificate parseCertificate(SessionContext session, String certText) throws IOException, GeneralSecurityException {

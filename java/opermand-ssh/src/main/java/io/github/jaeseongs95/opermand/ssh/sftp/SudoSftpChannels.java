@@ -223,7 +223,7 @@ public class SudoSftpChannels {
      *       apart: {@link Opening.ChannelFailed}.</li>
      * </ul>
      */
-    private Opening failedStart(ClientSession session, IOException failure, TransferWatch watch) {
+    Opening failedStart(ClientSession session, IOException failure, TransferWatch watch) {
         // MINA's exceptions wrap what happened, so the most specific cause of the chain is the one to ask. Spring's NestedExceptionUtils is the standard tool for a chain
         // of causes (org.springframework.core.NestedExceptionUtils#getMostSpecificCause); Commons Lang's ExceptionUtils is not a dependency of the portal.
         Throwable cause = NestedExceptionUtils.getMostSpecificCause(failure);

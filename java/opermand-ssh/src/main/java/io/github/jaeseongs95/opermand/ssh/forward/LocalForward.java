@@ -130,7 +130,7 @@ final class LocalForward implements ForwardHandle {
     // ---- the connection ------------------------------------------------------------------------------------------------------------------------------------
 
     /** Accepts the first client, closes the listener (no second client), and starts the two pumps. */
-    private void acceptOne() {
+    void acceptOne() {
         Socket accepted;
         try {
             accepted = listener.accept();
@@ -186,7 +186,7 @@ final class LocalForward implements ForwardHandle {
         }
     }
 
-    private static void shutdownOutputQuietly(Socket socket) {
+    static void shutdownOutputQuietly(Socket socket) {
         if (socket == null || socket.isClosed() || socket.isOutputShutdown()) {
             return;
         }
@@ -208,7 +208,7 @@ final class LocalForward implements ForwardHandle {
         channel.close(false);
     }
 
-    private void spawn(Runnable work) {
+    void spawn(Runnable work) {
         CompletableFuture<Void> done = new CompletableFuture<>();
         tasks.add(done);
         try {

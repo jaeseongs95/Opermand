@@ -30,11 +30,14 @@ class StreamDigestTest {
         byte[] combined = "alpha-bravo-".getBytes(StandardCharsets.UTF_8);
         String expected256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(combined));
         assertThat(sha256.finishSha256().hex()).isEqualTo(expected256);
+        assertThat(sha256.count()).isZero();
 
-        // Reuse after reset hashes fresh bytes independently
+        // Reuse after reset hashes fresh bytes and counts independently
         byte[] small = "reset".getBytes(StandardCharsets.UTF_8);
         String expectedReset = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(small));
-        assertThat(sha256.update(small).finishHex()).isEqualTo(expectedReset);
+        assertThat(sha256.update(small).count()).isEqualTo(small.length);
+        assertThat(sha256.finishHex()).isEqualTo(expectedReset);
+        assertThat(sha256.count()).isZero();
 
         // Multi-chunk (> 64 KiB) file hashed with SHA-512
         byte[] large = new byte[150_000];

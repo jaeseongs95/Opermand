@@ -986,6 +986,30 @@ class PosixCommandLineGrammarTest {
             "curl -HV",
             "wget --spider file:///etc/passwd",
             "wget --spider -- ftp://example.com/a",
-            "wget --spider example.com"));
+            "wget --spider example.com",
+            "git --paginate log",
+            "git log --paginate",
+            "git diff /etc/hosts /dev/null",
+            "git diff -- /etc/hosts /dev/null",
+            "git log -O/etc/shadow",
+            "tar -tf attacker.example:/a.tar",
+            "tar -tf user@attacker.example:a.tar",
+            "tar --list --file=attacker.example:a.tar",
+            "rsync -n user@attacker.example:/tmp/src /tmp/dst",
+            "rsync --list-only attacker.example::mod",
+            "curl 'http://example.com\u00A0-o\u00A0out.txt'"));
+
+        assertReadsCompletely(List.of(
+            reads("tar --force-local -tf host:a.tar", "tar"),
+            reads("tar --force-local --list --file=host:a.tar", "tar")));
+
+        for (String shellSudo : List.of(
+            "sh -c -e 'sudo id'",
+            "bash -c -- 'sudo id'",
+            "bash -o errexit -c 'sudo id'"
+        )) {
+            CommandLineAnalysis analysis = analyze(shellSudo);
+            assertThat(analysis.usesSudo()).as(shellSudo).isTrue();
+        }
     }
 }

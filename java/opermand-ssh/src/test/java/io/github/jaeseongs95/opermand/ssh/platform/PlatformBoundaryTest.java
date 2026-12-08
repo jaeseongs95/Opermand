@@ -302,7 +302,8 @@ class PlatformBoundaryTest {
         assertThat(windows("powershell.exe -?").isComplete()).isTrue();
         assertThat(windows("powershell.exe -Command Get-Date").isComplete()).isFalse();
         assertThat(windows("git.exe -o/tmp/out status").isComplete()).isFalse();
-        assertThat(windows("git.exe status -a!b").isComplete()).isTrue();
+        assertThat(windows("git.exe status -a!b").isComplete()).isFalse();
+        assertThat(windows("git.exe status -s").isComplete()).isTrue();
         assertThat(windows("git.exe log --format=oneline").isComplete()).isTrue();
         assertThat(windows("git.exe --unknown-flag log").isComplete()).isFalse();
         assertThat(windows("git.exe log -- -c").isComplete()).isTrue();
@@ -396,6 +397,11 @@ class PlatformBoundaryTest {
 
         assertThatThrownBy(() -> receiver.prepareWindows(source, SourceArguments.none(), cwd, py, false, "bad tag!"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> receiver.prepareWindows(source, SourceArguments.none(), cwd, py, false, "op-1"))
+            .isInstanceOf(IllegalArgumentException.class);
+        PreparedCommand minLenTag = receiver.prepareWindows(source, SourceArguments.none(), cwd, py, false, "op-tag-8");
+        assertThat(wrapper.matchTokenIfTagged(minLenTag, "op-tag-8")).isEqualTo("op-tag-8");
+        assertThat(wrapper.processTreeKillCommand("op-tag-8").commandLine()).contains("-EncodedCommand ");
     }
 
     // ---- WindowsCommandWrapper ----
@@ -422,11 +428,13 @@ class PlatformBoundaryTest {
         PreparedCommand rawTagged = new PreparedCommand("powershell.exe $__opermandTag='raw-tag-1';", StdinBytes.none(), CommandKind.SOURCE);
         assertThat(wrapper.matchTokenIfTagged(rawTagged, "raw-tag-1")).isEqualTo("raw-tag-1");
 
-        // Remainder == 0 for alignedTagAssignment length (% 3 == 0): "$__opermandTag='12';" has length 20; 21 chars -> 3-char tag
-        PreparedCommand aligned = wrapper.prepare(cmd, new WorkingDirectory.Default(), "abc");
-        assertThat(wrapper.matchTokenIfTagged(aligned, "abc")).isNotNull();
+        // Remainder == 0 for alignedTagAssignment length (% 3 == 0): "$__opermandTag='123456789';" has length 27 (9-char tag)
+        PreparedCommand aligned = wrapper.prepare(cmd, new WorkingDirectory.Default(), "abcdefghi");
+        assertThat(wrapper.matchTokenIfTagged(aligned, "abcdefghi")).isNotNull();
 
         assertThatThrownBy(() -> wrapper.prepare(cmd, new WorkingDirectory.Default(), "bad!tag"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> wrapper.prepare(cmd, new WorkingDirectory.Default(), "op-1"))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> wrapper.processTreeKillCommand("short"))
             .isInstanceOf(IllegalArgumentException.class);

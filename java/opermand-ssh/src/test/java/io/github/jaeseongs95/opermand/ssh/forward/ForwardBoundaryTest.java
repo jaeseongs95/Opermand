@@ -25,7 +25,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
-import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -215,25 +214,19 @@ class ForwardBoundaryTest {
         };
         LocalForward fwdAlreadyClosing = new LocalForward(leaseOf(stubSession(true, false, okCh, null)), okCh, oneShot, Duration.ofMillis(30), Runnable::run);
         fwdAlreadyClosing.release();
-        Method acceptOne = LocalForward.class.getDeclaredMethod("acceptOne");
-        acceptOne.setAccessible(true);
-        acceptOne.invoke(fwdAlreadyClosing);
+        fwdAlreadyClosing.acceptOne();
         assertThat(acceptedClosed).isTrue();
 
         LocalForward fwdStreamErr = new LocalForward(leaseOf(stubSession(true, false, okCh, null)), okCh, oneShot, Duration.ofMillis(30), Runnable::run);
-        acceptOne.invoke(fwdStreamErr);
+        fwdStreamErr.acceptOne();
 
-        Method spawn = LocalForward.class.getDeclaredMethod("spawn", Runnable.class);
-        spawn.setAccessible(true);
-        spawn.invoke(fwdStreamErr, (Runnable) () -> { throw new RuntimeException("pump boom"); });
+        fwdStreamErr.spawn(() -> { throw new RuntimeException("pump boom"); });
 
-        Method shutdownOut = LocalForward.class.getDeclaredMethod("shutdownOutputQuietly", Socket.class);
-        shutdownOut.setAccessible(true);
-        shutdownOut.invoke(null, new Object[] {null});
-        shutdownOut.invoke(null, closingSocket);
+        LocalForward.shutdownOutputQuietly(null);
+        LocalForward.shutdownOutputQuietly(closingSocket);
         Socket closedSock = new Socket();
         closedSock.close();
-        shutdownOut.invoke(null, closedSock);
+        LocalForward.shutdownOutputQuietly(closedSock);
     }
 
     @Test
@@ -242,9 +235,6 @@ class ForwardBoundaryTest {
         ForwardRequest req = new ForwardRequest(TARGET, "127.0.0.1", 8080,
             new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(50), DataSize.ofKilobytes(64)));
 
-        Method openOn = MinaRemoteForwarder.class.getDeclaredMethod("openOn", ForwardRequest.class, ExecutionControl.class, ChannelLease.class);
-        openOn.setAccessible(true);
-
         try (AdapterFixture adapter = AdapterFixture.start(AdapterFixture.defaultSettings())) {
             ChannelOpening opening = new ChannelOpening(noopScheduler(), FIXED_CLOCK);
             MinaRemoteForwarder fwd = new MinaRemoteForwarder(adapter.pool(), opening, noopScheduler(), Runnable::run, FIXED_CLOCK);
@@ -252,36 +242,34 @@ class ForwardBoundaryTest {
             CancelSource cancelled = new CancelSource();
             cancelled.cancel();
             TestChannelLeases.Handle hCancel = TestChannelLeases.create(stubSession(true, false, null, null), false, 3, FIXED_CLOCK);
-            assertThat(openOn.invoke(fwd, req, new ExecutionControl(cancelled, () -> { }), hCancel.lease()))
+            assertThat(fwd.openOn(req, new ExecutionControl(cancelled, () -> { }), hCancel.lease()))
                 .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CANCELLED));
 
             TestChannelLeases.Handle hCreateLive = TestChannelLeases.create(stubSession(true, false, null, new IOException("no ch")), false, 3, FIXED_CLOCK);
-            assertThat(openOn.invoke(fwd, req, new ExecutionControl(new CancelSource(), () -> { }), hCreateLive.lease()))
+            assertThat(fwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hCreateLive.lease()))
                 .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
 
             TestChannelLeases.Handle hCreateDead = TestChannelLeases.create(stubSession(false, false, null, new IOException("dead")), false, 3, FIXED_CLOCK);
-            assertThat(openOn.invoke(fwd, req, new ExecutionControl(new CancelSource(), () -> { }), hCreateDead.lease()))
+            assertThat(fwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hCreateDead.lease()))
                 .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.TRANSPORT_LOST));
             assertThat(hCreateDead.retired()).isTrue();
 
             ChannelDirectTcpip openFailsCh = stubDirectChannel(true, new IOException("write fail"));
             TestChannelLeases.Handle hOpenFail = TestChannelLeases.create(stubSession(true, false, openFailsCh, null), false, 3, FIXED_CLOCK);
-            assertThat(openOn.invoke(fwd, req, new ExecutionControl(new CancelSource(), () -> { }), hOpenFail.lease()))
+            assertThat(fwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hOpenFail.lease()))
                 .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
 
             MinaRemoteForwarder rejectingFwd = new MinaRemoteForwarder(adapter.pool(), opening, noopScheduler(),
                 task -> { throw new RejectedExecutionException("busy"); }, FIXED_CLOCK);
             ChannelDirectTcpip okCh = stubDirectChannel(true, null);
             TestChannelLeases.Handle hStartFail = TestChannelLeases.create(stubSession(true, false, okCh, null), false, 3, FIXED_CLOCK);
-            assertThat(openOn.invoke(rejectingFwd, req, new ExecutionControl(new CancelSource(), () -> { }), hStartFail.lease()))
+            assertThat(rejectingFwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hStartFail.lease()))
                 .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.LOCAL_IO_FAILED));
 
-            Method closeQuietly = MinaRemoteForwarder.class.getDeclaredMethod("closeQuietly", ServerSocket.class);
-            closeQuietly.setAccessible(true);
             ServerSocket failingClose = new ServerSocket(0) {
                 @Override public void close() throws IOException { throw new IOException("close fail"); }
             };
-            closeQuietly.invoke(null, failingClose);
+            MinaRemoteForwarder.closeQuietly(failingClose);
         }
     }
 }

@@ -46,6 +46,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     /** The characters an unquoted word may not contain: quoting, expansion, grouping, redirection, call and comment syntax. */
     private static final String UNQUOTED_FORBIDDEN = "'\"`$@(){}[],&<>#~";
     private static final String STOP_PARSING = "--%";
+    private static final Pattern PSDRIVE_OR_PROVIDER = Pattern.compile("^[A-Za-z0-9_.+-]{2,}:");
 
     /** PowerShell parameters that redirect output to files or run arbitrary code on non-module executables. */
     private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
@@ -179,13 +180,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> SAFE_SHELL_INFO_FLAGS = Set.of(
         "-?", "/?", "-h", "-help", "--help", "-v", "-version", "--version"
     );
-    private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
-        "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
-        "--new-volume-script", "--info-script", "--files-from",
-        "--extract", "--get", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete",
-        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
-    );
-    private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
     /** Read-only certutil.exe verbs; all other flags/verbs (-encodehex, -addstore, -delstore, -importpfx, -exportpfx, -f, etc.) fail closed. */
     private static final Set<String> CERTUTIL_SAFE_VERBS = Set.of(
         "-hashfile", "/hashfile", "-verify", "/verify", "-dump", "/dump",
@@ -194,16 +188,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> CERTUTIL_SAFE_AUX_FLAGS = Set.of(
         "-v", "/v", "-user", "/user", "-enterprise", "/enterprise", "-silent", "/silent"
     );
-    private static final Set<String> TAR_SAFE_LONG_FLAGS = Set.of(
-        "--list", "--verbose", "--gzip", "--bzip2", "--xz", "--zstd", "--file", "--directory", "--numeric-owner", "--utc", "--full-time", "--version", "--help"
-    );
-    private static final Set<String> TAR_SAFE_LONG_PREFIXES = Set.of("--file=", "--directory=");
-    private static final Set<String> SORT_SAFE_LONG_FLAGS = Set.of(
-        "--reverse", "--numeric-sort", "--general-numeric-sort", "--human-numeric-sort", "--month-sort", "--version-sort", "--unique",
-        "--ignore-case", "--ignore-leading-blanks", "--dictionary-order", "--stable", "--check", "--merge", "--key", "--field-separator",
-        "--zero-terminated", "--version", "--help"
-    );
-    private static final Set<String> SORT_SAFE_LONG_PREFIXES = Set.of("--key=", "--field-separator=", "--check=");
+    private static final SharedCommandUtilityRules UTILITY_RULES = new SharedCommandUtilityRules();
 
     @Override
     public CommandLineAnalysis analyze(CommandText command) {
@@ -261,7 +246,9 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         Reading read() {
             boolean complete = true;
             try {
-                if (!withinLimit() || new Utf8Text(source).isBlank() || CURVED_OR_DASH.matcher(source).find() || CONTROL.matcher(source).find()) {
+                if (!withinLimit() || new Utf8Text(source).isBlank()
+                    || CURVED_OR_DASH.matcher(source).find() || CONTROL.matcher(source).find()
+                    || hasUnsafeUnicodeWhitespace(source)) {
                     throw new Unknown();
                 }
                 commands();
@@ -286,6 +273,17 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             while (at(index) == ' ' || at(index) == '\t') {
                 index++;
             }
+        }
+
+        private static boolean hasUnsafeUnicodeWhitespace(String text) {
+            for (int i = 0; i < text.length(); ) {
+                int cp = text.codePointAt(i);
+                if (cp != ' ' && (Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff')) {
+                    return true;
+                }
+                i += Character.charCount(cp);
+            }
+            return false;
         }
 
         private void commands() {
@@ -381,11 +379,11 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (WINDOWS_SHELL_EXES.contains(exe) && args.isEmpty()) {
                 throw new Unknown();
             }
-            if ("tar.exe".equals(exe) && !args.isEmpty() && !args.get(0).text().startsWith("-")) {
-                String cluster = args.get(0).text();
-                if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W')) {
-                    throw new Unknown();
-                }
+            if ("tar.exe".equals(exe) && UTILITY_RULES.isUnsafeTarArgs(argTexts(args), true)) {
+                throw new Unknown();
+            }
+            if ("sort.exe".equals(exe) && UTILITY_RULES.isUnsafeSortArgs(argTexts(args), true)) {
+                throw new Unknown();
             }
             if (isUnsafePortedUtility(exe, args)
                 || ("certutil.exe".equals(exe) && isUnsafeCertutilArgs(args))
@@ -404,16 +402,11 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 if (WINDOWS_SHELL_EXES.contains(exe) && !SAFE_SHELL_INFO_FLAGS.contains(lower)) {
                     throw new Unknown();
                 }
-                if (isUnsafePowerShellFlag(flagHead)
-                    || ("sort.exe".equals(exe) && flagHead.startsWith("/o"))) {
+                if (isUnsafePowerShellFlag(flagHead)) {
                     throw new Unknown();
                 }
                 if (!optionsEnded && "--".equals(raw)) {
                     optionsEnded = true;
-                    continue;
-                }
-                if (!optionsEnded) {
-                    checkExecutableFlag(exe, raw);
                 }
             }
         }
@@ -439,11 +432,37 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 if (!optionsEnded && !arg.quoted() && raw.startsWith("-")) {
                     String lower = raw.toLowerCase(Locale.ROOT);
                     int colon = lower.indexOf(':');
-                    String flagHead = colon > 0 ? lower.substring(0, colon) : lower;
+                    int eq = lower.indexOf('=');
+                    int sep = colon > 0 && eq > 0 ? Math.min(colon, eq) : Math.max(colon, eq);
+                    String flagHead = sep > 0 ? lower.substring(0, sep) : lower;
                     if (!allowed.contains(flagHead) && !SAFE_COMMON_PS_PARAMS.contains(flagHead)) {
                         return true;
                     }
+                    if (sep > 0 && hasPsDriveOrProviderInSemicolonList(raw.substring(sep + 1))) {
+                        return true;
+                    }
+                    continue;
                 }
+                if (hasPsDriveOrProviderInSemicolonList(raw)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static boolean hasPsDriveOrProviderInSemicolonList(String raw) {
+            int start = 0;
+            while (start < raw.length()) {
+                int semi = raw.indexOf(';', start);
+                int end = semi < 0 ? raw.length() : semi;
+                String part = raw.substring(start, end).strip();
+                if (!part.isEmpty() && (part.contains("::") || PSDRIVE_OR_PROVIDER.matcher(part).lookingAt())) {
+                    return true;
+                }
+                if (semi < 0) {
+                    break;
+                }
+                start = semi + 1;
             }
             return false;
         }
@@ -479,7 +498,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 return true;
             }
             if ("-store".equals(verb) || "/store".equals(verb) || "-verifystore".equals(verb) || "/verifystore".equals(verb)) {
-                String storeName = positionals.get(0).trim();
+                String storeName = positionals.getFirst().trim();
                 return storeName.isEmpty() || storeName.indexOf('\\') >= 0 || storeName.indexOf('/') >= 0;
             }
             return false;
@@ -532,11 +551,16 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (startsWithUncOrDevicePrefix(trimmed)) {
                 return true;
             }
-            if (trimmed.length() >= 7 && trimmed.regionMatches(true, 0, "file://", 0, 7)) {
+            if (trimmed.length() >= 7 && trimmed.regionMatches(true, 0, "file:", 0, 5)
+                && isSlashPair(trimmed.charAt(5), trimmed.charAt(6))) {
                 return true;
             }
             int providerSep = trimmed.indexOf("::");
-            return providerSep >= 0 && startsWithUncOrDevicePrefix(trimmed.substring(providerSep + 2).trim());
+            return providerSep >= 0;
+        }
+
+        private static boolean isSlashPair(char first, char second) {
+            return (first == '/' || first == '\\') && (second == '/' || second == '\\');
         }
 
         private static boolean hasGluedShortOptionUnc(String trimmed) {
@@ -556,7 +580,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             return (c0 == '\\' || c0 == '/') && (c1 == '\\' || c1 == '/');
         }
 
-        private static boolean isUnsafeWebRequestArgs(List<Word> args) {
+        private boolean isUnsafeWebRequestArgs(List<Word> args) {
             boolean optionsEnded = false;
             int uriCount = 0;
             for (int i = 0; i < args.size(); i++) {
@@ -580,7 +604,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     }
                     continue;
                 }
-                if (!PosixCommandLineGrammar.isExplicitHttpUrl(raw)) {
+                if (!UTILITY_RULES.isExplicitHttpUrl(raw)) {
                     return true;
                 }
                 uriCount++;
@@ -588,16 +612,16 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             return uriCount != 1;
         }
 
-        private static int inspectSafeWebRequestOption(List<Word> args, int index, String raw) {
+        private int inspectSafeWebRequestOption(List<Word> args, int index, String raw) {
             String lower = raw.toLowerCase(Locale.ROOT);
             int colon = lower.indexOf(':');
             String flagHead = colon > 0 ? lower.substring(0, colon) : lower;
             String attachedVal = colon > 0 ? raw.substring(colon + 1) : null;
             if (matchesPrefix(flagHead, "-uri", 3)) {
                 if (attachedVal != null) {
-                    return PosixCommandLineGrammar.isExplicitHttpUrl(attachedVal) ? -2 : -1;
+                    return UTILITY_RULES.isExplicitHttpUrl(attachedVal) ? -2 : -1;
                 }
-                if (index + 1 >= args.size() || !PosixCommandLineGrammar.isExplicitHttpUrl(args.get(index + 1).text())) {
+                if (index + 1 >= args.size() || !UTILITY_RULES.isExplicitHttpUrl(args.get(index + 1).text())) {
                     return -1;
                 }
                 return -3;
@@ -606,9 +630,12 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 || matchesPrefix(flagHead, "-maximumredirection", 4)
                 || matchesPrefix(flagHead, "-useragent", 5)) {
                 if (attachedVal != null) {
-                    return index;
+                    return hasPsDriveOrProviderInSemicolonList(attachedVal) ? -1 : index;
                 }
-                return index + 1 < args.size() ? index + 1 : -1;
+                if (index + 1 >= args.size()) {
+                    return -1;
+                }
+                return hasPsDriveOrProviderInSemicolonList(args.get(index + 1).text()) ? -1 : index + 1;
             }
             if (attachedVal == null
                 && (matchesPrefix(flagHead, "-usebasicparsing", 5) || matchesPrefix(flagHead, "-disablekeepalive", 4))) {
@@ -617,45 +644,17 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             return -1;
         }
 
-        private static boolean isUnsafePortedUtility(String exe, List<Word> args) {
+        private boolean isUnsafePortedUtility(String exe, List<Word> args) {
             return switch (exe) {
-                case "git.exe" -> PosixCommandLineGrammar.isUnsafeGitArgs(argTexts(args));
+                case "git.exe" -> UTILITY_RULES.isUnsafeGitArgs(argTexts(args));
                 case "curl.exe" -> PosixCommandLineGrammar.isUnsafeCurlArgs(argTexts(args));
                 case "wget.exe" -> PosixCommandLineGrammar.isUnsafeWgetArgs(argTexts(args));
-                case "rsync.exe" -> PosixCommandLineGrammar.isUnsafeRsyncArgs(argTexts(args));
+                case "rsync.exe" -> UTILITY_RULES.isUnsafeRsyncArgs(argTexts(args), true);
                 case "uniq.exe" -> PosixCommandLineGrammar.isUnsafeUniqArgs(argTexts(args));
                 case "sed.exe" -> PosixCommandLineGrammar.isUnsafeSedArgs(argTexts(args));
                 case "find.exe" -> PosixCommandLineGrammar.isUnsafeFindArgs(argTexts(args));
                 default -> WINDOWS_AWK_EXES.contains(exe) && PosixCommandLineGrammar.isUnsafeAwkArgs(argTexts(args));
             };
-        }
-
-        private static void checkExecutableFlag(String exe, String raw) {
-            switch (exe) {
-                case "tar.exe" -> failIfUnsafe(raw, TAR_UNSAFE_FLAGS, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_PREFIXES);
-                case "sort.exe" -> failIfUnsafe(raw, SORT_UNSAFE_FLAGS, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_PREFIXES);
-                default -> {
-                    // No additional executable-specific flags.
-                }
-            }
-        }
-
-        private static void failIfUnsafe(String arg, Set<String> unsafeFlags, Set<String> safeLongExact, Set<String> safeLongPrefixes) {
-            if (matchesPosixFlag(arg, unsafeFlags) || !isAllowedLongFlag(arg, safeLongExact, safeLongPrefixes)) {
-                throw new Unknown();
-            }
-        }
-
-        private static boolean isAllowedLongFlag(String arg, Set<String> safeExact, Set<String> safePrefixes) {
-            if (!arg.startsWith("--") || safeExact.contains(arg)) {
-                return true;
-            }
-            for (String prefix : safePrefixes) {
-                if (arg.startsWith(prefix)) {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static List<String> argTexts(List<Word> args) {
@@ -690,28 +689,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
         private static boolean matchesPrefix(String flagHead, String canonicalFlag, int minLength) {
             return flagHead.length() >= minLength && canonicalFlag.startsWith(flagHead);
-        }
-
-        private static boolean matchesPosixFlag(String arg, Set<String> flags) {
-            if (flags.contains(arg)) {
-                return true;
-            }
-            int eq = arg.indexOf('=');
-            if (eq > 0 && flags.contains(arg.substring(0, eq))) {
-                return true;
-            }
-            if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
-                if (flags.contains(arg.substring(0, 2))) {
-                    return true;
-                }
-                for (int k = 1; k < arg.length(); k++) {
-                    char flag = arg.charAt(k);
-                    if (flags.contains("-" + flag)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
         }
     }
 }

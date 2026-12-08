@@ -2,12 +2,9 @@ package io.github.jaeseongs95.opermand.domain.id;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -21,12 +18,12 @@ public final class StreamDigest {
 
     private static final int STREAM_BUFFER_BYTES = 65_536;
 
-    private final DigestOutputStream stream;
+    private final MessageDigest digest;
     private long count;
 
     private StreamDigest(String algorithm) {
         try {
-            this.stream = new DigestOutputStream(OutputStream.nullOutputStream(), MessageDigest.getInstance(algorithm));
+            this.digest = MessageDigest.getInstance(algorithm);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(algorithm + " is required of every Java platform", e);
         }
@@ -51,11 +48,8 @@ public final class StreamDigest {
     /** Feeds {@code length} bytes of {@code bytes} starting at {@code offset} into this digest. */
     public StreamDigest update(byte[] bytes, int offset, int length) {
         Objects.requireNonNull(bytes, "bytes");
-        try {
-            stream.write(bytes, offset, length);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Updating digest stream", e);
-        }
+        Objects.checkFromIndexSize(offset, length, bytes.length);
+        digest.update(bytes, offset, length);
         count += length;
         return this;
     }
@@ -92,6 +86,8 @@ public final class StreamDigest {
 
     /** Finishes and resets this stream, returning raw digest bytes. */
     public byte[] finish() {
-        return stream.getMessageDigest().digest();
+        byte[] result = digest.digest();
+        count = 0L;
+        return result;
     }
 }

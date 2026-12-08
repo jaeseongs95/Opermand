@@ -58,6 +58,12 @@ final class SupervisedExecChannel extends ChannelExec {
      *
      * @return true when the request has not been written and now never will be; false when it was (or is being) written
      */
+    void markRequestStarted() {
+        synchronized (gate) {
+            requestStarted = true;
+        }
+    }
+
     boolean abandonIfNotSent() {
         synchronized (gate) {
             if (requestStarted) {
@@ -73,11 +79,13 @@ final class SupervisedExecChannel extends ChannelExec {
      * not one of the contract), or {@link ExitStatus.NoExit}. The only evidence of the end of a command: the close of the channel is none.
      */
     ExitStatus exit() {
-        Integer code = getExitStatus();
+        return parseExit(getExitStatus(), getExitSignal());
+    }
+
+    static ExitStatus parseExit(Integer code, String signal) {
         if (code != null) {
             return new ExitStatus.Exited(code);
         }
-        String signal = getExitSignal();
         if (signal == null) {
             return new ExitStatus.NoExit();
         }

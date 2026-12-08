@@ -25,12 +25,19 @@ import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.ssh.sftp.HiddenLinkProbe;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The probe for the links that a Windows SFTP server does not show (S3-RW-04): what it sends and how it reads the end of the command. What the command does on a real
@@ -125,5 +132,44 @@ class WindowsReparseProbeTest {
             .isEqualTo(new HiddenLinkProbe.NotRun(TransferFailureCause.CHANNEL_OPEN_FAILED));
         ExecutionFailure lost = new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION, ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.UNKNOWN);
         assertThat(check(new Executor(ExecutionOutcome.transportLost(lost, List.of())))).isEqualTo(new HiddenLinkProbe.NotRun(TransferFailureCause.TRANSPORT_LOST));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @DisplayName("Real WindowsReparseProbe PowerShell execution detects NTFS directory junction as Linked and regular directory as Clear")
+    void realPowerShellProbeDetectsNtfsJunction(@TempDir Path tempDir) throws IOException, InterruptedException {
+        Path realDir = Files.createDirectory(tempDir.resolve("realdir"));
+        Path normalFile = Files.writeString(realDir.resolve("normal.txt"), "ok", StandardCharsets.UTF_8);
+        Path junctionDir = tempDir.resolve("junctiondir");
+        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realDir.toString())
+            .redirectErrorStream(true)
+            .start();
+        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(mklink.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(mklink.exitValue()).as("mklink /J output: %s", mklinkOut).isZero();
+        try {
+            RemoteExecutor localPowershellExecutor = (request, sink, control) -> {
+                try {
+                    Process ps = new ProcessBuilder("cmd.exe", "/c", request.command().commandLine())
+                        .redirectErrorStream(true)
+                        .start();
+                    ps.getOutputStream().write(request.command().stdin().bytes());
+                    ps.getOutputStream().close();
+                    assertThat(ps.waitFor(20, TimeUnit.SECONDS)).isTrue();
+                    return new ExecutionReport(ExecutionOutcome.exited(ps.exitValue(), List.of()), ExecutionTimeline.empty());
+                } catch (IOException | InterruptedException e) {
+                    throw new AssertionError("Failed executing local WindowsReparseProbe script", e);
+                }
+            };
+            WindowsReparseProbe realProbe = new WindowsReparseProbe(new WindowsCommandWrapper(new RemoteScripts()), localPowershellExecutor);
+            ExecutionControl control = new ExecutionControl(new CancelSource(), () -> { });
+
+            assertThat(realProbe.check(TARGET, new WindowsRemotePath(junctionDir.resolve("x.bin").toString()), TransferLimits.defaults(), control))
+                .isEqualTo(new HiddenLinkProbe.Linked());
+            assertThat(realProbe.check(TARGET, new WindowsRemotePath(normalFile.toString()), TransferLimits.defaults(), control))
+                .isEqualTo(new HiddenLinkProbe.Clear());
+        } finally {
+            Files.deleteIfExists(junctionDir);
+        }
     }
 }
