@@ -79,8 +79,15 @@ public class RequestAdmission {
         try {
             scheduled = scheduler.schedule(() -> leave(waiter, CapacityErrorCode.REQUEST_QUEUE_TIMEOUT), waiter.deadline);
         } catch (RuntimeException ex) {
+            boolean removed;
             synchronized (lock) {
-                queue.remove(waiter);
+                removed = queue.remove(waiter);
+                if (removed) {
+                    waiter.done = true;
+                }
+            }
+            if (!removed) {
+                waiter.future.thenAccept(AdmissionTicket::release);
             }
             throw ex;
         }

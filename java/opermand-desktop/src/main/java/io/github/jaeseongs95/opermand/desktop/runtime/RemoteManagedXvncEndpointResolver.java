@@ -357,8 +357,9 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             Locale.ROOT,
             "sh -c 'command -v Xvnc >/dev/null 2>&1 || exit 127; "
                 + "command -v vncpasswd >/dev/null 2>&1 || exit 126; "
-                + "[ -d /tmp ] && [ ! -L /tmp ] && [ -w /tmp ] || { echo \"Remote /tmp must be a writable non-symlink directory.\" >&2; exit 1; }; "
-                + "if [ -e /tmp/.X11-unix ]; then [ -d /tmp/.X11-unix ] && [ ! -L /tmp/.X11-unix ] || { echo \"Remote /tmp/.X11-unix must be a non-symlink directory.\" >&2; exit 1; }; fi; "
+                + "[ ! -L /tmp ] && [ -d /tmp ] && [ -w /tmp ] || { echo \"Remote /tmp must be a writable non-symlink directory.\" >&2; exit 1; }; "
+                + "if [ -L /tmp/.X11-unix ]; then echo \"Remote /tmp/.X11-unix must not be a symbolic link.\" >&2; exit 1; fi; "
+                + "if [ -e /tmp/.X11-unix ]; then [ -d /tmp/.X11-unix ] && [ -k /tmp/.X11-unix ] && [ -w /tmp/.X11-unix ] || { echo \"Remote /tmp/.X11-unix must be a writable sticky directory.\" >&2; exit 1; }; fi; "
                 + "IFS= read -r vncpw || exit 1; "
                 + "umask 077; pwdir=$(mktemp -d \"/tmp/.opermand-vnc-XXXXXX\") || exit 1; "
                 + "chmod 700 \"$pwdir\" || { rm -rf \"$pwdir\"; exit 1; }; "

@@ -41,10 +41,8 @@ class ExpiryTimersTest {
     void rearmCancelsPreviousAndExplicitCancelClearsTimer() {
         TaskScheduler scheduler = mock(TaskScheduler.class);
         OperationExpiry expiry = mock(OperationExpiry.class);
-        @SuppressWarnings("unchecked")
-        ScheduledFuture<?> f1 = mock(ScheduledFuture.class);
-        @SuppressWarnings("unchecked")
-        ScheduledFuture<?> f2 = mock(ScheduledFuture.class);
+        ScheduledFuture<?> f1 = mock();
+        ScheduledFuture<?> f2 = mock();
         AtomicReference<Runnable> capturedTask = new AtomicReference<>();
         when(scheduler.schedule(any(Runnable.class), any(Instant.class)))
             .thenAnswer(inv -> {

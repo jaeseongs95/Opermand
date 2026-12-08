@@ -205,6 +205,40 @@ class StagedFileServiceTest {
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
+
+        // Cross-purpose collision: an existing TRANSFER artifact sharing (owner, operationKey, fileName, sizeBytes, expectedSha256)
+        // must be refused with OPERATION_KEY_CONFLICT rather than failing with ClassCastException.
+        ArtifactSpec transferSpec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L,
+            new ArtifactOrigin.Transfer(OWNER, new RequestKey(OP_KEY)),
+            new ArtifactDestination.Assigned(REMOTE_PATH, TARGET.target().id(), TARGET.revision(),
+                io.github.jaeseongs95.opermand.app.artifact.BindingKind.BOUND),
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE,
+            Duration.ofMinutes(15), PAYLOAD_DIGEST);
+        ArtifactRecord transferRow = new ArtifactRecord(COPY_ID, transferSpec, ArtifactState.STAGING, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(),
+            new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.findStagedByKey(OWNER, OP_KEY)).thenReturn(Optional.of(transferRow));
+        assertThatThrownBy(() -> service.begin(OWNER, OP_KEY, FILE_NAME, 5L, PAYLOAD_DIGEST))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
+
+        // Concurrent reserve conflict: when reserve hits OPERATION_KEY_CONFLICT, re-read resolves matching staged retry
+        // or rejects cross-purpose transfer / missing staged record cleanly with OPERATION_KEY_CONFLICT.
+        when(registry.findStagedByKey(OWNER, OP_KEY))
+            .thenReturn(Optional.empty())
+            .thenReturn(Optional.of(staging));
+        when(registry.reserve(any(), any(), any())).thenThrow(new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThat(service.begin(OWNER, OP_KEY, FILE_NAME, 5L, PAYLOAD_DIGEST))
+            .isEqualTo(new StagedBegin.Begun(ART_UUID));
+
+        when(registry.findStagedByKey(OWNER, OP_KEY))
+            .thenReturn(Optional.empty())
+            .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.begin(OWNER, OP_KEY, FILE_NAME, 5L, PAYLOAD_DIGEST))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
     }
 
     @Test

@@ -472,11 +472,35 @@ class RemoteManagedXvncEndpointResolverTest {
             currentTarget.target(), currentTarget.revision(), "sess-ok", new CancelSource()
         );
         assertThat(ep.rfbPort()).isEqualTo(5930);
-        assertThat(cmds.getFirst())
-            .contains("[ -d /tmp ] && [ ! -L /tmp ]")
-            .contains("[ -d /tmp/.X11-unix ] && [ ! -L /tmp/.X11-unix ]")
+        String launchScript = cmds.getFirst();
+        assertThat(launchScript)
+            .contains("[ ! -L /tmp ] && [ -d /tmp ] && [ -w /tmp ]")
+            .contains("if [ -L /tmp/.X11-unix ]; then echo \"Remote /tmp/.X11-unix must not be a symbolic link.\" >&2; exit 1; fi;")
+            .contains("if [ -e /tmp/.X11-unix ]; then [ -d /tmp/.X11-unix ] && [ -k /tmp/.X11-unix ] && [ -w /tmp/.X11-unix ]")
             .contains("\"/tmp/.opermand-vnc-XXXXXX\"")
             .doesNotContain("${TMPDIR");
+        // lstat symlink rejection must appear strictly before stat-based existence test (-e) so dangling symlinks cannot bypass it
+        assertThat(launchScript.indexOf("if [ -L /tmp/.X11-unix ]"))
+            .isLessThan(launchScript.indexOf("if [ -e /tmp/.X11-unix ]"));
+
+        // Rejection details for dangling symlink, non-sticky, and non-writable /tmp/.X11-unix propagate as X11 preflight failures
+        for (String expectedStderr : List.of(
+            "Remote /tmp/.X11-unix must not be a symbolic link.",
+            "Remote /tmp/.X11-unix must be a writable sticky directory."
+        )) {
+            DesktopFailureException preflightFailure = assertError(
+                currentTarget,
+                id -> new TargetLookup.Found(currentTarget),
+                settings,
+                (req, sink, ctrl) -> {
+                    sink.accept(new StreamFrame(StreamKind.STDERR, (expectedStderr + "\n").getBytes(StandardCharsets.UTF_8)));
+                    return exitReport(1);
+                },
+                DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE,
+                "DESKTOP_XVNC_START_FAILED"
+            );
+            assertThat(preflightFailure.diagnosticMessage()).contains(expectedStderr);
+        }
 
         // Release still executes remote teardown when target is disabled
         RemoteManagedXvncEndpointResolver disabledRelease = new RemoteManagedXvncEndpointResolver(

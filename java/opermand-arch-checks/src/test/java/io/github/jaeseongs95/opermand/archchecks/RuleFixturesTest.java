@@ -253,7 +253,8 @@ class RuleFixturesTest {
     @DisplayName("A-MCP-TOOL catches misplaced, misnamed, non-final McpTool and direct Sync/AsyncToolSpecification construction outside registrars")
     void a_mcpTool() {
         assertFlagsAndSparesCleanClasses(PortalRules.mcpTools(S3_TABLE),
-            "MisplacedMcpTool", "MutableSampleMcpTool", "BadNamedTool", "DirectSyncToolSpecCaller");
+            "MisplacedMcpTool", "MutableSampleMcpTool", "BadNamedTool",
+            "DirectSyncToolSpecConstructorCaller", "DirectAsyncToolSpecCaller");
     }
 
     @Test

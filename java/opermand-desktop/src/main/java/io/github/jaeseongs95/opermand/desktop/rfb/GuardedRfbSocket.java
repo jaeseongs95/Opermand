@@ -18,14 +18,17 @@ import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 
 /**
- * Inspects and constrains the RFB wire handshake prior to delegating to the Vernacular client,
- * rejecting unauthenticated {@code SecurityType.NONE} negotiation when disallowed and blocking
- * oversized failure reasons, server names, or framebuffers before memory allocation occurs.
+ * Inspects and constrains the full RFB wire protocol prior to delegating bytes to the Vernacular client,
+ * rejecting disallowed or unsupported security types and blocking oversized handshake headers,
+ * framebuffer resize pseudo-encodings, compressed rectangles, or clipboard payloads before memory allocation occurs.
  */
 final class GuardedRfbSocket extends Socket {
 
     static final int MAX_RFB_REASON_BYTES = 4096;
     static final int MAX_RFB_SERVER_NAME_BYTES = 4096;
+    static final int MAX_SERVER_CUT_TEXT_BYTES = 1_048_576;
+    static final int MAX_ZLIB_RECT_BYTES = 16_777_216;
+    static final int MAX_RRE_SUBRECTS = 1_048_576;
 
     private static final int BANNER_LENGTH = 12;
     private static final int SECURITY_TYPE_FAILED = 0;
@@ -34,6 +37,34 @@ final class GuardedRfbSocket extends Socket {
     private static final int VNC_CHALLENGE_LENGTH = 16;
     private static final int SERVER_INIT_HEADER_LENGTH = 24;
 
+    private static final int MSG_FRAMEBUFFER_UPDATE = 0;
+    private static final int MSG_SET_COLOUR_MAP_ENTRIES = 1;
+    private static final int MSG_BELL = 2;
+    private static final int MSG_SERVER_CUT_TEXT = 3;
+
+    private static final int ENC_RAW = 0;
+    private static final int ENC_COPYRECT = 1;
+    private static final int ENC_RRE = 2;
+    private static final int ENC_HEXTILE = 5;
+    private static final int ENC_ZLIB = 6;
+    private static final int ENC_DESKTOP_SIZE = -223;
+    private static final int ENC_CURSOR = -239;
+    private static final int ENC_EXTENDED_DESKTOP_SIZE = -308;
+
+    private static final int HEXTILE_RAW = 1;
+    private static final int HEXTILE_BACKGROUND = 2;
+    private static final int HEXTILE_FOREGROUND = 4;
+    private static final int HEXTILE_ANY_SUBRECTS = 8;
+    private static final int HEXTILE_SUBRECTS_COLOURED = 16;
+
+    private static final int CLIENT_MSG_SET_PIXEL_FORMAT = 0;
+    private static final int CLIENT_MSG_SET_ENCODINGS = 2;
+    private static final int CLIENT_MSG_FB_UPDATE_REQUEST = 3;
+    private static final int CLIENT_MSG_KEY_EVENT = 4;
+    private static final int CLIENT_MSG_POINTER_EVENT = 5;
+    private static final int CLIENT_MSG_CUT_TEXT = 6;
+    private static final int CLIENT_MSG_SET_DESKTOP_SIZE = 251;
+
     private enum Phase {
         SERVER_BANNER,
         SECURITY_NEGOTIATION,
@@ -41,7 +72,21 @@ final class GuardedRfbSocket extends Socket {
         VNC_AUTH_CHALLENGE,
         SECURITY_RESULT,
         SERVER_INIT,
-        PASSTHROUGH
+        SERVER_MESSAGE,
+        FB_RECT_HEADER,
+        HEXTILE_TILE,
+        STREAM_BYTES,
+        TERMINAL_EOF
+    }
+
+    private enum OutPhase {
+        CLIENT_BANNER,
+        AWAIT_SECURITY_CHOICE,
+        VNC_AUTH_RESPONSE,
+        CLIENT_INIT,
+        CLIENT_MESSAGE_HEADER,
+        CLIENT_MESSAGE_BODY,
+        UNTRACKED
     }
 
     static final class RfbGuardException extends IOException {
@@ -67,6 +112,7 @@ final class GuardedRfbSocket extends Socket {
     private final GuardedOutputStream guardedOut;
 
     private volatile int clientMinorVersion = -1;
+    private volatile int bytesPerPixel = 4;
 
     GuardedRfbSocket(
         Socket delegate,
@@ -162,9 +208,43 @@ final class GuardedRfbSocket extends Socket {
         delegate.shutdownOutput();
     }
 
+    private void updateBytesPerPixel(int bitsPerPixel) {
+        if (bitsPerPixel == 8 || bitsPerPixel == 16 || bitsPerPixel == 32) {
+            this.bytesPerPixel = bitsPerPixel / 8;
+        }
+    }
+
     private RfbGuardException authRejected(String detail) {
         return new RfbGuardException(
             classifier.classify(DesktopErrorCode.DESKTOP_AUTH_FAILED, false, ExecutionAttempt.UNKNOWN, ""),
+            detail
+        );
+    }
+
+    private RfbGuardException unsupportedSecurity(String detail) {
+        return new RfbGuardException(
+            classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_SECURITY, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
+            detail
+        );
+    }
+
+    private RfbGuardException unsupportedProtocolVersion(String detail) {
+        return new RfbGuardException(
+            classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_RFB_VERSION, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
+            detail
+        );
+    }
+
+    private RfbGuardException unsupportedMessage(String detail) {
+        return new RfbGuardException(
+            classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_MESSAGE, false, ExecutionAttempt.UNKNOWN, ""),
+            detail
+        );
+    }
+
+    private RfbGuardException unsupportedEncoding(String detail) {
+        return new RfbGuardException(
+            classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_ENCODING, false, ExecutionAttempt.UNKNOWN, ""),
             detail
         );
     }
@@ -202,6 +282,18 @@ final class GuardedRfbSocket extends Socket {
         private int pendingOffset;
         private int pendingLength;
 
+        private long remainingStreamBytes;
+        private Phase nextPhaseAfterStream = Phase.TERMINAL_EOF;
+        private int remainingRectangles;
+
+        private int hextileRectWidth;
+        private int hextileRectHeight;
+        private int hextileTilesX;
+        private int hextileTilesY;
+        private int hextileTileX;
+        private int hextileTileY;
+        private Phase hextileAfterRect = Phase.SERVER_MESSAGE;
+
         GuardedInputStream(InputStream raw) {
             this.raw = raw;
         }
@@ -219,25 +311,37 @@ final class GuardedRfbSocket extends Socket {
             if (len == 0) {
                 return 0;
             }
-            if (pendingOffset < pendingLength) {
-                int copy = Math.min(len, pendingLength - pendingOffset);
-                System.arraycopy(pending, pendingOffset, b, off, copy);
-                pendingOffset += copy;
-                return copy;
+            while (true) {
+                if (pendingOffset < pendingLength) {
+                    int copy = Math.min(len, pendingLength - pendingOffset);
+                    System.arraycopy(pending, pendingOffset, b, off, copy);
+                    pendingOffset += copy;
+                    return copy;
+                }
+                if (phase == Phase.STREAM_BYTES) {
+                    if (remainingStreamBytes == 0L) {
+                        phase = nextPhaseAfterStream;
+                        continue;
+                    }
+                    int toRead = (int) Math.min(len, remainingStreamBytes);
+                    int n = raw.read(b, off, toRead);
+                    if (n < 0) {
+                        if (nextPhaseAfterStream == Phase.TERMINAL_EOF) {
+                            phase = Phase.TERMINAL_EOF;
+                            return -1;
+                        }
+                        throw new EOFException("Unexpected EOF while streaming RFB payload");
+                    }
+                    remainingStreamBytes -= n;
+                    if (remainingStreamBytes == 0L) {
+                        phase = nextPhaseAfterStream;
+                    }
+                    return n;
+                }
+                if (!fillNextPhaseBuffer()) {
+                    return -1;
+                }
             }
-            if (phase == Phase.PASSTHROUGH) {
-                return raw.read(b, off, len);
-            }
-            if (!fillNextPhaseBuffer()) {
-                return -1;
-            }
-            if (phase == Phase.PASSTHROUGH && pendingOffset >= pendingLength) {
-                return raw.read(b, off, len);
-            }
-            int copy = Math.min(len, pendingLength - pendingOffset);
-            System.arraycopy(pending, pendingOffset, b, off, copy);
-            pendingOffset += copy;
-            return copy;
         }
 
         private boolean fillNextPhaseBuffer() throws IOException {
@@ -248,7 +352,11 @@ final class GuardedRfbSocket extends Socket {
                 case VNC_AUTH_CHALLENGE -> readVncAuthChallenge();
                 case SECURITY_RESULT -> readSecurityResult();
                 case SERVER_INIT -> readServerInit();
-                case PASSTHROUGH -> false;
+                case SERVER_MESSAGE -> readServerMessage();
+                case FB_RECT_HEADER -> readFramebufferRectHeader();
+                case HEXTILE_TILE -> readHextileTile();
+                case STREAM_BYTES -> true;
+                case TERMINAL_EOF -> false;
             };
         }
 
@@ -265,8 +373,7 @@ final class GuardedRfbSocket extends Socket {
         private boolean readSecurityNegotiation() throws IOException {
             int minor = clientMinorVersion;
             if (minor < 0) {
-                phase = Phase.PASSTHROUGH;
-                return false;
+                throw unsupportedProtocolVersion("Unsupported RFB client protocol version");
             }
             if (minor == 3) {
                 byte[] typeBytes = readExact(4);
@@ -281,21 +388,25 @@ final class GuardedRfbSocket extends Socket {
                     System.arraycopy(typeBytes, 0, combined, 0, 4);
                     System.arraycopy(reasonHeader, 0, combined, 4, 4);
                     stage(combined);
-                    phase = Phase.PASSTHROUGH;
+                    enterStream(reasonLen, Phase.TERMINAL_EOF);
                     return true;
                 }
-                if (secType == SECURITY_TYPE_NONE && !allowNoneSecurity) {
-                    throw authRejected("RFB SecurityType NONE is disabled by policy");
-                }
-                stage(typeBytes);
                 if (secType == SECURITY_TYPE_NONE) {
+                    if (!allowNoneSecurity) {
+                        throw authRejected("RFB SecurityType NONE is disabled by policy");
+                    }
+                    stage(typeBytes);
+                    guardedOut.enterClientInit();
                     phase = Phase.SERVER_INIT;
-                } else if (secType == SECURITY_TYPE_VNC_AUTH) {
-                    phase = Phase.VNC_AUTH_CHALLENGE;
-                } else {
-                    phase = Phase.PASSTHROUGH;
+                    return true;
                 }
-                return true;
+                if (secType == SECURITY_TYPE_VNC_AUTH) {
+                    stage(typeBytes);
+                    guardedOut.enterVncAuthResponse();
+                    phase = Phase.VNC_AUTH_CHALLENGE;
+                    return true;
+                }
+                throw unsupportedSecurity("RFB security type is not supported by guard policy");
             }
 
             // RFB 3.7 or 3.8
@@ -311,21 +422,32 @@ final class GuardedRfbSocket extends Socket {
                 combined[0] = 0;
                 System.arraycopy(reasonHeader, 0, combined, 1, 4);
                 stage(combined);
-                phase = Phase.PASSTHROUGH;
+                enterStream(reasonLen, Phase.TERMINAL_EOF);
                 return true;
             }
             byte[] types = readExact(count);
             ByteArrayOutputStream filtered = new ByteArrayOutputStream(count);
+            boolean sawNone = false;
+            boolean sawOther = false;
             for (byte t : types) {
                 int unsignedType = t & 0xFF;
-                if (unsignedType == SECURITY_TYPE_NONE && !allowNoneSecurity) {
-                    continue;
+                if (unsignedType == SECURITY_TYPE_NONE) {
+                    sawNone = true;
+                    if (allowNoneSecurity) {
+                        filtered.write(unsignedType);
+                    }
+                } else if (unsignedType == SECURITY_TYPE_VNC_AUTH) {
+                    filtered.write(unsignedType);
+                } else {
+                    sawOther = true;
                 }
-                filtered.write(unsignedType);
             }
             byte[] allowedTypes = filtered.toByteArray();
             if (allowedTypes.length == 0) {
-                throw authRejected("RFB server offered only unauthenticated SecurityType NONE");
+                if (sawNone && !sawOther) {
+                    throw authRejected("RFB server offered only unauthenticated SecurityType NONE");
+                }
+                throw unsupportedSecurity("RFB server offered no supported security types");
             }
             byte[] packet = new byte[1 + allowedTypes.length];
             packet[0] = (byte) allowedTypes.length;
@@ -336,13 +458,22 @@ final class GuardedRfbSocket extends Socket {
             return true;
         }
 
-        private void onClientSecurityChoice(int minor, int choice) {
+        private void onClientSecurityChoice(int minor, int choice) throws IOException {
             if (choice == SECURITY_TYPE_NONE) {
-                phase = minor >= 8 ? Phase.SECURITY_RESULT : Phase.SERVER_INIT;
+                if (!allowNoneSecurity) {
+                    throw authRejected("RFB client attempted disallowed SecurityType NONE");
+                }
+                if (minor >= 8) {
+                    phase = Phase.SECURITY_RESULT;
+                } else {
+                    guardedOut.enterClientInit();
+                    phase = Phase.SERVER_INIT;
+                }
             } else if (choice == SECURITY_TYPE_VNC_AUTH) {
+                guardedOut.enterVncAuthResponse();
                 phase = Phase.VNC_AUTH_CHALLENGE;
             } else {
-                phase = Phase.PASSTHROUGH;
+                throw unsupportedSecurity("RFB client attempted unsupported security type");
             }
         }
 
@@ -358,6 +489,7 @@ final class GuardedRfbSocket extends Socket {
             int status = readIntBigEndian(resultBuf, 0);
             if (status == 0) {
                 stage(resultBuf);
+                guardedOut.enterClientInit();
                 phase = Phase.SERVER_INIT;
                 return true;
             }
@@ -371,11 +503,11 @@ final class GuardedRfbSocket extends Socket {
                 System.arraycopy(resultBuf, 0, combined, 0, 4);
                 System.arraycopy(reasonHeader, 0, combined, 4, 4);
                 stage(combined);
-                phase = Phase.PASSTHROUGH;
+                enterStream(reasonLen, Phase.TERMINAL_EOF);
                 return true;
             }
             stage(resultBuf);
-            phase = Phase.PASSTHROUGH;
+            phase = Phase.TERMINAL_EOF;
             return true;
         }
 
@@ -387,13 +519,224 @@ final class GuardedRfbSocket extends Socket {
             if (width <= 0 || height <= 0 || pixels > maxPixels) {
                 throw frameLimitExceeded("RFB framebuffer dimensions exceed allowed maxPixels");
             }
+            updateBytesPerPixel(header[4] & 0xFF);
             long nameLength = Integer.toUnsignedLong(readIntBigEndian(header, 20));
             if (nameLength > MAX_RFB_SERVER_NAME_BYTES) {
                 throw invalidMessage("RFB desktop name length exceeds maximum allowed size");
             }
             stage(header);
-            phase = Phase.PASSTHROUGH;
+            enterStream(nameLength, Phase.SERVER_MESSAGE);
             return true;
+        }
+
+        private boolean readServerMessage() throws IOException {
+            int msgType = raw.read();
+            if (msgType < 0) {
+                return false;
+            }
+            return switch (msgType) {
+                case MSG_FRAMEBUFFER_UPDATE -> {
+                    byte[] rest = readExact(3);
+                    int numRectangles = readUnsignedShortBigEndian(rest, 1);
+                    stage(new byte[]{(byte) msgType, rest[0], rest[1], rest[2]});
+                    remainingRectangles = numRectangles;
+                    phase = numRectangles > 0 ? Phase.FB_RECT_HEADER : Phase.SERVER_MESSAGE;
+                    yield true;
+                }
+                case MSG_SET_COLOUR_MAP_ENTRIES -> {
+                    byte[] rest = readExact(5);
+                    int numColours = readUnsignedShortBigEndian(rest, 3);
+                    stage(new byte[]{(byte) msgType, rest[0], rest[1], rest[2], rest[3], rest[4]});
+                    enterStream(6L * numColours, Phase.SERVER_MESSAGE);
+                    yield true;
+                }
+                case MSG_BELL -> {
+                    stage(new byte[]{(byte) msgType});
+                    phase = Phase.SERVER_MESSAGE;
+                    yield true;
+                }
+                case MSG_SERVER_CUT_TEXT -> {
+                    byte[] rest = readExact(7);
+                    int length = readIntBigEndian(rest, 3);
+                    if (length < 0 || length > MAX_SERVER_CUT_TEXT_BYTES) {
+                        throw invalidMessage("RFB ServerCutText length is negative or exceeds maximum allowed size");
+                    }
+                    byte[] header = new byte[8];
+                    header[0] = (byte) msgType;
+                    System.arraycopy(rest, 0, header, 1, 7);
+                    stage(header);
+                    enterStream(length, Phase.SERVER_MESSAGE);
+                    yield true;
+                }
+                default -> throw unsupportedMessage("Unsupported RFB server message type: " + msgType);
+            };
+        }
+
+        private boolean readFramebufferRectHeader() throws IOException {
+            byte[] header = readExact(12);
+            int width = readUnsignedShortBigEndian(header, 4);
+            int height = readUnsignedShortBigEndian(header, 6);
+            int encoding = readIntBigEndian(header, 8);
+            remainingRectangles--;
+            Phase afterRect = remainingRectangles > 0 ? Phase.FB_RECT_HEADER : Phase.SERVER_MESSAGE;
+            long pixels = (long) width * (long) height;
+
+            return switch (encoding) {
+                case ENC_DESKTOP_SIZE -> {
+                    if (width <= 0 || height <= 0 || pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB DesktopSize dimensions exceed allowed maxPixels");
+                    }
+                    stage(header);
+                    phase = afterRect;
+                    yield true;
+                }
+                case ENC_EXTENDED_DESKTOP_SIZE -> {
+                    if (width <= 0 || height <= 0 || pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB ExtendedDesktopSize dimensions exceed allowed maxPixels");
+                    }
+                    byte[] countByte = readExact(1);
+                    int numScreens = countByte[0] & 0xFF;
+                    byte[] combined = new byte[13];
+                    System.arraycopy(header, 0, combined, 0, 12);
+                    combined[12] = countByte[0];
+                    stage(combined);
+                    enterStream(3L + 16L * numScreens, afterRect);
+                    yield true;
+                }
+                case ENC_RAW -> {
+                    if (pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB Raw rectangle dimensions exceed allowed maxPixels");
+                    }
+                    stage(header);
+                    enterStream(pixels * bytesPerPixel, afterRect);
+                    yield true;
+                }
+                case ENC_COPYRECT -> {
+                    if (pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB CopyRect dimensions exceed allowed maxPixels");
+                    }
+                    stage(header);
+                    enterStream(4L, afterRect);
+                    yield true;
+                }
+                case ENC_RRE -> {
+                    if (pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB RRE rectangle dimensions exceed allowed maxPixels");
+                    }
+                    byte[] countBytes = readExact(4);
+                    int numSubrects = readIntBigEndian(countBytes, 0);
+                    if (numSubrects < 0 || numSubrects > MAX_RRE_SUBRECTS) {
+                        throw invalidMessage("RFB RRE subrectangle count is invalid or exceeds limit");
+                    }
+                    byte[] combined = new byte[16];
+                    System.arraycopy(header, 0, combined, 0, 12);
+                    System.arraycopy(countBytes, 0, combined, 12, 4);
+                    stage(combined);
+                    int bpp = bytesPerPixel;
+                    enterStream(bpp + (long) numSubrects * (bpp + 8L), afterRect);
+                    yield true;
+                }
+                case ENC_HEXTILE -> {
+                    if (pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB Hextile rectangle dimensions exceed allowed maxPixels");
+                    }
+                    stage(header);
+                    if (width == 0 || height == 0) {
+                        phase = afterRect;
+                    } else {
+                        hextileRectWidth = width;
+                        hextileRectHeight = height;
+                        hextileTilesX = (width + 15) / 16;
+                        hextileTilesY = (height + 15) / 16;
+                        hextileTileX = 0;
+                        hextileTileY = 0;
+                        hextileAfterRect = afterRect;
+                        phase = Phase.HEXTILE_TILE;
+                    }
+                    yield true;
+                }
+                case ENC_ZLIB -> {
+                    if (pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB ZLib rectangle dimensions exceed allowed maxPixels");
+                    }
+                    byte[] lenBytes = readExact(4);
+                    int compressedLen = readIntBigEndian(lenBytes, 0);
+                    if (compressedLen < 0 || compressedLen > MAX_ZLIB_RECT_BYTES) {
+                        throw invalidMessage("RFB ZLib payload length is negative or exceeds maximum allowed size");
+                    }
+                    byte[] combined = new byte[16];
+                    System.arraycopy(header, 0, combined, 0, 12);
+                    System.arraycopy(lenBytes, 0, combined, 12, 4);
+                    stage(combined);
+                    enterStream(compressedLen, afterRect);
+                    yield true;
+                }
+                case ENC_CURSOR -> {
+                    if (pixels > maxPixels) {
+                        throw frameLimitExceeded("RFB Cursor dimensions exceed allowed maxPixels");
+                    }
+                    stage(header);
+                    if (width > 0 && height > 0) {
+                        long payload = pixels * bytesPerPixel + ((width + 7L) / 8L) * height;
+                        enterStream(payload, afterRect);
+                    } else {
+                        phase = afterRect;
+                    }
+                    yield true;
+                }
+                default -> throw unsupportedEncoding("Unsupported RFB rectangle encoding: " + encoding);
+            };
+        }
+
+        private boolean readHextileTile() throws IOException {
+            int tileW = (hextileTileX == hextileTilesX - 1 && hextileRectWidth % 16 != 0)
+                ? (hextileRectWidth % 16)
+                : 16;
+            int tileH = (hextileTileY == hextileTilesY - 1 && hextileRectHeight % 16 != 0)
+                ? (hextileRectHeight % 16)
+                : 16;
+            hextileTileX++;
+            if (hextileTileX >= hextileTilesX) {
+                hextileTileX = 0;
+                hextileTileY++;
+            }
+            Phase afterTile = hextileTileY < hextileTilesY ? Phase.HEXTILE_TILE : hextileAfterRect;
+            byte[] subByte = readExact(1);
+            int subencoding = subByte[0] & 0xFF;
+            int bpp = bytesPerPixel;
+            if ((subencoding & HEXTILE_RAW) != 0) {
+                stage(subByte);
+                enterStream((long) tileW * tileH * bpp, afterTile);
+                return true;
+            }
+            int fixedLen = ((subencoding & HEXTILE_BACKGROUND) != 0 ? bpp : 0)
+                + ((subencoding & HEXTILE_FOREGROUND) != 0 ? bpp : 0);
+            if ((subencoding & HEXTILE_ANY_SUBRECTS) == 0) {
+                stage(subByte);
+                enterStream(fixedLen, afterTile);
+                return true;
+            }
+            byte[] prefixAndCount = readExact(fixedLen + 1);
+            int numSubrects = prefixAndCount[fixedLen] & 0xFF;
+            byte[] combined = new byte[1 + prefixAndCount.length];
+            combined[0] = subByte[0];
+            System.arraycopy(prefixAndCount, 0, combined, 1, prefixAndCount.length);
+            stage(combined);
+            long subrectSize = ((subencoding & HEXTILE_SUBRECTS_COLOURED) != 0 ? bpp : 0L) + 2L;
+            enterStream((long) numSubrects * subrectSize, afterTile);
+            return true;
+        }
+
+        private void enterStream(long byteCount, Phase nextPhase) {
+            if (byteCount <= 0L) {
+                this.remainingStreamBytes = 0L;
+                this.nextPhaseAfterStream = nextPhase;
+                this.phase = nextPhase;
+            } else {
+                this.remainingStreamBytes = byteCount;
+                this.nextPhaseAfterStream = nextPhase;
+                this.phase = Phase.STREAM_BYTES;
+            }
         }
 
         private byte[] readExactOrEof(int length) throws IOException {
@@ -418,7 +761,7 @@ final class GuardedRfbSocket extends Socket {
             while (total < length) {
                 int n = raw.read(buf, total, length - total);
                 if (n < 0) {
-                    throw new EOFException("Unexpected EOF while reading RFB handshake");
+                    throw new EOFException("Unexpected EOF while reading RFB protocol");
                 }
                 total += n;
             }
@@ -437,16 +780,32 @@ final class GuardedRfbSocket extends Socket {
         private final OutputStream raw;
         private final byte[] clientBannerBuf = new byte[BANNER_LENGTH];
         private int clientBannerPos;
-        private boolean awaitingSecurityChoice;
+        private volatile OutPhase outPhase = OutPhase.CLIENT_BANNER;
         private int awaitingMinor;
+        private int remainingFixedOutBytes;
+
+        private int currentClientMsgType = -1;
+        private final byte[] clientMsgHeaderBuf = new byte[20];
+        private int clientMsgHeaderPos;
+        private int clientMsgHeaderTarget;
+        private long remainingClientBodyBytes;
 
         GuardedOutputStream(OutputStream raw) {
             this.raw = raw;
         }
 
         void awaitSecuritySelection(int minor) {
-            this.awaitingSecurityChoice = true;
             this.awaitingMinor = minor;
+            this.outPhase = OutPhase.AWAIT_SECURITY_CHOICE;
+        }
+
+        void enterVncAuthResponse() {
+            this.remainingFixedOutBytes = VNC_CHALLENGE_LENGTH;
+            this.outPhase = OutPhase.VNC_AUTH_RESPONSE;
+        }
+
+        void enterClientInit() {
+            this.outPhase = OutPhase.CLIENT_INIT;
         }
 
         @Override
@@ -459,25 +818,132 @@ final class GuardedRfbSocket extends Socket {
             Objects.checkFromIndexSize(off, len, b.length);
             int idx = off;
             int remaining = len;
-            while (clientBannerPos < BANNER_LENGTH && remaining > 0) {
-                int take = Math.min(BANNER_LENGTH - clientBannerPos, remaining);
-                System.arraycopy(b, idx, clientBannerBuf, clientBannerPos, take);
-                clientBannerPos += take;
-                idx += take;
-                remaining -= take;
-                if (clientBannerPos == BANNER_LENGTH) {
-                    clientMinorVersion = parseMinorVersion(clientBannerBuf);
+            while (remaining > 0 && outPhase != OutPhase.UNTRACKED) {
+                switch (outPhase) {
+                    case CLIENT_BANNER -> {
+                        int take = Math.min(BANNER_LENGTH - clientBannerPos, remaining);
+                        System.arraycopy(b, idx, clientBannerBuf, clientBannerPos, take);
+                        clientBannerPos += take;
+                        idx += take;
+                        remaining -= take;
+                        if (clientBannerPos == BANNER_LENGTH) {
+                            clientMinorVersion = parseMinorVersion(clientBannerBuf);
+                            outPhase = OutPhase.UNTRACKED;
+                        }
+                    }
+                    case AWAIT_SECURITY_CHOICE -> {
+                        int choice = b[idx] & 0xFF;
+                        idx++;
+                        remaining--;
+                        outPhase = OutPhase.UNTRACKED;
+                        guardedIn.onClientSecurityChoice(awaitingMinor, choice);
+                    }
+                    case VNC_AUTH_RESPONSE -> {
+                        int take = Math.min(remainingFixedOutBytes, remaining);
+                        remainingFixedOutBytes -= take;
+                        idx += take;
+                        remaining -= take;
+                        if (remainingFixedOutBytes == 0) {
+                            outPhase = OutPhase.CLIENT_INIT;
+                        }
+                    }
+                    case CLIENT_INIT -> {
+                        idx++;
+                        remaining--;
+                        outPhase = OutPhase.CLIENT_MESSAGE_HEADER;
+                        currentClientMsgType = -1;
+                        clientMsgHeaderPos = 0;
+                        clientMsgHeaderTarget = 0;
+                    }
+                    case CLIENT_MESSAGE_HEADER -> {
+                        if (currentClientMsgType < 0) {
+                            currentClientMsgType = b[idx] & 0xFF;
+                            clientMsgHeaderBuf[0] = b[idx];
+                            clientMsgHeaderPos = 1;
+                            idx++;
+                            remaining--;
+                            clientMsgHeaderTarget = clientMessageHeaderLength(currentClientMsgType);
+                            if (clientMsgHeaderTarget < 0) {
+                                outPhase = OutPhase.UNTRACKED;
+                                break;
+                            }
+                        }
+                        int take = Math.min(clientMsgHeaderTarget - clientMsgHeaderPos, remaining);
+                        if (take > 0) {
+                            System.arraycopy(b, idx, clientMsgHeaderBuf, clientMsgHeaderPos, take);
+                            clientMsgHeaderPos += take;
+                            idx += take;
+                            remaining -= take;
+                        }
+                        if (clientMsgHeaderPos == clientMsgHeaderTarget) {
+                            finishClientMessageHeader();
+                        }
+                    }
+                    case CLIENT_MESSAGE_BODY -> {
+                        int take = (int) Math.min(remainingClientBodyBytes, remaining);
+                        remainingClientBodyBytes -= take;
+                        idx += take;
+                        remaining -= take;
+                        if (remainingClientBodyBytes == 0L) {
+                            resetClientMessage();
+                        }
+                    }
+                    case UNTRACKED -> remaining = 0;
                 }
-            }
-            if (awaitingSecurityChoice && remaining > 0) {
-                int choice = b[idx] & 0xFF;
-                if (choice == SECURITY_TYPE_NONE && !allowNoneSecurity) {
-                    throw authRejected("RFB client attempted disallowed SecurityType NONE");
-                }
-                awaitingSecurityChoice = false;
-                guardedIn.onClientSecurityChoice(awaitingMinor, choice);
             }
             raw.write(b, off, len);
+        }
+
+        private int clientMessageHeaderLength(int msgType) {
+            return switch (msgType) {
+                case CLIENT_MSG_SET_PIXEL_FORMAT -> 20;
+                case CLIENT_MSG_SET_ENCODINGS -> 4;
+                case CLIENT_MSG_FB_UPDATE_REQUEST -> 10;
+                case CLIENT_MSG_KEY_EVENT -> 8;
+                case CLIENT_MSG_POINTER_EVENT -> 6;
+                case CLIENT_MSG_CUT_TEXT -> 8;
+                case CLIENT_MSG_SET_DESKTOP_SIZE -> 8;
+                default -> -1;
+            };
+        }
+
+        private void finishClientMessageHeader() {
+            switch (currentClientMsgType) {
+                case CLIENT_MSG_SET_PIXEL_FORMAT -> {
+                    updateBytesPerPixel(clientMsgHeaderBuf[4] & 0xFF);
+                    resetClientMessage();
+                }
+                case CLIENT_MSG_SET_ENCODINGS -> {
+                    int count = readUnsignedShortBigEndian(clientMsgHeaderBuf, 2);
+                    enterClientBody(4L * count);
+                }
+                case CLIENT_MSG_CUT_TEXT -> {
+                    int len = readIntBigEndian(clientMsgHeaderBuf, 4);
+                    long bodyLen = len >= 0 ? len : Integer.toUnsignedLong(-len);
+                    enterClientBody(bodyLen);
+                }
+                case CLIENT_MSG_SET_DESKTOP_SIZE -> {
+                    int numScreens = clientMsgHeaderBuf[6] & 0xFF;
+                    enterClientBody(16L * numScreens);
+                }
+                default -> resetClientMessage();
+            }
+        }
+
+        private void enterClientBody(long length) {
+            if (length <= 0L) {
+                resetClientMessage();
+            } else {
+                remainingClientBodyBytes = length;
+                outPhase = OutPhase.CLIENT_MESSAGE_BODY;
+            }
+        }
+
+        private void resetClientMessage() {
+            currentClientMsgType = -1;
+            clientMsgHeaderPos = 0;
+            clientMsgHeaderTarget = 0;
+            outPhase = OutPhase.CLIENT_MESSAGE_HEADER;
         }
 
         @Override

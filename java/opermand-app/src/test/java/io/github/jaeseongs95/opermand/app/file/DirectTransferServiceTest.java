@@ -625,6 +625,22 @@ class DirectTransferServiceTest {
             .isInstanceOfSatisfying(RequestRefusedException.class,
                 ex -> assertThat(ex.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
 
+        // 1b. Cross-purpose collision: existing STAGED artifact with same (owner, operationKey, fileName, sizeBytes, digest)
+        // is refused with OPERATION_KEY_CONFLICT on direct beginUpload.
+        ArtifactRecord stagedRow = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L,
+                new ArtifactOrigin.Staged(new io.github.jaeseongs95.opermand.domain.id.ArtifactUuid(java.util.UUID.fromString("11111111-1111-4111-8111-111111111111")), OWNER, opKey.value()),
+                new ArtifactDestination.Unassigned(),
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST),
+            ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.findTransferByKey(OWNER, opKey)).thenReturn(Optional.of(stagedRow));
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
         // 2. Concurrent reserve conflict where winner is no longer present -> rethrows original conflict
         when(registry.findTransferByKey(OWNER, opKey)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,

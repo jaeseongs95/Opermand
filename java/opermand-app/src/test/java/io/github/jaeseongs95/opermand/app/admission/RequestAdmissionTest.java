@@ -233,8 +233,7 @@ class RequestAdmissionTest {
 
         java.util.concurrent.atomic.AtomicBoolean timerCancelled = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.atomic.AtomicReference<AdmissionTicket> holderRef = new java.util.concurrent.atomic.AtomicReference<>();
-        @SuppressWarnings("unchecked")
-        java.util.concurrent.ScheduledFuture<Object> mockFuture = org.mockito.Mockito.mock(java.util.concurrent.ScheduledFuture.class);
+        java.util.concurrent.ScheduledFuture<Object> mockFuture = org.mockito.Mockito.mock();
         org.mockito.Mockito.when(mockFuture.cancel(false)).thenAnswer(inv -> {
             timerCancelled.set(true);
             return true;
@@ -251,5 +250,40 @@ class RequestAdmissionTest {
         AdmissionTicket second = granted(race.acquire(new CancelSource()));
         assertThat(timerCancelled.get()).isTrue();
         second.release();
+    }
+
+    @Test
+    @DisplayName("releases active slot when scheduler throws after concurrent promotion and promotes waiting requests")
+    void releasesActiveSlotWhenSchedulerThrowsAfterConcurrentPromotion() {
+        java.util.concurrent.atomic.AtomicReference<AdmissionTicket> holderRef = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean shouldThrow = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.ScheduledFuture<Object> okFuture = org.mockito.Mockito.mock();
+        org.springframework.scheduling.TaskScheduler promoteThenThrow = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
+        org.mockito.Mockito.when(promoteThenThrow.schedule(org.mockito.ArgumentMatchers.any(Runnable.class), org.mockito.ArgumentMatchers.any(java.time.Instant.class)))
+            .thenAnswer(inv -> {
+                if (shouldThrow.getAndSet(false)) {
+                    holderRef.get().release();
+                    throw new org.springframework.core.task.TaskRejectedException("scheduler rejected after promote");
+                }
+                return okFuture;
+            });
+
+        RequestAdmission admission = new RequestAdmission(
+            new AdmissionLimits(new Capacity(1), 2, Duration.ofSeconds(10), 0),
+            promoteThenThrow,
+            Clock.fixed(java.time.Instant.parse("2026-11-17T00:00:00Z"), java.time.ZoneOffset.UTC)
+        );
+        holderRef.set(granted(admission.acquire(new CancelSource())));
+        assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(1, 0, 0, false));
+
+        assertThatThrownBy(() -> admission.acquire(new CancelSource()))
+            .isInstanceOf(org.springframework.core.task.TaskRejectedException.class);
+        assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
+
+        // Verify the slot is genuinely reusable after the rolled-back promotion
+        AdmissionTicket subsequent = granted(admission.acquire(new CancelSource()));
+        assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(1, 0, 0, false));
+        subsequent.release();
+        assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
     }
 }

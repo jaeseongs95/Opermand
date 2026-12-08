@@ -831,6 +831,56 @@ class VernacularRfbClientTest {
         }
     }
 
+    @Test
+    @DisplayName("Skips full-frame pixel array copies during idle screen updates and snapshots on demand when observe is called")
+    void skipsFullFrameCopiesDuringIdleScreenUpdatesAndSnapshotsOnDemand() throws Exception {
+        // 1. Direct callback verification: 50 idle onScreenUpdate() callbacks perform zero full-frame copies
+        VernacularRfbClient idleClient = new VernacularRfbClient(classifier, RfbSessionOptions.defaults(true));
+        com.shinyhut.vernacular.client.rendering.ImageBuffer buffer =
+            new com.shinyhut.vernacular.client.rendering.ImageBuffer(8, 6, false);
+        buffer.fillRect(0, 0, 8, 6, 0x112233);
+        for (int i = 0; i < 50; i++) {
+            idleClient.onScreenUpdate(buffer);
+        }
+        assertThat(idleClient.frameCopyCount()).isZero();
+
+        // 1b. Direct callback defense-in-depth rejects oversized ImageBuffer exceeding maxPixels
+        VernacularRfbClient cappedClient = new VernacularRfbClient(
+            classifier,
+            new RfbSessionOptions(true, 16, Duration.ofSeconds(5), Duration.ofSeconds(2))
+        );
+        cappedClient.onScreenUpdate(new com.shinyhut.vernacular.client.rendering.ImageBuffer(5, 5, false));
+        assertThat(cappedClient.isClosed()).isTrue();
+        assertThat(cappedClient.frameCopyCount()).isZero();
+
+        // 2. Live RFB session: multiple frames arriving while idle allocate zero copies until observe() runs once,
+        // and a repeated observe() without new screen updates performs no additional copy.
+        try (ScriptedRfbServer server = new ScriptedRfbServer(4, 3)) {
+            server.start();
+            CountDownLatch sent1 = new CountDownLatch(1);
+            CountDownLatch sent2 = new CountDownLatch(1);
+            CountDownLatch reqAfter2 = new CountDownLatch(1);
+            server.enqueue(new FrameDirective(4, 3, 0x112233, false, sent1, null));
+            server.enqueue(new FrameDirective(4, 3, 0x445566, false, sent2, reqAfter2));
+
+            try (RfbClientPort port = factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                VernacularRfbClient client = (VernacularRfbClient) port;
+                assertThat(sent1.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(sent2.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(reqAfter2.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(client.frameCopyCount()).isZero();
+
+                DesktopFrame firstObserve = client.observe(Duration.ofSeconds(5));
+                assertThat(readPixelRgb(firstObserve.pngBytes())).isEqualTo(0x445566);
+                assertThat(client.frameCopyCount()).isEqualTo(1L);
+
+                DesktopFrame secondObserve = client.observe(Duration.ofSeconds(5));
+                assertThat(secondObserve.pngBytes()).containsExactly(firstObserve.pngBytes());
+                assertThat(client.frameCopyCount()).isEqualTo(1L);
+            }
+        }
+    }
+
     private static int readPixelRgb(byte[] pngBytes) {
         try {
             BufferedImage img = ImageIO.read(new ByteArrayInputStream(pngBytes));

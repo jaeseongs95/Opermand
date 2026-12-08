@@ -215,7 +215,8 @@ class DesktopSessionCoordinatorTest {
     @DisplayName("Xvnc open fails preflight on 0755 /tmp with DESKTOP_XVNC_START_FAILED before creating forward; passes preflight when 1777")
     void xvncOpenFailsPreflightOnNonStickyTmp(@TempDir Path tmpDir) {
         MutableClock clock = new MutableClock(T0);
-        DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc", Toggle.ON);
         TargetSource targetSource = id -> new TargetLookup.Found(xvncTarget);
         AtomicInteger forwardCalls = new AtomicInteger();
@@ -273,7 +274,8 @@ class DesktopSessionCoordinatorTest {
     @DisplayName("close reports PARTIAL teardown and closeOwner isolates owners")
     void closeReportsPartialTeardownAndCloseOwnerIsolatesOwners(@TempDir Path tmpDir) {
         MutableClock clock = new MutableClock(T0);
-        DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target1 = resolvedRfbTarget("linux-1", 5901, Toggle.ON);
         ResolvedTarget target2 = resolvedRfbTarget("linux-2", 5902, Toggle.ON);
         TargetSource targetSource = id -> id.equals(target1.target().id())
@@ -331,7 +333,8 @@ class DesktopSessionCoordinatorTest {
     @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from start timeout (DESKTOP_START_TIMEOUT) and observe timeout (DESKTOP_TIMEOUT)")
     void separatesLeaseExpirationFromStartAndObserveTimeouts(@TempDir Path tmpDir) {
         MutableClock clock = new MutableClock(T0);
-        DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target = resolvedRfbTarget("linux-rfb", 5901, Toggle.ON);
         TargetSource targetSource = id -> new TargetLookup.Found(target);
 
@@ -386,7 +389,8 @@ class DesktopSessionCoordinatorTest {
     @DisplayName("Enforces target availability, capacity, resource busy, and stale target guards")
     void enforcesTargetAndCapacityGuards(@TempDir Path tmpDir) {
         MutableClock clock = new MutableClock(T0);
-        DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget targetA = resolvedRfbTarget("linux-a", 5901, Toggle.ON);
         ResolvedTarget targetB = resolvedRfbTarget("linux-b", 5902, Toggle.ON);
         ResolvedTarget noDesktop = resolvedNoDesktopTarget("linux-none");
@@ -536,17 +540,23 @@ class DesktopSessionCoordinatorTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_OPEN_CONFLICT));
 
         // Transport failure during observe/sendInput closes session; guard refusal -> DESKTOP_STALE_TARGET
+        InMemoryLeaseStore failLeaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService failLeaseService = new DesktopLeaseService(failLeaseStore, digester, clock);
         FakeRfbClient failingClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator failCoordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> failingClient,
+            failLeaseService, targetSource, forwarder, (h, p, o, c) -> failingClient,
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
         DesktopSessionSnapshot sFail = failCoordinator.open(OWNER_1, targetA.target().id(), targetA.revision(), new RequestKey("op-fail-client-00001"));
+        assertThat(failLeaseStore.countOpen()).isEqualTo(1L);
         failingClient.closed = true;
         assertThatThrownBy(() -> failCoordinator.status(OWNER_1, sFail.sessionId(), 1L))
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
+        assertThat(failLeaseStore.countOpen()).isZero();
+        assertThat(failLeaseStore.findBySessionId(sFail.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
 
         // Expired live session closed explicitly -> DESKTOP_EXPIRED; expired persistent lease closed -> DESKTOP_EXPIRED
         FakeRfbClient liveClient2 = new FakeRfbClient(classifier);
@@ -2413,6 +2423,299 @@ class DesktopSessionCoordinatorTest {
             allowReapFinish.countDown();
             exec5.shutdownNow();
         }
+    }
+
+    @Test
+    @DisplayName("Closes persistent DB lease on transport closed across status, observe, input, and open recovery, and expires absent overdue OPEN leases")
+    void closesPersistentLeaseOnTransportClosedAndExpiresAbsentOverdueLeases(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget rfb = resolvedRfbTarget("linux-lease-sync", 5901, Toggle.ON);
+        AtomicReference<FakeRfbClient> activeClient = new AtomicReference<>();
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService,
+            id -> new TargetLookup.Found(rfb),
+            simpleForwarder(45960),
+            (h, p, o, c) -> {
+                FakeRfbClient client = new FakeRfbClient(classifier);
+                activeClient.set(client);
+                return client;
+            },
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            testSettings(tmpDir)
+        );
+
+        // 1. Transport closed during input() closes persistent DB lease
+        DesktopSessionSnapshot s1 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-lease-input-00001"));
+        ObserveResult obs1 = coordinator.observe(OWNER_1, s1.sessionId(), s1.epoch());
+        activeClient.get().closed = true;
+        assertDesktopError(
+            () -> coordinator.input(
+                OWNER_1, s1.sessionId(), s1.epoch(), obs1.frameId(), obs1.geometryRevision(), 1L, "k1",
+                new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))
+            ),
+            DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED
+        );
+        assertThat(leaseStore.countOpen()).isZero();
+        assertThat(leaseStore.findBySessionId(s1.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+
+        // 2. Transport closed during observe() closes persistent DB lease
+        DesktopSessionSnapshot s2 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-lease-obs-0000002"));
+        activeClient.get().closed = true;
+        assertDesktopError(
+            () -> coordinator.observe(OWNER_1, s2.sessionId(), s2.epoch()),
+            DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED
+        );
+        assertThat(leaseStore.countOpen()).isZero();
+        assertThat(leaseStore.findBySessionId(s2.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+
+        // 3. Transport closed during recoverExistingSession() (duplicate open) closes persistent DB lease
+        RequestKey recoverKey = new RequestKey("op-lease-rec-0000003");
+        DesktopSessionSnapshot s3 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), recoverKey);
+        activeClient.get().closed = true;
+        assertDesktopError(
+            () -> coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), recoverKey),
+            DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED
+        );
+        assertThat(leaseStore.countOpen()).isZero();
+        assertThat(leaseStore.findBySessionId(s3.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+
+        // 4. Absent-from-memory OPEN lease whose expiresAt <= now is expired cleanly on status() and close()
+        DesktopLeaseRecord overdueForStatus = leaseService.open(
+            new RequestKey("op-absent-exp-000004"), new OwnerId(OWNER_1), rfb.target().id(), rfb.revision(),
+            DesktopLeaseBackend.RFB, Duration.ofMinutes(1)
+        );
+        DesktopLeaseRecord overdueForClose = leaseService.open(
+            new RequestKey("op-absent-exp-000005"), new OwnerId(OWNER_1), rfb.target().id(), rfb.revision(),
+            DesktopLeaseBackend.RFB, Duration.ofMinutes(1)
+        );
+        assertThat(leaseStore.countOpen()).isEqualTo(2L);
+        clock.advance(Duration.ofMinutes(2));
+
+        assertDesktopError(
+            () -> coordinator.status(OWNER_1, overdueForStatus.sessionId(), overdueForStatus.epoch()),
+            DesktopErrorCode.DESKTOP_EXPIRED
+        );
+        assertThat(leaseStore.findBySessionId(overdueForStatus.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
+
+        assertDesktopError(
+            () -> coordinator.close(OWNER_1, overdueForClose.sessionId(), overdueForClose.epoch()),
+            DesktopErrorCode.DESKTOP_EXPIRED
+        );
+        assertThat(leaseStore.findBySessionId(overdueForClose.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
+        assertThat(leaseStore.countOpen()).isZero();
+        coordinator.closeAll();
+    }
+
+    @Test
+    @DisplayName("Releases resolved Xvnc endpoint immediately when session is closed or shut down concurrently during resolveEndpoint")
+    void releasesXvncEndpointWhenClosedConcurrentlyDuringResolveEndpoint(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc-race", Toggle.ON);
+
+        CountDownLatch resolveEntered = new CountDownLatch(1);
+        CountDownLatch allowResolveReturn = new CountDownLatch(1);
+        AtomicInteger releaseCalls = new AtomicInteger();
+        DesktopSessionCoordinator.ManagedXvncEndpoint createdEndpoint = new DesktopSessionCoordinator.ManagedXvncEndpoint(
+            5925, 25, 61025L, SecretValue.of("racepass"), "/tmp/.opermand-vnc-race01"
+        );
+
+        DesktopSessionCoordinator.ManagedXvncEndpointResolver resolver = new DesktopSessionCoordinator.ManagedXvncEndpointResolver() {
+            @Override
+            public boolean performsRemoteX11Preflight() {
+                return true;
+            }
+
+            @Override
+            public int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel) {
+                return 5925;
+            }
+
+            @Override
+            public DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpoint(
+                Target target,
+                TargetRevision expectedRevision,
+                String sessionId,
+                CancelSource cancel
+            ) {
+                resolveEntered.countDown();
+                awaitLatch(allowResolveReturn);
+                return createdEndpoint;
+            }
+
+            @Override
+            public void releaseEndpoint(
+                Target target,
+                TargetRevision targetRevision,
+                DesktopSessionCoordinator.ManagedXvncEndpoint endpoint
+            ) {
+                releaseCalls.incrementAndGet();
+            }
+        };
+
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService,
+            id -> new TargetLookup.Found(xvncTarget),
+            simpleForwarder(45961),
+            (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            testSettings(tmpDir),
+            resolver
+        );
+
+        ExecutorService exec = Executors.newFixedThreadPool(1);
+        try {
+            Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                () -> coordinator.open(OWNER_1, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-xvnc-race-0000001"))
+            );
+            assertThat(resolveEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // Close all sessions while resolveEndpoint() is still in flight (managedEndpoint is still null)
+            coordinator.closeAll();
+            assertThat(releaseCalls.get()).isZero();
+
+            // Let resolveEndpoint() return; open() must notice fresh.closed under ioLock and release the endpoint
+            allowResolveReturn.countDown();
+            assertThatThrownBy(() -> openFuture.get(5, TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class)
+                .cause()
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+            assertThat(releaseCalls.get()).isEqualTo(1);
+            assertThat(leaseStore.countOpen()).isZero();
+        } finally {
+            allowResolveReturn.countDown();
+            exec.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("open() does not block on slow remote Xvnc releaseEndpoint when reaping an expired session")
+    void openDoesNotBlockOnSlowRemoteXvncTeardownOfExpiredSession(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock(T0);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc-async", Toggle.ON);
+
+        CountDownLatch releaseStarted = new CountDownLatch(1);
+        CountDownLatch unblockRelease = new CountDownLatch(1);
+        CountDownLatch releaseFinished = new CountDownLatch(1);
+        AtomicInteger portSeq = new AtomicInteger(5930);
+
+        DesktopSessionCoordinator.ManagedXvncEndpointResolver slowTeardownResolver =
+            new DesktopSessionCoordinator.ManagedXvncEndpointResolver() {
+                @Override
+                public boolean performsRemoteX11Preflight() {
+                    return true;
+                }
+
+                @Override
+                public int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel) {
+                    return portSeq.getAndIncrement();
+                }
+
+                @Override
+                public DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpoint(
+                    Target target,
+                    TargetRevision expectedRevision,
+                    String sessionId,
+                    CancelSource cancel
+                ) {
+                    int port = portSeq.getAndIncrement();
+                    return new DesktopSessionCoordinator.ManagedXvncEndpoint(
+                        port, port - 5900, 70_000L + port, SecretValue.of("asyncpw1"), "/tmp/.opermand-vnc-" + port
+                    );
+                }
+
+                @Override
+                public void releaseEndpoint(
+                    Target target,
+                    TargetRevision targetRevision,
+                    DesktopSessionCoordinator.ManagedXvncEndpoint endpoint
+                ) {
+                    releaseStarted.countDown();
+                    awaitLatch(unblockRelease);
+                    releaseFinished.countDown();
+                }
+            };
+
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService,
+            id -> new TargetLookup.Found(xvncTarget),
+            simpleForwarder(45962),
+            (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            testSettings(tmpDir),
+            slowTeardownResolver
+        );
+
+        try {
+            // Open first Xvnc session and advance clock past its absolute expiry
+            DesktopSessionSnapshot first = coordinator.open(
+                OWNER_1, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-xvnc-async-000001")
+            );
+            clock.advance(Duration.ofMinutes(20));
+
+            // A second caller's open() must evict the expired session, expire its DB lease, and return immediately
+            // WITHOUT waiting for unblockRelease on the slow remote SSH teardown!
+            DesktopSessionSnapshot second = coordinator.open(
+                OWNER_2, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-xvnc-async-000002")
+            );
+            assertThat(second.sessionId()).isNotEqualTo(first.sessionId());
+            assertThat(second.state()).isEqualTo("open");
+            assertThat(leaseStore.findBySessionId(first.sessionId()))
+                .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
+            assertThat(releaseFinished.getCount()).isEqualTo(1L);
+            assertThat(releaseStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            unblockRelease.countDown();
+            assertThat(releaseFinished.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            unblockRelease.countDown();
+            coordinator.closeAll();
+        }
+
+        // Direct lifecycle guard checks: null endpoint no-ops and post-shutdown async release skips cleanly
+        DesktopEndpointLifecycle lifecycle = new DesktopEndpointLifecycle(
+            id -> new TargetLookup.Found(xvncTarget),
+            simpleForwarder(45963),
+            (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            testSettings(tmpDir),
+            slowTeardownResolver
+        );
+        lifecycle.releaseEndpointSync(xvncTarget.target(), xvncTarget.revision(), null, "s-null");
+        lifecycle.releaseEndpointAsync(xvncTarget.target(), xvncTarget.revision(), null, "s-null");
+        lifecycle.shutdown();
+        lifecycle.releaseEndpointAsync(
+            xvncTarget.target(),
+            xvncTarget.revision(),
+            new DesktopSessionCoordinator.ManagedXvncEndpoint(5940, 40, 75940L, null, "/tmp/.opermand-vnc-shut"),
+            "s-after-shut"
+        );
     }
 
     private static RemoteForwarder simpleForwarder(int localPort) {

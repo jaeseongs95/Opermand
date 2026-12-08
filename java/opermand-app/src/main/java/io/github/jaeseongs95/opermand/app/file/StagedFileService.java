@@ -179,6 +179,9 @@ public class StagedFileService {
     }
 
     private StagedBegin sameBegin(ArtifactRecord existing, FileName fileName, long sizeBytes, Digest expectedSha256) {
+        if (!(existing.spec().origin() instanceof ArtifactOrigin.Staged staged)) {
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
+        }
         if (!existing.spec().fileName().equals(fileName) || existing.spec().sizeBytes() != sizeBytes) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
         }
@@ -194,7 +197,7 @@ public class StagedFileService {
         } else if (existing.spec().expectedSha256() != null) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
         }
-        return new StagedBegin.Begun(((ArtifactOrigin.Staged) existing.spec().origin()).publicUuid());
+        return new StagedBegin.Begun(staged.publicUuid());
     }
 
     private StagedBegin reserve(OwnerId owner, RequestKey key, FileName fileName, long sizeBytes, Digest expectedSha256) {
@@ -203,7 +206,18 @@ public class StagedFileService {
             new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE,
             times.upload(), expectedSha256);
         DiskCheck disk = DiskCheck.measure(payloads::usable);
-        ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+        ArtifactReservation reservation;
+        try {
+            reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+        } catch (RequestRefusedException conflict) {
+            if (conflict.code() == RequestErrorCode.OPERATION_KEY_CONFLICT) {
+                ArtifactRecord winner = readTx.execute(status -> registry.findStagedByKey(owner, key.value()).orElse(null));
+                if (winner != null) {
+                    return sameBegin(winner, fileName, sizeBytes, expectedSha256);
+                }
+            }
+            throw conflict;
+        }
         if (reservation instanceof ArtifactReservation.Reserved) {
             return new StagedBegin.Begun(uuid);
         }

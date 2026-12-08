@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.app.lifecycle;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -12,6 +13,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
@@ -34,24 +39,30 @@ public class MaintenanceService {
     private final MaintenanceStore store;
     private final ObjectProvider<OperationQueueView> queueViewProvider;
     private final Clock clock;
+    private final JsonMapper jsonMapper;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
     @Autowired
     public MaintenanceService(MaintenanceStore store, ObjectProvider<OperationQueueView> queueViewProvider, Clock clock,
-                              PlatformTransactionManager transactionManager) {
-        this(store, queueViewProvider, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
+                              JsonMapper jsonMapper, PlatformTransactionManager transactionManager) {
+        this(store, queueViewProvider, clock, jsonMapper, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
     public MaintenanceService(MaintenanceStore store, OperationQueueView queueView, Clock clock) {
-        this(store, fixedProvider(queueView), clock, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
+        this(store, queueView, clock, JsonMapper.shared());
+    }
+
+    public MaintenanceService(MaintenanceStore store, OperationQueueView queueView, Clock clock, JsonMapper jsonMapper) {
+        this(store, fixedProvider(queueView), clock, jsonMapper, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
     private MaintenanceService(MaintenanceStore store, ObjectProvider<OperationQueueView> queueViewProvider, Clock clock,
-                               TransactionOperations readTx, TransactionOperations writeTx) {
+                               JsonMapper jsonMapper, TransactionOperations readTx, TransactionOperations writeTx) {
         this.store = Objects.requireNonNull(store, "store");
         this.queueViewProvider = Objects.requireNonNull(queueViewProvider, "queueViewProvider");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.readTx = readTx;
         this.writeTx = writeTx;
     }
@@ -171,48 +182,52 @@ public class MaintenanceService {
         }
     }
 
-    static String encodeCounts(StateCounts counts) {
-        StringBuilder sb = new StringBuilder("{");
-        boolean first = true;
+    String encodeCounts(StateCounts counts) {
+        Map<String, Integer> ordered = new LinkedHashMap<>();
         for (OperationState state : OperationState.values()) {
             Integer val = counts.counts().get(state);
-            if (val == null) {
-                continue;
+            if (val != null) {
+                ordered.put(state.name(), val);
             }
-            if (!first) {
-                sb.append(',');
-            }
-            first = false;
-            sb.append('"').append(state.name()).append("\":").append(val);
         }
-        return sb.append('}').toString();
+        return jsonMapper.writeValueAsString(ordered);
     }
 
-    static StateCounts decodeCounts(String json) {
+    StateCounts decodeCounts(String json) {
         if (json == null || json.isBlank()) {
             throw new IllegalStateException("Maintenance baseline counts payload is missing");
         }
-        String trimmed = json.trim();
-        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
-            throw new IllegalStateException("Maintenance baseline counts payload is malformed");
+        JsonNode root;
+        try {
+            root = jsonMapper.reader()
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readTree(json);
+        } catch (JacksonException ex) {
+            throw new IllegalStateException("Maintenance baseline counts payload is malformed", ex);
         }
-        String body = trimmed.substring(1, trimmed.length() - 1).trim();
-        if (body.isEmpty()) {
+        if (root == null || !root.isObject()) {
+            throw new IllegalStateException("Maintenance baseline counts payload must be a JSON object");
+        }
+        if (root.isEmpty()) {
             return StateCounts.none();
         }
         EnumMap<OperationState, Integer> map = new EnumMap<>(OperationState.class);
-        for (String entry : body.split(",")) {
-            int colon = entry.indexOf(':');
-            if (colon <= 0) {
-                throw new IllegalStateException("Malformed baseline entry: " + entry);
+        for (Map.Entry<String, JsonNode> entry : root.properties()) {
+            OperationState state;
+            try {
+                state = OperationState.valueOf(entry.getKey());
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalStateException("Unknown operation state in maintenance baseline: " + entry.getKey(), ex);
             }
-            String rawKey = entry.substring(0, colon).trim();
-            if (rawKey.length() < 2 || rawKey.charAt(0) != '"' || rawKey.charAt(rawKey.length() - 1) != '"') {
-                throw new IllegalStateException("Malformed baseline key: " + rawKey);
+            JsonNode value = entry.getValue();
+            if (value == null || !value.isIntegralNumber() || !value.canConvertToInt()) {
+                throw new IllegalStateException("Invalid count value for maintenance baseline state: " + entry.getKey());
             }
-            String key = rawKey.substring(1, rawKey.length() - 1);
-            int count = Integer.parseInt(entry.substring(colon + 1).trim());
-            map.put(OperationState.valueOf(key), count);
+            int count = value.intValue();
+            if (count < 0) {
+                throw new IllegalStateException("Negative count value for maintenance baseline state: " + entry.getKey());
+            }
+            map.put(state, count);
         }
         return new StateCounts(map);
     }

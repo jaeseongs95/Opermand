@@ -17,6 +17,8 @@ import io.github.jaeseongs95.opermand.desktop.session.InputReceipt;
 import io.github.jaeseongs95.opermand.desktop.session.ObserveResult;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopAdminAction;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopInputAction;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -93,14 +95,14 @@ public final class DesktopAdminHandler {
         if (payload.has("ownerId")) {
             throw invalidInput();
         }
-        return switch (action) {
-            case "open" -> handleOpen(payload, derivedOwnerId);
-            case "status" -> handleStatus(payload, derivedOwnerId);
-            case "observe" -> handleObserve(payload, derivedOwnerId);
-            case "input" -> handleInput(payload, derivedOwnerId);
-            case "authenticate" -> handleAuthenticate(payload, derivedOwnerId);
-            case "close" -> handleClose(payload, derivedOwnerId);
-            default -> throw invalidInput();
+        DesktopAdminAction parsedAction = DesktopAdminAction.fromWire(action).orElseThrow(this::invalidInput);
+        return switch (parsedAction) {
+            case OPEN -> handleOpen(payload, derivedOwnerId);
+            case STATUS -> handleStatus(payload, derivedOwnerId);
+            case OBSERVE -> handleObserve(payload, derivedOwnerId);
+            case INPUT -> handleInput(payload, derivedOwnerId);
+            case AUTHENTICATE -> handleAuthenticate(payload, derivedOwnerId);
+            case CLOSE -> handleClose(payload, derivedOwnerId);
         };
     }
 
@@ -112,14 +114,14 @@ public final class DesktopAdminHandler {
             ? parseRequestKey(rawOpKey)
             : new RequestKey("admin-open-" + UUID.randomUUID());
         DesktopSessionSnapshot snap = coordinator.open(ownerId, targetId, revision, operationKey);
-        return toOutcome("open", snap, snap.readiness().state().wire());
+        return toOutcome(DesktopAdminAction.OPEN, snap, snap.readiness().state().wire());
     }
 
     private DesktopActionOutcome handleStatus(JsonNode payload, String ownerId) {
         String sessionId = requireText(payload, "sessionId");
         long epoch = requirePositiveLong(payload, "epoch");
         DesktopSessionSnapshot snap = coordinator.status(ownerId, sessionId, epoch);
-        return toOutcome("status", snap, snap.readiness().state().wire());
+        return toOutcome(DesktopAdminAction.STATUS, snap, snap.readiness().state().wire());
     }
 
     private DesktopActionOutcome handleObserve(JsonNode payload, String ownerId) {
@@ -136,7 +138,7 @@ public final class DesktopAdminHandler {
             "image/png",
             java.util.Base64.getEncoder().encodeToString(observed.pngBytes())
         ));
-        return toOutcome("observe", snap, detail);
+        return toOutcome(DesktopAdminAction.OBSERVE, snap, detail);
     }
 
     private DesktopActionOutcome handleInput(JsonNode payload, String ownerId) {
@@ -153,7 +155,7 @@ public final class DesktopAdminHandler {
         InputReceipt receipt = outcome.receipt();
         DesktopSessionSnapshot snap = outcome.session();
         String detail = jsonMapper.writeValueAsString(new InputDetail(receipt.sequence(), receipt.requestKey(), receipt.state()));
-        return toOutcome("input", snap, detail);
+        return toOutcome(DesktopAdminAction.INPUT, snap, detail);
     }
 
     private DesktopActionOutcome handleAuthenticate(JsonNode payload, String ownerId) {
@@ -182,7 +184,7 @@ public final class DesktopAdminHandler {
         InputReceipt receipt = outcome.receipt();
         DesktopSessionSnapshot snap = outcome.session();
         String detail = jsonMapper.writeValueAsString(new InputDetail(receipt.sequence(), receipt.requestKey(), receipt.state()));
-        return toOutcome("authenticate", snap, detail);
+        return toOutcome(DesktopAdminAction.AUTHENTICATE, snap, detail);
     }
 
     private DesktopActionOutcome handleClose(JsonNode payload, String ownerId) {
@@ -198,7 +200,7 @@ public final class DesktopAdminHandler {
             closed.teardown().cleanupErrorCode(),
             closed.teardown().detail()
         ));
-        return toOutcome("close", closed.session(), detail);
+        return toOutcome(DesktopAdminAction.CLOSE, closed.session(), detail);
     }
 
     private DesktopActions parseActions(JsonNode actionsNode) {
@@ -210,10 +212,11 @@ public final class DesktopAdminHandler {
             if (!node.isObject()) {
                 throw invalidInput();
             }
-            String type = requireText(node, "type");
+            DesktopInputAction actionType = DesktopInputAction.fromWire(requireText(node, "type"))
+                .orElseThrow(this::invalidInput);
             try {
-                switch (type) {
-                    case "key" -> {
+                switch (actionType) {
+                    case KEY -> {
                         int keysym = requireInt(node, "keysym");
                         JsonNode downNode = node.get("down");
                         if (downNode == null || !downNode.isBoolean()) {
@@ -221,17 +224,16 @@ public final class DesktopAdminHandler {
                         }
                         parsed.add(new DesktopAction.KeyAction(keysym, downNode.booleanValue()));
                     }
-                    case "pointer" -> {
+                    case POINTER -> {
                         int x = requireInt(node, "x");
                         int y = requireInt(node, "y");
                         int buttons = requireInt(node, "buttons");
                         parsed.add(new DesktopAction.PointerAction(x, y, buttons));
                     }
-                    case "text" -> {
+                    case TEXT -> {
                         String text = requireText(node, "text");
                         parsed.add(new DesktopAction.TextAction(text));
                     }
-                    default -> throw invalidInput();
                 }
             } catch (IllegalArgumentException ex) {
                 throw new DesktopFailureException(
@@ -250,9 +252,9 @@ public final class DesktopAdminHandler {
         }
     }
 
-    private DesktopActionOutcome toOutcome(String action, DesktopSessionSnapshot snap, String detail) {
+    private DesktopActionOutcome toOutcome(DesktopAdminAction action, DesktopSessionSnapshot snap, String detail) {
         return new DesktopActionOutcome(
-            action,
+            action.wireName(),
             snap.sessionId(),
             snap.epoch(),
             snap.state(),

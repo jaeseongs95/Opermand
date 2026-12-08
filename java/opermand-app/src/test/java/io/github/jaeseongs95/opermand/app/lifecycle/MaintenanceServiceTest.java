@@ -234,20 +234,43 @@ class MaintenanceServiceTest {
             .isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
 
-        // encodeCounts/decodeCounts multi-entry round-trip and fail-closed validation on malformed payloads
+        // encodeCounts/decodeCounts multi-entry round-trip, whitespace formatting, and fail-closed validation on malformed payloads
         Map<OperationState, Integer> multiMap = new EnumMap<>(OperationState.class);
         multiMap.put(OperationState.COMPLETED, 2);
         multiMap.put(OperationState.FAILED, 1);
         StateCounts multi = new StateCounts(multiMap);
-        String encoded = MaintenanceService.encodeCounts(multi);
-        assertThat(MaintenanceService.decodeCounts(encoded)).isEqualTo(multi);
+        String encoded = service.encodeCounts(multi);
+        assertThat(service.decodeCounts(encoded)).isEqualTo(multi);
+        assertThat(service.decodeCounts(" { \"COMPLETED\" : 2 , \"FAILED\" : 1 } ")).isEqualTo(multi);
+        assertThat(service.decodeCounts("  { }  ")).isEqualTo(StateCounts.none());
 
-        for (String invalid : List.of("   ", "not-braced", "{unclosed", "{NO_COLON}", "{:1}", "{a:1}", "{COMPLETED\":1}", "{\"COMPLETED:1}")) {
-            assertThatThrownBy(() -> MaintenanceService.decodeCounts(invalid))
+        for (String invalid : List.of(
+            "   ",
+            "not-braced",
+            "{unclosed",
+            "{NO_COLON}",
+            "{:1}",
+            "{a:1}",
+            "{COMPLETED\":1}",
+            "{\"COMPLETED:1}",
+            "[]",
+            "123",
+            "\"COMPLETED\"",
+            "null",
+            "{\"UNKNOWN_STATE\":1}",
+            "{\"COMPLETED\":\"1\"}",
+            "{\"COMPLETED\":1.5}",
+            "{\"COMPLETED\":true}",
+            "{\"COMPLETED\":null}",
+            "{\"COMPLETED\":-1}",
+            "{\"COMPLETED\":999999999999}",
+            "{\"COMPLETED\":1} trailing"
+        )) {
+            assertThatThrownBy(() -> service.decodeCounts(invalid))
                 .as("payload '%s'", invalid)
                 .isInstanceOf(IllegalStateException.class);
         }
-        assertThatThrownBy(() -> MaintenanceService.decodeCounts(null))
+        assertThatThrownBy(() -> service.decodeCounts(null))
             .isInstanceOf(IllegalStateException.class);
     }
 
