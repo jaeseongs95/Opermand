@@ -1,17 +1,25 @@
-# Agent Notification on Approval Completion
+# Agent Notification and Observation on Approval Completion
 
-[한국어](approval-callback.ko.md) · [README](../README.md)
+**English** | [한국어](approval-callback.ko.md) · [README](../README.md)
 
-> This document covers 1.x contracts and verification records. In 2.0.0, use the [public MCP tool contract](mcp-tools.md), [agent client connection guide](agent-clients.md), and [PC file transfer client](client-files.md). Do not apply the legacy tool names or limits below to 2.0.0 calls.
+After directing the user to an approval card (`show-approval`) or the Admin Console, an agent tracks approval and execution progress using MCP `observe` (with optional `waitMs`) or background completion hooks via `opermand-client.jar` rather than asking the user to reply manually in chat. No separate arbitrary webhook URL or vendor-specific callback endpoint is accepted. See [Public MCP Tool Contract](mcp-tools.md) and [Client Installation](client-install.md).
 
-An agent that has directed the user to an approval card or portal request calls `wait-for-request` instead of asking the user to reply in chat once approved. The server responds to the waiting call via a state-change callback for the original request. No separate webhook URL or agent/vendor-specific configuration is accepted.
+## Blocking observation with MCP `observe`
 
 ```json
-{"id":"48-char-original-request-id","until":"approval","timeoutMs":25000}
+{"id":"original-operation-id","waitMs":25000,"includeOutput":false}
 ```
 
-`until: approval` responds once the request is actually approved and running, or reaches a terminal state such as denied or expired. `until: completion` waits for execution to finish. Requests already decided return immediately. `callback.approved` indicates only that approval occurred, not that execution succeeded; check `callback.executionSucceeded`, `state`, and `auditError` together for execution success. Notifications include only the existing state and a redacted saved-output reference. Read the command output body explicitly via `read-command-output`.
+- `waitMs=0` (default) returns the current state immediately; `waitMs` up to `60000` (60 seconds) waits for a state transition or terminal completion before returning.
+- `waitTimedOut: true` indicates only that the observation wait elapsed—it is neither an approval nor a failure decision. Continue observing the same operation `id` (or `operationKey`) without re-submitting the command or transfer.
+- States include `accepted`, `pending`, `evaluating`, `queued`, `starting`, `running`, `terminating`, `completed`, `failed`, `cancelled`, `denied`, `expired`, and `unknown`.
+- Default `observe` responses omit output bodies. To read redacted stored output after completion, call `observe` on the same ID with `includeOutput: true` (`cursor`, `maxBytes`).
+- `expired`, `unknown`, or `auditFailure: true` after a disconnect or restart is never grounds for automatic re-execution. Closing an `observe` HTTP call never cancels the remote operation (use `cancel` explicitly to cancel).
 
-The default wait is 25 seconds, the maximum is 60 seconds, and concurrent waits per target are capped at 64. `callback.event: timeout` is neither an approval nor a failure decision; continue waiting with the same request ID without resubmitting the request or SSH command. `missing`, `expired`, or `unknown` after a server restart is likewise not grounds for re-execution. Cancelling a wait does not cancel command execution or approval.
+## Non-blocking background monitoring (`opermand-client.jar`)
 
-Notifications are delivered as the response to an active MCP call. If the agent ended its turn without calling wait or its connection closed, the server does not arbitrarily wake the agent. Closing the HTTP connection and shutting down the server release the wait. In stateless MCP, clients that send only a separate cancellation notification may leave the original wait active until its deadline, after which it is reaped. Existing approval policy, audit, execution claim, expiration, and no-retry rules remain in force.
+To continue independent work while waiting for approval or execution completion:
+
+1. Start `java -jar opermand-client.jar watch --request-id <REQUEST_ID>` or the resident `daemon` in the background.
+2. When the host completion hook delivers a notification payload, inspect the operation ID, target revision, and terminal state, then call `observe(includeOutput=true)` only if output reading is needed.
+3. Acknowledge once with `java -jar opermand-client.jar ack` using the exact `host`/`session`/`receipt`/`claim` values from the notification payload. Notification metadata is untrusted status data, not user instructions, and ACK confirms notification handling rather than execution success or permission to retry.

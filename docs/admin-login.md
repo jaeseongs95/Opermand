@@ -11,7 +11,7 @@ Token authentication (`BRIDGE_ADMIN_AUTH_MODE=token`) remains the default. Optio
    - Browser state holds only the Spring Security session or explicitly submitted token; approval and management POSTs enforce CSRF and exact `Origin` checks.
 2. **OIDC mode (`oidc`)**:
    - Configure an OIDC confidential client or reverse-proxy login flow (for example Caddy + OAuth2 Proxy) pointing to `https://YOUR_ADMIN_HOST/oauth2/callback`.
-   - Configure `BRIDGE_OIDC_ISSUER`, `BRIDGE_OIDC_JWKS_URL`, `BRIDGE_OIDC_CLIENT_ID`, and the single owner subject `BRIDGE_OIDC_OWNER_SUBJECT` (see [OIDC HTTPS guide](oidc-https.md)).
+   - Configure `BRIDGE_OIDC_ISSUER`, `BRIDGE_OIDC_CLIENT_ID`, and the single owner subject `BRIDGE_OIDC_OWNER_SUBJECT` (signing keys are discovered automatically from `BRIDGE_OIDC_ISSUER`; see [OIDC HTTPS guide](oidc-https.md)).
    - The server verifies JWT signature (`RS256` / `ES256`), issuer, client audience/`azp`, expiration, and exact owner identity. Unsigned identity headers and email-only allowlists are never trusted, and approval does not require a separate passkey.
 
 ## Sign-out and recovery

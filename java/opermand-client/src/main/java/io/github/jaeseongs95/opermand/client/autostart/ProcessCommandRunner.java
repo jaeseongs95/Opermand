@@ -105,16 +105,16 @@ public final class ProcessCommandRunner implements CommandRunner {
             if (!finished) {
                 process.destroyForcibly();
                 process.waitFor(2, TimeUnit.SECONDS);
-                throw new IllegalStateException("Command timed out after " + TIMEOUT_SECONDS + "s: " + command.get(0));
+                throw new IllegalStateException("Command timed out after " + TIMEOUT_SECONDS + "s: " + command.getFirst());
             }
             String stdout = awaitStream(stdoutFuture);
             String stderr = awaitStream(stderrFuture);
             return new CommandResult(process.exitValue(), stdout, stderr);
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed running command: " + command.get(0), ex);
+            throw new UncheckedIOException("Failed running command: " + command.getFirst(), ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted running command: " + command.get(0), ex);
+            throw new IllegalStateException("Interrupted running command: " + command.getFirst(), ex);
         }
     }
 
@@ -140,7 +140,7 @@ public final class ProcessCommandRunner implements CommandRunner {
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             return pb.start().pid();
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed spawning detached process: " + command.get(0), ex);
+            throw new UncheckedIOException("Failed spawning detached process: " + command.getFirst(), ex);
         }
     }
 

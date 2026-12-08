@@ -1,30 +1,31 @@
 # Administrator ENV editing and restart
 
-[한국어](environment-editor.ko.md) · [README](../README.md)
+**English** | [한국어](environment-editor.ko.md) · [README](../README.md)
 
-On the Settings page under **Server Configuration · ENV**, load the current file, review your changes, and click **Save ENV**. Saving modifies only the file. The new ENV takes effect after **Restart Service**. Unsaved drafts must be saved or discarded before restarting.
+On the Settings page under **Server Configuration · ENV**, load the current configuration, review your changes, and click **Save ENV**. Saving updates only the managed environment file; changes take effect after **Restart Service**. Unsaved drafts must be saved or discarded before restarting.
 
 | Item | Behavior |
 | --- | --- |
-| Editable | Display name, card enablement and prefix, upload domain, transfer size and total limit, per-target request capacity, command auto-approval enablement, Jev enablement, call limit, secret reference, API key |
-| Secrets | Existing keys are not returned. Leaving the replacement input blank preserves the existing value, while selecting Clear removes that ENV entry. A direct API key takes precedence over a secret reference. |
-| Terminal-only | Authentication, tokens, Access owner, port, SSH targets, and file paths. Only the key names are shown in the UI. |
-| Backups | Saved under `/var/lib/ssh-approval-env/backup-*.env` with root-only `0600` permissions. The pre-first-save ENV is kept as a recovery copy until a healthy restart completes. |
-| Conflicts | If another administrator modifies the file, saving or restarting is rejected. Reload the file before making changes. |
-| Restart restrictions | Rejected while jobs are running, pending approval, transferring, or under maintenance. This is an administrator operation separate from auto-approval of approval requests. |
-| Verification and recovery | A root helper restarts only the fixed service and checks loopback health and systemd status. If startup fails after an ENV change, it restores the previous ENV and restarts. External Cloudflare connectivity is not guaranteed by this check. |
-| Unknown outcome | Do not automatically retry save or restart POST requests. Query status only. If recovery or connection failures persist, inspect the service and ENV from the server terminal. |
+| Editable keys | Closed allowlist (`EditableEnvKey`): `BRIDGE_DISPLAY_NAME`, `BRIDGE_TARGET_DISPLAY_NAME`, `BRIDGE_UI_ENABLED`, `BRIDGE_UI_TOOL_PREFIX`, `BRIDGE_HOST_KEY_MODE`, `BRIDGE_STEP_UP_WINDOW_SECONDS`, `BRIDGE_ADMIN_SESSION_IDLE_SECONDS`, `BRIDGE_ADMIN_SESSION_MAX_SECONDS`, `BRIDGE_TRANSFER_MAX_BYTES`, `BRIDGE_TRANSFER_BUDGET_BYTES`, `BRIDGE_REQUEST_CAPACITY`, `BRIDGE_QUEUE_CAPACITY`, `BRIDGE_MAX_CONCURRENCY`, `BRIDGE_UPLOAD_SOURCE_HOSTS`, `BRIDGE_DEFAULT_TARGET`, `BRIDGE_SOURCE_URL` |
+| Terminal-only keys | Authentication mode, bearer tokens (`BRIDGE_MCP_TOKEN`, `BRIDGE_ADMIN_TOKEN`), OIDC settings, listening ports, SSH targets, `BRIDGE_DATA_DIR`, and secret-store paths. Only key names are displayed in the UI; values are never exposed or mutated via the ENV editor. |
+| Target file | Managed override file `<BRIDGE_DATA_DIR>/opermand-overrides.env` by default, or the explicit file configured via `-Dopermand.env.file=...` (for example `/etc/opermand/opermand.env` on Linux or `C:\ProgramData\Opermand\config\opermand.env` on Windows). |
+| Backups | Owner-only backups are written under `<BRIDGE_DATA_DIR>/env-backups` (or `env-backups` next to the configured ENV file) before atomic replacement. `StartupFailureGuard` keeps a pending recovery marker until a healthy restart completes. |
+| Conflicts | Optimistic revision checking (`ENV_REVISION_CONFLICT`) rejects stale saves or restarts if the file changed since it was loaded. Reload before re-applying changes. |
+| Restart restrictions | Rejected while operations are running, pending approval, transferring, or under active maintenance. |
+| Startup recovery | If startup fails after an ENV change, `StartupFailureGuard` restores the recorded backup before the next healthy boot. External proxy or tunnel connectivity is outside local startup verification. |
+| Unknown outcome | Never auto-retry save or restart POST requests on lost responses. Query status first, and inspect `opermand.service` (Linux) or the Windows service logs from an administrator terminal if failures persist. |
 
-After updating a native installation, run this once in the server administrator terminal.
+## Capacity and concurrency keys
 
-`BRIDGE_REQUEST_CAPACITY` sets the upper limit on the number of requests kept in the per-target in-memory queue. The default is `100`, and only decimal integers from `100` to `1000` are allowed. Increase it only in TEST environments where needed. Completed requests also count toward this limit for one hour; retention periods for termination records and output, approval policies, single-execution per target, and the overall limit of 2 execution slots do not change. After saving, apply it using the normal restart procedure including existing preservation checks. To revert, set it back to `100` or remove this entry and restart through the same procedure. Already stored records are neither deleted nor re-executed.
+- `BRIDGE_REQUEST_CAPACITY` bounds the per-target retained request queue in memory (default `100`, integer `100`–`1000`). Completed requests remain counted during their retention window.
+- `BRIDGE_QUEUE_CAPACITY` and `BRIDGE_MAX_CONCURRENCY` bound queued operations and concurrent remote executions.
+- Changing capacity settings never deletes stored records or re-executes prior operations. Revert by restoring the previous value and restarting normally.
 
-```bash
-sudo bash /var/lib/ssh-mcp/app/approval-bridge/scripts/configure-env-editor.sh
-```
+## Runtime wiring and disabling the editor
 
-This tool installs a dedicated systemd socket and root helper. It does not change the web service user, sudo privileges, or `NoNewPrivileges`. The helper touches only `/etc/ssh-mcp-approval-bridge.env` and `ssh-approval-bridge.service`. Input is passed as JSON and never executed via a shell. The API enforces existing administrator authentication and same-Origin checks, and no ENV tool is added to MCP.
-
-Docker and Compose do not use this native socket integration. Edit the ENV on the host and recreate the containers using your existing Compose update procedure. Custom setups that override settings via external environment variables or `BRIDGE_SECRET_ENV_FILE` are also managed from the terminal.
-
-To disable the feature, run `sudo systemctl disable --now ssh-approval-env.socket` in the server administrator terminal. The ENV file and root backups are preserved. Restart scheduling runs via a separate timer, so disabling the socket does not cancel an already scheduled restart.
+- The Java server (`opermand-server`) manages ENV editing directly via `EnvironmentFileEditor` without external root sockets or shell scripts.
+- All ENV endpoints (`/api/environment*`) enforce administrator authentication, strict `Origin` checks, and symlink/reparse-point refusal. No MCP tool can read or edit ENV files.
+- On Linux (`opermand.service`), static secrets live in `/etc/opermand/opermand.env` (`0600`) while runtime-editable overrides write safely under `BRIDGE_DATA_DIR` (`/var/lib/opermand/opermand-overrides.env`).
+- On Windows (`packaging/windows/install-service.ps1`), the service account (`NT AUTHORITY\LocalService`) holds Modify (`M`) permission on `C:\ProgramData\Opermand\config` and owner-only Full Control on `config\opermand.env`.
+- In container deployments (`docker/Dockerfile.java`), edit the protected host ENV file and recreate the container rather than relying on in-container service restarts.
+- To disable the web ENV editor completely (returning `404` on `/api/environment*`), set `-Dopermand.env.enabled=false` (or `OPERMAND_ENV_ENABLED=false`) and restart `opermand.service` or the Windows service. Existing ENV files and backups are preserved.

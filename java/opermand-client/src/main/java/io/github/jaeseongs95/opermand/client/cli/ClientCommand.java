@@ -1358,7 +1358,7 @@ public final class ClientCommand {
     private int runStatus(ParsedArgs parsed) {
         URI origin = requireOrigin(parsed);
         String authHeader = requireBearerHeader(parsed);
-        String uuidRaw = firstNonBlank(parsed.uuid, parsed.positional.isEmpty() ? null : parsed.positional.get(0));
+        String uuidRaw = firstNonBlank(parsed.uuid, parsed.positional.isEmpty() ? null : parsed.positional.getFirst());
         ArtifactUuid uuid = ArtifactUuid.parse(requireOption(uuidRaw, "--uuid"));
 
         UploadTransport.StagedStatus status = resolveUploadTransport(parsed).stat(origin, authHeader, uuid);
@@ -1427,7 +1427,7 @@ public final class ClientCommand {
     }
 
     private int executeWatch(ParsedArgs parsed) {
-        String requestId = firstNonBlank(parsed.requestId, parsed.positional.isEmpty() ? null : parsed.positional.get(0));
+        String requestId = firstNonBlank(parsed.requestId, parsed.positional.isEmpty() ? null : parsed.positional.getFirst());
         String operationKey = firstNonBlank(parsed.operationKey, null);
         if (requestId == null && operationKey == null) {
             throw new IllegalArgumentException("Missing required option: <requestId> or --operation-key");
@@ -1595,7 +1595,7 @@ public final class ClientCommand {
     }
 
     private int runAutostart(ParsedArgs parsed) {
-        String action = parsed.positional.isEmpty() ? null : parsed.positional.get(0);
+        String action = parsed.positional.isEmpty() ? null : parsed.positional.getFirst();
         if (!"register".equals(action) && !"unregister".equals(action)) {
             throw new IllegalArgumentException("autostart requires action 'register' or 'unregister'");
         }

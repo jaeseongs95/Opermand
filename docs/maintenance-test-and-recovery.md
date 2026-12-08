@@ -1,34 +1,42 @@
-# Maintenance Ownership TEST Verification and Initial Cutover
+# Maintenance Reservations, Cutover, and Recovery
 
-[한국어](maintenance-test-and-recovery.ko.md) · [README](../README.md)
+**English** | [한국어](maintenance-test-and-recovery.ko.md) · [README](../README.md)
 
-This document is a plan. Neither the TEST fixtures nor the operational cutover below are considered passing until execution results are recorded. Keep the existing portal service and the separate AWS browser SSH intact. Do not start Docker or WSL.
+Opermand provides persistent maintenance reservations through the Admin API (`/api/maintenance`) so upgrades, configuration edits, and restarts can drain active work safely without launching new remote operations mid-cutover.
 
-## Isolated Verification on the TEST Server
+## Automated Verification
 
-Pin the test bundle produced from the final integration commit, verify its SHA-256, and upload it as new files into a dedicated temporary directory on TEST. Do not touch deployed code, DB, ENV, keys, or `systemd` units. Create a fresh temporary directory per task accessible only to the test account. Record only the test command, commit, bundle hash, start/end timestamps, and exit code in results.
+Verify maintenance reservation ownership, conflict rejection, startup failure guards, and recovery logic against isolated test fixtures without touching any running server:
 
-1. Confirm the TEST hostname and portal service status. In the temporary path under the same account, run `python3 -m unittest -v test.test_environment_helper`. This test uses only synthetic ENV and temporary state and does not invoke live services or `systemctl`. Do not set `SSH_ENV_NATIVE_FIXTURE`. Verify in the output: new owner checks, release success and unknown response, reservation file preservation, and both success and failure recovery cases.
-2. Run `./gradlew --no-daemon :opermand-server:test` to verify maintenance API, reservation ownership, and failure recovery logic against embedded test fixtures without mutating production services. Check that incompatible capability responses prevent unsafe reserve POSTs and that owner identifiers never appear in logs.
-3. `systemd` integration runs after separate synthetic fixtures are prepared. Create an `Editor` injected with only a temporary state directory, and have the scheduler schedule the fixture worker from the same bundle via `systemd-run --on-active=1s --collect --unit=<unique-fixture-id>`. Instead of touching the real `ssh-approval-bridge.service`, the worker records restart invocations to a temporary file and injects synthetic health and release outcomes. Pass the owner value only via file or `stdin`, never on the command line or in the journal. Separately inspect terminal states of the timer/service and fixture outputs. Verify success, recovery success after health failure, unknown release response, and duplicate execution individually. Do not use the real broker's fixed `HELPER`, `ENV`, or `ROOT` paths in fixtures. This fixture has not yet been written or run.
-4. Operational verification wired to live system units and portal paths is separate. The synthetic tests above do not prove live ENV sockets, live SSH connections, or restarts/preservation of the production service. After feature integration, during TEST deployment, confirm deployment completion and service health over independent SSH, comparing consistent data before the final restart and after the restart.
+```bash
+./gradlew --no-daemon :opermand-server:test
+```
 
-## Initial Cutover from Legacy Versions
+Confirm in test coverage that:
 
-Legacy versions cannot read persistent reservations. New clients do not send `reserve` when capability checks fail, and automatic upgrades of running legacy versions are rejected. Therefore, initial cutover must be executed separately while the operator management path is live:
+- New remote submissions and transfers are rejected while a maintenance reservation is active.
+- Incompatible capability or revision checks prevent unsafe reservation mutations.
+- Owner identifiers and administrative tokens never appear in logs or error responses.
+- Startup failure recovery (`StartupFailureGuard`) restores recorded ENV backups on failed boot without overwriting unrelated data.
 
-1. Verify target, current release, recovery files, and preservation baselines. Over independent management SSH, request shutdown of the existing service and confirm complete termination. Because termination of in-flight remote operations may be unknown, record them separately. Per user request, do not wait solely because other operations exist, but do not treat that outcome as preservation verification or reservation evidence.
-2. While stopped, install the new release using the pinned verified package and install command. Test the identical path and failure recovery on TEST first. Between initial startup of the new server and verification, because the previous server did not create persistent reservations, do not claim concurrent requests were blocked. Any operation requiring conflict blocking needs separate access blocking or initial-entry bootstrap.
-3. Verify health of the new service, actual capability, and preservation results. If service startup fails or the outcome is unknown, do not repeat restarts or installations. Inspect actual state over independent management SSH and recover manually.
+## Service Cutover Procedure (Linux & Windows)
 
-## Recovery Boundaries
+1. **Inspect active state:** Over an independent administrator terminal, confirm there are no pending approvals, running commands, or active file transfers across all targets, then reserve maintenance in the Admin Console or via `/api/maintenance`.
+2. **Stop the service cleanly:**
+   - Linux: `sudo systemctl stop opermand.service` and confirm `systemctl is-active opermand.service` reports inactive.
+   - Windows: `packaging/windows/install-service.ps1` automatically stops the running service (`prunsrv //SS//Opermand`) and waits for `Stopped` before swapping `opermand.jar`.
+3. **Install or upgrade with checksum verification:** Deploy the SHA-256 verified JAR (`packaging/linux/install-server.sh` on Linux, `packaging/windows/install-service.ps1 -ExpectedJarSha256 ...` on Windows, or Debian/RPM package upgrade).
+4. **Verify health before releasing maintenance:** Confirm `opermand.service` (or Windows service) health, target listings, preserved policies, and unauthenticated `401` rejection before releasing maintenance. If startup fails or state is uncertain, do not loop restarts—inspect logs and restore verified backups manually.
 
-- Tokens are stored in the file displayed by root-only `maintenance-owner.sh`. Never delete this file if a response is lost or release is unconfirmed. Establish status-check and recovery procedures using the same token first. Never place token contents in chat, shell arguments, or logs.
-- Because legacy versions cannot enforce persistent reservations, automatic rollback to legacy versions is blocked. If an older version is strictly required, the operator must independently block the service and external access before restoring it. A running legacy version must never be described as protected by a persistent reservation.
-- Compose updates are supported only on a running bridge that provides the persistent ownership API and uses standard host bind storage. The candidate image configuration and existing container mounts must point to the same primary storage. Compose overrides, separate transfer storage, legacy versions, offline cutovers, and arbitrary entrypoint/command changes require separate verified procedures. The candidate image must match the running script's package manifest and verified host Node runtime and pass isolated ownership tests. Reserve and collect baselines with the same owner, swap the image, and release the reservation only after preservation comparison passes in the new container. On error or unknown response, do not auto-restart, roll back to a legacy version, or release; preserve the displayed root-only owner file and inspect the current container, image, and reservation over an independent management path. Image verification compares declared package files and the Node binary and does not guarantee integrity of every OS file or dependency inside the image. Uncooperative root tasks and legacy versions can bypass reservations.
+## Container Upgrade & Image Provenance Boundaries
 
-  The entire image carries a separate trust boundary. The operator must independently verify the build and distribution provenance of **both the currently running image and the candidate image** before registering the exact Docker image ID `sha256:<64 hex>` as a single line in `/etc/opermand/trusted-images/<64 hex>.sha256`. Parent directories must be root-owned and non-writable by others; `trusted-images` must be a root-owned `0700` directory, and the registration file must be a root-owned `0600` regular file. A Docker image ID binds image configuration and layer digests, but does not itself prove trusted provenance. Never auto-register output from `docker image inspect`. If the image or Compose environment contains unapproved extra variables or the existing container has extra mounts, reject before replacement.
+- Run Opermand containers (`docker/Dockerfile.java`) with a read-only root filesystem, non-root user, dropped capabilities, and `no-new-privileges`. Never mount the Docker socket into the service container.
+- Verify the build provenance and SHA-256 digest of both the running image and the candidate image before cutover. When pinning trusted image digests on host storage (`/etc/opermand/trusted-images/<64-hex>.sha256`), keep parent directories `root`-owned (`0700` for `trusted-images`, `0600` for digest files).
+- Keep the host environment file and its parent directory `root`-owned and non-writable by others. If the environment file hash changes unexpectedly between pre-check and replacement, retain the maintenance reservation and abort the swap.
+- Never automatically roll back persistent storage to an older schema after a newer release has started and written data; recover forward with a verified release instead.
 
-  The existing container must have a read-only root filesystem. The Compose environment file and its parent directory must be root-owned and non-writable by others. If environment file hashes differ between start and immediately prior to update, keep the reservation and abort. Install/update tools must honor a shared lock, though they cannot block a root writer that ignores the lock and alters files after inspection.
+## Recovery Rules
 
-  When startup outcome is unclear, if the candidate container is actually running and the original environment file is preserved, you may run `sudo bash scripts/compose-update.sh --recover OWNER_FILE` using the displayed root-only owner file. It rebinds to the candidate image ID, environment file hash, project, and package manifest saved before start, passes preservation comparison with the same owner, aligns the environment file to the running candidate, and releases the reservation. If the candidate is not running, the environment file or packages changed, or the outcome is unclear, abort recovery and keep the owner file and work records. If the environment file matches the recorded candidate result exactly and the same-owner reservation remains active, release after preservation comparison. If a release response was lost, inspect the same-owner release-completion record persisted on the server. If the service process that performed the release restarted afterward, or another reservation exists, or another release record overwrote it, leave the outcome unknown and verify manually. When a process restarts, preservation comparison for that latest boot cannot be proven from a prior release record alone. Only the single latest release record is kept; it is not an audit log for permanently querying completion of past operations.
+- Never place administrator tokens, bearer secrets, or reservation tokens in chat, shell command arguments, or logs.
+- On lost HTTP responses during maintenance reserve/release or service restart, never auto-retry state-changing POST requests blindly; query current reservation and service status over an independent management path first.
+- Restarting the service never automatically re-executes in-flight operations whose remote outcome became `unknown`.

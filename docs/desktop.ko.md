@@ -39,7 +39,7 @@ Java `opermand-desktop` 모듈은 인증된 SSH `direct-tcpip` 루프백 채널(
 
 ## RFB 라이브러리 거버넌스 (`io.xpipe:vernacular`)
 
-`opermand-desktop`은 유지보수되는 포크 라이브러리 `io.xpipe:vernacular:1.21`(Apache-2.0, `AGPL-3.0-or-later` 호환)을 데스크톱 RFB 어댑터 내부에만 캡슐화해 사용합니다.
+`opermand-desktop`은 유지보수되는 포크 라이브러리 `io.xpipe:vernacular:1.21`(MIT, `AGPL-3.0-or-later` 호환)을 데스크톱 RFB 어댑터 내부에만 캡슐화해 사용합니다.
 
 - **전송 및 보안 협상 통제**: 모든 RFB 트래픽은 외부 VNC 포트를 노출하지 않고 인증된 SSH `direct-tcpip` 루프백 터널(`127.0.0.1`) 안에서만 흐릅니다. 비신뢰 세션에서 의도치 않은 보안 타입 다운그레이드가 발생하지 않도록 fail-closed로 검증합니다.
 - **자원 및 메모리 할당 상한**: `ServerInit` 및 수신 프레임버퍼 크기를 엄격히 제한해(최대 `4,194,304` 픽셀, 수신 청크 상한, 클립보드 폐기, 핸드셰이크/`observe` 타임아웃) 비정상 프레임에 의한 OOM·정수 오버플로를 차단합니다.

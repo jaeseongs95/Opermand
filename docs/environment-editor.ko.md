@@ -1,28 +1,31 @@
 # 관리자 ENV 편집과 재시작
 
-설정 페이지의 **서버 환경설정 · ENV**에서 현재 파일을 불러오고, 변경 내용을 확인한 뒤 **ENV 저장**을 누릅니다. 저장은 파일만 변경합니다. **서비스 재시작** 후 새 ENV가 적용됩니다. 저장하지 않은 초안은 재시작 전에 저장하거나 되돌려야 합니다.
+[English](environment-editor.md) | **한국어** · [README](../README.ko.md)
+
+설정 페이지의 **서버 환경설정 · ENV**에서 현재 구성을 불러오고 변경 내용을 확인한 뒤 **ENV 저장**을 클릭합니다. 저장은 관리 대상 환경 파일만 갱신하며, **서비스 재시작** 이후 새 설정이 적용됩니다. 저장하지 않은 초안은 재시작 전에 저장하거나 폐기해야 합니다.
 
 | 구분 | 동작 |
 | --- | --- |
-| 편집 | 표시 이름, 카드 활성화·접두사, 업로드 도메인, 전송 크기·총량, 대상별 요청 보관 개수, 명령 자동승인 기능 활성화, Jev 활성화·호출 한도·시크릿 참조·API 키 |
-| 비밀값 | 기존 키는 반환하지 않습니다. 빈 교체 입력은 보존하며, 설정 해제를 선택하면 해당 ENV 항목을 제거합니다. 직접 API 키가 있으면 시크릿 참조보다 우선합니다. |
-| 터미널 전용 | 인증·토큰·Access 소유자·포트·SSH 대상·파일 경로. 화면에는 항목 이름만 표시합니다. |
-| 백업 | `/var/lib/ssh-approval-env/backup-*.env`에 root 전용 0600으로 저장합니다. 처음 저장하기 전 ENV는 건강한 재시작까지 복구본으로 유지합니다. |
-| 충돌 | 다른 관리자가 파일을 수정하면 저장·재시작을 거절합니다. 다시 불러온 뒤 변경해야 합니다. |
-| 재시작 제한 | 실행 중·승인 대기·전송 중·유지보수 중에는 거절합니다. 승인 요청의 자동 승인과 별개의 관리자 작업입니다. |
-| 확인·복구 | root 작업이 고정 서비스만 재시작하고 loopback health와 systemd 상태를 확인합니다. ENV 변경 후 기동 실패 시 이전 ENV로 복구하고 재시작합니다. 외부 Cloudflare 연결까지 보증하지 않습니다. |
-| 결과 불명 | 저장·재시작 POST를 자동 재시도하지 않습니다. 상태만 조회합니다. 복구 실패 또는 연결 실패가 지속되면 서버 터미널에서 서비스와 ENV를 확인합니다. |
+| 편집 가능 키 | 닫힌 허용 목록(`EditableEnvKey`): `BRIDGE_DISPLAY_NAME`, `BRIDGE_TARGET_DISPLAY_NAME`, `BRIDGE_UI_ENABLED`, `BRIDGE_UI_TOOL_PREFIX`, `BRIDGE_HOST_KEY_MODE`, `BRIDGE_STEP_UP_WINDOW_SECONDS`, `BRIDGE_ADMIN_SESSION_IDLE_SECONDS`, `BRIDGE_ADMIN_SESSION_MAX_SECONDS`, `BRIDGE_TRANSFER_MAX_BYTES`, `BRIDGE_TRANSFER_BUDGET_BYTES`, `BRIDGE_REQUEST_CAPACITY`, `BRIDGE_QUEUE_CAPACITY`, `BRIDGE_MAX_CONCURRENCY`, `BRIDGE_UPLOAD_SOURCE_HOSTS`, `BRIDGE_DEFAULT_TARGET`, `BRIDGE_SOURCE_URL` |
+| 터미널 전용 키 | 인증 모드, 베어러 토큰(`BRIDGE_MCP_TOKEN`, `BRIDGE_ADMIN_TOKEN`), OIDC 설정, 리스닝 포트, SSH 대상, `BRIDGE_DATA_DIR`, 시크릿 저장소 경로. UI에는 키 이름만 표시되며 값은 노출되거나 편집되지 않습니다. |
+| 대상 파일 | 기본값은 관리형 오버라이드 파일 `<BRIDGE_DATA_DIR>/opermand-overrides.env`이며, `-Dopermand.env.file=...`를 명시한 경우 해당 파일(예: Linux `/etc/opermand/opermand.env`, Windows `C:\ProgramData\Opermand\config\opermand.env`)을 편집합니다. |
+| 백업 | 원자적 교체 전에 `<BRIDGE_DATA_DIR>/env-backups`(또는 지정 ENV 파일 옆 `env-backups`)에 소유자 전용 백업을 기록합니다. `StartupFailureGuard`는 정상 재시작 완료 시까지 복구 마커를 유지합니다. |
+| 충돌 | 낙관적 리비전 검사(`ENV_REVISION_CONFLICT`)로 파일이 불러온 뒤 변경된 경우 저장·재시작을 거절합니다. 다시 불러온 뒤 변경을 적용하세요. |
+| 재시작 제한 | 실행 중·승인 대기·전송 중·유지보수 중인 작업이 있으면 재시작이 거절됩니다. |
+| 기동 실패 복구 | ENV 변경 후 기동에 실패하면 `StartupFailureGuard`가 다음 정상 부팅 전 기록된 백업을 복원합니다. 외부 프록시나 터널 연결 여부는 로컬 기동 검증 범위 밖입니다. |
+| 결과 불명 | 응답이 유실된 저장·재시작 POST 요청을 자동 재시도하지 마세요. 상태만 조회하고, 장애가 지속되면 관리자 터미널에서 `opermand.service`(Linux) 또는 Windows 서비스 로그를 확인합니다. |
 
-네이티브 설치를 업데이트한 뒤 서버 관리자 터미널에서 한 번 실행합니다.
+## 용량 및 동시성 키
 
-`BRIDGE_REQUEST_CAPACITY`는 대상별 메모리 큐에 보관하는 요청 개수의 상한입니다. 기본값은 `100`이며 십진 정수 `100`~`1000`만 허용합니다. 필요한 TEST 환경에서만 상향합니다. 종료된 요청도 한 시간 동안 이 개수에 포함되며, 종료기록·출력의 보존 기간과 승인 정책, 대상별 단일 실행·전체 실행 슬롯 2개 제한은 바뀌지 않습니다. 저장 뒤 기존 보존 검사를 포함한 정상 재시작 절차로 적용합니다. 복구할 때는 `100`으로 되돌리거나 이 항목을 제거하고 같은 절차로 재시작합니다. 이미 보관된 기록을 삭제하거나 재실행하지 않습니다.
+- `BRIDGE_REQUEST_CAPACITY`는 대상별 메모리 요청 큐 상한을 지정합니다(기본값 `100`, 정수 `100`~`1000`). 완료된 요청도 보존 기간 동안 한도에 포함됩니다.
+- `BRIDGE_QUEUE_CAPACITY`와 `BRIDGE_MAX_CONCURRENCY`는 대기 작업 수와 동시 원격 실행 수를 제한합니다.
+- 용량 설정 변경은 저장된 기록을 삭제하거나 이전 작업을 재실행하지 않습니다. 되돌릴 때는 이전 값으로 복원한 뒤 정상 재시작하세요.
 
-```bash
-sudo bash /var/lib/ssh-mcp/app/approval-bridge/scripts/configure-env-editor.sh
-```
+## 런타임 연결 및 기능 비활성화
 
-이 도구는 전용 systemd socket과 root helper를 설치합니다. 웹 서비스의 사용자·sudo 권한·`NoNewPrivileges`는 변경하지 않습니다. helper는 `/etc/ssh-mcp-approval-bridge.env`와 `ssh-approval-bridge.service`만 다룹니다. 입력은 JSON으로 전달하며 셸로 실행하지 않습니다. API에는 기존 관리자 인증과 동일 Origin 검사를 적용하며 MCP에는 ENV 도구를 추가하지 않습니다.
-
-Docker·Compose는 이 네이티브 연결을 사용하지 않습니다. 호스트에서 ENV를 수정하고 기존 Compose 업데이트 절차로 컨테이너를 재생성합니다. 외부 환경변수나 `BRIDGE_SECRET_ENV_FILE`로 설정을 덮어쓰는 사용자 구성도 터미널에서 관리합니다.
-
-기능을 끄려면 서버 관리자 터미널에서 `sudo systemctl disable --now ssh-approval-env.socket`을 실행합니다. ENV와 root 백업은 보존됩니다. 재시작 예약은 별도 timer로 실행되므로 이미 접수된 예약의 취소를 뜻하지 않습니다.
+- Java 서버(`opermand-server`)는 외부 root 소켓이나 셸 스크립트 없이 `EnvironmentFileEditor`로 ENV 편집을 직접 처리합니다.
+- 모든 ENV 엔드포인트(`/api/environment*`)는 관리자 인증, 엄격한 `Origin` 검사, 심볼릭 링크·재분석 지점 거부를 강제하며 MCP에는 ENV 읽기·편집 도구가 없습니다.
+- Linux(`opermand.service`)에서는 정적 시크릿을 `/etc/opermand/opermand.env`(`0600`)에 두고, 런타임 편집 가능 오버라이드는 `BRIDGE_DATA_DIR`(` /var/lib/opermand/opermand-overrides.env`)에 안전하게 기록합니다.
+- Windows(`packaging/windows/install-service.ps1`)에서는 서비스 계정(`NT AUTHORITY\LocalService`)에 `C:\ProgramData\Opermand\config`의 수정(`M`) 권한과 `config\opermand.env`의 소유자 전용 전체 권한을 부여합니다.
+- 컨테이너 배포(`docker/Dockerfile.java`)에서는 컨테이너 내부 재시작 대신 호스트의 보호된 ENV 파일을 수정한 뒤 컨테이너를 재생성합니다.
+- 웹 ENV 편집기를 완전히 비활성화(`/api/environment*`에 `404` 반환)하려면 `-Dopermand.env.enabled=false`(또는 `OPERMAND_ENV_ENABLED=false`)를 설정하고 `opermand.service` 또는 Windows 서비스를 재시작하세요. 기존 ENV 파일과 백업은 보존됩니다.

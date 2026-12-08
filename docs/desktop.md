@@ -41,7 +41,7 @@ The Java module `opermand-desktop` manages exclusive owner-bound leases (`{owner
 
 ## RFB Library Governance (`io.xpipe:vernacular`)
 
-`opermand-desktop` uses `io.xpipe:vernacular:1.21` (Apache-2.0, compatible with `AGPL-3.0-or-later`), a maintained fork of `shinyhut/vernacular-vnc`, strictly encapsulated inside the desktop RFB adapter:
+`opermand-desktop` uses `io.xpipe:vernacular:1.21` (MIT, compatible with `AGPL-3.0-or-later`), a maintained fork of `shinyhut/vernacular-vnc`, strictly encapsulated inside the desktop RFB adapter:
 
 - **Transport & Auth Controls**: All RFB traffic flows exclusively inside an authenticated SSH `direct-tcpip` loopback tunnel (`127.0.0.1`), never over exposed network VNC ports. Security negotiation enforces fail-closed security type validation rather than permitting unexpected downgrade paths on untrusted sessions.
 - **Resource & Allocation Bounds**: Pre-allocation dimensions in `ServerInit` and incoming framebuffers are strictly bounded (`4,194,304` maximum pixels, bounded inbound reads, clipboard discarding, and handshake/`observe` deadlines) to prevent OOM or integer overflow DoS from malformed frames.

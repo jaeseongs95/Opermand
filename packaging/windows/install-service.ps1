@@ -194,6 +194,20 @@ function Set-ServiceOwnerOnlyAcl {
     if (-not (Test-Path -LiteralPath $icaclsExe -PathType Leaf)) {
         throw "icacls.exe not found at expected path: $icaclsExe"
     }
+    $takeownExe = Join-Path $env:SystemRoot 'System32\takeown.exe'
+    if (-not (Test-Path -LiteralPath $takeownExe -PathType Leaf)) {
+        throw "takeown.exe not found at expected path: $takeownExe"
+    }
+    # Reclaim temporary ownership to Builtin Admins (*S-1-5-32-544) so repeated upgrades remain
+    # idempotent when the file is already owned exclusively by the service account.
+    & $takeownExe '/F' $TargetPath '/A' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "takeown failed with exit code $LASTEXITCODE for path: $TargetPath"
+    }
+    & $icaclsExe $TargetPath '/grant:r' '*S-1-5-32-544:F' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "icacls temporary admin grant failed with exit code $LASTEXITCODE for path: $TargetPath"
+    }
     Clear-AllExplicitAndInheritedAce -TargetPath $TargetPath -IsDirectory $false
     $icaclsArgs = @(
         $TargetPath,
@@ -274,11 +288,14 @@ Ensure-SafeDirectory -DirectoryPath $logDir
 Set-RestrictedSidAcl -TargetPath $resolvedInstallDir -IsDirectory $true -ServiceAccess 'RX'
 Set-RestrictedSidAcl -TargetPath $resolvedDataRoot -IsDirectory $true -ServiceAccess 'M'
 Set-RestrictedSidAcl -TargetPath $dataDir -IsDirectory $true -ServiceAccess 'M'
-Set-RestrictedSidAcl -TargetPath $configDir -IsDirectory $true -ServiceAccess 'RX'
+# Grant Modify (M) on configDir so EnvironmentFileEditor can write atomic temp files and env-backups
+# while LocalSystem (*S-1-5-18) and Builtin Admins (*S-1-5-32-544) retain Full Control.
+Set-RestrictedSidAcl -TargetPath $configDir -IsDirectory $true -ServiceAccess 'M'
 Set-RestrictedSidAcl -TargetPath $logDir -IsDirectory $true -ServiceAccess 'M'
 
 $stageJar = Resolve-SafeLocalPath -InputPath (Join-Path $resolvedInstallDir 'opermand.jar.stage') -Label 'StageJar'
 $installedJar = Resolve-SafeLocalPath -InputPath (Join-Path $resolvedInstallDir 'opermand.jar') -Label 'InstalledJar'
+$backupJar = Resolve-SafeLocalPath -InputPath (Join-Path $resolvedInstallDir 'opermand.jar.bak') -Label 'BackupJar'
 Copy-Item -LiteralPath $resolvedSourceJar -Destination $stageJar -Force
 if (-not [string]::IsNullOrWhiteSpace($ExpectedJarSha256)) {
     $actualSha = Get-FileSha256Hex -FilePath $stageJar
@@ -287,34 +304,29 @@ if (-not [string]::IsNullOrWhiteSpace($ExpectedJarSha256)) {
         throw "SHA-256 verification failed for '$resolvedSourceJar' (expected $($ExpectedJarSha256.Trim().ToLowerInvariant()), got $actualSha)."
     }
 }
-Move-Item -LiteralPath $stageJar -Destination $installedJar -Force
-Set-RestrictedSidAcl -TargetPath $installedJar -IsDirectory $false -ServiceAccess 'RX'
 
-$envFile = Resolve-SafeLocalPath -InputPath (Join-Path $configDir 'opermand.env') -Label 'EnvFile'
-if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
-    $envLines = @(
-        '# Opermand Windows service environment reference',
-        '# Configure BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN securely before starting the service.',
-        "BRIDGE_MCP_PORT=$McpPort",
-        "BRIDGE_ADMIN_PORT=$AdminPort",
-        "BRIDGE_DATA_DIR=$dataDir"
-    )
-    [System.IO.File]::WriteAllLines($envFile, $envLines, [System.Text.UTF8Encoding]::new($false))
-}
-Set-ServiceOwnerOnlyAcl -TargetPath $envFile
-
+# Stop an existing running service before replacing opermand.jar so Windows JVM file locks cannot
+# cause a sharing violation during in-place upgrades.
 $existingService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 $serviceVerb = "//IS//$ServiceName"
+$wasRunning = $false
 if ($null -ne $existingService) {
     if ($existingService.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+        $wasRunning = ($existingService.Status -eq [System.ServiceProcess.ServiceControllerStatus]::Running)
         & $resolvedPrunsrv "//SS//$ServiceName"
         if ($LASTEXITCODE -ne 0) {
+            Remove-Item -LiteralPath $stageJar -Force -ErrorAction SilentlyContinue
             throw "Failed to stop existing service '$ServiceName' (exit code $LASTEXITCODE)."
         }
+        $existingService.WaitForStatus(
+            [System.ServiceProcess.ServiceControllerStatus]::Stopped,
+            [System.TimeSpan]::FromSeconds(30)
+        )
     }
     $serviceVerb = "//US//$ServiceName"
 }
 
+$envFile = Resolve-SafeLocalPath -InputPath (Join-Path $configDir 'opermand.env') -Label 'EnvFile'
 $prunsrvArgs = @(
     $serviceVerb,
     '--DisplayName=Opermand MCP Server',
@@ -345,9 +357,58 @@ if ($null -ne $resolvedJavaHome) {
     $prunsrvArgs += "--JavaHome=$resolvedJavaHome"
 }
 
-& $resolvedPrunsrv @prunsrvArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "prunsrv.exe failed to install service '$ServiceName' with exit code $LASTEXITCODE."
+$jarBackedUp = $false
+try {
+    if (Test-Path -LiteralPath $backupJar -PathType Leaf) {
+        Remove-Item -LiteralPath $backupJar -Force
+    }
+    if (Test-Path -LiteralPath $installedJar -PathType Leaf) {
+        Move-Item -LiteralPath $installedJar -Destination $backupJar -Force
+        $jarBackedUp = $true
+    }
+    Move-Item -LiteralPath $stageJar -Destination $installedJar -Force
+    Set-RestrictedSidAcl -TargetPath $installedJar -IsDirectory $false -ServiceAccess 'RX'
+
+    if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
+        $envLines = @(
+            '# Opermand Windows service environment reference',
+            '# Configure BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN securely before starting the service.',
+            "BRIDGE_MCP_PORT=$McpPort",
+            "BRIDGE_ADMIN_PORT=$AdminPort",
+            "BRIDGE_DATA_DIR=$dataDir"
+        )
+        [System.IO.File]::WriteAllLines($envFile, $envLines, [System.Text.UTF8Encoding]::new($false))
+    }
+    Set-ServiceOwnerOnlyAcl -TargetPath $envFile
+
+    & $resolvedPrunsrv @prunsrvArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "prunsrv.exe failed to install service '$ServiceName' with exit code $LASTEXITCODE."
+    }
+
+    if ($wasRunning) {
+        & $resolvedPrunsrv "//ES//$ServiceName"
+        if ($LASTEXITCODE -ne 0) {
+            throw "prunsrv.exe failed to restart service '$ServiceName' with exit code $LASTEXITCODE."
+        }
+    }
+
+    if ($jarBackedUp -and (Test-Path -LiteralPath $backupJar -PathType Leaf)) {
+        Remove-Item -LiteralPath $backupJar -Force -ErrorAction SilentlyContinue
+    }
+} catch {
+    if (Test-Path -LiteralPath $stageJar -PathType Leaf) {
+        Remove-Item -LiteralPath $stageJar -Force -ErrorAction SilentlyContinue
+    }
+    if ($jarBackedUp -and (Test-Path -LiteralPath $backupJar -PathType Leaf)) {
+        try {
+            Move-Item -LiteralPath $backupJar -Destination $installedJar -Force
+            Set-RestrictedSidAcl -TargetPath $installedJar -IsDirectory $false -ServiceAccess 'RX'
+        } catch {
+            Write-Warning "Failed to restore previous JAR backup '$backupJar': $_"
+        }
+    }
+    throw
 }
 
 Write-Output "Installed Windows service '$ServiceName' using JAR '$installedJar' and data root '$resolvedDataRoot'."

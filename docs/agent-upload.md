@@ -1,40 +1,44 @@
 # Agent file uploads
 
-`request-upload` stages a file supplied by a supported client, measures its size and SHA-256, and queues an immutable upload approval. The agent can supply the file reference, but the owner must approve the card or website before the remote destination changes. Files are never executed and ZIP archives are never extracted.
+**English** | [한국어](agent-upload.ko.md) · [README](../README.md)
 
-The implementation uses ChatGPT's official `openai/fileParams` contract. `download_url` and `file_id` are required; `mime_type` and `file_name` are optional. An actual ChatGPT file input reached `upload-source-not-configured` and returned the provider hostname. Provider retrieval, approval, and an SSH round trip remain unverified. [Official file input contract](https://developers.openai.com/plugins/reference#file-apis)
+Opermand separates file transfer staging from owner approval and remote placement. Files are never executed automatically and archives are never extracted. Choose the upload path that matches your client's capabilities (see [Public MCP Tool Contract](mcp-tools.md), [Agent Clients](agent-clients.md), and [PC File Transfer Client](client-files.md)):
 
-The earlier remote Claude chat test supplied `file_uuid` and an empty `download_url`, failing this host-file input contract. Do not turn `file_uuid` into an invented download URL or treat it as an Anthropic Files API `file_id`. The same chat sandbox's destination HTTPS connection was blocked by a proxy CONNECT 403. These observations do not apply to all Claude or other agent clients: an agent with authorized local process and file access can use `java -jar opermand-client.jar upload` (`docs/client-files.md`), and supported local clients can call the UUID `files` tool. If none of those local capabilities is available, the owner can use the card file picker. See [the provider-independent connection guide](agent-clients.md).
+1. **Out-of-context PC upload (`opermand-client.jar` + MCP `files`):** Recommended for local coding agents with terminal access. The Java client streams raw bytes directly from the local filesystem over owner-authenticated HTTPS and prints `{"uuid":"..."}`. The model receives only the UUID and invokes the remote MCP `files` tool (`action: "copy"` or `"move"`, `uuid`, `operationKey`, `target`, `expectedTargetRevision`, `remotePath`) under the target's file approval policy.
+2. **Chunked MCP staging (`artifact-begin` → `artifact-chunk` → `artifact-status` → `artifact-finish`):** For remote MCP clients without local CLI execution. The client declares metadata (`operationKey`, target, `expectedTargetRevision`, `fileName`, `size`, `sha256`, `remotePath`), uploads base64 chunks up to 262,144 decoded bytes each, and finalizes via `artifact-finish` to submit under existing approval policy.
+3. **Interactive owner file-picker card (`show-file-transfer`):** For hosts without local filesystem access. The model opens the transfer card (`show-file-transfer`), and the authenticated owner selects the local file directly in the card (`ui-upload-begin` / `ui-upload-chunk` / `ui-upload-finish`).
 
-Claude Team and Enterprise organization owners can configure code-execution access to specific domains in `Organization settings > Capabilities`. Custom-domain settings are not guaranteed for personal Free, Pro, or Max plans. A working MCP connection does not establish sandbox egress permission. Do not describe a sandbox push path as supported until domain access and actual raw-byte transfer have each been demonstrated. [Claude file creation and network settings](https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude)
+## Out-of-context local CLI example
 
-## Initial connection
+```powershell
+$clientJar = 'C:\tools\opermand-client.jar'
+java -jar $clientJar --origin 'https://approve.example.test' --token-file 'C:\secure\device.token' doctor
+java -jar $clientJar --origin 'https://approve.example.test' --token-file 'C:\secure\device.token' upload --file 'C:\work\artifact.bin' --operation-key 'upload-key-0001'
+java -jar $clientJar --origin 'https://approve.example.test' --token-file 'C:\secure\device.token' status '12345678-1234-4234-8234-123456789abc'
+```
 
-1. Verify the installed candidate, synchronize Cloudflare Portal capabilities, and refresh the ChatGPT connection's tools.
-2. Create or attach a file in ChatGPT and ask: “Use `request-upload` to request uploading this file to `/home/mcpops/reviewed-script.py`.” The host must supply an authorized file reference; do not invent a URL or pass cookies.
-3. The initial source allowlist is empty. The tool returns `upload-source-not-configured` and only the source hostname. It neither fetches a file nor queues an approval. An administrator must verify that hostname belongs to the actual file provider. Do not paste the signed URL into chat or logs.
-4. On a native server, back up `/etc/opermand/opermand.env`, reserve maintenance in the admin UI, and set `BRIDGE_UPLOAD_SOURCE_HOSTS` to verified **exact hostnames or leading `*.domain` patterns**. Mix them in one comma-separated list, for example `files.example.test,*.downloads.example.test` (fictional). An empty value disables this ingestion path. Restart `opermand` while preserving existing secrets, SSH keys, and authentication settings. Complete or deny pending jobs and transfers first.
+Supply credentials via `--token-file`, `--token-stdin`, `OPERMAND_DEVICE_TOKEN`, or `cloudflared` access token integration—never on the command line or in logs. See [Client Installation](client-install.md) for platform setup.
 
-A leading `*.domain` matches one or more subdomain labels at any depth and excludes the apex: `*.example.com` matches `a.example.com` and `a.b.example.com`, but not `example.com` or `badexample.com`. Matching respects the dot boundary. Bare `*`, wildcards elsewhere, URLs, IP addresses and ports are rejected. A wildcard explicitly trusts every covered subdomain. Verify that entire scope before choosing it; a broad shared-CDN pattern is not automatically recommended, preset or registered.
+## Target revision binding
 
-5. Supply the same file through a fresh host file input. A successful result is `pending`. Check the name, measured size, SHA-256, destination, overwrite and sudo settings in the card before approving. Compare the downloaded file hash with the original to complete a roundtrip test.
+Every upload request (`files` `copy`/`move`, `artifact-begin`, or owner file API) binds to the target's current `expectedTargetRevision` obtained from `targets` (or `/api/targets`). If the target configuration changed or the target is disabled, admission fails before allocating storage or queuing execution.
 
-A login-protected source link such as `chatgpt.com/api/library/.../download` is not a substitute for the host's authorized temporary file input. If the host cannot deliver it or Library download fails, the upload is not complete. Do not work around this by passing cookies, allowing arbitrary URLs, or putting file bytes in chat.
+## External upload source allowlist (`BRIDGE_UPLOAD_SOURCE_HOSTS`)
+
+When host-supplied remote file URLs are enabled, `BRIDGE_UPLOAD_SOURCE_HOSTS` controls which exact hostnames or leading `*.domain` patterns are trusted (empty by default, disabling external URL ingestion):
+
+```dotenv
+# /etc/opermand/opermand.env (Linux) or config\opermand.env (Windows)
+BRIDGE_UPLOAD_SOURCE_HOSTS=files.example.test,*.downloads.example.test
+```
+
+- A leading `*.domain` matches one or more subdomain labels at any depth and excludes the apex (`*.example.com` matches `a.example.com` and `a.b.example.com`, not `example.com` or `badexample.com`). Bare `*`, internal wildcards, URLs, IP addresses, and ports are rejected.
+- Only HTTPS/443 endpoints resolving to public DNS addresses are permitted; connections are pinned to validated IPs, and redirects and compressed responses are refused.
+- After editing `/etc/opermand/opermand.env`, restart `opermand.service` under maintenance mode while preserving existing secrets and keys. In container deployments (`docker/Dockerfile.java`), update the protected host ENV file and recreate the container without adding a Docker socket or extra privileges.
 
 ## Limits and cancellation
 
-- Maximum single file: 64 MiB. Default total staging budget: 512 MiB. Each import reserves the maximum file size before starting and reduces the reservation to the measured size after completion. At most two external imports run at once.
-- Only HTTPS/443, hostnames matching configured exact names or leading wildcard patterns, and public DNS addresses are accepted. TLS still verifies the requested hostname. Every DNS answer is checked and the connection is pinned to a validated address. Redirects and compressed responses are refused.
-- Default total deadline: 60 seconds; idle timeout: 15 seconds. HTTP disconnect, service shutdown, errors and size violations remove staging and release reservations. An already-running OS DNS lookup cannot be cancelled, but its late result cannot start a connection.
-- This server uses stateless MCP. A separate logical cancellation POST is not guaranteed to find the running request. Actual HTTP disconnect, service shutdown and deadlines are enforced independently.
-- Existing ten-minute approval expiry and the memory-only queue apply. Restarted requests are never automatically restored or executed.
-
-## Docker configuration
-
-Containers read the same `BRIDGE_UPLOAD_SOURCE_HOSTS` setting, empty by default. An administrator backs up `/etc/opermand/docker-secrets.env`, sets verified exact hostnames or leading wildcard patterns in that same comma-separated list, and recreates the container through the existing maintenance and Compose update procedure. Do not add a Docker socket or extra runtime privileges.
-
-Before reverting to an exact-only version, replace wildcard entries with verified exact hostnames or restore its matching protected configuration backup. An older version can recognize `BRIDGE_UPLOAD_SOURCE_HOSTS` yet reject wildcard values. Restore a compatible protected backup when returning to an image that does not recognize the key at all. The native-only setup script does not manage Docker services.
-
-## Verification scope
-
-Local tests distinguish input schema, network policy, real HTTPS transport, staging cleanup, zero remote execution before approval, and exactly one execution after approval. Actual temporary file URLs, Library delivery, Portal metadata, owner clicks and saving must succeed in the client being claimed. Mock network tests or a public-document download do not establish a successful platform file upload.
+- **Per-file cap:** 64 MiB default (`BRIDGE_TRANSFER_MAX_BYTES`).
+- **Global staging budget:** 512 MiB default (`BRIDGE_TRANSFER_BUDGET_BYTES`). Staging reserves capacity upfront and releases it on error, size mismatch, expiration, or cancellation.
+- **Timeouts & disconnect handling:** HTTP disconnects, service shutdowns, and deadlines clean up incomplete staging and release capacity reservations.
+- **No automatic replay:** Pending approvals expire according to policy, and restarts never automatically restore or re-execute uncertain or incomplete transfers. Query the existing UUID (`files` `stat`) or operation ID (`observe`) instead of re-submitting with a new key.
