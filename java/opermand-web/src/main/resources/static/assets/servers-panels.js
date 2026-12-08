@@ -58,6 +58,13 @@ const MODIFIER_ONLY_KEYS = new Set([
 ]);
 
 const TERMINAL_DESKTOP_STATES = new Set(['closed', 'expired', 'terminated']);
+const TERMINAL_DESKTOP_ERROR_CODES = new Set([
+  'DESKTOP_EXPIRED',
+  'DESKTOP_CLOSED',
+  'DESKTOP_STALE_LEASE',
+  'DESKTOP_NOT_FOUND',
+  'DESKTOP_TRANSPORT_CLOSED',
+]);
 
 function domKeyToX11Keysym(key) {
   if (!key || MODIFIER_ONLY_KEYS.has(key)) return null;
@@ -65,7 +72,7 @@ function domKeyToX11Keysym(key) {
   const chars = [...key];
   if (chars.length !== 1) return null;
   const cp = chars[0].codePointAt(0);
-  if (cp >= 0x20 && cp <= 0x7e) return cp;
+  if ((cp >= 0x20 && cp <= 0x7e) || (cp >= 0xa0 && cp <= 0xff)) return cp;
   if (cp > 0xff && cp <= 0x10ffff) return 0x01000000 | cp;
   return null;
 }
@@ -416,19 +423,27 @@ export async function renderServersView(
     void loadLiveTargetMetrics();
   }
 
-  function renderDesktopPanel(targets) {
-    const desktopTargets = targets.filter(tgt => tgt.capabilities?.desktop || tgt.gui);
-    const selectableTargets = desktopTargets.length ? desktopTargets : targets;
-    const targetSelect = el('select', { 'aria-label': t('desktopTargetLabel') },
-      ...selectableTargets.map(tgt => el('option', {
-        value: tgt.id,
-        textContent: tgt.displayName ? `${tgt.displayName} (${tgt.id})` : tgt.id,
-      }))
-    );
+  function createDesktopPanel() {
+    let selectableTargets = [];
+    let desktopSession = null;
+    let lastFrame = null;
+    let desktopInFlight = false;
+    let desktopUnavailable = false;
+    let mounted = false;
+
+    const desktopHintId = 'desktop-canvas-hint';
+    const targetSelect = el('select', { 'aria-label': t('desktopTargetLabel') });
     const dStatus = el('div', { 'aria-live': 'polite' });
     const frameMeta = el('p', { className: 'muted small-meta', textContent: t('desktopNoSessionHint') });
     const frameImg = el('img', { className: 'desktop-frame', alt: t('desktopPanelTitle'), hidden: true });
-    const canvasWrap = el('div', { className: 'desktop-canvas-wrap', tabindex: '0', 'aria-label': t('desktopClickHint'), hidden: true }, frameImg);
+    const canvasWrap = el('div', {
+      className: 'desktop-canvas-wrap',
+      tabindex: '0',
+      'aria-label': t('desktopPanelTitle'),
+      'aria-describedby': desktopHintId,
+      hidden: true,
+    }, frameImg);
+    const canvasHint = el('p', { id: desktopHintId, className: 'muted small-meta', textContent: t('desktopClickHint') });
     const textInput = el('input', {
       type: 'text',
       placeholder: t('desktopTextLabel'),
@@ -439,10 +454,6 @@ export async function renderServersView(
       placeholder: t('desktopAuthValueLabel'),
       'aria-label': t('desktopAuthLabel'),
     });
-
-    let desktopSession = null;
-    let lastFrame = null;
-    let desktopInFlight = false;
 
     function syncTopbarLangLock(locked) {
       const langEl = document.getElementById?.('topbar-lang');
@@ -479,7 +490,31 @@ export async function renderServersView(
       return btn;
     });
 
+    function syncTargetOptions() {
+      const preferred = desktopSession?.targetId || targetSelect.value || '';
+      const options = selectableTargets.map(tgt => el('option', {
+        value: tgt.id,
+        textContent: tgt.displayName ? `${tgt.displayName} (${tgt.id})` : tgt.id,
+      }));
+      if (desktopSession?.targetId && !selectableTargets.some(tgt => tgt.id === desktopSession.targetId)) {
+        options.push(el('option', {
+          value: desktopSession.targetId,
+          textContent: desktopSession.targetId,
+        }));
+      }
+      targetSelect.replaceChildren(...options);
+      if (preferred && options.some(opt => opt.value === preferred)) {
+        targetSelect.value = preferred;
+      } else {
+        targetSelect.value = options[0]?.value ?? '';
+      }
+    }
+
     function syncSessionButtons() {
+      if (isStale()) {
+        syncTopbarLangLock(false);
+        return;
+      }
       const hasSession = Boolean(desktopSession);
       const hasFrame = Boolean(desktopSession && lastFrame);
       targetSelect.disabled = hasSession || selectableTargets.length === 0 || desktopInFlight;
@@ -498,14 +533,19 @@ export async function renderServersView(
       syncTopbarLangLock(hasSession);
     }
 
+    function clearDesktopSession(metaText) {
+      desktopSession = null;
+      lastFrame = null;
+      frameImg.hidden = true;
+      canvasWrap.hidden = true;
+      frameMeta.textContent = metaText;
+      syncTargetOptions();
+    }
+
     function updateFrameView(res, detailObj, action) {
       const stateText = formatOpState(res.state) || res.state;
       if (action !== 'close' && TERMINAL_DESKTOP_STATES.has(String(res.state || '').toLowerCase())) {
-        desktopSession = null;
-        lastFrame = null;
-        frameImg.hidden = true;
-        canvasWrap.hidden = true;
-        frameMeta.textContent = t('desktopSessionEnded', { id: res.sessionId, state: stateText });
+        clearDesktopSession(t('desktopSessionEnded', { id: res.sessionId, state: stateText }));
         syncSessionButtons();
         return;
       }
@@ -552,7 +592,7 @@ export async function renderServersView(
     }
 
     async function callDesktop(action, payload, { onRetrySuccess = null } = {}) {
-      if (desktopInFlight) return false;
+      if (desktopInFlight || desktopUnavailable) return false;
       desktopInFlight = true;
       syncSessionButtons();
       dStatus.replaceChildren();
@@ -573,7 +613,8 @@ export async function renderServersView(
           syncTopbarLangLock(false);
           return false;
         }
-        if (err.status === 404) {
+        if (err.status === 404 && !String(err.code || '').startsWith('DESKTOP_')) {
+          desktopUnavailable = true;
           desktopSession = null;
           lastFrame = null;
           syncTopbarLangLock(false);
@@ -592,8 +633,9 @@ export async function renderServersView(
             probeSession,
             reauth: reauthWithToken,
             retryFn: async () => {
+              if (isStale()) return;
               const ok = await callDesktop(action, payload, { onRetrySuccess });
-              if (ok && onRetrySuccess) {
+              if (ok && onRetrySuccess && !isStale()) {
                 await onRetrySuccess();
               }
             },
@@ -601,20 +643,35 @@ export async function renderServersView(
           });
           return false;
         }
+        if (desktopSession && (TERMINAL_DESKTOP_ERROR_CODES.has(err.code) || err.status === 410)) {
+          const endedId = desktopSession.sessionId;
+          const stateLabel = err.code === 'DESKTOP_EXPIRED'
+            ? formatOpState('expired')
+            : (err.code || formatOpState('expired'));
+          clearDesktopSession(t('desktopSessionEnded', { id: endedId, state: stateLabel }));
+        }
         dStatus.replaceChildren(alertBox('error', err.message));
         dStatus.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
         showToast(err.message, 'error', 4500);
         return false;
       } finally {
         desktopInFlight = false;
-        syncSessionButtons();
+        if (isStale()) {
+          syncTopbarLangLock(false);
+        } else if (!desktopUnavailable) {
+          syncSessionButtons();
+        }
       }
     }
 
     async function sendDesktopKeyActions(actions, prefix) {
       if (desktopInFlight || !desktopSession || !lastFrame || !actions?.length) return;
       const seq = Number(lastFrame.nextInputSequence ?? 1);
-      const observeAfter = () => callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+      const observeAfter = () => (
+        desktopSession && !isStale()
+          ? callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
+          : Promise.resolve(false)
+      );
       const ok = await callDesktop('input', {
         sessionId: desktopSession.sessionId,
         epoch: desktopSession.epoch,
@@ -630,6 +687,20 @@ export async function renderServersView(
     }
 
     canvasWrap.addEventListener('keydown', ev => {
+      if (!ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+        if (ev.key === 'Tab') {
+          return;
+        }
+        if (ev.key === 'Escape') {
+          canvasWrap.blur?.();
+          if (!closeBtn.disabled) {
+            closeBtn.focus?.();
+          } else {
+            tabButtons.get('desktop')?.focus?.();
+          }
+          return;
+        }
+      }
       if (desktopInFlight || !desktopSession || !lastFrame) return;
       const actions = buildKeyboardActions(ev);
       if (!actions) return;
@@ -644,7 +715,11 @@ export async function renderServersView(
       const x = Math.round(((ev.clientX - rect.left) / rect.width) * lastFrame.width);
       const y = Math.round(((ev.clientY - rect.top) / rect.height) * lastFrame.height);
       const seq = Number(lastFrame.nextInputSequence ?? 1);
-      const observeAfter = () => callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+      const observeAfter = () => (
+        desktopSession && !isStale()
+          ? callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
+          : Promise.resolve(false)
+      );
       void callDesktop('input', {
         sessionId: desktopSession.sessionId,
         epoch: desktopSession.epoch,
@@ -676,12 +751,8 @@ export async function renderServersView(
       if (!desktopSession) return;
       void runLocked(closeBtn, async () => {
         const ok = await callDesktop('close', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
-        if (ok) {
-          desktopSession = null;
-          lastFrame = null;
-          frameImg.hidden = true;
-          canvasWrap.hidden = true;
-          frameMeta.textContent = t('desktopNoSessionHint');
+        if (ok && !isStale()) {
+          clearDesktopSession(t('desktopNoSessionHint'));
           syncSessionButtons();
         }
       }, { syncDisabled: syncSessionButtons });
@@ -692,7 +763,9 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const afterText = async () => {
         textInput.value = '';
-        await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+        if (desktopSession && !isStale()) {
+          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+        }
       };
       await runLocked(sendTextBtn, async () => {
         const ok = await callDesktop('input', {
@@ -720,7 +793,9 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const afterAuth = async () => {
         authInput.value = '';
-        await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+        if (desktopSession && !isStale()) {
+          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+        }
       };
       await runLocked(authBtn, async () => {
         const ok = await callDesktop('authenticate', {
@@ -743,7 +818,11 @@ export async function renderServersView(
     async function handleSas() {
       if (!desktopSession || !lastFrame) return;
       const seq = Number(lastFrame.nextInputSequence ?? 1);
-      const afterSas = () => callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+      const afterSas = async () => {
+        if (desktopSession && !isStale()) {
+          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+        }
+      };
       await runLocked(sasBtn, async () => {
         const ok = await callDesktop('authenticate', {
           sessionId: desktopSession.sessionId,
@@ -768,24 +847,37 @@ export async function renderServersView(
     attachImeSafeEnter(textInput, () => void handleSendText());
     attachImeSafeEnter(authInput, () => void handleAuthenticate());
 
-    syncSessionButtons();
-    desktopCard.replaceChildren(
-      el('div', { className: 'section-header' }, el('h2', { textContent: t('desktopPanelTitle') })),
-      dStatus,
-      el('div', { className: 'row' },
-        el('label', { className: 'field inline-field' }, t('desktopTargetLabel'), targetSelect),
-        el('div', { className: 'actions inline-controls' }, openBtn, statusBtn, observeBtn, closeBtn)
-      ),
-      frameMeta,
-      canvasWrap,
-      el('div', { className: 'actions inline-controls desktop-shortcuts', 'aria-label': t('desktopShortcutsLabel') }, ...shortcutBtns),
-      el('p', { className: 'muted small-meta', textContent: t('desktopClickHint') }),
-      el('div', { className: 'grid-two' },
-        el('div', { className: 'actions inline-controls' }, textInput, sendTextBtn),
-        el('div', { className: 'actions inline-controls' }, authInput, authBtn, sasBtn)
-      )
-    );
+    function updateTargets(targets) {
+      if (desktopUnavailable) return;
+      const desktopTargets = targets.filter(tgt => tgt.capabilities?.desktop || tgt.gui);
+      selectableTargets = desktopTargets.length ? desktopTargets : targets;
+      syncTargetOptions();
+      syncSessionButtons();
+      if (!mounted) {
+        mounted = true;
+        desktopCard.replaceChildren(
+          el('div', { className: 'section-header' }, el('h2', { textContent: t('desktopPanelTitle') })),
+          dStatus,
+          el('div', { className: 'row' },
+            el('label', { className: 'field inline-field' }, t('desktopTargetLabel'), targetSelect),
+            el('div', { className: 'actions inline-controls' }, openBtn, statusBtn, observeBtn, closeBtn)
+          ),
+          frameMeta,
+          canvasWrap,
+          el('div', { className: 'actions inline-controls desktop-shortcuts', 'aria-label': t('desktopShortcutsLabel') }, ...shortcutBtns),
+          canvasHint,
+          el('div', { className: 'grid-two' },
+            el('div', { className: 'actions inline-controls' }, textInput, sendTextBtn),
+            el('div', { className: 'actions inline-controls' }, authInput, authBtn, sasBtn)
+          )
+        );
+      }
+    }
+
+    return { updateTargets };
   }
+
+  const desktopPanel = createDesktopPanel();
 
   async function refreshSiblingPanels() {
     const [targetsRes, capRes, policyRes] = await Promise.allSettled([
@@ -825,7 +917,7 @@ export async function renderServersView(
       );
     }
 
-    renderDesktopPanel(targets);
+    desktopPanel.updateTargets(targets);
     return { targetsRes, targets };
   }
 

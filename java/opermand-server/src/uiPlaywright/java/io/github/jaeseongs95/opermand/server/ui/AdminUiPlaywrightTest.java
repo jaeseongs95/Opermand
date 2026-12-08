@@ -438,10 +438,17 @@ class AdminUiPlaywrightTest {
                 deskObserveBtn.click();
                 Locator deskCanvas = deskPanel.locator(".desktop-canvas-wrap");
                 deskCanvas.waitFor();
+                assertThat(deskCanvas.getAttribute("aria-describedby")).isEqualTo("desktop-canvas-hint");
                 deskCanvas.focus();
                 page.keyboard().press("Control+c");
-                page.waitForCondition(() -> !desktopInputBodies.isEmpty());
+                page.waitForCondition(() -> !desktopInputBodies.isEmpty() && !deskCloseBtn.isDisabled());
                 assertThat(desktopInputBodies.get(0)).contains("\"type\":\"key\"").contains("65507");
+                // WCAG 2.1.2 keyboard exit: Escape shifts focus out of canvasWrap to Close session without trapping
+                page.keyboard().press("Escape");
+                assertThat((String) page.evaluate("() => document.activeElement?.textContent")).isEqualTo("Close session");
+                deskCanvas.focus();
+                page.keyboard().press("Tab");
+                assertThat((Boolean) page.evaluate("() => !document.activeElement?.classList?.contains('desktop-canvas-wrap')")).isTrue();
                 deskCloseBtn.click();
                 page.waitForCondition(() -> !Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
                 assertThat(deskTarget.isDisabled()).isFalse();
@@ -539,6 +546,68 @@ class AdminUiPlaywrightTest {
                 assertThat(unexpectedConsoleErrors).isEmpty();
                 assertThat(unexpectedHttpErrors).isEmpty();
                 assertThat(pageErrors).isEmpty();
+
+                // Verify real backend HTTP 410/409/404 desktop error contracts in Chromium without relaxing clean-walkthrough checks
+                try (Page deskErrPage = context.newPage()) {
+                    List<String> deskErrPageErrors = new ArrayList<>();
+                    deskErrPage.onPageError(deskErrPageErrors::add);
+                    java.util.concurrent.atomic.AtomicInteger errStep = new java.util.concurrent.atomic.AtomicInteger(0);
+                    deskErrPage.route("**/api/desktop/*", route -> {
+                        String url = route.request().url();
+                        String action = url.substring(url.lastIndexOf('/') + 1);
+                        if ("open".equals(action)) {
+                            int step = errStep.get();
+                            if (step >= 3) {
+                                route.fulfill(new com.microsoft.playwright.Route.FulfillOptions()
+                                    .setStatus(404)
+                                    .setContentType("application/problem+json")
+                                    .setBody("{\"status\":404,\"title\":\"Not Found\"}"));
+                                return;
+                            }
+                            route.fulfill(new com.microsoft.playwright.Route.FulfillOptions()
+                                .setStatus(200)
+                                .setContentType("application/json")
+                                .setBody("{\"sessionId\":\"pw-err-" + step + "\",\"epoch\":1,\"state\":\"active\",\"detail\":\"ready\"}"));
+                            return;
+                        }
+                        int step = errStep.getAndIncrement();
+                        int status = step == 0 ? 410 : (step == 1 ? 409 : 404);
+                        String code = step == 0 ? "DESKTOP_EXPIRED" : (step == 1 ? "DESKTOP_STALE_LEASE" : "DESKTOP_NOT_FOUND");
+                        route.fulfill(new com.microsoft.playwright.Route.FulfillOptions()
+                            .setStatus(status)
+                            .setContentType("application/problem+json")
+                            .setBody("{\"status\":" + status + ",\"code\":\"" + code + "\",\"title\":\"" + code + "\"}"));
+                    });
+
+                    deskErrPage.navigate(proxy.origin() + "/servers?tab=desktop");
+                    Locator errPanel = deskErrPage.locator("#servers-panel-desktop");
+                    Locator errTarget = errPanel.locator("select").first();
+                    Locator errOpen = errPanel.locator("button").nth(0);
+                    Locator errStatus = errPanel.locator("button").nth(1);
+                    errOpen.waitFor();
+
+                    // HTTP 410 DESKTOP_EXPIRED, HTTP 409 DESKTOP_STALE_LEASE, and HTTP 404 DESKTOP_NOT_FOUND unlock controls and preserve panel
+                    for (int i = 0; i < 3; i++) {
+                        errOpen.click();
+                        deskErrPage.waitForCondition(() -> Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        assertThat(errTarget.isDisabled()).isTrue();
+                        assertThat(errOpen.isDisabled()).isTrue();
+
+                        errStatus.click();
+                        deskErrPage.waitForCondition(() -> !Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        assertThat(errTarget.isDisabled()).isFalse();
+                        assertThat(errOpen.isDisabled()).isFalse();
+                        assertThat(errStatus.isDisabled()).isTrue();
+                        assertThat(errOpen.isVisible()).isTrue();
+                    }
+
+                    // Unregistered endpoint 404 (no DESKTOP_* code) transitions panel to desktopUnavailable
+                    errOpen.click();
+                    errPanel.locator(".alert.info").waitFor();
+                    assertThat(errPanel.locator("button").count()).isZero();
+                    assertThat(deskErrPageErrors).isEmpty();
+                    deskErrPage.unroute("**/api/desktop/*");
+                }
             }
         }
     }

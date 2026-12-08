@@ -47,7 +47,8 @@ class FakeElement {
   }
   replaceChildren(...nodes) { this.children = [...nodes]; }
   get lastElementChild() { return this.children.at(-1) ?? null; }
-  focus() {}
+  focus() { this.focusCalls = (this.focusCalls || 0) + 1; }
+  blur() { this.blurCalls = (this.blurCalls || 0) + 1; }
   scrollIntoView() {}
   fullText() {
     let out = this.textContent || '';
@@ -400,6 +401,46 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
       { type: 'key', keysym: 0xff1b, down: false },
     ]);
 
+    // Quick shortcut button (Tab) sends Tab keysym
+    const tabBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Tab')[0];
+    await tabBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(inputPayloads.length, 3);
+    assert.deepEqual(inputPayloads[2].actions, [
+      { type: 'key', keysym: 0xff09, down: true },
+      { type: 'key', keysym: 0xff09, down: false },
+    ]);
+
+    // WCAG 2.1.2 keyboard exit: Tab, Shift+Tab, and Escape are never trapped by canvasWrap; Escape moves focus to Close session
+    assert.equal(canvasWrap.getAttribute('aria-describedby'), 'desktop-canvas-hint');
+    assert.ok(deskPanel.queryAll(n => n.getAttribute('id') === 'desktop-canvas-hint').length === 1);
+    const preventedFlags = {};
+    await canvasWrap.dispatch('keydown', { key: 'Tab', preventDefault: () => { preventedFlags.Tab = true; } });
+    await canvasWrap.dispatch('keydown', { key: 'Tab', shiftKey: true, preventDefault: () => { preventedFlags.ShiftTab = true; } });
+    const prevCloseFocus = closeBtn.focusCalls || 0;
+    await canvasWrap.dispatch('keydown', { key: 'Escape', preventDefault: () => { preventedFlags.Escape = true; } });
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(Boolean(preventedFlags.Tab), false);
+    assert.equal(Boolean(preventedFlags.ShiftTab), false);
+    assert.equal(Boolean(preventedFlags.Escape), false);
+    assert.equal(closeBtn.focusCalls, prevCloseFocus + 1);
+    assert.equal(inputPayloads.length, 3);
+
+    // X11 KeySym mapping: ASCII, Latin-1 Supplement (U+00A0..U+00FF), and Unicode > U+00FF all transmit cleanly
+    const sentBefore = inputPayloads.length;
+    for (const key of ['a', 'é', 'ü', '가']) {
+      await canvasWrap.dispatch('keydown', { key, preventDefault: () => {} });
+      await new Promise(r => setTimeout(r, 20));
+    }
+    // Control char in C1 range must be ignored
+    await canvasWrap.dispatch('keydown', { key: '\u0085', preventDefault: () => {} });
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(inputPayloads.length - sentBefore, 4);
+    assert.equal(inputPayloads[sentBefore].actions[0].keysym, 0x0061);
+    assert.equal(inputPayloads[sentBefore + 1].actions[0].keysym, 0x00e9);
+    assert.equal(inputPayloads[sentBefore + 2].actions[0].keysym, 0x00fc);
+    assert.equal(inputPayloads[sentBefore + 3].actions[0].keysym, 0x0100ac00);
+
     // Expired status response automatically clears session and unlocks target/open/language
     await statusBtn.click();
     await new Promise(r => setTimeout(r, 20));
@@ -423,6 +464,294 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
     await new Promise(r => setTimeout(r, 15));
     assert.equal(targetSelect.disabled, false);
     assert.equal(openBtn.disabled, false);
+  } finally {
+    globalThis.document.getElementById = prevGetById;
+  }
+});
+
+test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/404/500 terminal errors, showing unavailable only on unregistered 404', async () => {
+  const topbarLang = new FakeElement('select');
+  topbarLang.setAttribute('id', 'topbar-lang');
+  const prevGetById = globalThis.document.getElementById;
+  globalThis.document.getElementById = id => (id === 'topbar-lang' ? topbarLang : null);
+
+  const terminalResponses = [
+    { status: 410, body: { status: 410, code: 'DESKTOP_EXPIRED', title: 'DESKTOP_EXPIRED' } },
+    { status: 410, body: { status: 410, code: 'DESKTOP_CLOSED', title: 'DESKTOP_CLOSED' } },
+    { status: 409, body: { status: 409, code: 'DESKTOP_STALE_LEASE', title: 'DESKTOP_STALE_LEASE' } },
+    { status: 404, body: { status: 404, code: 'DESKTOP_NOT_FOUND', title: 'DESKTOP_NOT_FOUND' } },
+    { status: 500, body: { status: 500, code: 'DESKTOP_TRANSPORT_CLOSED', title: 'DESKTOP_TRANSPORT_CLOSED' } },
+  ];
+  let statusIdx = 0;
+  let openMode = 'ok';
+
+  try {
+    globalThis.fetch = async url => {
+      if (url === '/api/targets') {
+        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+      }
+      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+      if (url === '/api/capacity') return jsonResponse({ targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      if (url === '/api/desktop/open') {
+        if (openMode === 'unregistered') {
+          return jsonResponse({ status: 404, title: 'Not Found' }, 404);
+        }
+        return jsonResponse({ sessionId: `s-${statusIdx}`, epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
+      }
+      if (url === '/api/desktop/status') {
+        const next = terminalResponses[statusIdx++];
+        return jsonResponse(next.body, next.status);
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const root = new FakeElement('div');
+    await renderServersView(root, { isStale: () => false, initialTab: 'desktop' });
+    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+    const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
+    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+
+    for (const expected of terminalResponses) {
+      await openBtn.click();
+      await new Promise(r => setTimeout(r, 15));
+      assert.equal(targetSelect.disabled, true, expected.body.code);
+      assert.equal(openBtn.disabled, true, expected.body.code);
+      assert.equal(topbarLang.disabled, true, expected.body.code);
+
+      await statusBtn.click();
+      await new Promise(r => setTimeout(r, 15));
+      assert.equal(targetSelect.disabled, false, `target unlocked after ${expected.body.code}`);
+      assert.equal(openBtn.disabled, false, `open unlocked after ${expected.body.code}`);
+      assert.equal(statusBtn.disabled, true, `status disabled after ${expected.body.code}`);
+      assert.equal(topbarLang.disabled, false, `lang unlocked after ${expected.body.code}`);
+      assert.equal(
+        deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session').length,
+        1,
+        `panel preserved after ${expected.body.code}`
+      );
+    }
+
+    // Genuine unregistered 404 (no DESKTOP_* code) transitions panel to desktopUnavailable
+    openMode = 'unregistered';
+    await openBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(topbarLang.disabled, false);
+    assert.equal(deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session').length, 0);
+    assert.match(deskPanel.fullText(), /Remote desktop control is not enabled on this server/);
+  } finally {
+    globalThis.document.getElementById = prevGetById;
+  }
+});
+
+test('in-flight desktop request settling after route navigation never re-locks global #topbar-lang', async () => {
+  const topbarLang = new FakeElement('select');
+  topbarLang.setAttribute('id', 'topbar-lang');
+  const prevGetById = globalThis.document.getElementById;
+  globalThis.document.getElementById = id => (id === 'topbar-lang' ? topbarLang : null);
+
+  let stale = false;
+  let cleanupFn = null;
+  let resolvePendingStatus = null;
+
+  try {
+    globalThis.fetch = async url => {
+      if (url === '/api/targets') {
+        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+      }
+      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+      if (url === '/api/capacity') return jsonResponse({ targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      if (url === '/api/desktop/open') {
+        return jsonResponse({ sessionId: 's-race', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
+      }
+      if (url === '/api/desktop/status') {
+        return new Promise(resolve => {
+          resolvePendingStatus = () => resolve(jsonResponse({ sessionId: 's-race', epoch: 1, state: 'active', detail: 'ready' }));
+        });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const root = new FakeElement('div');
+    await renderServersView(root, {
+      registerCleanup: fn => { cleanupFn = fn; },
+      isStale: () => stale,
+      initialTab: 'desktop',
+    });
+
+    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+
+    await openBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(topbarLang.disabled, true);
+
+    // Start in-flight /api/desktop/status, then navigate away before it resolves
+    void statusBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(typeof resolvePendingStatus, 'function');
+
+    stale = true;
+    cleanupFn();
+    assert.equal(topbarLang.disabled, false);
+
+    // Pending response resolves after route leave: #topbar-lang must remain unlocked
+    resolvePendingStatus();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(topbarLang.disabled, false);
+    assert.equal(topbarLang.getAttribute('aria-disabled'), null);
+
+    // Also verify rejected in-flight request settling after route leave keeps #topbar-lang unlocked
+    stale = false;
+    let rejectPendingStatus = null;
+    globalThis.fetch = async url => {
+      if (url === '/api/targets') {
+        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+      }
+      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+      if (url === '/api/capacity') return jsonResponse({ targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      if (url === '/api/desktop/open') {
+        return jsonResponse({ sessionId: 's-race-err', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
+      }
+      if (url === '/api/desktop/status') {
+        return new Promise((_resolve, reject) => {
+          rejectPendingStatus = () => reject(new Error('network drop'));
+        });
+      }
+      return jsonResponse({}, 404);
+    };
+    const root2 = new FakeElement('div');
+    let cleanupFn2 = null;
+    await renderServersView(root2, {
+      registerCleanup: fn => { cleanupFn2 = fn; },
+      isStale: () => stale,
+      initialTab: 'desktop',
+    });
+    const deskPanel2 = root2.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+    await deskPanel2.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0].click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(topbarLang.disabled, true);
+    void deskPanel2.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0].click();
+    await new Promise(r => setTimeout(r, 10));
+    stale = true;
+    cleanupFn2();
+    assert.equal(topbarLang.disabled, false);
+    rejectPendingStatus();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(topbarLang.disabled, false);
+    assert.equal(topbarLang.getAttribute('aria-disabled'), null);
+  } finally {
+    globalThis.document.getElementById = prevGetById;
+  }
+});
+
+test('refreshing sibling panels after a target change preserves active desktop session handle and allows clean close', async () => {
+  const topbarLang = new FakeElement('select');
+  topbarLang.setAttribute('id', 'topbar-lang');
+  const prevGetById = globalThis.document.getElementById;
+  globalThis.document.getElementById = id => (id === 'topbar-lang' ? topbarLang : null);
+
+  let targetToggleDone = false;
+  let closeCalls = 0;
+  const frameDetail = JSON.stringify({
+    frameId: 'f1',
+    width: 800,
+    height: 600,
+    geometryRevision: 1,
+    nextInputSequence: 1,
+    mimeType: 'image/png',
+    data: 'AAAA',
+  });
+
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url === '/api/targets') {
+        const targets = targetToggleDone
+          ? [
+            { id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), enabled: true, capabilities: { desktop: true } },
+            { id: 'desk-2', os: 'linux', revision: 'b'.repeat(64), enabled: true, capabilities: { desktop: true } },
+          ]
+          : [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), enabled: true, capabilities: { desktop: true } }];
+        return jsonResponse({ targets });
+      }
+      if (url === '/api/targets/manage' && method === 'GET') {
+        return jsonResponse({
+          targets: [{
+            id: 'desk-1',
+            displayName: 'Desk 1',
+            os: 'linux',
+            enabled: !targetToggleDone,
+            origin: 'managed',
+            readProfile: 'r1',
+            writeProfile: 'w1',
+            revision: 'r'.repeat(64),
+          }],
+          profiles: ['r1', 'w1'],
+        });
+      }
+      if (url === '/api/targets/manage/desk-1' && method === 'PUT') {
+        targetToggleDone = true;
+        return jsonResponse({ ok: true });
+      }
+      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+      if (url === '/api/capacity') return jsonResponse({ version: 1, queueCapacity: 10, maxConcurrency: 2, targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      if (url === '/api/desktop/open') {
+        return jsonResponse({ sessionId: 's-keep', epoch: 7, state: 'active', targetId: 'desk-1', detail: frameDetail });
+      }
+      if (url === '/api/desktop/close') {
+        closeCalls += 1;
+        return jsonResponse({ sessionId: 's-keep', epoch: 7, state: 'closed', detail: '{}' });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const root = new FakeElement('div');
+    await renderServersView(root, { isStale: () => false, initialTab: 'desktop' });
+    await new Promise(r => setTimeout(r, 20));
+
+    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+    const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
+    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+    const closeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Close session')[0];
+    const canvasWrap = deskPanel.queryAll(n => n.className.includes('desktop-canvas-wrap'))[0];
+
+    await openBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(closeBtn.disabled, false);
+    assert.equal(openBtn.disabled, true);
+    assert.equal(topbarLang.disabled, true);
+    assert.equal(canvasWrap.hidden, false);
+
+    // Toggle target in Targets tab -> triggers onTargetsChanged -> refreshSiblingPanels()
+    const targetsPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-targets')[0];
+    const disableBtn = targetsPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Disable')[0];
+    assert.ok(disableBtn, 'Expected Disable button in managed targets panel');
+    await disableBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+
+    // Active desktop session handle and controls must stay intact (not wiped or orphaned)
+    assert.equal(targetToggleDone, true);
+    assert.equal(closeBtn.disabled, false);
+    assert.equal(openBtn.disabled, true);
+    assert.equal(targetSelect.disabled, true);
+    assert.equal(topbarLang.disabled, true);
+    assert.equal(canvasWrap.hidden, false);
+    assert.equal(targetSelect.children.length, 2);
+
+    // Closing now sends /api/desktop/close cleanly and releases locks
+    await closeBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(closeCalls, 1);
+    assert.equal(closeBtn.disabled, true);
+    assert.equal(openBtn.disabled, false);
+    assert.equal(targetSelect.disabled, false);
+    assert.equal(topbarLang.disabled, false);
   } finally {
     globalThis.document.getElementById = prevGetById;
   }

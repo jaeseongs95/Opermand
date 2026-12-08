@@ -342,7 +342,7 @@ export const STRINGS = {
     desktopSessionHeaderDetail: 'Session {id} · {state} ({detail})',
     desktopSessionEnded: 'Session {id} ended ({state}). Controls unlocked.',
     desktopNoSessionHint: 'Open a session to view the live screen and send keyboard or pointer input.',
-    desktopClickHint: 'Click inside the screen image to focus and send pointer clicks; press keys or shortcuts while focused.',
+    desktopClickHint: 'Click inside the screen image to focus and send pointer clicks; press keys or shortcuts while focused. Press Tab, Shift+Tab, or Escape to leave the remote screen; use the Esc and Tab buttons above to send those keys remotely.',
     desktopLangLockedHint: 'Close the active remote desktop session before switching language.',
     desktopShortcutsLabel: 'Quick shortcuts',
 
@@ -861,7 +861,7 @@ export const STRINGS = {
     desktopSessionHeaderDetail: '세션 {id} · {state} ({detail})',
     desktopSessionEnded: '세션 {id}이(가) 종료되었습니다({state}). 잠금이 해제되었습니다.',
     desktopNoSessionHint: '세션을 열면 원격 화면이 표시되며 마우스·키보드 입력을 보낼 수 있습니다.',
-    desktopClickHint: '화면 이미지를 클릭하면 포커스 및 마우스 클릭 좌표를 전송하며, 포커스 상태에서 키보드·단축키를 바로 입력할 수 있습니다.',
+    desktopClickHint: '화면 이미지를 클릭하면 포커스 및 마우스 클릭 좌표를 전송하며, 포커스 상태에서 키보드·단축키를 바로 입력할 수 있습니다. 원격 화면에서 포커스를 빠져나가려면 Tab, Shift+Tab 또는 Escape 키를 누르고, 원격 Esc·Tab 입력은 위의 빠른 단축키 버튼을 사용하세요.',
     desktopLangLockedHint: '활성 원격 데스크톱 세션을 닫은 뒤 언어를 변경해 주세요.',
     desktopShortcutsLabel: '빠른 단축키',
 
