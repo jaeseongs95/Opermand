@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -35,6 +36,10 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 @RestController
 public final class OAuthAuthorizeController {
 
+    private static final String HEADER_CSP = "Content-Security-Policy";
+    private static final String CSP_NONE = "default-src 'none'";
+    private static final MediaType HTML_UTF8 = new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8);
+
     private final OAuthServerSettings oauthSettings;
     private final OAuthConsentService consentService;
     private final WebSecuritySettings securitySettings;
@@ -57,14 +62,7 @@ public final class OAuthAuthorizeController {
         HttpServletRequest request,
         HttpServletResponse response,
         Authentication authentication,
-        @RequestParam(name = "client_id", required = false) String clientId,
-        @RequestParam(name = "redirect_uri", required = false) String redirectUri,
-        @RequestParam(name = "response_type", required = false) String responseType,
-        @RequestParam(name = "code_challenge", required = false) String codeChallenge,
-        @RequestParam(name = "code_challenge_method", required = false) String codeChallengeMethod,
-        @RequestParam(name = "resource", required = false) String resource,
-        @RequestParam(name = "scope", required = false) String scope,
-        @RequestParam(name = "state", required = false) String state
+        @RequestParam(required = false) MultiValueMap<String, String> params
     ) {
         if (!oauthSettings.adminOAuthEnabled()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -74,26 +72,29 @@ public final class OAuthAuthorizeController {
         SourceAddressKey key = SourceAddressKey.fromRequest(request, securitySettings.trustProxy()).scoped("oauth-authorize");
         long retryAfter = authorizeRateLimiter.tryAcquire(key);
         if (retryAfter > 0) {
-            return ResponseEntity.status(429)
-                .header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter))
-                .cacheControl(CacheControl.noStore())
-                .contentType(new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8))
-                .header("Content-Security-Policy", "default-src 'none'")
-                .body(errorHtml("Too Many Requests", "Rate limit exceeded. Please try again shortly."));
+            return htmlErrorResponse(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "Too Many Requests",
+                "Rate limit exceeded. Please try again shortly.",
+                retryAfter
+            );
         }
 
         HandoffResult result = consentService.createHandoff(new AuthorizeRequest(
-            clientId, redirectUri, responseType, codeChallenge, codeChallengeMethod, resource, scope, state
+            firstParam(params, "client_id"),
+            firstParam(params, "redirect_uri"),
+            firstParam(params, "response_type"),
+            firstParam(params, "code_challenge"),
+            firstParam(params, "code_challenge_method"),
+            firstParam(params, "resource"),
+            firstParam(params, "scope"),
+            firstParam(params, "state")
         ));
         if (result instanceof HandoffResult.Rejected rejected) {
             HttpStatus status = rejected.error() == OAuthProtocolError.TEMPORARILY_UNAVAILABLE
                 ? HttpStatus.SERVICE_UNAVAILABLE
                 : HttpStatus.BAD_REQUEST;
-            return ResponseEntity.status(status)
-                .cacheControl(CacheControl.noStore())
-                .contentType(new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8))
-                .header("Content-Security-Policy", "default-src 'none'")
-                .body(errorHtml("Authorization Request Rejected (" + rejected.error().wire() + ")", rejected.message()));
+            return htmlErrorResponse(status, "Authorization Request Rejected (" + rejected.error().wire() + ")", rejected.message(), 0L);
         }
 
         HandoffResult.Created created = (HandoffResult.Created) result;
@@ -109,6 +110,21 @@ public final class OAuthAuthorizeController {
             .cacheControl(CacheControl.noStore())
             .header(HttpHeaders.LOCATION, destination)
             .build();
+    }
+
+    private static ResponseEntity<String> htmlErrorResponse(HttpStatus status, String title, String detail, long retryAfterSeconds) {
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(status)
+            .cacheControl(CacheControl.noStore())
+            .contentType(HTML_UTF8)
+            .header(HEADER_CSP, CSP_NONE);
+        if (retryAfterSeconds > 0) {
+            builder.header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
+        }
+        return builder.body(errorHtml(title, detail));
+    }
+
+    private static String firstParam(MultiValueMap<String, String> params, String name) {
+        return params == null ? null : params.getFirst(name);
     }
 
     private static String errorHtml(String title, String detail) {

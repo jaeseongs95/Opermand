@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -37,12 +36,15 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 
 /**
  * Cross-platform file-backed Ed25519 signing key store using {@link PrivateStorages} (POSIX 0700/0600 or Windows NTFS owner ACL).
- * Rejects UNC/device paths, symlinks, and NTFS junctions/reparse points, and zeroizes raw private key byte arrays after loading/saving.
+ * Rejects UNC/device paths, symlinks, and NTFS junctions/reparse points, opens key files with {@link LinkOption#NOFOLLOW_LINKS},
+ * and keeps private key material strictly in zeroized {@code byte[]} buffers without immutable {@link String} copies.
  */
 @Component
 public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
 
     private static final String KEY_EXTENSION = ".ed25519";
+    private static final String ED25519_ALGORITHM = "Ed25519";
+    private static final int MAX_KEY_FILE_BYTES = 16_384;
     private static final byte[] ED25519_X509_PREFIX = new byte[] {
         0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
     };
@@ -84,20 +86,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
         Map<String, LoadedSigningKey> keys = new LinkedHashMap<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(realDir, "*" + KEY_EXTENSION)) {
             for (Path entry : stream) {
-                String fileName = entry.getFileName().toString();
-                if (!fileName.endsWith(KEY_EXTENSION)) {
-                    continue;
-                }
-                String kidRaw = fileName.substring(0, fileName.length() - KEY_EXTENSION.length());
-                OAuthKeyId keyId = new OAuthKeyId(kidRaw);
-                Path candidate = realDir.resolve(fileName).normalize();
-                if (!candidate.getParent().equals(realDir)) {
-                    throw new UnsafeStorageException(candidate.toString(), "key file escaped key directory");
-                }
-                requireNoLinkOrReparse(candidate);
-                privateStorages.requireOwnerOnlyFile(candidate);
-                LoadedSigningKey loaded = readKeyFile(candidate, keyId);
-                keys.put(keyId.value(), loaded);
+                loadKeyEntry(realDir, entry, keys);
             }
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to load OAuth signing keys", e);
@@ -105,26 +94,44 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
         return Collections.unmodifiableMap(keys);
     }
 
+    private void loadKeyEntry(Path realDir, Path entry, Map<String, LoadedSigningKey> keys) throws IOException {
+        String fileName = entry.getFileName().toString();
+        if (!fileName.endsWith(KEY_EXTENSION)) {
+            return;
+        }
+        String kidRaw = fileName.substring(0, fileName.length() - KEY_EXTENSION.length());
+        OAuthKeyId keyId = new OAuthKeyId(kidRaw);
+        Path candidate = resolveInsideDirectory(realDir, fileName);
+        requireNoLinkOrReparse(candidate);
+        privateStorages.requireOwnerOnlyFile(candidate);
+        LoadedSigningKey loaded = readKeyFile(candidate, keyId);
+        keys.put(keyId.value(), loaded);
+    }
+
     @Override
     public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) {
         Objects.requireNonNull(keyId, "keyId");
         ensureSafeDirectory(directory);
         Path realDir = directory.toAbsolutePath().normalize();
-        Path target = realDir.resolve(keyId.value() + KEY_EXTENSION).normalize();
-        if (!target.getParent().equals(realDir)) {
-            throw new UnsafeStorageException(target.toString(), "key file escaped key directory");
-        }
+        Path target = resolveInsideDirectory(realDir, keyId.value() + KEY_EXTENSION);
         byte[] pkcs8 = null;
         byte[] x509 = null;
+        byte[] pkcs8B64 = null;
+        byte[] x509B64 = null;
         byte[] payload = null;
         try {
-            KeyPairGenerator kpg = KeyPairGenerator.getInstance("Ed25519");
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance(ED25519_ALGORITHM);
             KeyPair pair = kpg.generateKeyPair();
             pkcs8 = pair.getPrivate().getEncoded();
             x509 = pair.getPublic().getEncoded();
             String rawPubB64Url = extractRawEd25519PublicKeyBase64Url(x509);
-            String encoded = B64_STD.encodeToString(pkcs8) + "\n" + B64_STD.encodeToString(x509) + "\n";
-            payload = encoded.getBytes(StandardCharsets.UTF_8);
+            pkcs8B64 = B64_STD.encode(pkcs8);
+            x509B64 = B64_STD.encode(x509);
+            payload = new byte[pkcs8B64.length + 1 + x509B64.length + 1];
+            System.arraycopy(pkcs8B64, 0, payload, 0, pkcs8B64.length);
+            payload[pkcs8B64.length] = '\n';
+            System.arraycopy(x509B64, 0, payload, pkcs8B64.length + 1, x509B64.length);
+            payload[payload.length - 1] = '\n';
             try (FileChannel channel = privateStorages.open(target, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 ByteBuffer buf = ByteBuffer.wrap(payload);
                 while (buf.hasRemaining()) {
@@ -142,6 +149,8 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
         } finally {
             zeroize(pkcs8);
             zeroize(x509);
+            zeroize(pkcs8B64);
+            zeroize(x509B64);
             zeroize(payload);
         }
     }
@@ -152,10 +161,8 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
         Objects.requireNonNull(keyId, "keyId");
         requireLocalPath(directory);
         Path realDir = directory.toAbsolutePath().normalize();
-        Path target = realDir.resolve(keyId.value() + KEY_EXTENSION).normalize();
-        if (!target.getParent().equals(realDir)) {
-            throw new UnsafeStorageException(target.toString(), "key file escaped key directory");
-        }
+        requireNoLinkOrReparseInChain(realDir);
+        Path target = resolveInsideDirectory(realDir, keyId.value() + KEY_EXTENSION);
         try {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                 requireNoLinkOrReparse(target);
@@ -168,18 +175,18 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
 
     private static LoadedSigningKey readKeyFile(Path file, OAuthKeyId keyId) throws IOException {
         byte[] rawFile = null;
+        byte[] line0 = null;
+        byte[] line1 = null;
         byte[] pkcs8 = null;
         byte[] x509 = null;
         try {
-            rawFile = Files.readAllBytes(file);
-            String content = new String(rawFile, StandardCharsets.UTF_8).trim();
-            String[] lines = content.split("\\R");
-            if (lines.length != 2) {
-                throw new UnsafeStorageException(file.toString(), "corrupted Ed25519 key file format");
-            }
-            pkcs8 = B64_STD_DEC.decode(lines[0].trim());
-            x509 = B64_STD_DEC.decode(lines[1].trim());
-            KeyFactory kf = KeyFactory.getInstance("Ed25519");
+            rawFile = readRegularFileNoFollow(file);
+            byte[][] lines = splitTwoLines(rawFile, file);
+            line0 = lines[0];
+            line1 = lines[1];
+            pkcs8 = B64_STD_DEC.decode(line0);
+            x509 = B64_STD_DEC.decode(line1);
+            KeyFactory kf = KeyFactory.getInstance(ED25519_ALGORITHM);
             PrivateKey privateKey = kf.generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
             PublicKey publicKey = kf.generatePublic(new X509EncodedKeySpec(x509));
             String rawPubB64Url = extractRawEd25519PublicKeyBase64Url(x509);
@@ -188,9 +195,87 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             throw new UnsafeStorageException(file.toString(), "invalid Ed25519 key material: " + e.getMessage(), e);
         } finally {
             zeroize(rawFile);
+            zeroize(line0);
+            zeroize(line1);
             zeroize(pkcs8);
             zeroize(x509);
         }
+    }
+
+    private static byte[] readRegularFileNoFollow(Path file) throws IOException {
+        try (FileChannel channel = FileChannel.open(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
+            long size = channel.size();
+            if (size <= 0 || size > MAX_KEY_FILE_BYTES) {
+                throw new UnsafeStorageException(file.toString(), "unexpected Ed25519 key file size: " + size);
+            }
+            byte[] buf = new byte[(int) size];
+            ByteBuffer bb = ByteBuffer.wrap(buf);
+            while (bb.hasRemaining()) {
+                int read = channel.read(bb);
+                if (read < 0) {
+                    break;
+                }
+            }
+            if (bb.hasRemaining()) {
+                byte[] exact = Arrays.copyOf(buf, bb.position());
+                zeroize(buf);
+                return exact;
+            }
+            return buf;
+        }
+    }
+
+    private static byte[][] splitTwoLines(byte[] raw, Path file) {
+        int start = 0;
+        int end = raw.length;
+        while (start < end && isWhitespace(raw[start])) {
+            start++;
+        }
+        while (end > start && isWhitespace(raw[end - 1])) {
+            end--;
+        }
+        int newline = -1;
+        for (int i = start; i < end; i++) {
+            if (raw[i] == '\n' || raw[i] == '\r') {
+                newline = i;
+                break;
+            }
+        }
+        if (newline < 0) {
+            throw new UnsafeStorageException(file.toString(), "corrupted Ed25519 key file format");
+        }
+        int line0End = newline;
+        while (line0End > start && isWhitespace(raw[line0End - 1])) {
+            line0End--;
+        }
+        int line1Start = newline + 1;
+        while (line1Start < end && isWhitespace(raw[line1Start])) {
+            line1Start++;
+        }
+        for (int i = line1Start; i < end; i++) {
+            if (raw[i] == '\n' || raw[i] == '\r') {
+                throw new UnsafeStorageException(file.toString(), "corrupted Ed25519 key file format");
+            }
+        }
+        if (line0End <= start || end <= line1Start) {
+            throw new UnsafeStorageException(file.toString(), "corrupted Ed25519 key file format");
+        }
+        return new byte[][] {
+            Arrays.copyOfRange(raw, start, line0End),
+            Arrays.copyOfRange(raw, line1Start, end)
+        };
+    }
+
+    private static boolean isWhitespace(byte b) {
+        return b == ' ' || b == '\t' || b == '\n' || b == '\r';
+    }
+
+    private static Path resolveInsideDirectory(Path realDir, String fileName) {
+        Path target = realDir.resolve(fileName).normalize();
+        if (!realDir.equals(target.getParent())) {
+            throw new UnsafeStorageException(target.toString(), "key file escaped key directory");
+        }
+        return target;
     }
 
     public static String extractRawEd25519PublicKeyBase64Url(byte[] x509Spki) {

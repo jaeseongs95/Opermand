@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,13 +25,15 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 
 /**
- * Owner console management service for OAuth 2.1 clients and active token-family connections.
+ * Owner console management service for OAuth 2.1 clients, active token-family connections, and runtime policy updates.
  */
 @Service
 public final class OAuthAdminService {
 
     private final OAuthRepository repository;
     private final OAuthUriPolicy uriPolicy;
+    private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
+    private final OAuthPolicyPersistencePort policyPersistence;
     private final AuditLog auditLog;
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
@@ -38,22 +41,24 @@ public final class OAuthAdminService {
     private final SecureRandom random;
 
     public OAuthAdminService(
+        OAuthServerRuntime runtime,
         OAuthRepository repository,
-        OAuthUriPolicy uriPolicy,
+        ObjectProvider<OAuthPolicyPersistencePort> policyPersistenceProvider,
         AuditLog auditLog,
-        PlatformTransactionManager txManager,
-        Clock clock,
-        SecureRandom random
+        PlatformTransactionManager txManager
     ) {
+        Objects.requireNonNull(runtime, "runtime");
+        this.uriPolicy = runtime.uriPolicy();
+        this.policyHolder = runtime.policyHolder();
+        this.clock = runtime.clock();
+        this.random = runtime.random();
         this.repository = Objects.requireNonNull(repository, "repository");
-        this.uriPolicy = Objects.requireNonNull(uriPolicy, "uriPolicy");
+        this.policyPersistence = policyPersistenceProvider != null ? policyPersistenceProvider.getIfAvailable() : null;
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
         TransactionTemplate ro = new TransactionTemplate(txManager);
         ro.setReadOnly(true);
         this.readTx = ro;
-        this.clock = Objects.requireNonNull(clock, "clock");
-        this.random = Objects.requireNonNull(random, "random");
     }
 
     public record RegisteredClient(ClientRow client, String oneTimeClientSecret) {
@@ -74,8 +79,10 @@ public final class OAuthAdminService {
         List<String> normalizedUris = validateRedirectUris(redirectUris, OAuthRegistrationKind.MANUAL);
         Objects.requireNonNull(authMethod, "authMethod");
 
-        OAuthClientId clientId = new OAuthClientId("oc_" + OAuthTokens.randomOpaqueToken(random, 16));
-        String oneTimeSecret = authMethod.isConfidential() ? "ocs_" + OAuthTokens.randomOpaqueToken(random, 32) : null;
+        OAuthClientId clientId = new OAuthClientId(OAuthProtocolConstants.CLIENT_ID_PREFIX + OAuthTokens.randomOpaqueToken(random, 16));
+        String oneTimeSecret = authMethod.isConfidential()
+            ? OAuthProtocolConstants.CLIENT_SECRET_PREFIX + OAuthTokens.randomOpaqueToken(random, 32)
+            : null;
         String secretHash = oneTimeSecret == null ? null : OAuthTokens.sha256Hex(oneTimeSecret);
         Instant now = clock.instant();
         ClientRow row = new ClientRow(
@@ -155,6 +162,27 @@ public final class OAuthAdminService {
             null,
             "Owner revoked OAuth token family"
         ));
+    }
+
+    public boolean updateRuntimePolicy(OAuthRuntimePolicy next, String updatedBy) {
+        Objects.requireNonNull(next, "next");
+        boolean persistedToEnv = policyPersistence != null && policyPersistence.persistPolicy(next);
+        policyHolder.update(next);
+        auditLog.append(new AuditEvent(
+            AuditAction.OAUTH_POLICY_UPDATED,
+            new AuditSubject.OAuthSubject(OAuthProtocolConstants.SUBJECT_POLICY),
+            AuditActorKind.OWNER,
+            null,
+            "Updated OAuth runtime policy by " + updatedBy
+                + " (accessTtl=" + next.accessTokenTtl().toSeconds()
+                + "s, refreshTtl=" + next.refreshTokenTtl().toSeconds()
+                + "s, authCodeTtl=" + next.authCodeTtl().toSeconds()
+                + "s, handoffTtl=" + next.handoffTtl().toSeconds()
+                + "s, dcrEnabled=" + next.dcrEnabled()
+                + ", dcrMaxClients=" + next.dcrMaxClients()
+                + ", pruneRetention=" + next.pruneRetention().toSeconds() + "s)"
+        ));
+        return persistedToEnv;
     }
 
     private String validateClientName(String raw) {

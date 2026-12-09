@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 import org.springframework.stereotype.Component;
 
@@ -14,49 +15,42 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
  *
  * <ul>
  *   <li>Allows only {@code https://} or loopback {@code http://127.0.0.1}, {@code http://[::1]}, {@code http://localhost}.</li>
- *   <li>Rejects custom URI schemes, userinfo, and fragments.</li>
+ *   <li>Rejects custom URI schemes, userinfo, fragments, dot-segments, and encoded path separators.</li>
  *   <li>Supports RFC 8252 dynamic loopback port matching.</li>
  *   <li>For {@code MANUAL} {@code https://} entries, allows a trailing single-segment {@code /*} wildcard only when at least one
- *       fixed path segment precedes it (forbidding {@code https://host/*}) and matches on undecoded {@code getRawPath()}, rejecting
- *       encoded slashes ({@code %2f}/{@code %5c}), dot segments, semicolons, queries, and fragments.</li>
+ *       fixed path segment precedes it (forbidding {@code https://host/*}) and matches on undecoded {@code getRawPath()}.</li>
  * </ul>
  */
 @Component
 public final class OAuthUriPolicy {
 
+    private static final String SCHEME_HTTPS = "https";
+    private static final String SCHEME_HTTP = "http";
+    private static final String WILDCARD_SUFFIX = "/*";
+
     public void validateRedirectUriForRegistration(String rawUri, OAuthRegistrationKind registrationKind) {
         if (rawUri == null || rawUri.isBlank() || rawUri.length() > 2000) {
             throw new IllegalArgumentException("Redirect URI must be 1..2000 characters");
         }
-        boolean wildcard = rawUri.endsWith("/*");
+        Objects.requireNonNull(registrationKind, "registrationKind");
+        boolean wildcard = rawUri.endsWith(WILDCARD_SUFFIX);
         if (wildcard && registrationKind != OAuthRegistrationKind.MANUAL) {
             throw new IllegalArgumentException("Wildcard redirect URIs are allowed only for manual clients");
         }
         String parseTarget = wildcard ? rawUri.substring(0, rawUri.length() - 1) + "wildcard" : rawUri;
         URI uri = parseStrictUri(parseTarget);
-        if (uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
-            throw new IllegalArgumentException("Redirect URI must not contain userinfo or fragment");
-        }
+        rejectUserInfoOrFragment(uri, "Redirect URI");
+        rejectUnsafePathSegments(uri.getRawPath(), "Redirect URI");
+
         String scheme = lower(uri.getScheme());
-        String host = lower(uri.getHost());
-        if (host == null || host.isBlank()) {
-            throw new IllegalArgumentException("Redirect URI must have a host");
-        }
-        if ("https".equals(scheme)) {
+        String host = requireHost(uri, "Redirect URI");
+        if (SCHEME_HTTPS.equals(scheme)) {
             if (wildcard) {
-                if (uri.getRawQuery() != null) {
-                    throw new IllegalArgumentException("Wildcard redirect URI must not contain a query string");
-                }
-                String prefixPath = rawUri.substring(0, rawUri.length() - 2);
-                URI prefixUri = parseStrictUri(prefixPath);
-                String rawPrefixPath = prefixUri.getRawPath();
-                if (rawPrefixPath == null || rawPrefixPath.isEmpty() || "/".equals(rawPrefixPath)) {
-                    throw new IllegalArgumentException("Root wildcard https://host/* is forbidden; at least one fixed path segment is required");
-                }
+                validateHttpsWildcardPrefix(rawUri, uri);
             }
             return;
         }
-        if ("http".equals(scheme) && isLoopbackHost(host)) {
+        if (SCHEME_HTTP.equals(scheme) && isLoopbackHost(host)) {
             if (wildcard) {
                 throw new IllegalArgumentException("Wildcard redirect URIs are allowed only for https://");
             }
@@ -65,21 +59,30 @@ public final class OAuthUriPolicy {
         throw new IllegalArgumentException("Redirect URI must use https:// or loopback http:// (127.0.0.1, [::1], localhost)");
     }
 
+    private static void validateHttpsWildcardPrefix(String rawUri, URI parsedTarget) {
+        if (parsedTarget.getRawQuery() != null) {
+            throw new IllegalArgumentException("Wildcard redirect URI must not contain a query string");
+        }
+        String prefixPath = rawUri.substring(0, rawUri.length() - WILDCARD_SUFFIX.length());
+        URI prefixUri = parseStrictUri(prefixPath);
+        String rawPrefixPath = prefixUri.getRawPath();
+        if (rawPrefixPath == null || rawPrefixPath.isEmpty() || "/".equals(rawPrefixPath)) {
+            throw new IllegalArgumentException("Root wildcard https://host/* is forbidden; at least one fixed path segment is required");
+        }
+        rejectUnsafePathSegments(rawPrefixPath, "Wildcard redirect URI prefix");
+    }
+
     public boolean matchesRegisteredRedirectUri(String candidate, List<String> registeredUris, OAuthRegistrationKind kind) {
-        if (candidate == null || candidate.isBlank() || registeredUris == null || registeredUris.isEmpty()) {
+        if (candidate == null || candidate.isBlank() || registeredUris == null || registeredUris.isEmpty() || kind == null) {
             return false;
         }
-        URI candidateUri;
-        try {
-            candidateUri = parseStrictUri(candidate);
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-        if (candidateUri.getRawFragment() != null || candidateUri.getRawUserInfo() != null) {
+        URI candidateUri = tryParseStrictUri(candidate);
+        if (candidateUri == null || candidateUri.getRawFragment() != null || candidateUri.getRawUserInfo() != null
+            || hasUnsafePathSegments(candidateUri.getRawPath())) {
             return false;
         }
         for (String registered : registeredUris) {
-            if (matchesSingle(candidate, candidateUri, registered, kind)) {
+            if (registered != null && matchesSingle(candidate, candidateUri, registered, kind)) {
                 return true;
             }
         }
@@ -90,74 +93,61 @@ public final class OAuthUriPolicy {
         if (candidate.equals(registered)) {
             return true;
         }
-        if (registered.endsWith("/*")) {
-            if (kind != OAuthRegistrationKind.MANUAL) {
-                return false;
-            }
-            return matchesHttpsWildcard(candidateUri, registered);
+        if (registered.endsWith(WILDCARD_SUFFIX)) {
+            return kind == OAuthRegistrationKind.MANUAL && matchesHttpsWildcard(candidateUri, registered);
         }
-        URI regUri;
-        try {
-            regUri = parseStrictUri(registered);
-        } catch (IllegalArgumentException e) {
+        return matchesLoopbackDynamicPort(candidateUri, registered);
+    }
+
+    private boolean matchesLoopbackDynamicPort(URI candidateUri, String registered) {
+        URI regUri = tryParseStrictUri(registered);
+        if (regUri == null) {
             return false;
         }
-        if ("http".equals(lower(regUri.getScheme())) && isLoopbackHost(lower(regUri.getHost()))
-            && "http".equals(lower(candidateUri.getScheme())) && lower(regUri.getHost()).equals(lower(candidateUri.getHost()))) {
-            // RFC 8252 §7.3: loopback redirect URIs allow dynamic port differences when path and query match exactly.
-            String regPath = regUri.getRawPath() == null ? "" : regUri.getRawPath();
-            String candPath = candidateUri.getRawPath() == null ? "" : candidateUri.getRawPath();
-            String regQuery = regUri.getRawQuery();
-            String candQuery = candidateUri.getRawQuery();
-            return regPath.equals(candPath) && java.util.Objects.equals(regQuery, candQuery);
+        String regHost = lower(regUri.getHost());
+        String candHost = lower(candidateUri.getHost());
+        if (!SCHEME_HTTP.equals(lower(regUri.getScheme())) || !SCHEME_HTTP.equals(lower(candidateUri.getScheme()))
+            || regHost == null || !isLoopbackHost(regHost) || !regHost.equals(candHost)) {
+            return false;
         }
-        return false;
+        String regPath = regUri.getRawPath() == null ? "" : regUri.getRawPath();
+        String candPath = candidateUri.getRawPath() == null ? "" : candidateUri.getRawPath();
+        return regPath.equals(candPath) && Objects.equals(regUri.getRawQuery(), candidateUri.getRawQuery());
     }
 
     private boolean matchesHttpsWildcard(URI candidateUri, String registeredWildcard) {
-        if (!"https".equals(lower(candidateUri.getScheme()))) {
+        if (!SCHEME_HTTPS.equals(lower(candidateUri.getScheme()))
+            || candidateUri.getRawQuery() != null || candidateUri.getRawFragment() != null || candidateUri.getRawUserInfo() != null) {
             return false;
         }
-        if (candidateUri.getRawQuery() != null || candidateUri.getRawFragment() != null || candidateUri.getRawUserInfo() != null) {
+        String prefixBase = registeredWildcard.substring(0, registeredWildcard.length() - WILDCARD_SUFFIX.length());
+        URI prefixUri = tryParseStrictUri(prefixBase);
+        if (prefixUri == null || !SCHEME_HTTPS.equals(lower(prefixUri.getScheme()))) {
             return false;
         }
-        String prefixBase = registeredWildcard.substring(0, registeredWildcard.length() - 2);
-        URI prefixUri;
-        try {
-            prefixUri = parseStrictUri(prefixBase);
-        } catch (IllegalArgumentException e) {
+        String prefixHost = lower(prefixUri.getHost());
+        String candHost = lower(candidateUri.getHost());
+        if (prefixHost == null || !prefixHost.equals(candHost) || effectivePort(prefixUri) != effectivePort(candidateUri)) {
             return false;
         }
-        if (!"https".equals(lower(prefixUri.getScheme()))) {
-            return false;
-        }
-        if (!lower(prefixUri.getHost()).equals(lower(candidateUri.getHost()))) {
-            return false;
-        }
-        if (effectivePort(prefixUri) != effectivePort(candidateUri)) {
-            return false;
-        }
-        String fixedPrefix = prefixUri.getRawPath();
-        if (fixedPrefix == null || fixedPrefix.isEmpty() || "/".equals(fixedPrefix)) {
+        return matchesSingleSegmentTail(prefixUri.getRawPath(), candidateUri.getRawPath());
+    }
+
+    private static boolean matchesSingleSegmentTail(String fixedPrefix, String rawCandPath) {
+        if (fixedPrefix == null || fixedPrefix.isEmpty() || "/".equals(fixedPrefix) || rawCandPath == null) {
             return false;
         }
         String expectedStart = fixedPrefix.endsWith("/") ? fixedPrefix : fixedPrefix + "/";
-        String rawCandPath = candidateUri.getRawPath();
-        if (rawCandPath == null || !rawCandPath.startsWith(expectedStart)) {
+        if (!rawCandPath.startsWith(expectedStart)) {
             return false;
         }
         String tail = rawCandPath.substring(expectedStart.length());
-        if (tail.isEmpty() || tail.contains("/") || tail.contains("\\") || tail.contains(";")) {
-            return false;
-        }
-        if (".".equals(tail) || "..".equals(tail)) {
+        if (tail.isEmpty() || tail.contains("/") || tail.contains("\\") || tail.contains(";")
+            || ".".equals(tail) || "..".equals(tail)) {
             return false;
         }
         String lowerTail = tail.toLowerCase(Locale.ROOT);
-        if (lowerTail.contains("%2f") || lowerTail.contains("%5c") || lowerTail.contains("%2e")) {
-            return false;
-        }
-        return true;
+        return !lowerTail.contains("%2f") && !lowerTail.contains("%5c") && !lowerTail.contains("%2e");
     }
 
     public String normalizeResourceUrl(String raw) {
@@ -167,36 +157,33 @@ public final class OAuthUriPolicy {
         URI uri = parseStrictUri(raw.trim());
         String scheme = lower(uri.getScheme());
         String host = lower(uri.getHost());
-        if ((!"https".equals(scheme) && !("http".equals(scheme) && isLoopbackHost(host)))
-            || host == null || uri.getRawFragment() != null || uri.getRawUserInfo() != null || uri.getRawQuery() != null) {
+        if (host == null || host.isBlank()
+            || (!SCHEME_HTTPS.equals(scheme) && !(SCHEME_HTTP.equals(scheme) && isLoopbackHost(host)))
+            || uri.getRawFragment() != null || uri.getRawUserInfo() != null || uri.getRawQuery() != null) {
             throw new IllegalArgumentException("Invalid OAuth resource URL: " + raw);
         }
-        int port = uri.getPort();
-        boolean omitPort = (port == -1) || ("https".equals(scheme) && port == 443) || ("http".equals(scheme) && port == 80);
-        String path = uri.getRawPath();
-        if (path == null || path.isEmpty() || "/".equals(path)) {
-            path = "";
-        } else if (path.endsWith("/")) {
-            path = path.substring(0, path.length() - 1);
-        }
-        String hostPart = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
-        return scheme + "://" + hostPart + (omitPort ? "" : ":" + port) + path;
+        rejectUnsafePathSegments(uri.getRawPath(), "Resource URL");
+        String path = normalizeResourcePath(uri.getRawPath());
+        return formatOrigin(scheme, host, uri.getPort()) + path;
     }
 
     public String originOf(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            throw new IllegalArgumentException("URL must not be blank");
+        }
         URI uri = parseStrictUri(rawUrl.trim());
         String scheme = lower(uri.getScheme());
-        String host = lower(uri.getHost());
-        int port = uri.getPort();
-        boolean omitPort = (port == -1) || ("https".equals(scheme) && port == 443) || ("http".equals(scheme) && port == 80);
-        String hostPart = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
-        return scheme + "://" + hostPart + (omitPort ? "" : ":" + port);
+        String host = requireHost(uri, "URL");
+        return formatOrigin(scheme, host, uri.getPort());
     }
 
     public String hostOf(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            throw new IllegalArgumentException("URL must not be blank");
+        }
         URI uri = parseStrictUri(rawUrl.trim());
-        String host = lower(uri.getHost());
-        if (host != null && host.startsWith("[") && host.endsWith("]")) {
+        String host = requireHost(uri, "URL");
+        if (host.startsWith("[") && host.endsWith("]")) {
             return host.substring(1, host.length() - 1);
         }
         return host;
@@ -210,7 +197,64 @@ public final class OAuthUriPolicy {
         return "127.0.0.1".equals(normalized) || "localhost".equals(normalized) || "::1".equals(normalized) || "[::1]".equals(normalized);
     }
 
+    private static String normalizeResourcePath(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty() || "/".equals(rawPath)) {
+            return "";
+        }
+        String normalized = rawPath;
+        while (normalized.length() > 1 && normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return "/".equals(normalized) ? "" : normalized;
+    }
+
+    private static String formatOrigin(String scheme, String host, int port) {
+        boolean omitPort = (port == -1) || (SCHEME_HTTPS.equals(scheme) && port == 443) || (SCHEME_HTTP.equals(scheme) && port == 80);
+        String hostPart = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+        return scheme + "://" + hostPart + (omitPort ? "" : ":" + port);
+    }
+
+    private static String requireHost(URI uri, String label) {
+        String host = lower(uri.getHost());
+        if (host == null || host.isBlank()) {
+            throw new IllegalArgumentException(label + " must have a host");
+        }
+        return host;
+    }
+
+    private static void rejectUserInfoOrFragment(URI uri, String label) {
+        if (uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
+            throw new IllegalArgumentException(label + " must not contain userinfo or fragment");
+        }
+    }
+
+    private static void rejectUnsafePathSegments(String rawPath, String label) {
+        if (hasUnsafePathSegments(rawPath)) {
+            throw new IllegalArgumentException(label + " must not contain dot segments, backslashes, or encoded path separators");
+        }
+    }
+
+    private static boolean hasUnsafePathSegments(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) {
+            return false;
+        }
+        String lower = rawPath.toLowerCase(Locale.ROOT);
+        if (lower.contains("\\") || lower.contains("//") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e")) {
+            return true;
+        }
+        String[] segments = rawPath.split("/", -1);
+        for (String seg : segments) {
+            if (".".equals(seg) || "..".equals(seg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static URI parseStrictUri(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("URI must not be blank");
+        }
         try {
             URI uri = new URI(raw);
             if (!uri.isAbsolute() || uri.isOpaque()) {
@@ -222,11 +266,19 @@ public final class OAuthUriPolicy {
         }
     }
 
+    private static URI tryParseStrictUri(String raw) {
+        try {
+            return parseStrictUri(raw);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     private static int effectivePort(URI uri) {
         if (uri.getPort() != -1) {
             return uri.getPort();
         }
-        return "https".equals(lower(uri.getScheme())) ? 443 : 80;
+        return SCHEME_HTTPS.equals(lower(uri.getScheme())) ? 443 : 80;
     }
 
     private static String lower(String value) {

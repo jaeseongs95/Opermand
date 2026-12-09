@@ -27,6 +27,12 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public final class OAuthAccessTokenCodec {
 
+    private static final String ALG_EDDSA = "EdDSA";
+    private static final String TYP_AT_JWT = "at+jwt";
+    private static final String JCA_ED25519 = "Ed25519";
+    private static final int MAX_JWT_LENGTH = 8192;
+    private static final long CLOCK_SKEW_SECONDS = 5L;
+
     private static final Base64.Encoder B64_URL = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder B64_URL_DEC = Base64.getUrlDecoder();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
@@ -36,6 +42,38 @@ public final class OAuthAccessTokenCodec {
 
     public OAuthAccessTokenCodec(JsonMapper jsonMapper) {
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+    }
+
+    public record AccessTokenSubject(
+        OwnerId ownerId,
+        OAuthClientId clientId,
+        OAuthFamilyId familyId,
+        Set<OAuthScope> scopes
+    ) {
+        public AccessTokenSubject {
+            Objects.requireNonNull(ownerId, "ownerId");
+            Objects.requireNonNull(clientId, "clientId");
+            Objects.requireNonNull(familyId, "familyId");
+            scopes = Set.copyOf(Objects.requireNonNull(scopes, "scopes"));
+        }
+    }
+
+    public record AccessTokenIssueRequest(
+        LoadedSigningKey signingKey,
+        String issuer,
+        String audience,
+        AccessTokenSubject subject,
+        Instant issuedAt,
+        Instant expiresAt
+    ) {
+        public AccessTokenIssueRequest {
+            Objects.requireNonNull(signingKey, "signingKey");
+            Objects.requireNonNull(issuer, "issuer");
+            Objects.requireNonNull(audience, "audience");
+            Objects.requireNonNull(subject, "subject");
+            Objects.requireNonNull(issuedAt, "issuedAt");
+            Objects.requireNonNull(expiresAt, "expiresAt");
+        }
     }
 
     public record AccessTokenClaims(
@@ -66,40 +104,36 @@ public final class OAuthAccessTokenCodec {
         }
     }
 
-    public String sign(
-        LoadedSigningKey signingKey,
-        String issuer,
-        String audience,
-        OwnerId ownerId,
-        OAuthClientId clientId,
-        OAuthFamilyId familyId,
-        Set<OAuthScope> scopes,
-        Instant issuedAt,
-        Instant expiresAt
-    ) {
-        Objects.requireNonNull(signingKey, "signingKey");
+    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signature) {
+    }
+
+    public String sign(AccessTokenIssueRequest req) {
+        Objects.requireNonNull(req, "req");
+        LoadedSigningKey signingKey = req.signingKey();
+        AccessTokenSubject subject = req.subject();
+
         Map<String, Object> header = new LinkedHashMap<>();
-        header.put("alg", "EdDSA");
-        header.put("typ", "at+jwt");
+        header.put("alg", ALG_EDDSA);
+        header.put("typ", TYP_AT_JWT);
         header.put("kid", signingKey.keyId().value());
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("iss", issuer);
-        payload.put("aud", audience);
-        payload.put("sub", ownerId.value());
+        payload.put("iss", req.issuer());
+        payload.put("aud", req.audience());
+        payload.put("sub", subject.ownerId().value());
         payload.put("jti", UUID.randomUUID().toString());
-        payload.put("fam", familyId.value());
-        payload.put("client_id", clientId.value());
-        payload.put("scope", OAuthScope.formatSpaceDelimited(scopes));
-        payload.put("iat", issuedAt.getEpochSecond());
-        payload.put("nbf", issuedAt.getEpochSecond());
-        payload.put("exp", expiresAt.getEpochSecond());
+        payload.put("fam", subject.familyId().value());
+        payload.put("client_id", subject.clientId().value());
+        payload.put("scope", OAuthScope.formatSpaceDelimited(subject.scopes()));
+        payload.put("iat", req.issuedAt().getEpochSecond());
+        payload.put("nbf", req.issuedAt().getEpochSecond());
+        payload.put("exp", req.expiresAt().getEpochSecond());
 
         String headerPart = B64_URL.encodeToString(jsonMapper.writeValueAsBytes(header));
         String payloadPart = B64_URL.encodeToString(jsonMapper.writeValueAsBytes(payload));
         String signingInput = headerPart + "." + payloadPart;
         try {
-            Signature sig = Signature.getInstance("Ed25519");
+            Signature sig = Signature.getInstance(JCA_ED25519);
             sig.initSign(signingKey.privateKey());
             sig.update(signingInput.getBytes(StandardCharsets.US_ASCII));
             String sigPart = B64_URL.encodeToString(sig.sign());
@@ -117,46 +151,68 @@ public final class OAuthAccessTokenCodec {
         Instant now,
         boolean requireMcpToolsScope
     ) {
-        if (jwt == null || jwt.isBlank() || jwt.length() > 8192) {
+        DecodedJwt decoded = decodeJwt(jwt);
+        if (decoded == null) {
             return new VerifyResult.Invalid("malformed_jwt");
+        }
+        VerifyResult sigError = verifyHeaderAndSignature(decoded, keyRing);
+        if (sigError != null) {
+            return sigError;
+        }
+        return verifyPayloadClaims(decoded.payload(), expectedIssuer, expectedAudience, now, requireMcpToolsScope);
+    }
+
+    private DecodedJwt decodeJwt(String jwt) {
+        if (jwt == null || jwt.isBlank() || jwt.length() > MAX_JWT_LENGTH) {
+            return null;
         }
         String[] parts = jwt.split("\\.", -1);
         if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
-            return new VerifyResult.Invalid("malformed_jwt");
+            return null;
         }
-        Map<String, Object> header;
-        Map<String, Object> payload;
-        byte[] sigBytes;
         try {
-            header = jsonMapper.readValue(B64_URL_DEC.decode(parts[0]), MAP_TYPE);
-            payload = jsonMapper.readValue(B64_URL_DEC.decode(parts[1]), MAP_TYPE);
-            sigBytes = B64_URL_DEC.decode(parts[2]);
+            Map<String, Object> header = jsonMapper.readValue(B64_URL_DEC.decode(parts[0]), MAP_TYPE);
+            Map<String, Object> payload = jsonMapper.readValue(B64_URL_DEC.decode(parts[1]), MAP_TYPE);
+            byte[] sigBytes = B64_URL_DEC.decode(parts[2]);
+            return new DecodedJwt(header, payload, parts[0] + "." + parts[1], sigBytes);
         } catch (RuntimeException e) {
-            return new VerifyResult.Invalid("decode_failed");
+            return null;
         }
-        if (!"EdDSA".equals(header.get("alg")) || !"at+jwt".equals(header.get("typ"))) {
+    }
+
+    private static VerifyResult verifyHeaderAndSignature(DecodedJwt decoded, OAuthKeyRingSnapshot keyRing) {
+        Map<String, Object> header = decoded.header();
+        if (!ALG_EDDSA.equals(header.get("alg")) || !TYP_AT_JWT.equals(header.get("typ"))) {
             return new VerifyResult.Invalid("invalid_header");
         }
-        Object kidObj = header.get("kid");
-        if (!(kidObj instanceof String kid) || kid.isBlank()) {
+        String kid = asString(header.get("kid"));
+        if (kid == null) {
             return new VerifyResult.Invalid("missing_kid");
         }
         LoadedSigningKey key = keyRing.verificationKey(kid).orElse(null);
         if (key == null) {
             return new VerifyResult.Invalid("unknown_kid");
         }
-        String signingInput = parts[0] + "." + parts[1];
         try {
-            Signature verifier = Signature.getInstance("Ed25519");
+            Signature verifier = Signature.getInstance(JCA_ED25519);
             verifier.initVerify(key.publicKey());
-            verifier.update(signingInput.getBytes(StandardCharsets.US_ASCII));
-            if (!verifier.verify(sigBytes)) {
+            verifier.update(decoded.signingInput().getBytes(StandardCharsets.US_ASCII));
+            if (!verifier.verify(decoded.signature())) {
                 return new VerifyResult.Invalid("invalid_signature");
             }
+            return null;
         } catch (GeneralSecurityException e) {
             return new VerifyResult.Invalid("signature_error");
         }
+    }
 
+    private static VerifyResult verifyPayloadClaims(
+        Map<String, Object> payload,
+        String expectedIssuer,
+        String expectedAudience,
+        Instant now,
+        boolean requireMcpToolsScope
+    ) {
         String iss = asString(payload.get("iss"));
         String aud = asString(payload.get("aud"));
         if (!expectedIssuer.equals(iss) || !expectedAudience.equals(aud)) {
@@ -169,12 +225,23 @@ public final class OAuthAccessTokenCodec {
             return new VerifyResult.Invalid("missing_time_claims");
         }
         long nowSec = now.getEpochSecond();
-        if (nowSec < nbfSec - 5L) {
+        if (nowSec < nbfSec - CLOCK_SKEW_SECONDS) {
             return new VerifyResult.Invalid("not_yet_valid");
         }
         if (nowSec >= expSec) {
             return new VerifyResult.ExpiredValidSignature();
         }
+        return parseSubjectClaims(payload, iss, aud, iatSec, expSec, requireMcpToolsScope);
+    }
+
+    private static VerifyResult parseSubjectClaims(
+        Map<String, Object> payload,
+        String iss,
+        String aud,
+        long iatSec,
+        long expSec,
+        boolean requireMcpToolsScope
+    ) {
         String sub = asString(payload.get("sub"));
         String fam = asString(payload.get("fam"));
         String clientId = asString(payload.get("client_id"));
@@ -205,9 +272,6 @@ public final class OAuthAccessTokenCodec {
     }
 
     private static Long asLong(Object value) {
-        if (value instanceof Number n) {
-            return n.longValue();
-        }
-        return null;
+        return value instanceof Number n ? n.longValue() : null;
     }
 }

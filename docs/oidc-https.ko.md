@@ -69,3 +69,21 @@ Opermand 포트(`39124` / `39125`)와 OAuth2 Proxy 루프백 포트(`4180`)는 �
 - 공개 CA 발급에는 실제 DNS와 도달 가능한 `80`/`443` TLS 경로가 필요하므로, 로컬·합성 토큰 검사와 실제 공개 HTTPS·공급자 로그인 검증을 구분하세요.
 
 계약 근거: [OIDC ID 토큰 검증](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [OAuth2 Proxy 설정](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/), [Caddy HTTPS](https://caddyserver.com/docs/automatic-https/), [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect), [Google 검색 문서](https://accounts.google.com/.well-known/openid-configuration).
+
+## 원격 MCP용 내장 OAuth 2.1
+
+HTTPS를 통해 원격 MCP 클라이언트에 `/mcp` 엔드포인트를 공개할 때, Opermand는 기존 정적 Bearer 토큰 호환성을 유지하면서 내장 OAuth 2.1 인가 서버(PKCE `S256`, RFC 8707 `resource` 지표, RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, Ed25519 JWKS, RFC 7009 토큰 폐기, 선택적 RFC 7591 DCR)로 동작할 수 있습니다.
+
+`/etc/opermand/opermand.env`에 터미널 전용 보안 경계 변수 6개를 설정한 뒤 `opermand.service`를 재시작합니다.
+
+```dotenv
+BRIDGE_OAUTH_ENABLED=true
+BRIDGE_OAUTH_PUBLIC_URL=https://mcp.example.com/mcp
+BRIDGE_OAUTH_AUTHORIZATION_URL=https://approve.example.com/oauth/authorize
+BRIDGE_OAUTH_KEY_DIR=/var/lib/opermand/oauth-keys
+BRIDGE_ADMIN_OAUTH_ENABLED=true
+BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL=https://mcp.example.com/mcp
+```
+
+- MCP 호스트(`mcp.example.com`)에서는 `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/.well-known/jwks.json`, `/oauth/token`, `/oauth/revoke`, `/oauth/register`, `/mcp`를 라우팅하고, 소유자 관리자 호스트(`approve.example.com`)에서는 `/oauth/authorize`와 `/oauth`를 제공합니다.
+- 클라이언트 등록, 활성 연결, Ed25519 서명 키 회전 및 런타임 정책 키 7개(`BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS`, `BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS`, `BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS`, `BRIDGE_OAUTH_HANDOFF_TTL_SECONDS`, `BRIDGE_OAUTH_DCR_ENABLED`, `BRIDGE_OAUTH_DCR_MAX_CLIENTS`, `BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS`)는 관리자 콘솔 `/oauth` 탭에서 관리할 수 있습니다.

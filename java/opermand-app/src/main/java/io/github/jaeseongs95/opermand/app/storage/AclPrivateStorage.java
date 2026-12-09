@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
@@ -47,14 +49,23 @@ public final class AclPrivateStorage implements PrivateStorage {
     }
 
     private final AclViewReader aclViewReader;
+    private final Supplier<String> processOwnerSupplier;
 
     @Autowired
     public AclPrivateStorage() {
-        this(path -> Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS));
+        this(
+            path -> Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),
+            () -> ProcessHandle.current().info().user().orElse(null)
+        );
     }
 
     public AclPrivateStorage(AclViewReader aclViewReader) {
+        this(aclViewReader, () -> ProcessHandle.current().info().user().orElse(null));
+    }
+
+    public AclPrivateStorage(AclViewReader aclViewReader, Supplier<String> processOwnerSupplier) {
         this.aclViewReader = Objects.requireNonNull(aclViewReader, "aclViewReader");
+        this.processOwnerSupplier = Objects.requireNonNull(processOwnerSupplier, "processOwnerSupplier");
     }
 
     @Override
@@ -110,7 +121,7 @@ public final class AclPrivateStorage implements PrivateStorage {
         return channel;
     }
 
-    /** Enforces strict owner-only ACLs on existing private key files: every ALLOW entry must match the file owner. */
+    /** Enforces strict owner-only ACLs and process-owner match on existing private key files. */
     @Override
     public void verifyOwnerOnly(Path file) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -119,7 +130,7 @@ public final class AclPrivateStorage implements PrivateStorage {
         verifyOwnerOnlyAclEntries(file, "private file");
     }
 
-    /** Enforces strict owner-only ACLs on existing private directories: every ALLOW entry must match the directory owner. */
+    /** Enforces strict owner-only ACLs and process-owner match on existing private directories. */
     @Override
     public void verifyOwnerOnlyDirectory(Path directory) throws IOException {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
@@ -134,6 +145,7 @@ public final class AclPrivateStorage implements PrivateStorage {
             throw new UnsafeStorageException(target.toString(), "the file store has no access control list view");
         }
         UserPrincipal owner = aclView.getOwner();
+        verifyProcessOwnsAclTarget(target, owner, label);
         List<AclEntry> entries = aclView.getAcl();
         if (entries == null || entries.isEmpty()) {
             throw new UnsafeStorageException(target.toString(), "the " + label + " has no access control list entries");
@@ -150,6 +162,37 @@ public final class AclPrivateStorage implements PrivateStorage {
         if (!hasOwnerAllow) {
             throw new UnsafeStorageException(target.toString(), label + " has no owner allow access control entry");
         }
+    }
+
+    private void verifyProcessOwnsAclTarget(Path target, UserPrincipal owner, String label) {
+        if (owner == null || owner.getName() == null || owner.getName().isBlank()) {
+            throw new UnsafeStorageException(target.toString(), label + " has no owner principal");
+        }
+        String procUser = processOwnerSupplier.get();
+        if (procUser == null || procUser.isBlank()) {
+            return;
+        }
+        if (!principalMatchesProcessUser(owner.getName(), procUser)) {
+            throw new UnsafeStorageException(target.toString(),
+                label + " owner " + owner.getName() + " does not match current process user " + procUser);
+        }
+    }
+
+    private static boolean principalMatchesProcessUser(String aclOwner, String procUser) {
+        String a = aclOwner.trim().toLowerCase(Locale.ROOT);
+        String b = procUser.trim().toLowerCase(Locale.ROOT);
+        if (a.equals(b)) {
+            return true;
+        }
+        int aSlash = a.lastIndexOf('\\');
+        int bSlash = b.lastIndexOf('\\');
+        if (aSlash >= 0 && bSlash < 0) {
+            return a.substring(aSlash + 1).equals(b);
+        }
+        if (bSlash >= 0 && aSlash < 0) {
+            return b.substring(bSlash + 1).equals(a);
+        }
+        return false;
     }
 
     private UnsafeStorageException refusal(Path path, Exception cause, List<Path> left) {

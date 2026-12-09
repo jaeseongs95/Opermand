@@ -9,7 +9,6 @@ import java.util.Set;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -20,17 +19,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
-import io.github.jaeseongs95.opermand.app.audit.AuditAction;
-import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
-import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
-import io.github.jaeseongs95.opermand.app.audit.AuditLog;
-import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService.RegisteredClient;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.ConsentDecisionResult;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.ConsentSummary;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthProtocolConstants;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow;
@@ -40,6 +35,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
@@ -55,6 +51,34 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 public final class OAuthAdminController {
 
     private static final int MAX_BODY_BYTES = 16_384;
+    private static final String CONTENT_TYPE_JSON = "application/json";
+    private static final String ERR_INVALID_INPUT = "INVALID_OPERATION_INPUT";
+    private static final String ERR_JSON_REQUIRED = "JSON_REQUIRED";
+    private static final String ERR_TOO_LARGE = "OPERATION_TOO_LARGE";
+    private static final String ERR_INVALID_JSON = "INVALID_JSON";
+
+    private static final String FIELD_DECISION = "decision";
+    private static final String FIELD_OWNER_ID = "ownerId";
+    private static final String FIELD_CLIENT_NAME = "clientName";
+    private static final String FIELD_REDIRECT_URIS = "redirectUris";
+    private static final String FIELD_AUTH_METHOD = "tokenEndpointAuthMethod";
+    private static final String FIELD_ACCESS_TTL = "accessTokenTtlSeconds";
+    private static final String FIELD_REFRESH_TTL = "refreshTokenTtlSeconds";
+    private static final String FIELD_AUTH_CODE_TTL = "authCodeTtlSeconds";
+    private static final String FIELD_HANDOFF_TTL = "handoffTtlSeconds";
+    private static final String FIELD_DCR_ENABLED = "dcrEnabled";
+    private static final String FIELD_DCR_MAX_CLIENTS = "dcrMaxClients";
+    private static final String FIELD_PRUNE_RETENTION = "pruneRetentionSeconds";
+
+    private static final Set<String> POLICY_FIELDS = Set.of(
+        FIELD_ACCESS_TTL,
+        FIELD_REFRESH_TTL,
+        FIELD_AUTH_CODE_TTL,
+        FIELD_HANDOFF_TTL,
+        FIELD_DCR_ENABLED,
+        FIELD_DCR_MAX_CLIENTS,
+        FIELD_PRUNE_RETENTION
+    );
 
     private final OAuthServerSettings oauthSettings;
     private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
@@ -63,8 +87,6 @@ public final class OAuthAdminController {
     private final OAuthKeyAdminService keyAdminService;
     private final AdminRequestHelper helper;
     private final WebSecuritySettings securitySettings;
-    private final AuditLog auditLog;
-    private final OAuthPolicyPersistencePort policyPersistence;
 
     public OAuthAdminController(
         OAuthServerSettings oauthSettings,
@@ -73,9 +95,7 @@ public final class OAuthAdminController {
         OAuthAdminService adminService,
         OAuthKeyAdminService keyAdminService,
         AdminRequestHelper helper,
-        WebSecuritySettings securitySettings,
-        AuditLog auditLog,
-        ObjectProvider<OAuthPolicyPersistencePort> policyPersistenceProvider
+        WebSecuritySettings securitySettings
     ) {
         this.oauthSettings = Objects.requireNonNull(oauthSettings, "oauthSettings");
         this.policyHolder = Objects.requireNonNull(policyHolder, "policyHolder");
@@ -84,8 +104,6 @@ public final class OAuthAdminController {
         this.keyAdminService = Objects.requireNonNull(keyAdminService, "keyAdminService");
         this.helper = Objects.requireNonNull(helper, "helper");
         this.securitySettings = Objects.requireNonNull(securitySettings, "securitySettings");
-        this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
-        this.policyPersistence = policyPersistenceProvider != null ? policyPersistenceProvider.getIfAvailable() : null;
     }
 
     // -------------------------------------------------------------------------
@@ -96,7 +114,7 @@ public final class OAuthAdminController {
     public ConsentCurrentView currentConsent(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
         requireBrowserOwnerSession(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         String rawCookie = OAuthHandoffCookie.read(request);
         ConsentSummary summary = consentService.currentConsent(rawCookie).orElse(null);
         if (summary == null) {
@@ -124,29 +142,24 @@ public final class OAuthAdminController {
     ) {
         requireAdminOAuthEnabled();
         AdminPrincipal.OwnerSession ownerSession = requireBrowserOwnerSession(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(body, Set.of("decision"), Set.of("ownerId"), "INVALID_OPERATION_INPUT");
+        JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_DECISION), Set.of(FIELD_OWNER_ID));
 
-        String decision = body.path("decision").asString("");
-        boolean approve;
-        if ("approve".equals(decision)) {
-            approve = true;
-        } else if ("deny".equals(decision)) {
-            approve = false;
-        } else {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-        }
-        String ownerId = body.has("ownerId") && !body.get("ownerId").isNull() ? body.get("ownerId").asString("") : null;
+        boolean approve = parseDecision(body.path(FIELD_DECISION).asString(""));
+        String ownerId = body.has(FIELD_OWNER_ID) && !body.get(FIELD_OWNER_ID).isNull()
+            ? body.get(FIELD_OWNER_ID).asString("")
+            : null;
         String rawCookie = OAuthHandoffCookie.read(request);
         ConsentDecisionResult result = consentService.decideConsent(rawCookie, approve, ownerId, ownerSession.ownerIdentity());
         boolean secure = OAuthHandoffCookie.useSecureCookie(request, securitySettings);
-        OAuthHandoffCookie.clear(response, secure);
         if (result instanceof ConsentDecisionResult.Rejected rejected) {
+            if (rejected.error() != OAuthProtocolError.INVALID_REQUEST) {
+                OAuthHandoffCookie.clear(response, secure);
+            }
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_" + rejected.error().name());
         }
+        OAuthHandoffCookie.clear(response, secure);
         ConsentDecisionResult.Redirect redirect = (ConsentDecisionResult.Redirect) result;
         return new ConsentDecisionView(redirect.redirectUrl());
     }
@@ -159,7 +172,7 @@ public final class OAuthAdminController {
     public ClientsListView listClients(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
         helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         List<ClientItemView> items = adminService.listClients().stream().map(OAuthAdminController::toClientView).toList();
         return new ClientsListView(items);
     }
@@ -168,30 +181,23 @@ public final class OAuthAdminController {
     public ResponseEntity<ClientCreatedView> createClient(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(body, Set.of("clientName", "redirectUris"), Set.of("tokenEndpointAuthMethod"), "INVALID_OPERATION_INPUT");
+        JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of(FIELD_AUTH_METHOD));
 
-        String clientName = body.path("clientName").asString("");
-        List<String> redirectUris = readStringArray(body.get("redirectUris"));
-        String authMethodRaw = body.has("tokenEndpointAuthMethod") && !body.get("tokenEndpointAuthMethod").isNull()
-            ? body.get("tokenEndpointAuthMethod").asString("none")
-            : "none";
-        OAuthClientAuthMethod authMethod;
-        try {
-            authMethod = OAuthClientAuthMethod.fromWire(authMethodRaw);
-        } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-        }
+        String clientName = body.path(FIELD_CLIENT_NAME).asString("");
+        List<String> redirectUris = readStringArray(body.get(FIELD_REDIRECT_URIS));
+        String authMethodRaw = body.has(FIELD_AUTH_METHOD) && !body.get(FIELD_AUTH_METHOD).isNull()
+            ? body.get(FIELD_AUTH_METHOD).asString(OAuthProtocolConstants.AUTH_METHOD_NONE)
+            : OAuthProtocolConstants.AUTH_METHOD_NONE;
+        OAuthClientAuthMethod authMethod = parseAuthMethod(authMethodRaw);
 
         try {
             RegisteredClient created = adminService.registerManualClient(clientName, redirectUris, authMethod, principal.ownerIdentity());
             return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new ClientCreatedView(toClientView(created.client()), created.oneTimeClientSecret()));
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
 
@@ -203,20 +209,18 @@ public final class OAuthAdminController {
     ) {
         requireAdminOAuthEnabled();
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(body, Set.of("clientName", "redirectUris"), Set.of(), "INVALID_OPERATION_INPUT");
+        JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of());
 
         OAuthClientId clientId = parseClientId(rawClientId);
-        String clientName = body.path("clientName").asString("");
-        List<String> redirectUris = readStringArray(body.get("redirectUris"));
+        String clientName = body.path(FIELD_CLIENT_NAME).asString("");
+        List<String> redirectUris = readStringArray(body.get(FIELD_REDIRECT_URIS));
         try {
             ClientRow updated = adminService.updateManualClient(clientId, clientName, redirectUris, principal.ownerIdentity());
             return toClientView(updated);
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
 
@@ -228,7 +232,7 @@ public final class OAuthAdminController {
     ) {
         requireAdminOAuthEnabled();
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         OAuthClientId clientId = parseClientId(rawClientId);
         try {
@@ -247,7 +251,7 @@ public final class OAuthAdminController {
     public ConnectionsListView listConnections(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
         helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         List<ConnectionItemView> items = adminService.listActiveConnections().stream()
             .map(OAuthAdminController::toConnectionView)
             .toList();
@@ -262,14 +266,9 @@ public final class OAuthAdminController {
     ) {
         requireAdminOAuthEnabled();
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
-        OAuthFamilyId familyId;
-        try {
-            familyId = new OAuthFamilyId(rawFamilyId);
-        } catch (RuntimeException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-        }
+        OAuthFamilyId familyId = parseFamilyId(rawFamilyId);
         try {
             adminService.revokeConnection(familyId, principal.ownerIdentity());
             return new ConnectionRevokeView(familyId.value(), true);
@@ -286,7 +285,7 @@ public final class OAuthAdminController {
     public KeysListView listKeys(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
         helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         List<SigningKeyView> items = keyAdminService.listKeys().stream()
             .map(OAuthAdminController::toKeyView)
             .toList();
@@ -301,13 +300,13 @@ public final class OAuthAdminController {
     ) {
         requireAdminOAuthEnabled();
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         OAuthKeyId keyId = parseKeyId(rawKeyId);
         try {
             return toKeyView(keyAdminService.retireKey(keyId, principal.ownerIdentity()));
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
 
@@ -319,13 +318,13 @@ public final class OAuthAdminController {
     ) {
         requireAdminOAuthEnabled();
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         OAuthKeyId keyId = parseKeyId(rawKeyId);
         try {
             return toKeyView(keyAdminService.forceRetireKey(keyId, principal.ownerIdentity()));
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
 
@@ -336,40 +335,30 @@ public final class OAuthAdminController {
     @GetMapping("/api/oauth/policy")
     public OAuthPolicyView getPolicy(HttpServletRequest request, Authentication authentication) {
         helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         return toPolicyView(policyHolder.current(), false);
     }
 
     @PutMapping("/api/oauth/policy")
     public OAuthPolicyView updatePolicy(HttpServletRequest request, Authentication authentication) {
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        helper.requireNoQueryString(request, "INVALID_OPERATION_INPUT");
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(
-            body,
-            Set.of(),
-            Set.of(
-                "accessTokenTtlSeconds",
-                "refreshTokenTtlSeconds",
-                "authCodeTtlSeconds",
-                "handoffTtlSeconds",
-                "dcrEnabled",
-                "dcrMaxClients",
-                "pruneRetentionSeconds"
-            ),
-            "INVALID_OPERATION_INPUT"
-        );
+        JsonNode body = readValidatedJsonBody(request, Set.of(), POLICY_FIELDS);
 
         OAuthRuntimePolicy cur = policyHolder.current();
-        long accessTtl = readLongOrDefault(body, "accessTokenTtlSeconds", cur.accessTokenTtl().toSeconds());
-        long refreshTtl = readLongOrDefault(body, "refreshTokenTtlSeconds", cur.refreshTokenTtl().toSeconds());
-        long authCodeTtl = readLongOrDefault(body, "authCodeTtlSeconds", cur.authCodeTtl().toSeconds());
-        long handoffTtl = readLongOrDefault(body, "handoffTtlSeconds", cur.handoffTtl().toSeconds());
-        boolean dcrEnabled = readBooleanOrDefault(body, "dcrEnabled", cur.dcrEnabled());
-        int dcrMaxClients = (int) readLongOrDefault(body, "dcrMaxClients", cur.dcrMaxClients());
-        long pruneRetention = readLongOrDefault(body, "pruneRetentionSeconds", cur.pruneRetention().toSeconds());
+        long accessTtl = readLongOrDefault(body, FIELD_ACCESS_TTL, cur.accessTokenTtl().toSeconds());
+        long refreshTtl = readLongOrDefault(body, FIELD_REFRESH_TTL, cur.refreshTokenTtl().toSeconds());
+        long authCodeTtl = readLongOrDefault(body, FIELD_AUTH_CODE_TTL, cur.authCodeTtl().toSeconds());
+        long handoffTtl = readLongOrDefault(body, FIELD_HANDOFF_TTL, cur.handoffTtl().toSeconds());
+        boolean dcrEnabled = readBooleanOrDefault(body, FIELD_DCR_ENABLED, cur.dcrEnabled());
+        long dcrMaxClientsRaw = readLongOrDefault(body, FIELD_DCR_MAX_CLIENTS, cur.dcrMaxClients());
+        if (dcrMaxClientsRaw < OAuthRuntimePolicy.MIN_DCR_MAX_CLIENTS
+            || dcrMaxClientsRaw > OAuthRuntimePolicy.MAX_DCR_MAX_CLIENTS) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        int dcrMaxClients = Math.toIntExact(dcrMaxClientsRaw);
+        long pruneRetention = readLongOrDefault(body, FIELD_PRUNE_RETENTION, cur.pruneRetention().toSeconds());
 
         OAuthRuntimePolicy next;
         try {
@@ -383,30 +372,23 @@ public final class OAuthAdminController {
                 Duration.ofSeconds(pruneRetention)
             );
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
 
-        boolean persistedToEnv = false;
-        if (policyPersistence != null) {
-            persistedToEnv = policyPersistence.persistPolicy(next);
-        }
-        policyHolder.update(next);
-        auditLog.append(new AuditEvent(
-            AuditAction.OAUTH_POLICY_UPDATED,
-            new AuditSubject.OAuthSubject("policy"),
-            AuditActorKind.OWNER,
-            null,
-            "Updated OAuth runtime policy by " + principal.ownerIdentity()
-                + " (accessTtl=" + accessTtl + "s, refreshTtl=" + refreshTtl + "s, authCodeTtl=" + authCodeTtl
-                + "s, handoffTtl=" + handoffTtl + "s, dcrEnabled=" + dcrEnabled + ", dcrMaxClients=" + dcrMaxClients
-                + ", pruneRetention=" + pruneRetention + "s)"
-        ));
+        boolean persistedToEnv = adminService.updateRuntimePolicy(next, principal.ownerIdentity());
         return toPolicyView(next, persistedToEnv);
     }
 
     // -------------------------------------------------------------------------
     // Helpers & View Records
     // -------------------------------------------------------------------------
+
+    private JsonNode readValidatedJsonBody(HttpServletRequest request, Set<String> requiredKeys, Set<String> optionalKeys) {
+        helper.requireContentTypeAndEncoding(request, CONTENT_TYPE_JSON, false, ERR_JSON_REQUIRED);
+        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, ERR_TOO_LARGE, ERR_INVALID_JSON);
+        helper.requireExactOrAllowedKeys(body, requiredKeys, optionalKeys, ERR_INVALID_INPUT);
+        return body;
+    }
 
     private void requireAdminOAuthEnabled() {
         if (!oauthSettings.adminOAuthEnabled()) {
@@ -422,11 +404,37 @@ public final class OAuthAdminController {
         throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
     }
 
+    private static boolean parseDecision(String decision) {
+        if ("approve".equals(decision)) {
+            return true;
+        }
+        if ("deny".equals(decision)) {
+            return false;
+        }
+        throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+    }
+
+    private static OAuthClientAuthMethod parseAuthMethod(String raw) {
+        try {
+            return OAuthClientAuthMethod.fromWire(raw);
+        } catch (IllegalArgumentException e) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+    }
+
     private static OAuthClientId parseClientId(String raw) {
         try {
             return new OAuthClientId(raw);
         } catch (RuntimeException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+    }
+
+    private static OAuthFamilyId parseFamilyId(String raw) {
+        try {
+            return new OAuthFamilyId(raw);
+        } catch (RuntimeException e) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
 
@@ -434,18 +442,18 @@ public final class OAuthAdminController {
         try {
             return new OAuthKeyId(raw);
         } catch (RuntimeException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
 
     private static List<String> readStringArray(JsonNode node) {
         if (node == null || !node.isArray()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
         List<String> out = new ArrayList<>();
         for (JsonNode el : node) {
             if (!el.isString()) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
             }
             out.add(el.asString(""));
         }
@@ -458,7 +466,7 @@ public final class OAuthAdminController {
         }
         JsonNode node = body.get(field);
         if (!node.isIntegralNumber()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
         return node.asLong();
     }
@@ -469,7 +477,7 @@ public final class OAuthAdminController {
         }
         JsonNode node = body.get(field);
         if (!node.isBoolean()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
         return node.asBoolean();
     }

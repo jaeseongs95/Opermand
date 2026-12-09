@@ -1,10 +1,8 @@
-package io.github.jaeseongs95.opermand.web.admin.oauth;
-
-import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+package io.github.jaeseongs95.opermand.app.oauth;
 
 /**
  * Optional persistence hook implemented by the server layer ({@code EnvironmentFileEditor}) so
- * {@code PUT /api/oauth/policy} atomically updates both the live {@code AtomicReference<OAuthRuntimePolicy>}
+ * runtime policy updates atomically update both the live {@code AtomicReference<OAuthRuntimePolicy>}
  * and the managed {@code .env} file when an editable env file is configured.
  */
 public interface OAuthPolicyPersistencePort {

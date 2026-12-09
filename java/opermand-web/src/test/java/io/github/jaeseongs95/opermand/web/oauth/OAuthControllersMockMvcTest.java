@@ -1,0 +1,694 @@
+package io.github.jaeseongs95.opermand.web.oauth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
+import io.github.jaeseongs95.opermand.app.oauth.LoadedSigningKey;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyBootstrapService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthPolicyPersistencePort;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRepository;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerRuntime;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthSigningKeyStore;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthAuthCodeId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
+import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
+import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAdminController;
+import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAuthorizeController;
+import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthMetadataController;
+import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthTokenController;
+import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
+import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
+import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
+import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
+import io.github.jaeseongs95.opermand.web.security.OAuthHandoffCookie;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+
+class OAuthControllersMockMvcTest {
+
+    private static final String PUBLIC_URL = "https://mcp.example/mcp";
+    private static final String AUTH_URL = "https://admin.example/oauth/authorize";
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC);
+
+    private final JsonMapper jsonMapper = JsonMapper.shared();
+    private OAuthServerSettings settings;
+    private OAuthServerSettings.RuntimePolicyHolder policyHolder;
+    private OAuthServerSettings.KeyRingHolder keyRingHolder;
+    private InMemoryOAuthRepository repo;
+    private InMemoryKeyStore keyStore;
+    private WebSecuritySettings webSecuritySettings;
+    private BrowserSessionAdapter sessionAdapter;
+    private AtomicReference<OAuthRuntimePolicy> persistedPolicy;
+    private MockMvc mockMvc;
+    private MockHttpSession ownerSession;
+    private Authentication ownerAuth;
+
+    @BeforeEach
+    void setUp(@TempDir Path tempDir) {
+        settings = new OAuthServerSettings(true, true, PUBLIC_URL, AUTH_URL, PUBLIC_URL, tempDir.resolve("keys"));
+        OAuthRuntimePolicy d = OAuthRuntimePolicy.defaults();
+        policyHolder = new OAuthServerSettings.RuntimePolicyHolder(new OAuthRuntimePolicy(
+            d.accessTokenTtl(), d.refreshTokenTtl(), d.authCodeTtl(), d.handoffTtl(),
+            true, d.dcrMaxClients(), d.pruneRetention()
+        ));
+        keyRingHolder = new OAuthServerSettings.KeyRingHolder();
+        repo = new InMemoryOAuthRepository();
+        keyStore = new InMemoryKeyStore();
+        OAuthUriPolicy uriPolicy = new OAuthUriPolicy();
+        OAuthServerRuntime runtime = new OAuthServerRuntime(settings, policyHolder, keyRingHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
+        PlatformTransactionManager tx = new NoopTxManager();
+        AuditLog auditLog = event -> {};
+        persistedPolicy = new AtomicReference<>();
+
+        OAuthKeyBootstrapService bootstrap = new OAuthKeyBootstrapService(settings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
+        bootstrap.run();
+
+        OAuthKeyAdminService keyAdminService = new OAuthKeyAdminService(settings, keyStore, repo, bootstrap, auditLog, tx, FIXED_CLOCK);
+        OAuthConsentService consentService = new OAuthConsentService(runtime, repo, tx);
+        OAuthTokenService tokenService = new OAuthTokenService(runtime, repo, new OAuthAccessTokenCodec(jsonMapper), auditLog, tx);
+        OAuthAdminService adminService = new OAuthAdminService(runtime, repo, singleProvider(p -> {
+            persistedPolicy.set(p);
+            return true;
+        }), auditLog, tx);
+
+        webSecuritySettings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN,
+            SecretValue.of("mcp-secret-token-012345"),
+            SecretValue.of("admin-secret-token-012345"),
+            "https://admin.example",
+            "", "", null, "", null,
+            "Opermand", "Target", false, false, false,
+            null, null, Duration.ofSeconds(900),
+            Map.of(),
+            Duration.ofSeconds(1800), Duration.ofSeconds(86400)
+        );
+        sessionAdapter = new BrowserSessionAdapter(FIXED_CLOCK, webSecuritySettings, null);
+        DeviceTokenService deviceTokens = new DeviceTokenService(
+            new io.github.jaeseongs95.opermand.app.device.DeviceTokenStore() {
+                @Override public void insert(io.github.jaeseongs95.opermand.domain.device.DeviceToken token) {}
+                @Override public Optional<io.github.jaeseongs95.opermand.domain.device.DeviceToken> findById(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id) { return Optional.empty(); }
+                @Override public List<io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary> listAll() { return List.of(); }
+                @Override public boolean appendRevocationIfAbsent(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id, Instant revokedAt, String revokedBy) { return false; }
+            },
+            auditLog,
+            new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
+            FIXED_CLOCK
+        );
+        ConfiguredTargets configuredTargets = List::of;
+        TargetSource targetSource = id -> new io.github.jaeseongs95.opermand.domain.target.TargetLookup.NotRegistered(id);
+        AdminRequestHelper helper = new AdminRequestHelper(
+            jsonMapper, deviceTokens, sessionAdapter, webSecuritySettings, configuredTargets, targetSource
+        );
+
+        OAuthMetadataController metadataController = new OAuthMetadataController(settings, policyHolder, keyRingHolder, uriPolicy);
+        OAuthTokenController tokenController = new OAuthTokenController(
+            tokenService, webSecuritySettings, new LoginThrottle(FIXED_CLOCK), new OAuthDcrRateLimiter(FIXED_CLOCK, 50, 60)
+        );
+        OAuthAuthorizeController authorizeController = new OAuthAuthorizeController(
+            settings, consentService, webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 50, 60)
+        );
+        OAuthAdminController adminController = new OAuthAdminController(
+            settings, policyHolder, consentService, adminService, keyAdminService, helper, webSecuritySettings
+        );
+
+        mockMvc = MockMvcBuilders.standaloneSetup(metadataController, tokenController, authorizeController, adminController)
+            .setControllerAdvice(new AdminExceptionHandler(new io.github.jaeseongs95.opermand.web.presentation.ResultPresenter(new io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable())))
+            .build();
+
+        ownerSession = new MockHttpSession();
+        sessionAdapter.markAuthenticated(ownerSession, FIXED_CLOCK.instant());
+        ownerAuth = UsernamePasswordAuthenticationToken.authenticated(
+            new AdminPrincipal.OwnerSession("owner"),
+            null,
+            List.of(new SimpleGrantedAuthority(BearerTokenAuthenticationProvider.ROLE_OWNER))
+        );
+    }
+
+    @Test
+    void metadataEndpointsReturnPrmAsmAndJwksWithSnakeCaseWireNames() throws Exception {
+        mockMvc.perform(get("/.well-known/oauth-protected-resource"))
+            .andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.resource").value(PUBLIC_URL))
+            .andExpect(jsonPath("$.authorization_servers[0]").value("https://mcp.example"))
+            .andExpect(jsonPath("$.bearer_methods_supported[0]").value("header"));
+
+        mockMvc.perform(get("/.well-known/oauth-authorization-server"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.issuer").value("https://mcp.example"))
+            .andExpect(jsonPath("$.authorization_endpoint").value(AUTH_URL))
+            .andExpect(jsonPath("$.token_endpoint").value("https://mcp.example/oauth/token"))
+            .andExpect(jsonPath("$.revocation_endpoint").value("https://mcp.example/oauth/revoke"))
+            .andExpect(jsonPath("$.registration_endpoint").value("https://mcp.example/oauth/register"))
+            .andExpect(jsonPath("$.code_challenge_methods_supported[0]").value("S256"));
+
+        // When DCR is disabled, registration_endpoint must be omitted
+        OAuthRuntimePolicy cur = policyHolder.current();
+        policyHolder.update(new OAuthRuntimePolicy(
+            cur.accessTokenTtl(), cur.refreshTokenTtl(), cur.authCodeTtl(), cur.handoffTtl(),
+            false, cur.dcrMaxClients(), cur.pruneRetention()
+        ));
+        mockMvc.perform(get("/.well-known/oauth-authorization-server"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.registration_endpoint").doesNotExist());
+
+        mockMvc.perform(get("/.well-known/jwks.json"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.keys[0].kty").value("OKP"))
+            .andExpect(jsonPath("$.keys[0].crv").value("Ed25519"))
+            .andExpect(jsonPath("$.keys[0].alg").value("EdDSA"));
+    }
+
+    @Test
+    void endToEndAuthorizeConsentTokenRefreshAndRevokeOverMockMvc() throws Exception {
+        // 1. Register a confidential client via Admin API
+        MvcResult createRes = mockMvc.perform(post("/api/oauth/clients")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"clientName":"CLI Client","redirectUris":["http://127.0.0.1/cb"],"tokenEndpointAuthMethod":"client_secret_basic"}
+                    """))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.client.clientName").value("CLI Client"))
+            .andExpect(jsonPath("$.clientSecret").isNotEmpty())
+            .andReturn();
+
+        JsonNode createdJson = jsonMapper.readTree(createRes.getResponse().getContentAsString());
+        String clientId = createdJson.path("client").path("clientId").asString();
+        String clientSecret = createdJson.path("clientSecret").asString();
+
+        // 2. Authorize with invalid params returns 400 HTML + CSP none
+        mockMvc.perform(get("/oauth/authorize").param("client_id", "unknown"))
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string("Content-Security-Policy", "default-src 'none'"));
+
+        // 3. Valid authorize redirects to /login when unauthenticated, /oauth when authenticated
+        String verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        String challenge = pkceS256(verifier);
+
+        mockMvc.perform(get("/oauth/authorize")
+                .param("client_id", clientId)
+                .param("redirect_uri", "http://127.0.0.1/cb")
+                .param("response_type", "code")
+                .param("code_challenge", challenge)
+                .param("code_challenge_method", "S256")
+                .param("resource", PUBLIC_URL)
+                .param("scope", "mcp:tools offline_access")
+                .param("state", "st-1"))
+            .andExpect(status().isFound())
+            .andExpect(header().string(HttpHeaders.LOCATION, "/login"));
+
+        MvcResult authRes = mockMvc.perform(get("/oauth/authorize")
+                .principal(ownerAuth)
+                .param("client_id", clientId)
+                .param("redirect_uri", "http://127.0.0.1/cb")
+                .param("response_type", "code")
+                .param("code_challenge", challenge)
+                .param("code_challenge_method", "S256")
+                .param("resource", PUBLIC_URL)
+                .param("scope", "mcp:tools offline_access")
+                .param("state", "st-2"))
+            .andExpect(status().isFound())
+            .andExpect(header().string(HttpHeaders.LOCATION, "/oauth"))
+            .andReturn();
+
+        String setCookieHeader = authRes.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(setCookieHeader).isNotNull();
+        String rawHandoff = extractCookieValue(setCookieHeader, OAuthHandoffCookie.HOST_COOKIE_NAME);
+        Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
+
+        // 4. Current consent view shows pending summary
+        mockMvc.perform(get("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.pending").value(true))
+            .andExpect(jsonPath("$.clientId").value(clientId));
+
+        // 5. Recoverable INVALID_REQUEST (bad ownerId format) must NOT clear handoff cookie
+        MvcResult badConsent = mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"decision":"approve","ownerId":"bad owner id with spaces"}
+                    """))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+        assertThat(badConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+            .noneMatch(h -> h.contains("Max-Age=0"));
+
+        // 6. Retry consent approval with valid ownerId succeeds and clears handoff cookie
+        MvcResult approveRes = mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"decision":"approve","ownerId":"oauth:alice"}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.redirectUrl").isNotEmpty())
+            .andReturn();
+        assertThat(approveRes.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+            .anyMatch(h -> h.contains("Max-Age=0"));
+
+        String redirectUrl = jsonMapper.readTree(approveRes.getResponse().getContentAsString()).path("redirectUrl").asString();
+        String code = extractQueryParam(redirectUrl, "code");
+
+        // 7. Dual client auth (Basic + form client_secret) is rejected with 401 invalid_client
+        String basicAuth = "Basic " + Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(post("/oauth/token")
+                .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("grant_type", "authorization_code")
+                .param("code", code)
+                .param("redirect_uri", "http://127.0.0.1/cb")
+                .param("code_verifier", verifier)
+                .param("client_secret", clientSecret))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.error").value("invalid_client"));
+
+        // 8. Valid token exchange with Basic auth returns access + refresh token
+        MvcResult tokRes = mockMvc.perform(post("/oauth/token")
+                .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("grant_type", "authorization_code")
+                .param("code", code)
+                .param("redirect_uri", "http://127.0.0.1/cb")
+                .param("code_verifier", verifier)
+                .param("resource", PUBLIC_URL))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.token_type").value("Bearer"))
+            .andExpect(jsonPath("$.access_token").isNotEmpty())
+            .andExpect(jsonPath("$.refresh_token").isNotEmpty())
+            .andReturn();
+        String refreshToken = jsonMapper.readTree(tokRes.getResponse().getContentAsString()).path("refresh_token").asString();
+
+        // 9. Unauthenticated revoke is rejected with 401 invalid_client
+        mockMvc.perform(post("/oauth/revoke")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("token", refreshToken))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.error").value("invalid_client"));
+
+        // 10. Authenticated revoke returns 200
+        mockMvc.perform(post("/oauth/revoke")
+                .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("token", refreshToken))
+            .andExpect(status().isOk());
+
+        // 11. DCR registration works over HTTP
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"client_name":"Dynamic MCP","redirect_uris":["http://127.0.0.1/dcr"],"token_endpoint_auth_method":"none"}
+                    """))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.client_id").isNotEmpty())
+            .andExpect(jsonPath("$.token_endpoint_auth_method").value("none"));
+    }
+
+    @Test
+    void adminPolicyValidationClientsConnectionsAndKeysEndpoints() throws Exception {
+        // Policy GET
+        mockMvc.perform(get("/api/oauth/policy")
+                .session(ownerSession)
+                .principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.dcrEnabled").value(true));
+
+        // Integer overflow value 4294967306 for dcrMaxClients must return 400 (never 500 or silent truncation)
+        mockMvc.perform(put("/api/oauth/policy")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"dcrMaxClients":4294967306}
+                    """))
+            .andExpect(status().isBadRequest());
+
+        // Valid policy update delegates to service & persists
+        mockMvc.perform(put("/api/oauth/policy")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"accessTokenTtlSeconds":600,"dcrMaxClients":25,"dcrEnabled":false}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.accessTokenTtlSeconds").value(600))
+            .andExpect(jsonPath("$.dcrMaxClients").value(25))
+            .andExpect(jsonPath("$.persistedToEnv").value(true));
+        assertThat(persistedPolicy.get()).isNotNull();
+        assertThat(persistedPolicy.get().dcrMaxClients()).isEqualTo(25);
+
+        // Clients list, update, revoke
+        MvcResult created = mockMvc.perform(post("/api/oauth/clients")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"clientName":"Manual A","redirectUris":["http://127.0.0.1/a"]}
+                    """))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String clientId = jsonMapper.readTree(created.getResponse().getContentAsString()).path("client").path("clientId").asString();
+
+        mockMvc.perform(get("/api/oauth/clients").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.clients[0].clientId").value(clientId));
+
+        mockMvc.perform(put("/api/oauth/clients/" + clientId)
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"clientName":"Manual A Renamed","redirectUris":["http://127.0.0.1/b"]}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.clientName").value("Manual A Renamed"));
+
+        mockMvc.perform(post("/api/oauth/clients/" + clientId + "/revoke")
+                .session(ownerSession)
+                .principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.revoked").value(true));
+
+        // Connections list
+        mockMvc.perform(get("/api/oauth/connections").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.connections").isArray());
+
+        // Keys list, retire, force-retire
+        MvcResult keysRes = mockMvc.perform(get("/api/oauth/keys").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.keys[0].state").value("ACTIVE"))
+            .andReturn();
+        String activeKeyId = jsonMapper.readTree(keysRes.getResponse().getContentAsString()).path("keys").get(0).path("keyId").asString();
+
+        mockMvc.perform(post("/api/oauth/keys/" + activeKeyId + "/retire")
+                .session(ownerSession)
+                .principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.state").value("VERIFY_ONLY"));
+
+        mockMvc.perform(post("/api/oauth/keys/" + activeKeyId + "/force-retire")
+                .session(ownerSession)
+                .principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.state").value("RETIRED"));
+    }
+
+    private static String pkceS256(String verifier) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII));
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+    }
+
+    private static String extractCookieValue(String setCookieHeader, String name) {
+        String prefix = name + "=";
+        int idx = setCookieHeader.indexOf(prefix);
+        assertThat(idx).isGreaterThanOrEqualTo(0);
+        int start = idx + prefix.length();
+        int end = setCookieHeader.indexOf(';', start);
+        return end < 0 ? setCookieHeader.substring(start) : setCookieHeader.substring(start, end);
+    }
+
+    private static String extractQueryParam(String url, String key) {
+        int q = url.indexOf('?');
+        for (String pair : url.substring(q + 1).split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && pair.substring(0, eq).equals(key)) {
+                return pair.substring(eq + 1);
+            }
+        }
+        throw new AssertionError("Missing query param " + key);
+    }
+
+    private static <T> ObjectProvider<T> singleProvider(T value) {
+        return new ObjectProvider<>() {
+            @Override public T getObject(Object... args) throws BeansException { return value; }
+            @Override public T getIfAvailable() throws BeansException { return value; }
+            @Override public T getIfAvailable(Supplier<T> defaultSupplier) throws BeansException { return value; }
+            @Override public T getIfUnique() throws BeansException { return value; }
+            @Override public T getObject() throws BeansException { return value; }
+        };
+    }
+
+    private static final class NoopTxManager implements PlatformTransactionManager {
+        @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+        @Override public void commit(TransactionStatus status) {}
+        @Override public void rollback(TransactionStatus status) {}
+    }
+
+    private static final class InMemoryKeyStore implements OAuthSigningKeyStore {
+        final Map<String, LoadedSigningKey> keys = new LinkedHashMap<>();
+
+        @Override
+        public void ensureSafeDirectory(Path directory) {
+        }
+
+        @Override
+        public LoadedSigningKey generateAndSaveKey(Path keyDirectory, OAuthKeyId keyId) {
+            try {
+                KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+                byte[] x509 = kp.getPublic().getEncoded();
+                byte[] rawPub = new byte[32];
+                System.arraycopy(x509, x509.length - 32, rawPub, 0, 32);
+                String x = Base64.getUrlEncoder().withoutPadding().encodeToString(rawPub);
+                LoadedSigningKey loaded = new LoadedSigningKey(keyId, kp.getPrivate(), kp.getPublic(), x);
+                keys.put(keyId.value(), loaded);
+                return loaded;
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public Map<String, LoadedSigningKey> loadAllKeys(Path keyDirectory) {
+            return Map.copyOf(keys);
+        }
+
+        @Override
+        public void deleteKeyFileIfExists(Path keyDirectory, OAuthKeyId keyId) {
+            keys.remove(keyId.value());
+        }
+    }
+
+    private static final class InMemoryOAuthRepository implements OAuthRepository {
+        final Map<OAuthClientId, ClientRow> clients = new LinkedHashMap<>();
+        final Map<OAuthAuthCodeId, AuthCodeRow> authCodes = new LinkedHashMap<>();
+        final Map<OAuthFamilyId, TokenFamilyRow> families = new LinkedHashMap<>();
+        final Map<String, RefreshTokenRow> refreshTokens = new LinkedHashMap<>();
+        final Map<OAuthKeyId, SigningKeyRow> keys = new LinkedHashMap<>();
+
+        @Override public List<SigningKeyRow> listSigningKeys() { return List.copyOf(keys.values()); }
+        @Override public Optional<SigningKeyRow> findSigningKey(OAuthKeyId keyId) { return Optional.ofNullable(keys.get(keyId)); }
+        @Override public void insertSigningKey(SigningKeyRow row) { keys.put(row.keyId(), row); }
+        @Override public int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) {
+            SigningKeyRow k = keys.get(keyId);
+            if (k == null || k.state() != OAuthKeyState.ACTIVE) return 0;
+            keys.put(keyId, new SigningKeyRow(k.keyId(), k.publicKeyBase64Url(), OAuthKeyState.VERIFY_ONLY, k.createdAt(), retireRequestedAt, null));
+            return 1;
+        }
+        @Override public int markSigningKeyRetired(OAuthKeyId keyId, Instant retiredAt) {
+            SigningKeyRow k = keys.get(keyId);
+            if (k == null || k.state() != OAuthKeyState.VERIFY_ONLY) return 0;
+            keys.put(keyId, new SigningKeyRow(k.keyId(), k.publicKeyBase64Url(), OAuthKeyState.RETIRED, k.createdAt(), k.retireRequestedAt(), retiredAt));
+            return 1;
+        }
+        @Override public int markSigningKeyForceRetired(OAuthKeyId keyId, Instant retiredAt) {
+            SigningKeyRow k = keys.get(keyId);
+            if (k == null || k.state() == OAuthKeyState.RETIRED) return 0;
+            keys.put(keyId, new SigningKeyRow(k.keyId(), k.publicKeyBase64Url(), OAuthKeyState.RETIRED, k.createdAt(), k.retireRequestedAt(), retiredAt));
+            return 1;
+        }
+        @Override public List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant retireRequestedBefore, int limit) {
+            return keys.values().stream()
+                .filter(k -> k.state() == OAuthKeyState.VERIFY_ONLY && k.retireRequestedAt() != null && !k.retireRequestedAt().isAfter(retireRequestedBefore))
+                .map(SigningKeyRow::keyId)
+                .limit(limit)
+                .toList();
+        }
+
+        @Override public List<ClientRow> listClients() { return List.copyOf(clients.values()); }
+        @Override public Optional<ClientRow> findClient(OAuthClientId clientId) { return Optional.ofNullable(clients.get(clientId)); }
+        @Override public long countActiveDcrClients() {
+            return clients.values().stream()
+                .filter(c -> c.registrationKind() == io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.DCR && !c.isRevoked())
+                .count();
+        }
+        @Override public void insertClient(ClientRow client) { clients.put(client.clientId(), client); }
+        @Override public int updateManualClient(OAuthClientId clientId, String clientName, List<String> redirectUris) {
+            ClientRow cur = clients.get(clientId);
+            if (cur == null || cur.isRevoked() || cur.registrationKind() != io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.MANUAL) return 0;
+            clients.put(clientId, new ClientRow(cur.clientId(), cur.secretHash(), clientName, redirectUris, cur.registrationKind(), cur.authMethod(), cur.createdAt(), cur.createdBy(), null, null));
+            return 1;
+        }
+        @Override public int revokeClient(OAuthClientId clientId, Instant revokedAt, String revokedBy) {
+            ClientRow cur = clients.get(clientId);
+            if (cur == null || cur.isRevoked()) return 0;
+            clients.put(clientId, new ClientRow(cur.clientId(), cur.secretHash(), cur.clientName(), cur.redirectUris(), cur.registrationKind(), cur.authMethod(), cur.createdAt(), cur.createdBy(), revokedAt, revokedBy));
+            return 1;
+        }
+
+        @Override public long countPendingHandoffs(Instant now) {
+            return authCodes.values().stream().filter(r -> r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)).count();
+        }
+        @Override public void insertHandoff(AuthCodeRow row) { authCodes.put(row.id(), row); }
+        @Override public Optional<AuthCodeRow> findAuthCodeByHandoffHash(String handoffHash) {
+            return authCodes.values().stream().filter(r -> handoffHash.equals(r.handoffHash())).findFirst();
+        }
+        @Override public boolean existsUnconsumedHandoff(String handoffHash, Instant now) {
+            return authCodes.values().stream().anyMatch(r -> handoffHash.equals(r.handoffHash()) && r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now));
+        }
+        @Override public Optional<AuthCodeRow> findAuthCodeByCodeHash(String codeHash) {
+            return authCodes.values().stream().filter(r -> codeHash.equals(r.codeHash())).findFirst();
+        }
+        @Override public Optional<AuthCodeRow> findAuthCodeById(OAuthAuthCodeId id) {
+            return Optional.ofNullable(authCodes.get(id));
+        }
+        @Override public int consumeHandoffAndIssueCode(String handoffHash, Instant now, String codeHash, String ownerId, String approvedBy, Instant codeExpiresAt) {
+            AuthCodeRow r = findAuthCodeByHandoffHash(handoffHash).orElse(null);
+            if (r == null || r.handedOffAt() != null || !r.handoffExpiresAt().isAfter(now)) return 0;
+            authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), codeHash, r.clientId(), ownerId, approvedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, codeExpiresAt, null, null));
+            return 1;
+        }
+        @Override public int consumeHandoffDenied(String handoffHash, Instant now, String deniedBy) {
+            AuthCodeRow r = findAuthCodeByHandoffHash(handoffHash).orElse(null);
+            if (r == null || r.handedOffAt() != null || !r.handoffExpiresAt().isAfter(now)) return 0;
+            authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+            return 1;
+        }
+        @Override public int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId familyId) {
+            AuthCodeRow r = authCodes.get(id);
+            if (r == null || r.codeHash() == null || r.consumedAt() != null || !r.expiresAt().isAfter(now)) return 0;
+            authCodes.put(id, new AuthCodeRow(r.id(), r.handoffHash(), r.codeHash(), r.clientId(), r.ownerId(), r.approvedBy(), r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), r.handedOffAt(), r.expiresAt(), now, familyId.value()));
+            return 1;
+        }
+
+        @Override public void insertTokenFamily(TokenFamilyRow family) { families.put(family.familyId(), family); }
+        @Override public Optional<TokenFamilyRow> findTokenFamily(OAuthFamilyId familyId) { return Optional.ofNullable(families.get(familyId)); }
+        @Override public boolean isTokenFamilyActive(OAuthFamilyId familyId, Instant now) {
+            TokenFamilyRow f = families.get(familyId);
+            return f != null && f.isActiveAt(now);
+        }
+        @Override public List<TokenFamilyRow> listActiveTokenFamilies(Instant now) {
+            return families.values().stream().filter(f -> f.isActiveAt(now)).toList();
+        }
+        @Override public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant newExpiresAt) {
+            TokenFamilyRow f = families.get(familyId);
+            if (f == null) return 0;
+            families.put(familyId, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), refreshedAt, newExpiresAt, f.revokedAt(), f.revokedBy(), f.revocationReason()));
+            return 1;
+        }
+        @Override public int revokeTokenFamily(OAuthFamilyId familyId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+            TokenFamilyRow f = families.get(familyId);
+            if (f == null || f.revokedAt() != null) return 0;
+            families.put(familyId, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), f.refreshedAt(), f.expiresAt(), revokedAt, revokedBy, reason));
+            return 1;
+        }
+        @Override public int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+            int count = 0;
+            for (TokenFamilyRow f : List.copyOf(families.values())) {
+                if (f.clientId().equals(clientId) && f.revokedAt() == null) {
+                    count += revokeTokenFamily(f.familyId(), revokedAt, revokedBy, reason);
+                }
+            }
+            return count;
+        }
+        @Override public void insertRefreshToken(RefreshTokenRow row) { refreshTokens.put(row.tokenHash(), row); }
+        @Override public Optional<RefreshTokenRow> findRefreshToken(String tokenHash) { return Optional.ofNullable(refreshTokens.get(tokenHash)); }
+        @Override public int rotateRefreshTokenIfActive(String tokenHash, Instant now) {
+            RefreshTokenRow r = refreshTokens.get(tokenHash);
+            if (r == null || r.rotatedAt() != null) return 0;
+            TokenFamilyRow f = families.get(r.familyId());
+            if (f == null || !f.isActiveAt(now)) return 0;
+            refreshTokens.put(tokenHash, new RefreshTokenRow(r.tokenHash(), r.familyId(), r.issuedAt(), now));
+            return 1;
+        }
+
+        @Override public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) { return List.of(); }
+        @Override public int deleteRefreshTokensByHashes(List<String> hashes) { return 0; }
+        @Override public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) { return List.of(); }
+        @Override public int deleteTokenFamiliesByIds(List<String> familyIds) { return 0; }
+        @Override public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) { return List.of(); }
+        @Override public int deleteAuthCodesByIds(List<String> ids) { return 0; }
+        @Override public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) { return List.of(); }
+        @Override public int deleteClientById(String clientId) { return clients.remove(new OAuthClientId(clientId)) != null ? 1 : 0; }
+    }
+}

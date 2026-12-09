@@ -69,3 +69,21 @@ Keep Opermand ports (`39124` / `39125`) and the OAuth2 Proxy loopback port (`418
 - Public CA issuance requires real DNS and reachable `80`/`443` TLS paths; distinguish local or synthetic token checks from live public HTTPS and real provider sign-in.
 
 Contract references: [OIDC ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [OAuth2 Proxy Configuration](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/), [Caddy Automatic HTTPS](https://caddyserver.com/docs/automatic-https/), [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect), [Google Discovery Document](https://accounts.google.com/.well-known/openid-configuration).
+
+## Built-in OAuth 2.1 for Remote MCP
+
+When exposing the MCP endpoint (`/mcp`) to remote MCP clients over HTTPS, Opermand can operate as an OAuth 2.1 authorization server (PKCE `S256`, RFC 8707 `resource` indicator, RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, Ed25519 JWKS, RFC 7009 revocation, and optional RFC 7591 DCR) without changing existing static bearer-token compatibility.
+
+Configure the six terminal-only security-boundary variables in `/etc/opermand/opermand.env` and restart `opermand.service`:
+
+```dotenv
+BRIDGE_OAUTH_ENABLED=true
+BRIDGE_OAUTH_PUBLIC_URL=https://mcp.example.com/mcp
+BRIDGE_OAUTH_AUTHORIZATION_URL=https://approve.example.com/oauth/authorize
+BRIDGE_OAUTH_KEY_DIR=/var/lib/opermand/oauth-keys
+BRIDGE_ADMIN_OAUTH_ENABLED=true
+BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL=https://mcp.example.com/mcp
+```
+
+- Route `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/.well-known/jwks.json`, `/oauth/token`, `/oauth/revoke`, `/oauth/register`, and `/mcp` on the MCP host (`mcp.example.com`), and keep `/oauth/authorize` and `/oauth` on the owner Admin host (`approve.example.com`).
+- Manage clients, active connections, Ed25519 signing keys, and the seven runtime policy keys (`BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS`, `BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS`, `BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS`, `BRIDGE_OAUTH_HANDOFF_TTL_SECONDS`, `BRIDGE_OAUTH_DCR_ENABLED`, `BRIDGE_OAUTH_DCR_MAX_CLIENTS`, `BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS`) from the Admin Console's `/oauth` tab.

@@ -34,7 +34,7 @@ class ContractBaselineIntegrityTest {
     @DisplayName("every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
     void everyRouteHasACategory() {
         JsonNode routes = read("contract/http/admin-routes.json");
-        assertThat(routes.size()).as("routes: baseline routes plus session policy, revoke, revoke-all, version update, dynamic target management, and batch operation watch endpoints").isEqualTo(66);
+        assertThat(routes.size()).as("routes: baseline routes plus session policy, revoke, revoke-all, version update, dynamic target management, batch operation watch, and built-in OAuth 2.1 endpoints").isEqualTo(86);
         Set<String> seen = new HashSet<>();
         for (JsonNode route : routes) {
             String key = route.path("method").asString() + " " + route.path("pathPattern").asString();

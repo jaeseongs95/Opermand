@@ -34,6 +34,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRepository;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerRuntime;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokens;
@@ -136,17 +137,20 @@ class OAuthWebSecurityTest {
         OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
         OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(JsonMapper.shared());
         OAuthUriPolicy uriPolicy = new OAuthUriPolicy();
-        OAuthTokenService tokenService = new OAuthTokenService(
+        OAuthServerRuntime runtime = new OAuthServerRuntime(
             enabledOAuth,
             new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults()),
             keyRingHolder,
-            noopRepo,
             uriPolicy,
-            codec,
-            (event) -> {},
-            noopTx,
             FIXED_CLOCK,
             new SecureRandom()
+        );
+        OAuthTokenService tokenService = new OAuthTokenService(
+            runtime,
+            noopRepo,
+            codec,
+            (event) -> {},
+            noopTx
         );
         OAuthBearerAuthenticator authenticator = new OAuthBearerAuthenticator(
             enabledOAuth,
@@ -222,14 +226,18 @@ class OAuthWebSecurityTest {
             new Class<?>[]{PlatformTransactionManager.class},
             (proxy, method, args) -> null
         );
-        OAuthConsentService consentService = new OAuthConsentService(
+        OAuthServerRuntime consentRuntime = new OAuthServerRuntime(
             enabledOAuth,
             new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults()),
-            stubRepo,
+            new OAuthServerSettings.KeyRingHolder(),
             new OAuthUriPolicy(),
-            noopTx,
             FIXED_CLOCK,
             new SecureRandom()
+        );
+        OAuthConsentService consentService = new OAuthConsentService(
+            consentRuntime,
+            stubRepo,
+            noopTx
         );
 
         SessionProbeController controller = new SessionProbeController(

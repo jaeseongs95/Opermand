@@ -11,11 +11,7 @@ public final class OAuthOwnerIdFormat {
     public static final String PREFIX = "oauth:";
     private static final Pattern SHAPE = Pattern.compile("^oauth:[a-z0-9][a-z0-9._-]{1,62}$");
 
-    public OAuthOwnerIdFormat() {
-    }
-
-    public io.github.jaeseongs95.opermand.domain.id.OwnerId parseOwnerId(String raw) {
-        return parse(raw);
+    private OAuthOwnerIdFormat() {
     }
 
     public static boolean isValid(String candidate) {

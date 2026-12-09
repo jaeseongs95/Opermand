@@ -178,3 +178,7 @@ Opermand(3.0.0 이상)는 [GNU Affero General Public License 3판 또는 (선택
 저작권자(`Jaeseong Song`)로부터 별도의 상용 라이선스를 취득할 수 있습니다. 듀얼 라이선스를 위한 단독 저작권 유지를 위해 이 저장소는 외부 pull request와 코드 기여를 받지 않으며, 자세한 정책은 [CONTRIBUTING.ko.md](CONTRIBUTING.ko.md)([English](CONTRIBUTING.md))를 참고하세요.
 
 `2.4.2` 이하 릴리즈는 MIT 라이선스로 공개되었으며, MIT 조건은 이미 공개된 해당 릴리즈 사본에만 계속 적용됩니다. 자체 라이선스 고지가 포함된 파일(`native/freerdp-input/`, `java/gradle/wrapper/`, `Apache-2.0`)은 각 라이선스를 유지합니다.
+
+## 원격 MCP용 내장 OAuth 2.1
+
+Opermand는 원격 MCP 클라이언트를 위한 내장 OAuth 2.1 인가 서버(PKCE `S256`, Ed25519 서명 키 회전, RFC 9728/8414/7009/7591 엔드포인트, 관리자 콘솔 `/oauth`)를 선택적으로 제공합니다. 자세한 설정은 [HTTPS · OIDC · OAuth 2.1](docs/oidc-https.ko.md)과 [관리자 ENV 편집기](docs/environment-editor.ko.md)를 참고하세요.

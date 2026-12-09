@@ -21,10 +21,13 @@ export async function renderOAuthView(
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const contentSlot = el('div', {}, createLoadingState());
   let loadAbort = null;
+  let pendingCreatedSecret = null;
 
   registerCleanup?.(() => {
     loadAbort?.controller.abort();
+    loadAbort?.dispose?.();
     loadAbort = null;
+    pendingCreatedSecret = null;
   });
 
   root.replaceChildren(
@@ -47,24 +50,35 @@ export async function renderOAuthView(
     });
   }
 
-  async function runWithStepUp(btn, action) {
+  async function runWithStepUp(btn, action, extraLockButtons = []) {
+    const lockButtons = [btn, ...extraLockButtons].filter(Boolean);
+    const lockSet = Array.from(new Set(lockButtons));
     return runLocked(btn, async () => {
+      for (const extra of extraLockButtons) {
+        if (extra && extra !== btn) extra.disabled = true;
+      }
       try {
         await action();
       } catch (err) {
         if (err?.status === 403 && err?.code === 'OWNER_REAUTH_REQUIRED') {
-          showStepUpPrompt(() => runWithStepUp(btn, action), btn ? [btn] : []);
+          await showStepUpPrompt(() => runWithStepUp(btn, action, extraLockButtons), lockSet);
           return;
         }
         showErrorFeedback(feedbackSlot, err?.message || t('requestFailed'));
+      } finally {
+        for (const extra of extraLockButtons) {
+          if (extra && extra !== btn) extra.disabled = false;
+        }
       }
     });
   }
 
   async function loadAll() {
     loadAbort?.controller.abort();
-    loadAbort = createLinkedAbortController(signal);
-    const reqSignal = loadAbort.signal;
+    loadAbort?.dispose?.();
+    const currentLoad = createLinkedAbortController(signal);
+    loadAbort = currentLoad;
+    const reqSignal = currentLoad.signal;
     contentSlot.replaceChildren(el('section', { className: 'card' }, createLoadingState()));
     try {
       const policy = await apiRequest('/api/oauth/policy', { signal: reqSignal });
@@ -101,6 +115,11 @@ export async function renderOAuthView(
       contentSlot.replaceChildren(
         el('section', { className: 'card' }, alertBox('error', err?.message || t('requestFailed')))
       );
+    } finally {
+      currentLoad.dispose?.();
+      if (loadAbort === currentLoad) {
+        loadAbort = null;
+      }
     }
   }
 
@@ -113,25 +132,32 @@ export async function renderOAuthView(
     });
     const approveBtn = el('button', { type: 'button', className: 'btn', textContent: t('oauthConsentApprove') });
     const denyBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('oauthConsentDeny') });
+    let deciding = false;
 
-    const submitDecision = async (decision, triggerBtn) => {
-      await runWithStepUp(triggerBtn, async () => {
-        const res = await apiRequest('/api/oauth/consent/current', {
-          method: 'POST',
-          body: decision === 'approve'
-            ? { decision: 'approve', ownerId: ownerInput.value.trim() }
-            : { decision: 'deny' },
-        });
-        if (res?.redirectUrl) {
-          globalThis.location.assign(res.redirectUrl);
-        } else {
-          await loadAll();
-        }
-      });
+    const submitDecision = async (decision, triggerBtn, otherBtn) => {
+      if (deciding) return;
+      deciding = true;
+      try {
+        await runWithStepUp(triggerBtn, async () => {
+          const res = await apiRequest('/api/oauth/consent/current', {
+            method: 'POST',
+            body: decision === 'approve'
+              ? { decision: 'approve', ownerId: ownerInput.value.trim() }
+              : { decision: 'deny' },
+          });
+          if (res?.redirectUrl) {
+            globalThis.location.assign(res.redirectUrl);
+          } else {
+            await loadAll();
+          }
+        }, [otherBtn]);
+      } finally {
+        deciding = false;
+      }
     };
 
-    approveBtn.addEventListener('click', () => void submitDecision('approve', approveBtn));
-    denyBtn.addEventListener('click', () => void submitDecision('deny', denyBtn));
+    approveBtn.addEventListener('click', () => void submitDecision('approve', approveBtn, denyBtn));
+    denyBtn.addEventListener('click', () => void submitDecision('deny', denyBtn, approveBtn));
 
     return el('section', { className: 'card' },
       el('h2', { textContent: t('oauthConsentTitle') }),
@@ -222,10 +248,36 @@ export async function renderOAuthView(
     );
   }
 
+  function renderSecretBanner(secretSlot) {
+    if (!pendingCreatedSecret) {
+      secretSlot.replaceChildren();
+      return;
+    }
+    const { clientSecret } = pendingCreatedSecret;
+    const dismissBtn = el('button', {
+      type: 'button',
+      className: 'btn secondary small',
+      textContent: t('close') || 'Dismiss',
+      onClick: () => {
+        pendingCreatedSecret = null;
+        secretSlot.replaceChildren();
+      },
+    });
+    secretSlot.replaceChildren(
+      alertBox('warn', `${t('oauthClientSecretOnce')} ${clientSecret}`),
+      el('div', { className: 'actions inline-controls' }, makeCopyButton(clientSecret, t('copy')), dismissBtn)
+    );
+  }
+
   function buildClientsCard(clients) {
-    const secretSlot = el('div');
+    const secretSlot = el('div', { className: 'oauth-client-secret-slot' });
+    renderSecretBanner(secretSlot);
     const nameInput = el('input', { type: 'text', placeholder: 'My Remote MCP Client', required: true });
-    const redirectInput = el('input', { type: 'url', placeholder: 'https://client.example/callback', required: true });
+    const redirectInput = el('input', {
+      type: 'text',
+      placeholder: 'https://client.example/callback, http://127.0.0.1/callback',
+      required: true,
+    });
     const authSelect = el('select', {},
       el('option', { value: 'none', textContent: 'none (Public + PKCE)' }),
       el('option', { value: 'client_secret_post', textContent: 'client_secret_post' }),
@@ -248,12 +300,7 @@ export async function renderOAuthView(
           nameInput.value = '';
           redirectInput.value = '';
           showToast(t('oauthClientCreated'), 'ok');
-          if (created?.clientSecret) {
-            secretSlot.replaceChildren(
-              alertBox('warn', `${t('oauthClientSecretOnce')} ${created.clientSecret}`),
-              makeCopyButton(created.clientSecret, t('copy'))
-            );
-          }
+          pendingCreatedSecret = created?.clientSecret ? { clientSecret: created.clientSecret } : null;
           await loadAll();
         });
       },

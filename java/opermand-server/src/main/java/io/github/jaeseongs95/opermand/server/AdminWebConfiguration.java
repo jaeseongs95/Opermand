@@ -49,7 +49,6 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
 import org.springframework.beans.factory.ObjectProvider;
-import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
@@ -58,7 +57,6 @@ import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAdminController;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAuthorizeController;
-import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthPolicyPersistencePort;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
@@ -262,9 +260,7 @@ public class AdminWebConfiguration {
         OAuthAdminService adminService,
         OAuthKeyAdminService keyAdminService,
         AdminRequestHelper helper,
-        WebSecuritySettings securitySettings,
-        AuditLog auditLog,
-        ObjectProvider<OAuthPolicyPersistencePort> policyPersistenceProvider
+        WebSecuritySettings securitySettings
     ) {
         return new OAuthAdminController(
             oauthSettings,
@@ -273,9 +269,7 @@ public class AdminWebConfiguration {
             adminService,
             keyAdminService,
             helper,
-            securitySettings,
-            auditLog,
-            policyPersistenceProvider
+            securitySettings
         );
     }
 }

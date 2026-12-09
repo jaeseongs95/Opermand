@@ -1,8 +1,11 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.slf4j.Logger;
@@ -13,11 +16,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 
 /**
  * Transaction and savepoint ({@code PROPAGATION_NESTED}) owner for OAuth 2.1 batch pruning ({@code A-TX-BOUNDARY}).
- * Keeps all transaction boundaries in {@code opermand-app}, never in {@code opermand-store}.
+ * Keeps all transaction boundaries in {@code opermand-app}, never in {@code opermand-store}, and performs key-ring refresh
+ * and retired key file deletion strictly outside DB transactions ({@code A-TX-NO-FILE-IO}).
  */
 @Service
 public final class OAuthPruneService {
@@ -26,12 +31,25 @@ public final class OAuthPruneService {
     public static final int BATCH_SIZE = 500;
 
     private final OAuthRepository repository;
+    private final OAuthServerSettings settings;
+    private final OAuthSigningKeyStore keyStore;
+    private final OAuthKeyBootstrapService bootstrapService;
     private final TransactionTemplate tx;
     private final TransactionTemplate nestedTx;
     private final Clock clock;
 
-    public OAuthPruneService(OAuthRepository repository, PlatformTransactionManager txManager, Clock clock) {
+    public OAuthPruneService(
+        OAuthRepository repository,
+        OAuthServerSettings settings,
+        OAuthSigningKeyStore keyStore,
+        OAuthKeyBootstrapService bootstrapService,
+        PlatformTransactionManager txManager,
+        Clock clock
+    ) {
         this.repository = Objects.requireNonNull(repository, "repository");
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.keyStore = Objects.requireNonNull(keyStore, "keyStore");
+        this.bootstrapService = Objects.requireNonNull(bootstrapService, "bootstrapService");
         this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
         TransactionTemplate nested = new TransactionTemplate(txManager);
         nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
@@ -48,6 +66,9 @@ public final class OAuthPruneService {
     ) {
     }
 
+    private record KeyRetirementOutcome(List<OAuthKeyId> retiredKeyIds, List<SigningKeyRow> allRows) {
+    }
+
     public PruneSummary pruneOnce(OAuthRuntimePolicy policy) {
         Instant now = clock.instant();
         Instant cutoff = now.minus(policy.pruneRetention());
@@ -62,15 +83,40 @@ public final class OAuthPruneService {
     }
 
     private int retireEligibleVerifyOnlyKeys(Instant retireRequestedBefore, Instant now) {
-        Integer count = tx.execute(status -> {
+        KeyRetirementOutcome outcome = tx.execute(status -> {
             List<OAuthKeyId> ready = repository.findVerifyOnlyKeysReadyToRetire(retireRequestedBefore, BATCH_SIZE);
-            int retired = 0;
+            List<OAuthKeyId> retired = new ArrayList<>();
             for (OAuthKeyId keyId : ready) {
-                retired += repository.markSigningKeyRetired(keyId, now);
+                if (repository.markSigningKeyRetired(keyId, now) == 1) {
+                    retired.add(keyId);
+                }
             }
-            return retired;
+            if (retired.isEmpty()) {
+                return new KeyRetirementOutcome(List.of(), List.of());
+            }
+            return new KeyRetirementOutcome(retired, repository.listSigningKeys());
         });
-        return count == null ? 0 : count;
+        if (outcome == null || outcome.retiredKeyIds().isEmpty()) {
+            return 0;
+        }
+        refreshKeyRingAndDeleteRetiredFiles(outcome);
+        return outcome.retiredKeyIds().size();
+    }
+
+    private void refreshKeyRingAndDeleteRetiredFiles(KeyRetirementOutcome outcome) {
+        Path keyDir = settings.keyDirectory();
+        if (keyDir == null) {
+            return;
+        }
+        Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
+        bootstrapService.publishSnapshot(outcome.allRows(), onDisk);
+        for (OAuthKeyId retiredKeyId : outcome.retiredKeyIds()) {
+            try {
+                keyStore.deleteKeyFileIfExists(keyDir, retiredKeyId);
+            } catch (RuntimeException e) {
+                LOG.warn("Failed to delete retired OAuth signing key file {}: {}", retiredKeyId.value(), e.getMessage());
+            }
+        }
     }
 
     private int deleteRefreshTokenBatches(Instant cutoff) {
@@ -135,18 +181,7 @@ public final class OAuthPruneService {
                 if (ids.isEmpty()) {
                     return 0;
                 }
-                int removed = 0;
-                for (String clientId : ids) {
-                    try {
-                        Integer one = nestedTx.execute(nested -> repository.deleteClientById(clientId));
-                        if (one != null) {
-                            removed += one;
-                        }
-                    } catch (DataIntegrityViolationException concurrentRef) {
-                        LOG.debug("Skipped pruning DCR client {} due to concurrent reference", clientId);
-                    }
-                }
-                return removed;
+                return deleteDcrClientIdsIndividually(ids);
             });
             int batch = deleted == null ? 0 : deleted;
             total += batch;
@@ -154,5 +189,20 @@ public final class OAuthPruneService {
                 return total;
             }
         }
+    }
+
+    private int deleteDcrClientIdsIndividually(List<String> ids) {
+        int removed = 0;
+        for (String clientId : ids) {
+            try {
+                Integer one = nestedTx.execute(nested -> repository.deleteClientById(clientId));
+                if (one != null) {
+                    removed += one;
+                }
+            } catch (DataIntegrityViolationException concurrentRef) {
+                LOG.debug("Skipped pruning DCR client {} due to concurrent reference", clientId);
+            }
+        }
+        return removed;
     }
 }

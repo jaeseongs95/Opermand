@@ -19,6 +19,8 @@ import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.AccessTokenIssueRequest;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.AccessTokenSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow;
@@ -34,17 +36,19 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
 
 /**
- * OAuth 2.1 MCP-port protocol service: DCR ({@code /oauth/register}), token exchange & rotation ({@code /oauth/token}),
+ * OAuth 2.1 MCP-port protocol service: DCR ({@code /oauth/register}), token exchange &amp; rotation ({@code /oauth/token}),
  * revocation ({@code /oauth/revoke}), and short read-only token-family active check for {@code /mcp}.
  *
  * <p>Guarantees revocation commits on {@code CODE_REPLAY} and {@code REUSE_DETECTED} by returning typed rejection results
- * without throwing exceptions, re-querying CAS losers under {@code ISOLATION_READ_COMMITTED} in a fresh transaction
- * (preventing InnoDB {@code REPEATABLE_READ} MVCC snapshot masking per F7), and isolating audit-log writes from revocation commits.
+ * without throwing exceptions, re-querying CAS losers under {@code ISOLATION_READ_COMMITTED} in a fresh transaction,
+ * and isolating audit-log writes from revocation commits.
  */
 @Service
 public final class OAuthTokenService {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthTokenService.class);
+    private static final int MAX_REDIRECT_URIS = 10;
+    private static final int MAX_CLIENT_NAME_LENGTH = 200;
 
     private final OAuthServerSettings settings;
     private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
@@ -60,25 +64,24 @@ public final class OAuthTokenService {
     private final SecureRandom random;
 
     public OAuthTokenService(
-        OAuthServerSettings settings,
-        OAuthServerSettings.RuntimePolicyHolder policyHolder,
-        OAuthServerSettings.KeyRingHolder keyRingHolder,
+        OAuthServerRuntime runtime,
         OAuthRepository repository,
-        OAuthUriPolicy uriPolicy,
         OAuthAccessTokenCodec tokenCodec,
         AuditLog auditLog,
-        PlatformTransactionManager txManager,
-        Clock clock,
-        SecureRandom random
+        PlatformTransactionManager txManager
     ) {
-        this.settings = Objects.requireNonNull(settings, "settings");
-        this.policyHolder = Objects.requireNonNull(policyHolder, "policyHolder");
-        this.keyRingHolder = Objects.requireNonNull(keyRingHolder, "keyRingHolder");
+        Objects.requireNonNull(runtime, "runtime");
+        this.settings = runtime.settings();
+        this.policyHolder = runtime.policyHolder();
+        this.keyRingHolder = runtime.keyRingHolder();
+        this.uriPolicy = runtime.uriPolicy();
+        this.clock = runtime.clock();
+        this.random = runtime.random();
         this.repository = Objects.requireNonNull(repository, "repository");
-        this.uriPolicy = Objects.requireNonNull(uriPolicy, "uriPolicy");
         this.tokenCodec = Objects.requireNonNull(tokenCodec, "tokenCodec");
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
-        this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
+        Objects.requireNonNull(txManager, "txManager");
+        this.tx = new TransactionTemplate(txManager);
 
         TransactionTemplate rc = new TransactionTemplate(txManager);
         rc.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -88,9 +91,6 @@ public final class OAuthTokenService {
         TransactionTemplate ro = new TransactionTemplate(txManager);
         ro.setReadOnly(true);
         this.readOnlyTx = ro;
-
-        this.clock = Objects.requireNonNull(clock, "clock");
-        this.random = Objects.requireNonNull(random, "random");
     }
 
     public sealed interface DcrResult permits DcrResult.Registered, DcrResult.Rejected {
@@ -134,6 +134,12 @@ public final class OAuthTokenService {
     ) {
     }
 
+    private record CodeOutcome(TokenExchangeResult result, OAuthFamilyId issuedFamilyId) {
+    }
+
+    private record ValidatedExchangeContext(OAuthClientId clientId, LoadedSigningKey signingKey, String expectedResource) {
+    }
+
     // ---- Dynamic Client Registration (RFC 7591) ----
 
     public DcrResult registerDcrClient(String clientName, List<String> redirectUris, String tokenEndpointAuthMethod) {
@@ -141,44 +147,58 @@ public final class OAuthTokenService {
         if (!settings.mcpOAuthEnabled() || !policy.dcrEnabled()) {
             return new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
         }
-        String authMethodWire = (tokenEndpointAuthMethod == null || tokenEndpointAuthMethod.isBlank()) ? "none" : tokenEndpointAuthMethod.trim();
-        if (!"none".equals(authMethodWire)) {
+        String authMethodWire = isBlank(tokenEndpointAuthMethod)
+            ? OAuthProtocolConstants.AUTH_METHOD_NONE
+            : tokenEndpointAuthMethod.trim();
+        if (!OAuthProtocolConstants.AUTH_METHOD_NONE.equals(authMethodWire)) {
             return new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA);
         }
-        if (redirectUris == null || redirectUris.isEmpty() || redirectUris.size() > 10) {
+        List<String> cleanedUris = validateDcrRedirectUris(redirectUris);
+        if (cleanedUris == null) {
             return new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI);
+        }
+        String normalizedName = isBlank(clientName) ? OAuthProtocolConstants.DEFAULT_DCR_CLIENT_NAME : clientName.trim();
+        if (normalizedName.length() > MAX_CLIENT_NAME_LENGTH) {
+            return new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA);
+        }
+
+        Instant now = clock.instant();
+        DcrResult result = tx.execute(status -> persistDcrClient(policy, normalizedName, cleanedUris, now));
+        if (result instanceof DcrResult.Registered reg) {
+            appendAuditSafely(AuditAction.OAUTH_CLIENT_ADDED, reg.clientId(), AuditActorKind.SYSTEM,
+                "Dynamic Client Registration: " + reg.clientName());
+        }
+        return result;
+    }
+
+    private List<String> validateDcrRedirectUris(List<String> redirectUris) {
+        if (redirectUris == null || redirectUris.isEmpty() || redirectUris.size() > MAX_REDIRECT_URIS) {
+            return null;
         }
         List<String> cleanedUris = redirectUris.stream().map(u -> u == null ? "" : u.trim()).distinct().toList();
         for (String uri : cleanedUris) {
             try {
                 uriPolicy.validateRedirectUriForRegistration(uri, OAuthRegistrationKind.DCR);
             } catch (IllegalArgumentException e) {
-                return new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI);
+                return null;
             }
         }
-        String normalizedName = (clientName == null || clientName.isBlank()) ? "Remote MCP Client" : clientName.trim();
-        if (normalizedName.length() > 200) {
-            return new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA);
-        }
+        return cleanedUris;
+    }
 
-        Instant now = clock.instant();
-        DcrResult result = tx.execute(status -> {
-            if (repository.countActiveDcrClients() >= policy.dcrMaxClients()) {
-                return new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
-            }
-            OAuthClientId clientId = new OAuthClientId("oc_" + OAuthTokens.randomOpaqueToken(random, 16));
-            ClientRow row = new ClientRow(
-                clientId, null, normalizedName, cleanedUris,
-                OAuthRegistrationKind.DCR, OAuthClientAuthMethod.NONE, now, "dcr", null, null
-            );
-            repository.insertClient(row);
-            return new DcrResult.Registered(clientId.value(), normalizedName, cleanedUris, "none", now.getEpochSecond());
-        });
-        if (result instanceof DcrResult.Registered reg) {
-            appendAuditSafely(AuditAction.OAUTH_CLIENT_ADDED, reg.clientId(), AuditActorKind.SYSTEM,
-                "Dynamic Client Registration: " + reg.clientName());
+    private DcrResult persistDcrClient(OAuthRuntimePolicy policy, String normalizedName, List<String> cleanedUris, Instant now) {
+        if (repository.countActiveDcrClients() >= policy.dcrMaxClients()) {
+            return new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
         }
-        return result;
+        OAuthClientId clientId = new OAuthClientId(OAuthProtocolConstants.CLIENT_ID_PREFIX + OAuthTokens.randomOpaqueToken(random, 16));
+        ClientRow row = new ClientRow(
+            clientId, null, normalizedName, cleanedUris,
+            OAuthRegistrationKind.DCR, OAuthClientAuthMethod.NONE, now, OAuthProtocolConstants.ACTOR_DCR, null, null
+        );
+        repository.insertClient(row);
+        return new DcrResult.Registered(
+            clientId.value(), normalizedName, cleanedUris, OAuthProtocolConstants.AUTH_METHOD_NONE, now.getEpochSecond()
+        );
     }
 
     // ---- Token Endpoint (RFC 6749 / OAuth 2.1 / RFC 7636 / RFC 8707) ----
@@ -187,261 +207,215 @@ public final class OAuthTokenService {
         if (!settings.mcpOAuthEnabled()) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
-        if ("authorization_code".equals(req.grantType())) {
+        if (OAuthProtocolConstants.GRANT_TYPE_AUTHORIZATION_CODE.equals(req.grantType())) {
             return exchangeAuthorizationCode(req);
         }
-        if ("refresh_token".equals(req.grantType())) {
+        if (OAuthProtocolConstants.GRANT_TYPE_REFRESH_TOKEN.equals(req.grantType())) {
             return exchangeRefreshToken(req);
         }
         return new TokenExchangeResult.Rejected(OAuthProtocolError.UNSUPPORTED_GRANT_TYPE);
     }
 
     private TokenExchangeResult exchangeAuthorizationCode(TokenRequest req) {
-        if (req.code() == null || req.code().isBlank() || req.redirectUri() == null || req.redirectUri().isBlank()
-            || req.codeVerifier() == null || req.codeVerifier().isBlank() || req.clientId() == null || req.clientId().isBlank()) {
+        if (isBlank(req.code()) || isBlank(req.redirectUri()) || isBlank(req.codeVerifier()) || isBlank(req.clientId())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
-        String expectedResource = normalizeExpectedResource();
-        if (!matchesExpectedResource(req.resource(), expectedResource)) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_TARGET);
+        TokenExchangeResult preCheckError = validateExchangePreconditions(req.resource(), req.clientId());
+        if (preCheckError != null) {
+            return preCheckError;
         }
-        OAuthClientId clientId;
-        try {
-            clientId = new OAuthClientId(req.clientId().trim());
-        } catch (IllegalArgumentException e) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT);
-        }
-        LoadedSigningKey signingKey = keyRingHolder.current().activeKey().orElse(null);
-        if (signingKey == null) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
-        }
-
+        ValidatedExchangeContext ctx = resolveExchangeContext(req.clientId());
         String codeHash = OAuthTokens.sha256Hex(req.code().trim());
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
 
-        // Step 1: validate client & locate auth code row, then attempt atomic CAS 2.
-        record CodeOutcome(TokenExchangeResult result, OAuthFamilyId issuedFamilyId, OAuthFamilyId replayedFamilyId) {
-        }
-
-        CodeOutcome outcome = tx.execute(status -> {
-            ClientRow client = repository.findClient(clientId).orElse(null);
-            if (!authenticateClient(client, req.clientSecret(), req.presentedAuthMethod())) {
-                return new CodeOutcome(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT), null, null);
-            }
-            AuthCodeRow authCode = repository.findAuthCodeByCodeHash(codeHash).orElse(null);
-            if (authCode == null || !authCode.clientId().equals(clientId)) {
-                return new CodeOutcome(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT), null, null);
-            }
-            if (!authCode.redirectUri().equals(req.redirectUri().trim())
-                || !authCode.resourceUri().equals(expectedResource)
-                || !OAuthTokens.verifyPkceS256(req.codeVerifier().trim(), authCode.codeChallenge())
-                || authCode.ownerId() == null || authCode.approvedBy() == null) {
-                return new CodeOutcome(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT), null, null);
-            }
-
-            OAuthFamilyId newFamilyId = OAuthFamilyId.random();
-            int consumed = repository.consumeAuthCode(authCode.id(), now, newFamilyId);
-            if (consumed != 1) {
-                return new CodeOutcome(null, null, null);
-            }
-
-            Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited(authCode.grantedScopes());
-            Instant familyExpiresAt = scopes.contains(OAuthScope.OFFLINE_ACCESS)
-                ? now.plus(policy.refreshTokenTtl())
-                : now.plus(policy.accessTokenTtl());
-
-            repository.insertTokenFamily(new TokenFamilyRow(
-                newFamilyId, clientId, authCode.ownerId(), authCode.resourceUri(),
-                authCode.grantedScopes(), authCode.approvedBy(), now, null, familyExpiresAt, null, null, null
-            ));
-
-            String rawRefreshToken = null;
-            if (scopes.contains(OAuthScope.OFFLINE_ACCESS)) {
-                rawRefreshToken = "ort_" + OAuthTokens.randomOpaqueToken(random, 32);
-                repository.insertRefreshToken(new RefreshTokenRow(
-                    OAuthTokens.sha256Hex(rawRefreshToken), newFamilyId, now, null
-                ));
-            }
-
-            Instant accessExp = now.plus(policy.accessTokenTtl());
-            String issuer = uriPolicy.originOf(settings.publicUrl());
-            OwnerId ownerId = OAuthOwnerIdFormat.parse(authCode.ownerId());
-            String jwt = tokenCodec.sign(
-                signingKey, issuer, expectedResource, ownerId, clientId, newFamilyId, scopes, now, accessExp
-            );
-            return new CodeOutcome(
-                new TokenExchangeResult.Issued(jwt, "Bearer", policy.accessTokenTtl().toSeconds(), rawRefreshToken, authCode.grantedScopes()),
-                newFamilyId,
-                null
-            );
-        });
-
+        CodeOutcome outcome = tx.execute(status -> executeAuthCodeExchange(req, ctx, codeHash, policy, now));
         if (outcome != null && outcome.result() != null) {
             if (outcome.issuedFamilyId() != null) {
                 appendAuditSafely(AuditAction.OAUTH_GRANT_ISSUED, outcome.issuedFamilyId().value(), AuditActorKind.SYSTEM,
-                    "Issued OAuth grant via authorization_code for client " + clientId.value());
+                    "Issued OAuth grant via authorization_code for client " + ctx.clientId().value());
             }
             return outcome.result();
         }
+        handleAuthCodeReplay(codeHash, now);
+        return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
+    }
 
-        // CAS 2 loser path: re-query under READ_COMMITTED in a separate transaction and commit CODE_REPLAY revocation.
+    private CodeOutcome executeAuthCodeExchange(
+        TokenRequest req,
+        ValidatedExchangeContext ctx,
+        String codeHash,
+        OAuthRuntimePolicy policy,
+        Instant now
+    ) {
+        ClientRow client = repository.findClient(ctx.clientId()).orElse(null);
+        if (!authenticateClient(client, req.clientSecret(), req.presentedAuthMethod())) {
+            return new CodeOutcome(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT), null);
+        }
+        AuthCodeRow authCode = repository.findAuthCodeByCodeHash(codeHash).orElse(null);
+        if (!matchesAuthCodeBinding(authCode, req, ctx)) {
+            return new CodeOutcome(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT), null);
+        }
+        OAuthFamilyId newFamilyId = OAuthFamilyId.random();
+        if (repository.consumeAuthCode(authCode.id(), now, newFamilyId) != 1) {
+            return new CodeOutcome(null, null);
+        }
+        TokenExchangeResult issued = issueFamilyAndTokens(authCode, ctx, newFamilyId, policy, now);
+        return new CodeOutcome(issued, newFamilyId);
+    }
+
+    private static boolean matchesAuthCodeBinding(AuthCodeRow authCode, TokenRequest req, ValidatedExchangeContext ctx) {
+        return authCode != null
+            && authCode.clientId().equals(ctx.clientId())
+            && authCode.redirectUri().equals(req.redirectUri().trim())
+            && authCode.resourceUri().equals(ctx.expectedResource())
+            && OAuthTokens.verifyPkceS256(req.codeVerifier().trim(), authCode.codeChallenge())
+            && authCode.ownerId() != null
+            && authCode.approvedBy() != null;
+    }
+
+    private TokenExchangeResult issueFamilyAndTokens(
+        AuthCodeRow authCode,
+        ValidatedExchangeContext ctx,
+        OAuthFamilyId newFamilyId,
+        OAuthRuntimePolicy policy,
+        Instant now
+    ) {
+        Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited(authCode.grantedScopes());
+        Instant familyExpiresAt = scopes.contains(OAuthScope.OFFLINE_ACCESS)
+            ? now.plus(policy.refreshTokenTtl())
+            : now.plus(policy.accessTokenTtl());
+
+        repository.insertTokenFamily(new TokenFamilyRow(
+            newFamilyId, ctx.clientId(), authCode.ownerId(), authCode.resourceUri(),
+            authCode.grantedScopes(), authCode.approvedBy(), now, null, familyExpiresAt, null, null, null
+        ));
+
+        String rawRefreshToken = null;
+        if (scopes.contains(OAuthScope.OFFLINE_ACCESS)) {
+            rawRefreshToken = OAuthProtocolConstants.REFRESH_TOKEN_PREFIX + OAuthTokens.randomOpaqueToken(random, 32);
+            repository.insertRefreshToken(new RefreshTokenRow(
+                OAuthTokens.sha256Hex(rawRefreshToken), newFamilyId, now, null
+            ));
+        }
+
+        String jwt = signAccessToken(ctx, OAuthOwnerIdFormat.parse(authCode.ownerId()), newFamilyId, scopes, policy, now);
+        return new TokenExchangeResult.Issued(
+            jwt, OAuthProtocolConstants.TOKEN_TYPE_BEARER, policy.accessTokenTtl().toSeconds(), rawRefreshToken, authCode.grantedScopes()
+        );
+    }
+
+    private void handleAuthCodeReplay(String codeHash, Instant now) {
         OAuthFamilyId revokedFamily = readCommittedTx.execute(status -> {
             AuthCodeRow latest = repository.findAuthCodeByCodeHash(codeHash).orElse(null);
-            if (latest != null && latest.consumedAt() != null && latest.familyId() != null) {
-                OAuthFamilyId famId = new OAuthFamilyId(latest.familyId());
-                int revoked = repository.revokeTokenFamily(famId, now, "system", OAuthRevocationReason.CODE_REPLAY);
-                return revoked > 0 ? famId : null;
+            if (latest == null || latest.consumedAt() == null || latest.familyId() == null) {
+                return null;
             }
-            return null;
+            OAuthFamilyId famId = new OAuthFamilyId(latest.familyId());
+            int revoked = repository.revokeTokenFamily(famId, now, OAuthProtocolConstants.ACTOR_SYSTEM, OAuthRevocationReason.CODE_REPLAY);
+            return revoked > 0 ? famId : null;
         });
         if (revokedFamily != null) {
             appendAuditSafely(AuditAction.OAUTH_GRANT_REVOKED, revokedFamily.value(), AuditActorKind.SYSTEM,
                 "Revoked OAuth token family due to CODE_REPLAY");
         }
-        return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
     }
 
     private TokenExchangeResult exchangeRefreshToken(TokenRequest req) {
-        if (req.refreshToken() == null || req.refreshToken().isBlank() || req.clientId() == null || req.clientId().isBlank()) {
+        if (isBlank(req.refreshToken()) || isBlank(req.clientId())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
-        String expectedResource = normalizeExpectedResource();
-        if (!matchesExpectedResource(req.resource(), expectedResource)) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_TARGET);
+        TokenExchangeResult preCheckError = validateExchangePreconditions(req.resource(), req.clientId());
+        if (preCheckError != null) {
+            return preCheckError;
         }
-        OAuthClientId clientId;
-        try {
-            clientId = new OAuthClientId(req.clientId().trim());
-        } catch (IllegalArgumentException e) {
+        ValidatedExchangeContext ctx = resolveExchangeContext(req.clientId());
+        if (!authenticateClientReadOnly(ctx.clientId(), req.clientSecret(), req.presentedAuthMethod())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT);
-        }
-        LoadedSigningKey signingKey = keyRingHolder.current().activeKey().orElse(null);
-        if (signingKey == null) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
         }
 
         String tokenHash = OAuthTokens.sha256Hex(req.refreshToken().trim());
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
 
-        // Step 1: validate client outside/before refresh-token CAS, then execute atomic CAS 3 first in transaction.
-        Boolean clientAuthOk = readOnlyTx.execute(status -> {
-            ClientRow client = repository.findClient(clientId).orElse(null);
-            return authenticateClient(client, req.clientSecret(), req.presentedAuthMethod());
-        });
-        if (!Boolean.TRUE.equals(clientAuthOk)) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT);
-        }
-
-        TokenExchangeResult rotatedResult = tx.execute(status -> {
-            // Execute UPDATE first so InnoDB does not freeze an earlier MVCC snapshot before CAS.
-            int rotated = repository.rotateRefreshTokenIfActive(tokenHash, now);
-            if (rotated != 1) {
-                return null;
-            }
-            RefreshTokenRow row = repository.findRefreshToken(tokenHash).orElse(null);
-            if (row == null) {
-                return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
-            }
-            TokenFamilyRow family = repository.findTokenFamily(row.familyId()).orElse(null);
-            if (family == null || !family.clientId().equals(clientId) || !family.resourceUri().equals(expectedResource)) {
-                status.setRollbackOnly();
-                return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
-            }
-            Instant newFamilyExp = now.plus(policy.refreshTokenTtl());
-            repository.updateTokenFamilyRefreshed(family.familyId(), now, newFamilyExp);
-
-            String nextRawRefresh = "ort_" + OAuthTokens.randomOpaqueToken(random, 32);
-            repository.insertRefreshToken(new RefreshTokenRow(
-                OAuthTokens.sha256Hex(nextRawRefresh), family.familyId(), now, null
-            ));
-
-            Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited(family.grantedScopes());
-            Instant accessExp = now.plus(policy.accessTokenTtl());
-            String issuer = uriPolicy.originOf(settings.publicUrl());
-            OwnerId ownerId = OAuthOwnerIdFormat.parse(family.ownerId());
-            String jwt = tokenCodec.sign(
-                signingKey, issuer, expectedResource, ownerId, clientId, family.familyId(), scopes, now, accessExp
-            );
-            return new TokenExchangeResult.Issued(jwt, "Bearer", policy.accessTokenTtl().toSeconds(), nextRawRefresh, family.grantedScopes());
-        });
-
+        TokenExchangeResult rotatedResult = tx.execute(status -> executeRefreshRotation(status, ctx, tokenHash, policy, now));
         if (rotatedResult != null) {
             return rotatedResult;
         }
+        handleRefreshTokenReuse(tokenHash, ctx.clientId(), now);
+        return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
+    }
 
-        // CAS 3 loser path (F7): re-query under READ_COMMITTED in a separate transaction to prevent InnoDB REPEATABLE_READ snapshot masking.
+    private TokenExchangeResult executeRefreshRotation(
+        org.springframework.transaction.TransactionStatus status,
+        ValidatedExchangeContext ctx,
+        String tokenHash,
+        OAuthRuntimePolicy policy,
+        Instant now
+    ) {
+        if (repository.rotateRefreshTokenIfActive(tokenHash, now) != 1) {
+            return null;
+        }
+        RefreshTokenRow row = repository.findRefreshToken(tokenHash).orElse(null);
+        if (row == null) {
+            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
+        }
+        TokenFamilyRow family = repository.findTokenFamily(row.familyId()).orElse(null);
+        if (family == null || !family.clientId().equals(ctx.clientId()) || !family.resourceUri().equals(ctx.expectedResource())) {
+            status.setRollbackOnly();
+            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
+        }
+        repository.updateTokenFamilyRefreshed(family.familyId(), now, now.plus(policy.refreshTokenTtl()));
+
+        String nextRawRefresh = OAuthProtocolConstants.REFRESH_TOKEN_PREFIX + OAuthTokens.randomOpaqueToken(random, 32);
+        repository.insertRefreshToken(new RefreshTokenRow(
+            OAuthTokens.sha256Hex(nextRawRefresh), family.familyId(), now, null
+        ));
+
+        Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited(family.grantedScopes());
+        String jwt = signAccessToken(ctx, OAuthOwnerIdFormat.parse(family.ownerId()), family.familyId(), scopes, policy, now);
+        return new TokenExchangeResult.Issued(
+            jwt, OAuthProtocolConstants.TOKEN_TYPE_BEARER, policy.accessTokenTtl().toSeconds(), nextRawRefresh, family.grantedScopes()
+        );
+    }
+
+    private void handleRefreshTokenReuse(String tokenHash, OAuthClientId clientId, Instant now) {
         OAuthFamilyId reusedFamily = readCommittedTx.execute(status -> {
             RefreshTokenRow latestToken = repository.findRefreshToken(tokenHash).orElse(null);
             if (latestToken == null || latestToken.rotatedAt() == null) {
                 return null;
             }
             TokenFamilyRow family = repository.findTokenFamily(latestToken.familyId()).orElse(null);
-            if (family == null || !family.clientId().equals(clientId)) {
+            if (family == null || !family.clientId().equals(clientId) || !family.isActiveAt(now)) {
                 return null;
             }
-            if (family.isActiveAt(now)) {
-                int revoked = repository.revokeTokenFamily(family.familyId(), now, "system", OAuthRevocationReason.REUSE_DETECTED);
-                return revoked > 0 ? family.familyId() : null;
-            }
-            return null;
+            int revoked = repository.revokeTokenFamily(family.familyId(), now, OAuthProtocolConstants.ACTOR_SYSTEM, OAuthRevocationReason.REUSE_DETECTED);
+            return revoked > 0 ? family.familyId() : null;
         });
         if (reusedFamily != null) {
             appendAuditSafely(AuditAction.OAUTH_GRANT_REVOKED, reusedFamily.value(), AuditActorKind.SYSTEM,
                 "Revoked OAuth token family due to refresh token REUSE_DETECTED");
         }
-        return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
     }
 
     // ---- Revocation Endpoint (RFC 7009) ----
 
     public boolean revokeToken(String token, String clientIdRaw, String clientSecret, OAuthClientAuthMethod authMethod) {
-        if (!settings.mcpOAuthEnabled()) {
+        if (!settings.mcpOAuthEnabled() || isBlank(clientIdRaw)) {
             return false;
         }
-        if (clientIdRaw != null && !clientIdRaw.isBlank()) {
-            OAuthClientId clientId;
-            try {
-                clientId = new OAuthClientId(clientIdRaw.trim());
-            } catch (IllegalArgumentException e) {
-                return false;
-            }
-            Boolean validClient = readOnlyTx.execute(status -> {
-                ClientRow client = repository.findClient(clientId).orElse(null);
-                return authenticateClient(client, clientSecret, authMethod);
-            });
-            if (!Boolean.TRUE.equals(validClient)) {
-                return false;
-            }
+        OAuthClientId clientId = parseClientIdOrNull(clientIdRaw);
+        if (clientId == null || !authenticateClientReadOnly(clientId, clientSecret, authMethod)) {
+            return false;
         }
-        if (token == null || token.isBlank()) {
+        if (isBlank(token)) {
             return true;
         }
         String trimmed = token.trim();
         Instant now = clock.instant();
-        // 1. Try refresh token hash lookup.
-        String tokenHash = OAuthTokens.sha256Hex(trimmed);
-        OAuthFamilyId revokedFamily = tx.execute(status -> {
-            RefreshTokenRow rt = repository.findRefreshToken(tokenHash).orElse(null);
-            if (rt != null) {
-                int changed = repository.revokeTokenFamily(rt.familyId(), now, "client", OAuthRevocationReason.TOKEN_REVOKED);
-                return changed > 0 ? rt.familyId() : null;
-            }
-            return null;
-        });
+        OAuthFamilyId revokedFamily = revokeOwnedRefreshToken(trimmed, clientId, now);
         if (revokedFamily == null && trimmed.contains(".")) {
-            // 2. Try access token JWT (valid signature -> extract familyId and revoke whole family).
-            String issuer = uriPolicy.originOf(settings.publicUrl());
-            String audience = normalizeExpectedResource();
-            var verified = tokenCodec.verify(trimmed, keyRingHolder.current(), issuer, audience, now, false);
-            if (verified instanceof OAuthAccessTokenCodec.VerifyResult.Valid valid) {
-                OAuthFamilyId famId = valid.claims().familyId();
-                revokedFamily = tx.execute(status -> {
-                    int changed = repository.revokeTokenFamily(famId, now, "client", OAuthRevocationReason.TOKEN_REVOKED);
-                    return changed > 0 ? famId : null;
-                });
-            }
+            revokedFamily = revokeOwnedAccessToken(trimmed, clientId, now);
         }
         if (revokedFamily != null) {
             appendAuditSafely(AuditAction.OAUTH_GRANT_REVOKED, revokedFamily.value(), AuditActorKind.SYSTEM,
@@ -450,10 +424,109 @@ public final class OAuthTokenService {
         return true;
     }
 
-    /** Short read-only PK check executed only after full JWT signature & claims verification passes. */
+    private OAuthFamilyId revokeOwnedRefreshToken(String rawToken, OAuthClientId callerClientId, Instant now) {
+        String tokenHash = OAuthTokens.sha256Hex(rawToken);
+        return tx.execute(status -> {
+            RefreshTokenRow rt = repository.findRefreshToken(tokenHash).orElse(null);
+            if (rt == null) {
+                return null;
+            }
+            TokenFamilyRow family = repository.findTokenFamily(rt.familyId()).orElse(null);
+            if (family == null || !family.clientId().equals(callerClientId)) {
+                return null;
+            }
+            int changed = repository.revokeTokenFamily(rt.familyId(), now, OAuthProtocolConstants.ACTOR_CLIENT, OAuthRevocationReason.TOKEN_REVOKED);
+            return changed > 0 ? rt.familyId() : null;
+        });
+    }
+
+    private OAuthFamilyId revokeOwnedAccessToken(String rawJwt, OAuthClientId callerClientId, Instant now) {
+        String issuer = uriPolicy.originOf(settings.publicUrl());
+        String audience = normalizeExpectedResource();
+        var verified = tokenCodec.verify(rawJwt, keyRingHolder.current(), issuer, audience, now, false);
+        if (!(verified instanceof OAuthAccessTokenCodec.VerifyResult.Valid valid)) {
+            return null;
+        }
+        if (!valid.claims().clientId().equals(callerClientId)) {
+            return null;
+        }
+        OAuthFamilyId famId = valid.claims().familyId();
+        return tx.execute(status -> {
+            TokenFamilyRow family = repository.findTokenFamily(famId).orElse(null);
+            if (family == null || !family.clientId().equals(callerClientId)) {
+                return null;
+            }
+            int changed = repository.revokeTokenFamily(famId, now, OAuthProtocolConstants.ACTOR_CLIENT, OAuthRevocationReason.TOKEN_REVOKED);
+            return changed > 0 ? famId : null;
+        });
+    }
+
+    /** Short read-only PK check executed only after full JWT signature &amp; claims verification passes. */
     public boolean isTokenFamilyActive(OAuthFamilyId familyId) {
         Instant now = clock.instant();
         return Boolean.TRUE.equals(readOnlyTx.execute(status -> repository.isTokenFamilyActive(familyId, now)));
+    }
+
+    // ---- Shared Validation & Signing Helpers ----
+
+    private TokenExchangeResult validateExchangePreconditions(String resource, String clientIdRaw) {
+        String expectedResource = normalizeExpectedResource();
+        if (!matchesExpectedResource(resource, expectedResource)) {
+            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_TARGET);
+        }
+        if (parseClientIdOrNull(clientIdRaw) == null) {
+            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT);
+        }
+        if (keyRingHolder.current().activeKey().isEmpty()) {
+            return new TokenExchangeResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+        }
+        return null;
+    }
+
+    private ValidatedExchangeContext resolveExchangeContext(String clientIdRaw) {
+        OAuthClientId clientId = new OAuthClientId(clientIdRaw.trim());
+        LoadedSigningKey signingKey = keyRingHolder.current().activeKey().orElseThrow();
+        return new ValidatedExchangeContext(clientId, signingKey, normalizeExpectedResource());
+    }
+
+    private String signAccessToken(
+        ValidatedExchangeContext ctx,
+        OwnerId ownerId,
+        OAuthFamilyId familyId,
+        Set<OAuthScope> scopes,
+        OAuthRuntimePolicy policy,
+        Instant now
+    ) {
+        return tokenCodec.sign(new AccessTokenIssueRequest(
+            ctx.signingKey(),
+            uriPolicy.originOf(settings.publicUrl()),
+            ctx.expectedResource(),
+            new AccessTokenSubject(ownerId, ctx.clientId(), familyId, scopes),
+            now,
+            now.plus(policy.accessTokenTtl())
+        ));
+    }
+
+    private boolean authenticateClientReadOnly(OAuthClientId clientId, String clientSecret, OAuthClientAuthMethod authMethod) {
+        return Boolean.TRUE.equals(readOnlyTx.execute(status -> {
+            ClientRow client = repository.findClient(clientId).orElse(null);
+            return authenticateClient(client, clientSecret, authMethod);
+        }));
+    }
+
+    private static OAuthClientId parseClientIdOrNull(String raw) {
+        if (isBlank(raw)) {
+            return null;
+        }
+        try {
+            return new OAuthClientId(raw.trim());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private boolean authenticateClient(ClientRow client, String presentedSecret, OAuthClientAuthMethod presentedMethod) {
@@ -461,9 +534,9 @@ public final class OAuthTokenService {
             return false;
         }
         if (client.authMethod() == OAuthClientAuthMethod.NONE) {
-            return presentedSecret == null || presentedSecret.isBlank();
+            return isBlank(presentedSecret);
         }
-        if (presentedMethod != client.authMethod() || presentedSecret == null || presentedSecret.isBlank()) {
+        if (presentedMethod != client.authMethod() || isBlank(presentedSecret)) {
             return false;
         }
         String presentedHash = OAuthTokens.sha256Hex(presentedSecret);
@@ -475,7 +548,7 @@ public final class OAuthTokenService {
     }
 
     private boolean matchesExpectedResource(String rawResource, String expectedNormalized) {
-        if (rawResource == null || rawResource.isBlank()) {
+        if (isBlank(rawResource)) {
             return false;
         }
         try {

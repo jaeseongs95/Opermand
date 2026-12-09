@@ -57,7 +57,7 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
-import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthPolicyPersistencePort;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthPolicyPersistencePort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**

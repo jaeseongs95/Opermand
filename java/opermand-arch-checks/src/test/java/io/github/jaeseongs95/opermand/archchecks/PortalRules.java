@@ -8,6 +8,8 @@ import com.tngtech.archunit.core.domain.JavaFieldAccess;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.JavaParameter;
+import com.tngtech.archunit.core.domain.JavaParameterizedType;
+import com.tngtech.archunit.core.domain.JavaType;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -39,7 +41,10 @@ final class PortalRules {
     );
 
     /** Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason. Empty: nothing in the skeleton qualifies yet. */
-    static final Set<String> UTILITY_ALLOWED = Set.of();
+    static final Set<String> UTILITY_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.app.oauth.OAuthTokens",
+        "io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat"
+    );
 
     private static final String VALUE = "org.springframework.beans.factory.annotation.Value";
     private static final Set<String> JSON_MAPPER_TYPES = Set.of("com.fasterxml.jackson.databind.ObjectMapper", "com.fasterxml.jackson.databind.json.JsonMapper",
@@ -393,13 +398,32 @@ final class PortalRules {
         ArchCondition<JavaMethod> looseResponse = new ArchCondition<>("not answer with a Map, a JSON tree or byte[]") {
             @Override
             public void check(JavaMethod method, ConditionEvents events) {
-                JavaClass type = method.getRawReturnType();
                 boolean mapped = method.isMetaAnnotatedWith("org.springframework.web.bind.annotation.RequestMapping")
                     || method.isAnnotatedWith("org.springframework.web.bind.annotation.RequestMapping");
-                if (mapped && (type.isAssignableTo(java.util.Map.class) || type.isEquivalentTo(byte[].class)
-                    || type.isAssignableTo("tools.jackson.databind.JsonNode") || type.isAssignableTo("com.fasterxml.jackson.databind.JsonNode"))) {
-                    events.add(SimpleConditionEvent.violated(method, method.getFullName() + " answers with " + type.getName() + " instead of a record"));
+                if (!mapped) {
+                    return;
                 }
+                JavaClass type = method.getRawReturnType();
+                if (isLooseResponseType(type)) {
+                    events.add(SimpleConditionEvent.violated(method, method.getFullName() + " answers with " + type.getName() + " instead of a record"));
+                    return;
+                }
+                if (type.isAssignableTo("org.springframework.http.ResponseEntity")
+                    && method.getReturnType() instanceof JavaParameterizedType paramType) {
+                    for (JavaType arg : paramType.getActualTypeArguments()) {
+                        JavaClass rawArg = arg.toErasure();
+                        if (isLooseResponseType(rawArg)) {
+                            events.add(SimpleConditionEvent.violated(method, method.getFullName() + " wraps " + rawArg.getName() + " in ResponseEntity instead of a record"));
+                        }
+                    }
+                }
+            }
+
+            private boolean isLooseResponseType(JavaClass candidate) {
+                return candidate.isAssignableTo(java.util.Map.class)
+                    || candidate.isEquivalentTo(byte[].class)
+                    || candidate.isAssignableTo("tools.jackson.databind.JsonNode")
+                    || candidate.isAssignableTo("com.fasterxml.jackson.databind.JsonNode");
             }
         };
         return List.of(

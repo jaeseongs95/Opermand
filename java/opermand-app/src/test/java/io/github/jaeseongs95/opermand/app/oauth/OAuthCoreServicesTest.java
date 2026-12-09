@@ -16,6 +16,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.AccessTokenIssueRequest;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.AccessTokenSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.VerifyResult;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
@@ -109,17 +111,14 @@ class OAuthCoreServicesTest {
         Instant issuedAt = Instant.parse("2026-12-09T10:00:00Z");
         Instant expiresAt = issuedAt.plusSeconds(900);
         OAuthFamilyId familyId = OAuthFamilyId.random();
-        String jwt = codec.sign(
+        String jwt = codec.sign(new AccessTokenIssueRequest(
             key,
             "https://mcp.example",
             "https://mcp.example/mcp",
-            new OwnerId("oauth:claude"),
-            new OAuthClientId("oc_client_1"),
-            familyId,
-            Set.of(OAuthScope.MCP_TOOLS),
+            new AccessTokenSubject(new OwnerId("oauth:claude"), new OAuthClientId("oc_client_1"), familyId, Set.of(OAuthScope.MCP_TOOLS)),
             issuedAt,
             expiresAt
-        );
+        ));
 
         VerifyResult valid = codec.verify(jwt, ring, "https://mcp.example", "https://mcp.example/mcp", issuedAt.plusSeconds(60), true);
         assertThat(valid).isInstanceOf(VerifyResult.Valid.class);
@@ -139,5 +138,37 @@ class OAuthCoreServicesTest {
         // Wrong audience -> Invalid
         VerifyResult wrongAud = codec.verify(jwt, ring, "https://mcp.example", "https://other.example/mcp", issuedAt.plusSeconds(60), true);
         assertThat(wrongAud).isInstanceOf(VerifyResult.Invalid.class);
+    }
+
+    @Test
+    void uriPolicyRejectsTraversalDoubleSlashBackslashAndNullGuards() {
+        OAuthUriPolicy policy = new OAuthUriPolicy();
+        assertThatThrownBy(() -> policy.originOf(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.originOf("   ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.hostOf(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.hostOf("   ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.hostOf("not a uri")).isInstanceOf(IllegalArgumentException.class);
+
+        for (String bad : List.of(
+            "https://client.example/a/../cb",
+            "https://client.example/a/./cb",
+            "https://client.example//cb",
+            "https://client.example/a%2fb",
+            "https://client.example/a%5cb",
+            "https://client.example/a%2e%2e/b",
+            "http://127.0.0.1:8080/a/../cb"
+        )) {
+            assertThatThrownBy(() -> policy.validateRedirectUriForRegistration(bad, OAuthRegistrationKind.MANUAL))
+                .as("Should reject %s", bad)
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThat(policy.matchesRegisteredRedirectUri(bad, List.of("https://client.example/cb", "http://127.0.0.1/cb"), OAuthRegistrationKind.DCR))
+                .as("Should not match %s", bad)
+                .isFalse();
+        }
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("https://mcp.example/mcp/../secret"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("https://mcp.example//mcp"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(policy.normalizeResourceUrl("HTTPS://MCP.Example:443/mcp/")).isEqualTo("https://mcp.example/mcp");
     }
 }

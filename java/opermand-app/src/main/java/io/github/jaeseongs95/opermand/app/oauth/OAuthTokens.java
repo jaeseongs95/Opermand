@@ -16,11 +16,7 @@ public final class OAuthTokens {
     private static final Base64.Encoder B64_URL = Base64.getUrlEncoder().withoutPadding();
     private static final HexFormat HEX = HexFormat.of();
 
-    public OAuthTokens() {
-    }
-
-    public String hashSha256Hex(String value) {
-        return sha256Hex(value);
+    private OAuthTokens() {
     }
 
     public static String randomOpaqueToken(SecureRandom random, int numBytes) {

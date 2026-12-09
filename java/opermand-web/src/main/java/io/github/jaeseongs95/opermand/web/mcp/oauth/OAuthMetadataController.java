@@ -1,11 +1,11 @@
 package io.github.jaeseongs95.opermand.web.mcp.oauth;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -13,8 +13,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.github.jaeseongs95.opermand.app.oauth.LoadedSigningKey;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthProtocolConstants;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
 
 /**
@@ -24,6 +26,13 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
  */
 @RestController
 public final class OAuthMetadataController {
+
+    private static final List<String> SUPPORTED_SCOPES = List.of(OAuthScope.MCP_TOOLS.wire(), OAuthScope.OFFLINE_ACCESS.wire());
+    private static final List<String> SUPPORTED_AUTH_METHODS = List.of(
+        OAuthClientAuthMethod.NONE.wire(),
+        OAuthClientAuthMethod.CLIENT_SECRET_POST.wire(),
+        OAuthClientAuthMethod.CLIENT_SECRET_BASIC.wire()
+    );
 
     private final OAuthServerSettings settings;
     private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
@@ -44,9 +53,25 @@ public final class OAuthMetadataController {
 
     public record ProtectedResourceMetadata(
         String resource,
-        List<String> authorization_servers,
-        List<String> scopes_supported,
-        List<String> bearer_methods_supported
+        @JsonProperty("authorization_servers") List<String> authorizationServers,
+        @JsonProperty("scopes_supported") List<String> scopesSupported,
+        @JsonProperty("bearer_methods_supported") List<String> bearerMethodsSupported
+    ) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AuthorizationServerMetadata(
+        String issuer,
+        @JsonProperty("authorization_endpoint") String authorizationEndpoint,
+        @JsonProperty("token_endpoint") String tokenEndpoint,
+        @JsonProperty("jwks_uri") String jwksUri,
+        @JsonProperty("revocation_endpoint") String revocationEndpoint,
+        @JsonProperty("registration_endpoint") String registrationEndpoint,
+        @JsonProperty("response_types_supported") List<String> responseTypesSupported,
+        @JsonProperty("grant_types_supported") List<String> grantTypesSupported,
+        @JsonProperty("code_challenge_methods_supported") List<String> codeChallengeMethodsSupported,
+        @JsonProperty("token_endpoint_auth_methods_supported") List<String> tokenEndpointAuthMethodsSupported,
+        @JsonProperty("scopes_supported") List<String> scopesSupported
     ) {
     }
 
@@ -73,7 +98,7 @@ public final class OAuthMetadataController {
         ProtectedResourceMetadata body = new ProtectedResourceMetadata(
             resource,
             List.of(issuer),
-            List.of(OAuthScope.MCP_TOOLS.wire(), OAuthScope.OFFLINE_ACCESS.wire()),
+            SUPPORTED_SCOPES,
             List.of("header")
         );
         return ResponseEntity.ok()
@@ -82,22 +107,22 @@ public final class OAuthMetadataController {
     }
 
     @GetMapping(path = "/.well-known/oauth-authorization-server", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Map<String, Object>> authorizationServerMetadata() {
+    public ResponseEntity<AuthorizationServerMetadata> authorizationServerMetadata() {
         String issuer = uriPolicy.originOf(settings.publicUrl());
-        Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("issuer", issuer);
-        meta.put("authorization_endpoint", settings.authorizationUrl());
-        meta.put("token_endpoint", issuer + "/oauth/token");
-        meta.put("jwks_uri", issuer + "/.well-known/jwks.json");
-        meta.put("revocation_endpoint", issuer + "/oauth/revoke");
-        if (policyHolder.current().dcrEnabled()) {
-            meta.put("registration_endpoint", issuer + "/oauth/register");
-        }
-        meta.put("response_types_supported", List.of("code"));
-        meta.put("grant_types_supported", List.of("authorization_code", "refresh_token"));
-        meta.put("code_challenge_methods_supported", List.of("S256"));
-        meta.put("token_endpoint_auth_methods_supported", List.of("none", "client_secret_post", "client_secret_basic"));
-        meta.put("scopes_supported", List.of(OAuthScope.MCP_TOOLS.wire(), OAuthScope.OFFLINE_ACCESS.wire()));
+        String registrationEndpoint = policyHolder.current().dcrEnabled() ? issuer + "/oauth/register" : null;
+        AuthorizationServerMetadata meta = new AuthorizationServerMetadata(
+            issuer,
+            settings.authorizationUrl(),
+            issuer + "/oauth/token",
+            issuer + "/.well-known/jwks.json",
+            issuer + "/oauth/revoke",
+            registrationEndpoint,
+            List.of(OAuthProtocolConstants.RESPONSE_TYPE_CODE),
+            List.of(OAuthProtocolConstants.GRANT_TYPE_AUTHORIZATION_CODE, OAuthProtocolConstants.GRANT_TYPE_REFRESH_TOKEN),
+            List.of(OAuthProtocolConstants.PKCE_METHOD_S256),
+            SUPPORTED_AUTH_METHODS,
+            SUPPORTED_SCOPES
+        );
         return ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
             .body(meta);

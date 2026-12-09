@@ -10,5 +10,5 @@ import jakarta.validation.constraints.NotEmpty;
  */
 record TomlDocument(
     TomlLegacyDefaults defaults,
-    @NotEmpty(message = "must define at least one profile") @Valid List<TomlProfile> profiles) {
+    @NotEmpty(message = "must define at least one profile") List<@Valid TomlProfile> profiles) {
 }

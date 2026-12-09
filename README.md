@@ -178,3 +178,7 @@ Opermand (version 3.0.0 and later) is licensed under the [GNU Affero General Pub
 A separate commercial license is available from the copyright holder (`Jaeseong Song`). To preserve sole copyright ownership for dual licensing, this repository does not accept external pull requests or code contributions; see [CONTRIBUTING.md](CONTRIBUTING.md) ([한국어](CONTRIBUTING.ko.md)).
 
 Releases up to and including `2.4.2` were published under the MIT License; MIT terms continue to apply only to copies of those previously published releases. Files carrying their own notices (`native/freerdp-input/` and `java/gradle/wrapper/`, `Apache-2.0`) retain their respective licenses.
+
+## Built-in OAuth 2.1 for Remote MCP
+
+Opermand includes an optional built-in OAuth 2.1 authorization server for remote MCP clients with PKCE `S256`, Ed25519 signing keys, RFC 9728/8414/7009/7591 endpoints, and Admin Console management (`/oauth`). See [HTTPS & OIDC / OAuth 2.1](docs/oidc-https.md) and [Administrator ENV Editor](docs/environment-editor.md).
