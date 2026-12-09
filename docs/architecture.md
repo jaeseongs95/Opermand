@@ -1,6 +1,6 @@
 # Architecture and Trust Boundaries
 
-[한국어](architecture.ko.md) · [README](../README.md)
+**English** | [한국어](architecture.ko.md) · [README](../README.md)
 
 This document describes the modular Java 25 architecture, public MCP contract, storage durability, desktop control boundaries, and verification gates in **Opermand**.
 
@@ -12,9 +12,9 @@ This document describes the modular Java 25 architecture, public MCP contract, s
 | `opermand-app` | Application use cases across operations, file staging/transfers, targets, capacity, desktop leases, audit, and storage ports | Orchestrates domain policies and injected ports; zero HTTP/MCP framework dependencies. |
 | `opermand-desktop` | Desktop session leases, Xvnc/FreeRDP adapters, bounded RFB decoding (`io.xpipe:vernacular`), and native input framing | Depends on domain/app ports and SSH channel forwarding only. |
 | `opermand-ssh` | Strict SSH host key verification, connection pooling, command execution, SFTP transfer, and Windows PowerShell helpers | Isolates SSH transport libraries behind application ports. |
-| `opermand-store` | Embedded PostgreSQL/H2 & Flyway schema migrations, SQLite/WAL stores, private encrypted secret vault, and artifact storage | Owner-only permissions (`PosixPrivateStorage` / `AclPrivateStorage`), parameterized queries, and transaction boundaries. |
-| `opermand-migrate` | Schema migration helpers and startup integrity pre-checks | Separated from live request serving. |
-| `opermand-web` | Spring Web UI assets (`web/`), localization catalogs (`i18n.js`), CSRF/Origin guards, and persistent session cookies | Tested via Node 24 JS unit suites and Playwright UI tests. |
+| `opermand-store` | Spring Data JDBC repositories, embedded H2 default (or user-supplied JDBC driver such as PostgreSQL), built-in ANSI SQL schema migration runner (`db/expand`), private encrypted secret vault, and artifact storage | Owner-only permissions (`PosixPrivateStorage` / `AclPrivateStorage`), parameterized queries, and transaction boundaries. |
+| `opermand-migrate` | Standalone 2.x SQLite → 3.0+ migration CLI (`opermand-migrate.jar`, the only module bundling `sqlite-jdbc`) and settings contract migration checks | Separated from live request serving; depends only on `opermand-store` and `opermand-domain`. |
+| `opermand-web` | Spring Web static admin UI assets (`java/opermand-web/src/main/resources/static/`), localization catalog (`assets/i18n.js`), CSRF/Origin guards, and persistent session cookies | Tested via Node 24 JS unit suites and Playwright UI tests. |
 | `opermand-server` | Spring Boot 4 composition root, 24 MCP tools + SHA-256 description integrity gate, HTTP APIs, OIDC/token auth, and packaging | Wires all server modules and enforces fail-closed security defaults. |
 | `opermand-client` | Distributed `opermand-client.jar` PC uploader, completion inbox, resident batch-watch daemon, Antigravity sidecar relay, and host hooks | Depends only on `opermand-domain` (`SafeFilesystem`, monotonic timers, local IPC). |
 | `opermand-arch-checks` | ArchUnit and source rules (`A-DIR`, `A-CYCLE`, `A-ENV`, `A-JSON`, `A-THREAD`, `A-UTIL`, `A-SWALLOWED-CATCH`) | Executed on every Gradle `check` run. |
@@ -47,7 +47,7 @@ The path is Admin UI or MCP → `opermand-desktop` → RFB adapter (`io.xpipe:ve
 
 ## Administrator UI, Authentication & Localization
 
-Administrator authentication supports `token` (default) and single-owner `oidc` (`sub`) with Spring Security sessions (`HttpOnly; Secure; SameSite=Strict`). Admin UI localization (`java/opermand-web/src/main/resources/static/i18n.js`) supports Korean (`ko`) and English (`en`) with BCP 47 normalization and `Intl` formatting; see [Internationalization](i18n.md).
+Administrator authentication supports `token` (default) and single-owner `oidc` (`sub`) with Spring Security sessions (`HttpOnly; Secure; SameSite=Strict`). Admin UI localization (`java/opermand-web/src/main/resources/static/assets/i18n.js`) supports Korean (`ko`) and English (`en`) with BCP 47 normalization and `Intl` formatting; see [Internationalization](i18n.md).
 
 ## Verification Gates
 

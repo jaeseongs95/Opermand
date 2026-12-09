@@ -1,6 +1,6 @@
 # Jev Execution Evaluation Prompt Revisions
 
-[한국어](jev-prompt-revisions.ko.md) · [README](../README.md)
+**English** | [한국어](jev-prompt-revisions.ko.md) · [README](../README.md)
 
 The stored `ssh-command-risk-v4` is the policy contract using the existing three risk labels and user probability threshold. Prompt text changes are distinguished by `AUTOMATION_PROMPT_REVISION` and `AUTOMATION_PROMPT_SHA256`. Because both values are saved in `evaluation` for actual evaluation decisions, older and newer prompt texts under the same contract can be distinguished. Existing records are never rewritten.
 

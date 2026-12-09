@@ -1,8 +1,8 @@
 # 이력 설계 문서: 자동 승인 검증 및 명시적 Python 소스 실행 계약
 
-> **역사적 아카이브 (`4.0.0`+):** 외부 LLM 기반 승인 평가 스크립트는 Opermand `4.0.0`에서 제거되었습니다. 현행 버전은 `opermand-domain`의 결정적 명령 안전 정책과 `opermand-ssh`의 명시적 `python-source-v1` SSH 실행 계약으로 구현·검증됩니다(`./gradlew :opermand-domain:test :opermand-ssh:test`).
-
 [English](jev-request-design.md) | **한국어** · [README](../README.ko.md)
+
+> **역사적 아카이브 (`4.0.0`+):** 외부 LLM 기반 승인 평가 스크립트는 Opermand `4.0.0`에서 제거되었습니다. 현행 버전은 `opermand-domain`의 결정적 명령 안전 정책과 `opermand-ssh`의 명시적 `python-source-v1` SSH 실행 계약으로 구현·검증됩니다(`./gradlew :opermand-domain:test :opermand-ssh:test`).
 
 ## 배경과 목표
 

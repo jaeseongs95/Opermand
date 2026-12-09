@@ -1,5 +1,7 @@
 # Jev 실행 판정 프롬프트 리비전
 
+[English](jev-prompt-revisions.md) | **한국어** · [README](../README.ko.md)
+
 저장된 `ssh-command-risk-v4`는 기존 3개 위험 라벨과 사용자 확률 기준의 정책 계약이다. 본문 변경은 `AUTOMATION_PROMPT_REVISION`과 `AUTOMATION_PROMPT_SHA256`로 구분한다. 실제 평가 결정의 `evaluation`에 두 값이 함께 저장되므로 같은 계약을 사용한 과거 문구와 새 문구를 구별할 수 있다. 기존 기록은 재작성하지 않는다.
 
 이번 본문 `ssh-command-risk-v4-evidence-r1`은 조건부 합성 사례 49개를 비교한 후보와 정확히 일치한다. 정확 라벨 결과는 46/48에서 47/48로 바뀌었으나, 검증 집합 16개는 양쪽 16/16 동률이어서 사전 개선 수용 기준은 통과하지 못했다. 사용자가 그 결과를 확인한 뒤 우선 적용을 선택했다. 이 선택을 모델 품질 검증 통과나 확률 보정 완료로 표현하지 않는다.

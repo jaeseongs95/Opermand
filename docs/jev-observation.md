@@ -1,8 +1,8 @@
 # Jev Command Risk Observation and Evaluation (Historical Archive)
 
-> **Historical Archive (`4.0.0`+):** External Jev LLM evaluation scripts were removed in Opermand `4.0.0` in favor of deterministic command policies (`opermand-domain`) and explicit `python-source-v1` contracts (`opermand-ssh`), verified via `./gradlew :opermand-domain:test :opermand-ssh:test`.
+**English** | [한국어](jev-observation.ko.md) · [README](../README.md)
 
-[한국어](jev-observation.ko.md) · [README](../README.md)
+> **Historical Archive (`4.0.0`+):** External Jev LLM evaluation scripts were removed in Opermand `4.0.0` in favor of deterministic command policies (`opermand-domain`) and explicit `python-source-v1` contracts (`opermand-ssh`), verified via `./gradlew :opermand-domain:test :opermand-ssh:test`.
 
 New observations and execution evaluations use a two-class classification: safe (`low_risk`) and risky (`high_risk`). When evidence needed to assess impact is insufficient, the command is conservatively classified as risky; if the evaluation request or response itself fails, it is recorded as a separate failure state. Existing three-class historical records are preserved as originally recorded. Because execution questions are separated as v5, prior v4 automatic execution thresholds are not automatically carried over to new scores. The experimental results and v4 references below reflect historical baselines from that time.
 

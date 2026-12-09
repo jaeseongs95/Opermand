@@ -1,5 +1,7 @@
 # 표준 MCP 클라이언트 사용
 
+[English](agent-clients.md) | **한국어** · [README](../README.ko.md)
+
 2.0 공개 계약은 AI 공급자와 무관한 JSON 입력과 응답을 사용합니다. 원격 MCP에서 명령·Python 원문·파일 작업과 GUI를 처리합니다. PC 파일을 자동 선택해 전송할 때는 배포본의 클라이언트 전송기가 파일을 직접 읽어 HTTP로 보내고 UUID만 돌려줍니다. 파일 바이트를 모델이 base64로 재출력하지 않습니다. 원격 MCP만 연결한 호스트가 PC 파일 읽기를 제공하지 않으면 서버가 그 권한을 대신 만들 수 없습니다. 실제 지원 대상과 한도는 `targets`로 확인합니다.
 
 응답은 `contractVersion`, `ok`, `data`, `error`를 갖습니다. `content[0].text`를 JSON으로 해석한 값과 `structuredContent`가 같습니다. text만 제공하는 클라이언트도 같은 상태·페이지 오프셋·해시를 읽을 수 있습니다. 자세한 필드는 [MCP 도구 계약](mcp-tools.ko.md)에 있습니다.
@@ -90,12 +92,10 @@ Windows 일반 모드는 도우미에 설정된 허용 루트 밖을 `PATH_OUTSI
 
 ## CLI 연결을 확인할 때
 
-원격 서버의 같은 MCP 계약을 Codex·Claude Code·agy에서 사용합니다. 각 호스트가 요구하는 연결 설정은 다릅니다. 예를 들어 TEST의 agy 1.4.12는 작업 폴더의 `.agents/mcp_config.json`에 다음 구조를 사용했습니다. 주소는 실제 연결할 MCP URL로 바꾸고, 인증은 해당 호스트의 지원 절차로 처리합니다. 토큰이나 비밀번호를 아래 파일에 복사하지 않습니다.
+원격 서버의 같은 MCP 계약을 Codex·Claude Code·Antigravity(`agy`)에서 사용합니다. 각 호스트가 요구하는 연결 설정은 다릅니다. 예를 들어 Antigravity는 작업 폴더의 `.agents/mcp_config.json`에 다음 구조를 사용할 수 있습니다. 주소는 실제 연결할 MCP URL로 바꾸고, 인증은 해당 호스트의 지원 절차로 처리합니다. 토큰이나 비밀번호를 아래 파일에 복사하지 않습니다.
 
 ```json
 {"mcpServers":{"ssh":{"serverUrl":"https://mcp.example.test/mcp"}}}
 ```
 
-이 버전의 agy에서 일반 `--settings` 인자에 `mcpServers`를 넣으면 설정 오류가 발생했습니다. 또한 작업 폴더 설정으로 실제 모델 실행은 연결됐지만 `agy mcp list`에는 나타나지 않았습니다. 목록 표시만으로 지원 여부를 판단하지 않고 실제 `targets` 호출을 확인합니다.
-
-2026-11-04의 TEST 격리 인스턴스에서는 커밋 `ea3d75ffebbf7b5c9d127150ad98a4cd9b982fec`로 Codex 0.166.0·Claude Code 2.1.314·agy 1.4.12의 실제 명령 실행과 UUID 파일 복사를 검증했습니다. 세 목적 파일의 크기·SHA-256이 각각 일치했습니다. 이 시험은 서버에 미리 준비한 UUID를 사용했으므로 PC 파일 업로드·공개 포털 인증·Windows GUI의 완료 근거는 아닙니다. PC 파일 전송은 [클라이언트 안내](client-files.ko.md)의 전송기를 사용하고, 설치된 서버 버전과 연결 상태를 별도로 확인합니다.
+CLI 서버 목록 표시만으로 연결 성공을 판단하지 말고 실제 세션에서 `targets` 호출을 확인합니다. 종단 간 MCP 클라이언트 연동을 검증할 때는 실제 명령 실행과 UUID 파일 복사(목적 파일 크기·SHA-256 일치 확인)를 PC 파일 업로드([클라이언트 안내](client-files.ko.md)), 포털 인증, 데스크톱 GUI 경로와 구분해 각각 검증합니다.

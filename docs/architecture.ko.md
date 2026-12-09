@@ -1,6 +1,6 @@
 # 아키텍처와 신뢰 경계
 
-[English](architecture.md) · [README](../README.ko.md)
+[English](architecture.md) | **한국어** · [README](../README.ko.md)
 
 이 문서는 **Opermand**의 Java 25 모듈 구조, 공개 MCP 계약, 저장소 내구성, 데스크톱 제어 경계 및 검증 게이트를 설명합니다.
 
@@ -12,9 +12,9 @@
 | `opermand-app` | 작업·파일 스테이징/전송·대상·용량·데스크톱 lease·감사 유스케이스 | 도메인 규칙과 주입된 포트 조율, HTTP/MCP 프레임워크 의존 없음. |
 | `opermand-desktop` | 데스크톱 세션 lease, Xvnc/FreeRDP 어댑터, 경계 강화 RFB 디코딩(`io.xpipe:vernacular`), 네이티브 입력 프레이밍 | domain/app 포트 및 SSH 포워딩 채널만 사용. |
 | `opermand-ssh` | 엄격 호스트 키 검증, 연결 풀링, 명령 실행, SFTP 전송, Windows PowerShell 도우미 | SSH 전송 라이브러리를 포트 뒤로 격리. |
-| `opermand-store` | 내장 PostgreSQL/H2 및 Flyway 마이그레이션, SQLite/WAL 저장소, 암호화 비밀 보관소, 아티팩트 저장소 | 소유자 전용 권한(`PosixPrivateStorage` / `AclPrivateStorage`), 파라미터 바인딩, 트랜잭션 경계 강제. |
-| `opermand-migrate` | 스키마 마이그레이션 및 기동 전 무결성 사전 검사 | 런타임 요청 처리와 분리. |
-| `opermand-web` | 관리자 웹 UI 정적 자산(`web/`), 다국어 카탈로그(`i18n.js`), CSRF/Origin 가드 및 영속 회전 세션 | Node 24 JS 단위 테스트 및 Playwright UI 테스트로 검증. |
+| `opermand-store` | Spring Data JDBC 저장소, 기본 내장 H2(또는 PostgreSQL 등 사용자 제공 JDBC 드라이버), 내장 ANSI SQL 스키마 마이그레이션 러너(`db/expand`), 암호화 비밀 보관소 및 아티팩트 저장소 | 소유자 전용 권한(`PosixPrivateStorage` / `AclPrivateStorage`), 파라미터 바인딩, 트랜잭션 경계 강제. |
+| `opermand-migrate` | 독립형 2.x SQLite → 3.0+ 마이그레이션 CLI(`opermand-migrate.jar`, `sqlite-jdbc`를 포함하는 유일한 모듈) 및 설정 계약 검증 | 런타임 요청 처리와 분리되며 `opermand-store`와 `opermand-domain`만 의존. |
+| `opermand-web` | 관리자 웹 UI 정적 자산(`java/opermand-web/src/main/resources/static/`), 다국어 카탈로그(`assets/i18n.js`), CSRF/Origin 가드 및 영속 회전 세션 | Node 24 JS 단위 테스트 및 Playwright UI 테스트로 검증. |
 | `opermand-server` | Spring Boot 4 조립 루트, 24개 MCP 도구 + SHA-256 설명 무결성 게이트, HTTP API, OIDC/토큰 인증 및 패키징 | 전체 서버 모듈 조립 및 fail-closed 보안 기본값 강제. |
 | `opermand-client` | 배포형 PC 클라이언트(`opermand-client.jar`) 업로더, 완료 수신함, 상주 일괄 감시 데몬, Antigravity 사이드카 릴레이 및 호스트 훅 | `opermand-domain`만 의존(`SafeFilesystem`, 단조 시계, 로컬 IPC). |
 | `opermand-arch-checks` | ArchUnit 및 소스 규칙(`A-DIR`, `A-CYCLE`, `A-ENV`, `A-JSON`, `A-THREAD`, `A-UTIL`, `A-SWALLOWED-CATCH`) | 모든 Gradle `check` 실행 시 자동 검증. |
@@ -47,7 +47,7 @@ PC 파일은 독립 배포 클라이언트 `opermand-client.jar`가 소유자 �
 
 ## 관리자 화면, 인증 및 다국어
 
-관리자 인증은 `token`(기본값)과 단일 소유자(`sub`) 기반 `oidc` Spring Security 세션(`HttpOnly; Secure; SameSite=Strict`)을 지원합니다. 관리자 UI 다국어(`i18n.js`)는 한국어(`ko`)·영어(`en`) 카탈로그, BCP 47 정규화 및 `Intl` 서식을 제공합니다([다국어 규격](i18n.ko.md)).
+관리자 인증은 `token`(기본값)과 단일 소유자(`sub`) 기반 `oidc` Spring Security 세션(`HttpOnly; Secure; SameSite=Strict`)을 지원합니다. 관리자 UI 다국어(`java/opermand-web/src/main/resources/static/assets/i18n.js`)는 한국어(`ko`)·영어(`en`) 카탈로그, BCP 47 정규화 및 `Intl` 서식을 제공합니다([다국어 규격](i18n.ko.md)).
 
 ## 검증 게이트
 

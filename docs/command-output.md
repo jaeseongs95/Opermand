@@ -1,6 +1,6 @@
 # Storing SSH Execution Output and Reading It on Demand
 
-[한국어](command-output.ko.md) · [README](../README.md)
+**English** | [한국어](command-output.ko.md) · [README](../README.md)
 
 > This document records the 1.x contract and verification notes. For 2.0.0, use [Public MCP tool contract](mcp-tools.md), [Agent clients](agent-clients.md), and [PC file transfer client](client-files.md). Do not apply the legacy tool names and limits below to 2.0.0 calls.
 

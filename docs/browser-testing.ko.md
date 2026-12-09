@@ -1,5 +1,7 @@
 # 브라우저 호환성 검사
 
+[English](browser-testing.md) | **한국어** · [README](../README.ko.md)
+
 Java Playwright 통합 테스트(`:opermand-server:uiPlaywrightTest`)와 Node 24 관리자 UI JS 단위 테스트(`.nvmrc`)를 사용하며 별도 런타임 의존성을 추가하지 않습니다. 제품 설정을 변경하지 않고 로컬 픽스처 및 테스트 서버 엔드포인트에서 브라우저 UI 동작을 검증합니다.
 
 Playwright 브라우저 바이너리 캐시 경로를 `PLAYWRIGHT_BROWSERS_PATH`로 지정해 실행합니다.

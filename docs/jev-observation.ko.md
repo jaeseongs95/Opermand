@@ -1,8 +1,8 @@
 # Jev 명령 위험 관측·평가 (역사적 아카이브)
 
-> **역사적 아카이브 (`4.0.0`+):** 외부 Jev LLM 평가 스크립트는 Opermand `4.0.0`에서 제거되었으며, 현행 버전은 결정적 명령 정책(`opermand-domain`)과 명시적 `python-source-v1` 계약(`opermand-ssh`, `./gradlew :opermand-domain:test :opermand-ssh:test`)으로 대체되었습니다.
+[English](jev-observation.md) | **한국어** · [README](../README.ko.md)
 
-[English](jev-observation.md) · [README](../README.ko.md)
+> **역사적 아카이브 (`4.0.0`+):** 외부 Jev LLM 평가 스크립트는 Opermand `4.0.0`에서 제거되었으며, 현행 버전은 결정적 명령 정책(`opermand-domain`)과 명시적 `python-source-v1` 계약(`opermand-ssh`, `./gradlew :opermand-domain:test :opermand-ssh:test`)으로 대체되었습니다.
 
 신규 관측과 실행 평가는 안전(`low_risk`)·위험(`high_risk`) 두 분류를 사용합니다. 영향에 필요한 근거가 부족하면 위험으로 보수적으로 분류하며, 평가 요청이나 응답 자체가 실패한 경우는 별도의 실패 상태로 남깁니다. 기존 3분류 이력은 당시 값 그대로 보존합니다. 실행 질문은 v5로 구분하므로 기존 v4의 자동 실행 기준은 새 점수에 자동으로 승계하지 않습니다. 아래 실험 결과와 v4 언급은 당시 기준의 이력입니다.
 

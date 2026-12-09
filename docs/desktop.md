@@ -1,12 +1,12 @@
 # Real GUI Desktop
 
-[한국어](desktop.ko.md) · [README](../README.md)
+**English** | [한국어](desktop.ko.md) · [README](../README.md)
 
 The primary actor is the agent. After checking `gui` in `targets`, use the sequence `desktop-open` → `desktop-observe` → `desktop-input` → re-observe result → `desktop-close`. Real PNG images and metadata for the exact frame are returned. The user does not need to keep an RDP window open on their PC or enable separate GUI services. Client vendors are not used for authorization decisions.
 
 ## Prerequisites
 
-- Enable `desktop.enabled:true` and choose a backend in the administrator-owned target settings. It is disabled by default. Current agent execution checks permissions via that target's TEST bypass policy and secret settings, while administrator calls use authenticated owner authority.
+- Enable `desktop.enabled:true` and choose a backend in the administrator-owned target settings. It is disabled by default. Current agent execution checks permissions via that target's test-server bypass policy and secret settings, while administrator calls use authenticated owner authority.
 - Linux `xvnc`: Starts a dedicated Xvnc, Openbox, xterm, and lifecycle helper under the target SSH account. Requires Python3, TigerVNC, Openbox, xterm, and X11 tools. This is an isolated X11 session, not an existing Wayland screen-sharing feature.
 - Windows `rdp`: Runs a dedicated Xvnc and native FreeRDP client on the Linux bridge and connects to `127.0.0.1:3389` on the same Windows host over the existing pinned SSH connection. Requires Windows RDP support and valid GUI logon credentials; an SSH public key does not substitute for GUI logon.
 - Windows input uses the bundled private FreeRDP runtime. Executable and library manifests, hashes, pinned upstream/patches, and input protocol are verified, and it does not fall back to another system-installed FreeRDP. If the runtime is missing or mismatched, a categorized `DESKTOP_RDP_NATIVE_*` error is returned.

@@ -1,10 +1,12 @@
 # 실제 GUI 데스크톱
 
+[English](desktop.md) | **한국어** · [README](../README.ko.md)
+
 사용 주체는 에이전트다. `targets`의 `gui`를 확인한 뒤 `desktop-open` → `desktop-observe` → `desktop-input` → 결과 재관측 → `desktop-close` 순서로 사용한다. 실제 PNG 이미지와 같은 프레임의 metadata를 반환한다. 사용자가 PC의 RDP 창을 유지하거나 별도 GUI 서비스를 활성화할 필요는 없다. 클라이언트 벤더를 권한 판단에 사용하지 않는다.
 
 ## 준비 조건
 
-- 관리자 소유 대상 설정의 `desktop.enabled:true`와 backend를 선택한다. 기본값은 비활성이다. 현재 agent 실행은 해당 대상의 TEST 우회 정책과 비밀 설정으로 권한을 확인하며, 관리자 호출은 인증된 owner 권한을 사용한다.
+- 관리자 소유 대상 설정의 `desktop.enabled:true`와 backend를 선택한다. 기본값은 비활성이다. 현재 agent 실행은 해당 대상의 테스트 서버 우회 정책과 비밀 설정으로 권한을 확인하며, 관리자 호출은 인증된 owner 권한을 사용한다.
 - Linux `xvnc`: 대상 SSH 계정으로 전용 Xvnc·Openbox·xterm과 수명 관리 helper를 시작한다. Python3, TigerVNC, Openbox, xterm과 X11 도구가 필요하다. 별도 X11 세션이며 기존 Wayland 화면 공유 기능은 아니다.
 - Windows `rdp`: Linux 중계기에서 전용 Xvnc와 네이티브 FreeRDP 클라이언트를 실행하고 기존 pinned SSH를 통해 같은 Windows 호스트의 `127.0.0.1:3389`에 접속한다. Windows의 RDP 지원과 정상 GUI 로그온 자격이 필요하다. SSH 공개키가 GUI 로그온을 대체하지 않는다.
 - Windows 입력은 배포본의 전용 FreeRDP 런타임을 사용한다. 실행 파일·라이브러리의 manifest와 해시, 고정 upstream·패치와 입력 프로토콜을 확인하며 시스템에 설치된 다른 FreeRDP로 대체하지 않는다. 런타임이 없거나 맞지 않으면 원인을 구분한 `DESKTOP_RDP_NATIVE_*` 오류를 반환한다.

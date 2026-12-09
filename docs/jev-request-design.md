@@ -1,8 +1,8 @@
 # Historical Design Notes: Automated Approval & Explicit Python Source Execution
 
-> **Historical Archive (`4.0.0`+):** External LLM-based approval evaluation scripts were removed in Opermand `4.0.0`. Deterministic command safety policies and explicit `python-source-v1` SSH execution are implemented in `opermand-domain` and `opermand-ssh` (`./gradlew :opermand-domain:test :opermand-ssh:test`).
-
 **English** | [한국어](jev-request-design.ko.md) · [README](../README.md)
+
+> **Historical Archive (`4.0.0`+):** External LLM-based approval evaluation scripts were removed in Opermand `4.0.0`. Deterministic command safety policies and explicit `python-source-v1` SSH execution are implemented in `opermand-domain` and `opermand-ssh` (`./gradlew :opermand-domain:test :opermand-ssh:test`).
 
 ## Background and Goals
 

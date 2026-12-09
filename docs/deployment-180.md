@@ -8,7 +8,7 @@
 
 - **Server & client artifacts:** Built as executable Java 25 Spring Boot JARs (`./gradlew bootJar`) with Debian, RPM, Windows (`prunsrv`), and container packaging under `packaging/` and `docker/Dockerfile.java`.
 - **Linux service & data layout:** `opermand.service` running as unprivileged user `opermand`, config in `/etc/opermand/opermand.env`, data and H2/PostgreSQL migrations under `/var/lib/opermand` (`BRIDGE_DATA_DIR`).
-- **Legacy 2.x import (`opermand-migrate`):** Validates legacy environment keys against `SettingsContract` (refusing removed 2.x keys via `LegacyKeyGuard`), migrates compatible historical records into the canonical database schema, and enforces Flyway schema versioning.
+- **Legacy 2.x import (`opermand-migrate`):** Validates legacy environment keys against `SettingsContract` (refusing removed 2.x keys via `LegacyKeyGuard`), reads legacy 2.x SQLite stores read-only (the only module bundling `sqlite-jdbc`), and migrates compatible historical records into the canonical database schema managed by `opermand-store`'s built-in ANSI SQL migration runner (`db/expand`).
 
 ## Migration & Durability Invariants Preserved
 

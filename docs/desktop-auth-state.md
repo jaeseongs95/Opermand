@@ -1,6 +1,6 @@
 # Windows GUI Authentication Path Without Persistent RDP
 
-[한국어](desktop-auth-state.ko.md) · [README](../README.md)
+**English** | [한국어](desktop-auth-state.ko.md) · [README](../README.md)
 
 > This document records legacy design notes for owner-assisted desktop authentication on RFB targets. In current Opermand 4.x (`opermand-desktop`), the default Windows path for agents is the [dedicated RDP backend](desktop.md). Keeping an RDP window open or altering SAS policy is not required as a prerequisite for agent GUI usage.
 
@@ -22,16 +22,18 @@ Input values are never placed in files, settings, tasks, ledgers, audit payloads
 
 Normal login screens can also be seen by the model. `auth_required` is shown as a diagnostic when all queried sessions are locked or no session exists; a locked console alone does not mark another healthy session as requiring authentication. Unverified WTS metadata or query failures do not block the existing input path on a separate RFB screen. Query failures are reported as `transport_ready` with a query blocker rather than assuming capture failure.
 
-## TEST Handoff for Real OS Path: Not Yet Executed
+## Verification Boundaries and Manual Checks
 
-Local Node product tests, live logins, and service changes were not performed. Follow-up 2.0.0 UI fixes were checked by loading source modules directly in authorized local Edge Chromium 156.0.4314.58 across four conditions (Windows/Linux × Korean/English). Screen confirmation for SAS was separated from field-selection confirmation for credentials, and on Linux the Windows auth panel and requests were hidden and blocked. Because this browser check used synthetic APIs, it is not evidence of live OS SAS, authentication, or input success. The generated `web/dist` bundle was not rebuilt either, so the TEST candidate build must incorporate the latest source.
+Automated suites cover regression behavior on synthetic transports and the admin UI, while live Windows OS logon and SAS acceptance must be verified separately on a real target host:
 
-1. Run `./gradlew --no-daemon :opermand-desktop:test :opermand-server:test` in CI/TEST. The regression sources cover normal login observation, owner authentication, value non-return and non-retransmission, SAS ordering, and existing GUI input.
-2. Read the single SAS policy value and the `tvnserver` service account and PID, then check the locked screen without input via the existing SSH/RFB adapter. Policy allowance and actual SAS success are separate. Do not read the entire VNC registry.
-3. The current TEST portal desktop setting was reported as `enabled:false`. Enabling it was not part of this source implementation; in this state, the portal cannot be opened even with the new UI.
-4. On a root-approved TEST candidate, the owner performs screen check → one needed SAS → one-time credential entry → manual Enter → normal desktop confirmation without RDP. Never expose secrets to the model or artifacts. Distinguish post-reboot authentication from retaining an existing login session.
-5. Close the owner lease, have the agent observe the new fixture's unique screen, and perform one fixed click and key input. Correlate fixture PID, actual WTS session, `WinSta0/Default`, ready nonce, and before/after frames and input results rather than reusing stale historical results.
+1. Run the Java desktop and server tests, the Node 24 admin UI unit tests, and the Playwright UI suite:
+   - `./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`
+   - `node --test java/opermand-web/src/test/js/*.test.mjs`
+   - `./gradlew --no-daemon :opermand-server:uiPlaywrightTest`
+2. On a target host configured with `desktop.enabled: true` and an RFB backend, inspect only the single SAS policy value and the RFB service account/PID without reading the full registry, then observe the locked screen before sending input. Policy allowance and actual SAS acceptance are separate.
+3. Have the owner verify the screen, send one required SAS event, submit the one-time credential input, press Enter manually, and confirm the normal desktop without exposing secrets to models or artifacts. Distinguish post-reboot authentication from retaining an existing login session.
+4. Close the owner lease before letting an agent open a lease and verify before/after frames and input results on a fresh target state.
 
-Remaining items to verify are secure desktop capture, TightVNC SAS acceptance, login input acceptance, post-auth capture session, and agent fixture input. Do not lump these under a single "RDP needed" error. Host evidence of live session/display binding is also unverified.
+Items requiring host-level verification are secure desktop capture, RFB service SAS acceptance, login input acceptance, post-auth capture session, and live session/display binding. Do not collapse distinct host failures under a single generic error.
 
 Official references: [Microsoft SendSAS](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas) explains service/uiAccess and SAS policy requirements. [TightVNC Windows Service documentation](https://www.tightvnc.com/doc/win/TightVNC_for_Windows-Installation_and_Getting_Started.pdf) covers pre-login access and Ctrl+Alt+Delete policy, though it is not evidence of success on an actual 2.8.90 installation. [Microsoft OpenSSH key authentication documentation](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement) explains that SSH key sessions do not carry user credentials.

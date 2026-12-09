@@ -1,6 +1,6 @@
 # Linux Server Installation and Operations Guide
 
-[한국어](install-workflow.ko.md) · [README](../README.md)
+**English** | [한국어](install-workflow.ko.md) · [README](../README.md)
 
 Opermand 3.x can be installed via a Java 25 executable JAR, Debian/Ubuntu (`.deb`) or RPM (`.rpm`) packages, and a `systemd` service.
 
@@ -40,7 +40,7 @@ DRY_RUN=true bash packaging/linux/install-server.sh java/opermand-server/build/l
 
 The install script applies the following security configuration:
 - Creates an unprivileged system account (`opermand:opermand`, `/usr/sbin/nologin`)
-- Creates the data directory (`/var/lib/opermand`) and configuration directory (`/etc/opermand`) with owner-only permissions (`0700`)
+- Creates the data directory (`/var/lib/opermand`) with owner-only permissions (`0700`, `opermand:opermand`) and the configuration directory (`/etc/opermand`) with `0750` (`root:opermand`) permissions
 - Creates the environment variable file (`/etc/opermand/opermand.env`) with owner-only permissions (`0600`)
 - Installs the [systemd service definition](../packaging/debian/opermand.service) to `/etc/systemd/system/opermand.service` (with `NoNewPrivileges=yes`, `ProtectSystem=strict`, and `PrivateTmp=yes` enabled)
 

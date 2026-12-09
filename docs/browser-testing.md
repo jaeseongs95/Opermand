@@ -1,6 +1,6 @@
 # Browser Compatibility Testing
 
-[한국어](browser-testing.ko.md) · [README](../README.md)
+**English** | [한국어](browser-testing.ko.md) · [README](../README.md)
 
 Uses Java Playwright integration tests (`:opermand-server:uiPlaywrightTest`) and Node 24 Admin UI JS unit tests (`.nvmrc`) without adding runtime dependencies. Runs browser UI verification against local fixtures and live server endpoints without altering production configuration.
 

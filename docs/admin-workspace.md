@@ -1,6 +1,6 @@
 # Administrator Workspace
 
-[한국어](admin-workspace.ko.md) · [README](../README.md)
+**English** | [한국어](admin-workspace.ko.md) · [README](../README.md)
 
 The administration menu is divided into Operations, History, Servers, Bridge, and Display Settings. The default view shows pending-approval and in-progress requests across all servers.
 
@@ -18,7 +18,7 @@ On `/servers`, the **Targets** tab lets owners attach new SSH servers, test SSH 
 
 Policies distinguish among saved values, in-progress drafts, and review/save results. When switching to another server, in-memory drafts are preserved per server, but refreshing or closing the page discards them. Credentials and policy drafts are never stored in persistent browser storage.
 
-When a TEST setting is actively applied, risk evaluation and individual approvals are skipped. The individual allowlist settings shown below are preserved and take effect again when TEST is turned off. TEST does not expand server account permissions or file transfer boundaries. Distinguish between an unsaved TEST draft and the currently saved TEST effect.
+When test-server mode is actively applied to a target, risk evaluation and individual approvals are skipped. The individual allowlist settings shown below are preserved and take effect again when test-server mode is turned off. Test-server mode does not expand server account permissions or file transfer boundaries. Distinguish between an unsaved test-server draft and the currently saved setting.
 
 On submissions that include removing stale policies, review not only the currently edited server but also any other policies changed alongside it. If the save result is unclear or connection settings have changed, query the current state first.
 

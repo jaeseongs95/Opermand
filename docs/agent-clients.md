@@ -1,6 +1,6 @@
 # Using Standard MCP Clients
 
-[한국어](agent-clients.ko.md) · [README](../README.md)
+**English** | [한국어](agent-clients.ko.md) · [README](../README.md)
 
 The 2.0 public contract uses AI-provider-independent JSON inputs and responses. Commands, raw Python source, file operations, and GUI actions are handled over remote MCP. When automatically selecting and transferring PC files, the distributed client uploader reads the file directly, sends it over HTTP, and returns only a UUID. The model never re-emits file bytes as base64. If a host connected only via remote MCP does not provide PC file reading, the server cannot synthesize that capability. Check `targets` for actual supported targets and limits.
 
@@ -92,12 +92,10 @@ Local CLIs and stdio file forwarders may be used optionally in environments wher
 
 ## Verifying CLI connections
 
-The same MCP contract on the remote server is used by Codex, Claude Code, and agy. Each host requires different connection settings. For example, agy 1.4.12 in TEST used the following structure in `.agents/mcp_config.json` inside the workspace folder. Replace the URL with the actual MCP URL to connect to, and handle authentication through the host's supported procedure. Do not copy tokens or passwords into this file.
+The same MCP contract on the remote server is used by Codex, Claude Code, and Antigravity (`agy`). Each host requires different connection settings. For example, Antigravity can configure a workspace-local `.agents/mcp_config.json` with the following structure. Replace the URL with the actual MCP URL to connect to, and handle authentication through the host's supported procedure. Do not copy tokens or passwords into this file.
 
 ```json
 {"mcpServers":{"ssh":{"serverUrl":"https://mcp.example.test/mcp"}}}
 ```
 
-In this version of agy, passing `mcpServers` inside general `--settings` caused a configuration error. Also, while the workspace-folder configuration connected during actual model execution, it did not appear in `agy mcp list`. Do not judge support from list output alone; verify an actual `targets` call.
-
-On the 2026-11-04 TEST isolated instance at commit `ea3d75ffebbf7b5c9d127150ad98a4cd9b982fec`, real command execution and UUID file copy were verified with Codex 0.166.0, Claude Code 2.1.314, and agy 1.4.12. Size and SHA-256 of all three destination files matched. Because this test used pre-staged UUIDs on the server, it does not constitute completion evidence for PC file upload, public portal authentication, or Windows GUI. For PC file transfers, use the uploader in [the client guide](client-files.md), and separately verify the installed server version and connection state.
+Do not judge connectivity from CLI server listing output alone; verify an actual `targets` call in a live session. When validating end-to-end MCP client integration, verify real command execution and UUID file copy (matching size and SHA-256 on the destination) separately from PC file uploads ([the client guide](client-files.md)), portal authentication, and desktop GUI paths.

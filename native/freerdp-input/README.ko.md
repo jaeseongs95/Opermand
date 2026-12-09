@@ -1,6 +1,6 @@
 # FreeRDP 전용 입력 경계
 
-[English](README.md)
+[English](README.md) | **한국어**
 
 FreeRDP 3.32.2 upstream `97eff6ddfbbfaa8e42a126d362686bd001ff8bdc`의 X11 client만 패치한다. 공개 FreeRDP/WinPR ABI와 RDP wire 형식은 바꾸지 않는다. 기존 X11 모드는 유지하고 `/opermand-input-fd:<n>` 모드에서만 X11 키·포인터·focus 동기화를 차단한다. 렌더링과 MappingNotify는 유지한다. clipboard와 자동 재접속은 꺼진다.
 
@@ -33,9 +33,9 @@ CLOSE body는 byte01(release-owned-and-detach)이며 성공 flags=6이다. RELEA
 
 공유 oracle: TEXT A seq1 frame=`41474e4901020000000000090000000000000001010000000000000141`. 정상 ACK=`41474e4901030000000000180000000000000001000100000000000200000002ffffffff0600000000000000`.
 
-## TEST/Cloud 빌드와 배포용 산출물
+## 격리 빌드와 배포용 런타임 번들
 
-로컬 제품 시험·로컬 Docker는 실행하지 않는다. TEST Ubuntu24.04 x86_64의 고유 source/output 디렉터리만 bind한다. 다음 명령은 TEST에서 실행한다.
+네이티브 컨테이너 빌드는 격리된 빌드 환경에서만 실행하며 호스트 전역에 설치하지 않습니다. 소스 저장소와 작업 출력 디렉터리만 컨테이너에 바인드 마운트해 실행합니다:
 
 ```sh
 docker build -t opermand-freerdp-input-build -f native/freerdp-input/Dockerfile .

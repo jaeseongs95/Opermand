@@ -8,7 +8,7 @@
 
 - **서버·클라이언트 산출물:** Java 25 실행 가능 Spring Boot JAR(`./gradlew bootJar`)로 빌드되며 `packaging/`과 `docker/Dockerfile.java`를 통해 Debian·RPM·Windows(`prunsrv`)·컨테이너 패키지로 배포됩니다.
 - **Linux 서비스·데이터 구조:** 비특권 `opermand` 사용자로 실행되는 `opermand.service`, `/etc/opermand/opermand.env` 환경 파일, `/var/lib/opermand`(`BRIDGE_DATA_DIR`) 아래 H2/PostgreSQL 마이그레이션으로 구성됩니다.
-- **구형 2.x 이전 (`opermand-migrate`):** `SettingsContract`로 구형 환경 키를 검증(제거된 2.x 키는 `LegacyKeyGuard`가 기동 시 거부)하고 호환 이력을 표준 DB 스키마로 이전하며 Flyway 스키마 버전을 관리합니다.
+- **구형 2.x 이전 (`opermand-migrate`):** `SettingsContract`로 구형 환경 키를 검증(제거된 2.x 키는 `LegacyKeyGuard`가 기동 시 거부)하고, 구형 2.x SQLite 저장소를 읽기 전용으로 읽어(`sqlite-jdbc`를 포함하는 유일한 모듈) `opermand-store`의 내장 ANSI SQL 마이그레이션 러너(`db/expand`)가 관리하는 표준 DB 스키마로 호환 이력을 이전합니다.
 
 ## 계승된 마이그레이션 및 내구성 불변식
 

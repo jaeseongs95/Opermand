@@ -1,6 +1,6 @@
 # PC File Transfer Client 3.3.0
 
-[한국어](client-files.ko.md) · [README](../README.md)
+**English** | [한국어](client-files.ko.md) · [README](../README.md)
 
 ## Receiving completion notifications via hooks
 
@@ -8,9 +8,9 @@ The existing remote MCP connection is used as-is. The local Java client (`operma
 
 The distribution includes `opermand-client.jar` and host-specific `hooks/*.json` files (including `hooks/antigravity-sidecar.json` and plugin manifests `claude-plugin.json` and `codex-plugin.json`). The host must trust and reload the local hook definitions it executes; merely extracting files does not mean they are loaded into the current session. Do not overwrite existing other hooks or authentication settings.
 
-When you pass TEST/PROD origins and the existing cloudflared to the installer, it creates `completion-watch.json` and wires it into the existing host hooks. Once a registered SSH MCP `submit`, `observe`, or `files` (`copy`/`move`) call finishes, the hook registers the operation with the running resident daemon (`daemon`) over authenticated local IPC—or falls back to a bounded per-operation background watcher if no daemon is running. The agent continues other work without a separate watch command or extra MCP connection. Watching never re-executes the remote command.
+When you configure environment origins and optional `cloudflared` paths in `completion-watch.json` and wire `--watch-config` into the host hooks, once a registered SSH MCP `submit`, `observe`, or `files` (`copy`/`move`) call finishes, the hook registers the operation with the running resident daemon (`daemon`) over authenticated local IPC—or falls back to a bounded per-operation background watcher if no daemon is running. The agent continues other work without a separate watch command or extra MCP connection. Watching never re-executes the remote command.
 
-Codex and Claude Code use the ID from the MCP response forwarded by the host. Because Antigravity does not provide the tool response, it uses the original input's `operationKey` or `observe` ID, and observing by `operationKey` requires server `/api/operations/by-key` support. If tool names differ from the default aliases, specify the actual submit and observe names as comma-separated values in the installer's `--test-mcp-tools` and `--prod-mcp-tools` options. Origins and executables are read only from local installation config, never from tool responses.
+Codex and Claude Code use the ID from the MCP response forwarded by the host. Because Antigravity does not provide the tool response, it uses the original input's `operationKey` or `observe` ID, and observing by `operationKey` requires server `/api/operations/by-key` support. If server or tool names differ from the default aliases, list the actual server and tool names under each route's `servers` and `tools` arrays in `completion-watch.json`. Origins and executables are read only from local installation config, never from tool responses.
 
 After registering each host hook, session binding is established at actual `SessionStart` or tool boundaries. Sessions use only the current session ID provided by the host; do not search other sessions' logs for an ID or register an arbitrary session instead. The command below is an explicit fallback path for hosts that do not support automatic wiring:
 

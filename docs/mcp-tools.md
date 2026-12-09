@@ -1,6 +1,6 @@
 # MCP 2.0 Public Tool Contract
 
-[한국어](mcp-tools.ko.md) · [README](../README.md)
+**English** | [한국어](mcp-tools.ko.md) · [README](../README.md)
 
 > **Note:** In 3.x+/4.x, the MCP tool catalog (`24` split tools as of `4.3.0+`) is implemented by the Java 25 server (`opermand-server`) and verified by `McpToolContractTest` and `McpProtocolHardeningTest` rather than 2.0.0 `.mjs` modules.
 
@@ -78,7 +78,7 @@ The three card-opening tools—`show-ui-probe`, `show-approval`, and `show-file-
 `observe` returns status immediately when `waitMs=0` (default). Only calls with `waitMs>0` wait up to the specified duration for a response while the server job continues independently. Repeated polling by the model or foreground watcher waits do not constitute concurrent work.
 
 1. Verify through your host capabilities that the SSH completion plugin is loaded in your current session. Installation or registration lists alone do not prove live hook execution. On Claude CLI, use `/reload-plugins` or a new session.
-2. Save the request ID returned by `submit`—not a file UUID. Already-completed TEST requests can also be used to test notification delivery without re-running remote commands.
+2. Save the request ID returned by `submit`—not a file UUID. Already-completed requests can also be used to verify notification delivery without re-running remote commands.
 3. Start the installed client's `java -jar opermand-client.jar watch --request-id REQUEST_ID` or long-running `daemon` as a host background process. `HOST` is the actual host among `codex`, `claude-code`, and `antigravity`. For Codex wake runners, point to the installed Codex binary. `origin` and legacy `cloudflared` options follow the installation entry point.
 4. Proceed with other independent work. When the completion hook payload arrives, inspect the request ID, target revision, and terminal state, and call `observe(includeOutput=true)` on the same ID only when reading output pages is needed.
 5. Run `java -jar opermand-client.jar ack` once using the local executable, argument array, and exact `host`/`session`/`receipt`/`claim` provided in the payload. Never ACK with an arbitrary ID, another session, or a payload-less wake marker.

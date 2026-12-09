@@ -1,6 +1,6 @@
 # Private FreeRDP Input Boundary
 
-[한국어](README.ko.md)
+**English** | [한국어](README.ko.md)
 
 Only the X11 client of FreeRDP 3.32.2 upstream `97eff6ddfbbfaa8e42a126d362686bd001ff8bdc` is patched. Public FreeRDP/WinPR ABIs and the RDP wire format remain unchanged. Standard X11 behavior is preserved; only `/opermand-input-fd:<n>` mode blocks X11 key, pointer, and focus synchronization while keeping rendering and `MappingNotify` active. Clipboard redirection and auto-reconnection are disabled.
 
