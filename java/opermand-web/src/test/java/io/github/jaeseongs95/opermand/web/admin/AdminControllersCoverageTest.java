@@ -365,7 +365,7 @@ class AdminControllersCoverageTest {
         };
         MaintenanceService maintenanceService = new MaintenanceService(maintStore, queueView, CLOCK);
         AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
-        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, "up_to_date", ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
+        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
 
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new AdminSystemController(releasePort, capacityService, policyService, maintenanceService, queueView, helper))
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
@@ -378,7 +378,9 @@ class AdminControllersCoverageTest {
             List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_OWNER"))
         );
         ownerPrincipal.setAuthenticated(true);
-        mvc.perform(get("/api/version?refresh=1")).andExpect(status().isOk());
+        mvc.perform(get("/api/version?refresh=1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("up_to_date"));
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":false}"))
             .andExpect(status().isBadRequest());
@@ -539,6 +541,8 @@ class AdminControllersCoverageTest {
         AtomicBoolean refuseDirectBegin = new AtomicBoolean();
         AtomicBoolean throwCloseVerified = new AtomicBoolean();
         AtomicBoolean returnUnassignedDownload = new AtomicBoolean();
+        AtomicBoolean returnNullArtifactAfterVerify = new AtomicBoolean();
+        AtomicInteger verifiedCloseCalls = new AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger verifiedDownloadLookupCalls = new java.util.concurrent.atomic.AtomicInteger();
         AtomicReference<DirectTransferService.TransferStatusView> overrideStatus = new AtomicReference<>();
 
@@ -572,6 +576,9 @@ class AdminControllersCoverageTest {
                 verifiedDownloadLookupCalls.incrementAndGet();
                 VerifiedDownload v = buildVerified(operationId);
                 beforeOpen.test(v.artifact(), v.sha256());
+                if (returnNullArtifactAfterVerify.get()) {
+                    return new VerifiedDownload(null, v.sha256(), v.payload());
+                }
                 return v;
             }
 
@@ -619,6 +626,7 @@ class AdminControllersCoverageTest {
                     @Override
                     public void close() throws IOException {
                         open = false;
+                        verifiedCloseCalls.incrementAndGet();
                         if (throwCloseVerified.get()) {
                             throw new IOException("close boom");
                         }
@@ -651,10 +659,11 @@ class AdminControllersCoverageTest {
         OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), registry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider());
         AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK), new BrowserSessionAdapter(CLOCK), sec, ct, source);
 
+        DownloadCapabilityController downloadController = new DownloadCapabilityController(directTransfer, ticketSigner);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 new FileTransferAdminController(directTransfer, intake, DIGESTER, ticketSigner, presenter, helper),
                 new StagedFileAdminController(stagedFiles, presenter, helper),
-                new DownloadCapabilityController(directTransfer, ticketSigner)
+                downloadController
             )
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
             .build();
@@ -770,6 +779,34 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().is5xxServerError());
         mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
         throwCloseVerified.set(false);
+
+        // Pre-return failure in downloadGet() always closes the verified download stream and attaches any close IOException as suppressed
+        byte[] dlBodyBytes = "dl-body".getBytes(StandardCharsets.UTF_8);
+        String dlBodySha = DIGESTER.digest(dlBodyBytes).hex();
+        String nonceClean = "b".repeat(32);
+        String cleanFailTicket = ticketSigner.signDownloadTicket(
+            "a".repeat(48), dlBodySha, nonceClean, defTarget.target().id().value(), defTarget.revision().hex(), NOW.plusSeconds(300)
+        );
+        returnNullArtifactAfterVerify.set(true);
+        int closesBeforeFailure = verifiedCloseCalls.get();
+        assertThatThrownBy(() -> downloadController.downloadGet(dlOpId, nonceClean, cleanFailTicket))
+            .isInstanceOf(NullPointerException.class);
+        assertThat(verifiedCloseCalls.get()).isEqualTo(closesBeforeFailure + 1);
+
+        String nonceCloseErr = "c".repeat(32);
+        String closeErrTicket = ticketSigner.signDownloadTicket(
+            "a".repeat(48), dlBodySha, nonceCloseErr, defTarget.target().id().value(), defTarget.revision().hex(), NOW.plusSeconds(300)
+        );
+        throwCloseVerified.set(true);
+        assertThatThrownBy(() -> downloadController.downloadGet(dlOpId, nonceCloseErr, closeErrTicket))
+            .isInstanceOf(NullPointerException.class)
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).isInstanceOf(IOException.class);
+            });
+        assertThat(verifiedCloseCalls.get()).isEqualTo(closesBeforeFailure + 2);
+        throwCloseVerified.set(false);
+        returnNullArtifactAfterVerify.set(false);
 
         // StagedFileAdminController: begin refusal, validation errors, valid begin/stat/putChunk errors/complete
         refuseStagedBegin.set(true);
@@ -1457,7 +1494,7 @@ class AdminControllersCoverageTest {
         AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
 
         ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView(
-            "4.3.5", "4.4.0", true, "update_available", ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli()
+            "4.3.5", "4.4.0", true, ReleaseCheckStatus.UPDATE_AVAILABLE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli()
         );
         AtomicReference<String> lastRequestedTag = new AtomicReference<>("UNSET");
         ReleaseUpdatePort updatePort = new ReleaseUpdatePort() {

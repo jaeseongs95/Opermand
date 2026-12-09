@@ -29,6 +29,7 @@ import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-upload-begin}. */
@@ -96,8 +97,8 @@ public final class UiUploadBeginMcpTool implements McpTool {
             boolean elevate = Boolean.TRUE.equals(transfer.get("elevate"));
             boolean overwrite = Boolean.TRUE.equals(transfer.get("overwrite"));
             String targetName = transfer.get("target") instanceof String s && !s.isBlank() ? s : null;
-            String subject = jobPresenter.transferSubject("upload", remotePathRaw, elevate, overwrite, targetName);
-            if (!ticketSigner.verifyCardTicket(ticket, "transfer", subject)) {
+            String subject = jobPresenter.transferSubject(TransferDirection.UPLOAD, remotePathRaw, elevate, overwrite, targetName);
+            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.TRANSFER, subject)) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             String fileNameRaw = support.requireString(args, "fileName", RequestErrorCode.INVALID_OPERATION_INPUT);
@@ -124,11 +125,11 @@ public final class UiUploadBeginMcpTool implements McpTool {
                 throw new ArtifactRefusedException(refused.refusal());
             }
             ArtifactRecord created = ((DirectTransferService.DirectBegin.Begun) begun).artifact();
-            String uploadTicket = ticketSigner.signCardTicket("upload", created.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL);
+            String uploadTicket = ticketSigner.signCardTicket(CardTicketScope.UPLOAD, created.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("transferId", created.id().value());
             payload.put("received", 0);
-            return new UiResult(payload, Map.of("sshApproval", Map.of("uploadTicket", uploadTicket)));
+            return new UiResult(payload, Map.of("sshApproval", Map.of(CardTicketScope.UPLOAD.cardMetaField(), uploadTicket)));
         });
     }
 

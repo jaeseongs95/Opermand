@@ -121,14 +121,21 @@ public final class SubmitMcpTool implements McpTool {
     }
 
     @Override
+    public List<Class<?>> additionalContractSources() {
+        return List.of(SubmitKind.class);
+    }
+
+    @Override
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executePublic(() -> {
             Map<String, Object> args = support.safeArgs(request);
-            String kind = support.requireString(args, "kind", RequestErrorCode.OPERATION_INPUT_REQUIRED);
+            String kindRaw = support.requireString(args, "kind", RequestErrorCode.OPERATION_INPUT_REQUIRED);
             RequestKey opKey = support.parseKey(
                 support.requireString(args, "operationKey", RequestErrorCode.OPERATION_INPUT_REQUIRED),
                 OperationErrorCode.INVALID_OPERATION_REQUEST_KEY
             );
+            SubmitKind kind = SubmitKind.fromWireValue(kindRaw)
+                .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT));
 
             validateSubmitFields(kind, args);
 
@@ -141,52 +148,62 @@ public final class SubmitMcpTool implements McpTool {
             String displayCtx = support.optString(args, "displayContext", "");
             TargetPlatform platform = platforms.platformOf(target.target().os());
 
-            OperationInput input;
-            SourceText registeredSource = null;
-            if ("command".equals(kind)) {
-                CommandText command = support.parseCommandText(support.requireString(args, "command", RequestErrorCode.OPERATION_INPUT_REQUIRED));
-                input = new CommandInput(command, support.parseUtf8Text(callerCtx), support.parseUtf8Text(displayCtx));
-            } else if ("source".equals(kind)) {
-                Setting<SourceRuntime> runtimeSetting = target.target().sourceRuntime();
-                if (!(runtimeSetting instanceof Setting.Given<SourceRuntime> givenRuntime)) {
-                    throw new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
+            PreparedSubmit preparedSubmit = switch (kind) {
+                case COMMAND -> {
+                    CommandText command = support.parseCommandText(support.requireString(args, "command", RequestErrorCode.OPERATION_INPUT_REQUIRED));
+                    yield new PreparedSubmit(
+                        new CommandInput(command, support.parseUtf8Text(callerCtx), support.parseUtf8Text(displayCtx)),
+                        null
+                    );
                 }
-                SourceText src = support.parseSourceText(support.requireString(args, "source", RequestErrorCode.OPERATION_INPUT_REQUIRED));
-                String cwdStr = support.requireString(args, "cwd", RequestErrorCode.OPERATION_INPUT_REQUIRED);
-                List<String> argvList = support.parseStringList(args.get("argv"));
-                Elevation elevation = support.optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
-                WorkingDirectory workdir = support.parseWorkingDirectory(platform, target.target().os(), cwdStr);
-                PreparedCommand prepared = platform.prepareSource(src, new SourceArguments(argvList), workdir, givenRuntime.value(), elevation);
-                Digest sourceSha = digester.digestUtf8(src.value());
-                Digest planDigest = digester.digestUtf8(prepared.commandLine() + "\0" + sourceSha.hex());
-                String argvJson = jsonMapper.writeValueAsString(argvList);
-                input = new SourceInput(
-                    new CommandText(prepared.commandLine()),
-                    planDigest,
-                    sourceSha,
-                    src.value().getBytes(StandardCharsets.UTF_8).length,
-                    support.parseUtf8Text(argvJson),
-                    support.parseUtf8Text(cwdStr),
-                    elevation,
-                    target.revision().value(),
-                    support.parseUtf8Text(callerCtx),
-                    support.parseUtf8Text(displayCtx)
-                );
-                registeredSource = src;
-            } else if ("download".equals(kind)) {
-                String remotePathStr = support.requireString(args, "remotePath", RequestErrorCode.OPERATION_INPUT_REQUIRED);
-                RemotePath remotePath = support.parseRemotePath(platform, remotePathStr);
-                Elevation elevation = support.optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
-                input = new DownloadInput(
-                    remotePath,
-                    elevation,
-                    new FileBinding.Bound(new FileTargetBinding(target.target().id(), target.revision())),
-                    support.parseUtf8Text(callerCtx),
-                    support.parseUtf8Text(displayCtx)
-                );
-            } else {
-                throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
-            }
+                case SOURCE -> {
+                    Setting<SourceRuntime> runtimeSetting = target.target().sourceRuntime();
+                    if (!(runtimeSetting instanceof Setting.Given<SourceRuntime> givenRuntime)) {
+                        throw new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
+                    }
+                    SourceText src = support.parseSourceText(support.requireString(args, "source", RequestErrorCode.OPERATION_INPUT_REQUIRED));
+                    String cwdStr = support.requireString(args, "cwd", RequestErrorCode.OPERATION_INPUT_REQUIRED);
+                    List<String> argvList = support.parseStringList(args.get("argv"));
+                    Elevation elevation = support.optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
+                    WorkingDirectory workdir = support.parseWorkingDirectory(platform, target.target().os(), cwdStr);
+                    PreparedCommand prepared = platform.prepareSource(src, new SourceArguments(argvList), workdir, givenRuntime.value(), elevation);
+                    Digest sourceSha = digester.digestUtf8(src.value());
+                    Digest planDigest = digester.digestUtf8(prepared.commandLine() + "\0" + sourceSha.hex());
+                    String argvJson = jsonMapper.writeValueAsString(argvList);
+                    yield new PreparedSubmit(
+                        new SourceInput(
+                            new CommandText(prepared.commandLine()),
+                            planDigest,
+                            sourceSha,
+                            src.value().getBytes(StandardCharsets.UTF_8).length,
+                            support.parseUtf8Text(argvJson),
+                            support.parseUtf8Text(cwdStr),
+                            elevation,
+                            target.revision().value(),
+                            support.parseUtf8Text(callerCtx),
+                            support.parseUtf8Text(displayCtx)
+                        ),
+                        src
+                    );
+                }
+                case DOWNLOAD -> {
+                    String remotePathStr = support.requireString(args, "remotePath", RequestErrorCode.OPERATION_INPUT_REQUIRED);
+                    RemotePath remotePath = support.parseRemotePath(platform, remotePathStr);
+                    Elevation elevation = support.optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
+                    yield new PreparedSubmit(
+                        new DownloadInput(
+                            remotePath,
+                            elevation,
+                            new FileBinding.Bound(new FileTargetBinding(target.target().id(), target.revision())),
+                            support.parseUtf8Text(callerCtx),
+                            support.parseUtf8Text(displayCtx)
+                        ),
+                        null
+                    );
+                }
+            };
+            OperationInput input = preparedSubmit.input();
+            SourceText registeredSource = preparedSubmit.registeredSource();
 
             OwnerId callerOwner = support.resolveCallerOwner();
             NewOperation newOp = NewOperation.of(
@@ -233,12 +250,11 @@ public final class SubmitMcpTool implements McpTool {
         });
     }
 
-    private void validateSubmitFields(String kind, Map<String, Object> args) {
+    private void validateSubmitFields(SubmitKind kind, Map<String, Object> args) {
         Set<String> kindAllowed = switch (kind) {
-            case "command" -> SUBMIT_COMMAND;
-            case "source" -> SUBMIT_SOURCE;
-            case "download" -> SUBMIT_DOWNLOAD;
-            default -> throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+            case COMMAND -> SUBMIT_COMMAND;
+            case SOURCE -> SUBMIT_SOURCE;
+            case DOWNLOAD -> SUBMIT_DOWNLOAD;
         };
         for (String key : args.keySet()) {
             if (!SUBMIT_COMMON.contains(key) && !kindAllowed.contains(key)) {
@@ -246,23 +262,25 @@ public final class SubmitMcpTool implements McpTool {
             }
         }
         switch (kind) {
-            case "command" -> {
+            case COMMAND -> {
                 if (!support.hasNonNull(args, "command")) {
                     throw new RequestRefusedException(RequestErrorCode.OPERATION_INPUT_REQUIRED);
                 }
             }
-            case "source" -> {
+            case SOURCE -> {
                 if (!support.hasNonNull(args, "source") || !support.hasNonNull(args, "cwd")) {
                     throw new RequestRefusedException(RequestErrorCode.OPERATION_INPUT_REQUIRED);
                 }
             }
-            case "download" -> {
+            case DOWNLOAD -> {
                 if (!support.hasNonNull(args, "remotePath")) {
                     throw new RequestRefusedException(RequestErrorCode.OPERATION_INPUT_REQUIRED);
                 }
             }
-            default -> throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
+    }
+
+    private record PreparedSubmit(OperationInput input, SourceText registeredSource) {
     }
 
     private TargetId resolveSubmitTarget(Map<String, Object> args) {

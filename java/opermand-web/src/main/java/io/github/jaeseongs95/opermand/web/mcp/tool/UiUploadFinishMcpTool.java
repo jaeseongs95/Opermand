@@ -20,6 +20,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-upload-finish}. */
@@ -68,16 +69,16 @@ public final class UiUploadFinishMcpTool implements McpTool {
             Map<String, Object> args = support.safeArgs(request);
             ArtifactId id = new ArtifactId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, "upload", id.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.UPLOAD, id.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             Operation op = directTransfers.finishUpload(id, callerOwner, true);
             String opTicket = op.state() == OperationState.PENDING
-                ? ticketSigner.signCardTicket(UiApprovalJobPresenter.SCOPE_DECIDE, op.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL)
+                ? ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DECIDE, op.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL)
                 : null;
             Map<String, Object> cardMeta = jobPresenter.baseCardMeta(op.id().value(), opTicket, true);
             if (opTicket != null) {
-                cardMeta.put("decisionTicket", opTicket);
+                cardMeta.put(CardTicketScope.APPROVAL_DECIDE.cardMetaField(), opTicket);
             }
             return new UiResult(jobPresenter.presentJob(op), Map.of("sshApproval", cardMeta));
         });

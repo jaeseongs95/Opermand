@@ -1,7 +1,7 @@
 {
   "name": "ui-decide-request",
   "description": "Owner UI only: approve/deny the original request with its bound ticket. Agents must not self-approve.",
-  "descriptionSha256": "db65e3831dfe79322f733295453165b507df67655a34ed32a933274d1acb6a1a",
+  "descriptionSha256": "cf9a6689c188069817a3b0cd0826d7394e0d898869e1349ddd8049f59414d797",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

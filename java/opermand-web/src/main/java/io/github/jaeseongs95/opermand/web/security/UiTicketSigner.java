@@ -123,24 +123,25 @@ public class UiTicketSigner {
     }
 
     /** Signs a scoped UI card capability token for MCP Apps ({@code show-*} / {@code ui-*}). */
-    public String signCardTicket(String scope, String subjectId, Duration ttl) {
+    public String signCardTicket(CardTicketScope scope, String subjectId, Duration ttl) {
         Objects.requireNonNull(scope, "scope");
         Objects.requireNonNull(subjectId, "subjectId");
         Objects.requireNonNull(ttl, "ttl");
         long expEpoch = clock.instant().plus(ttl).getEpochSecond();
-        String sig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expEpoch);
+        String sig = hmacHex("ui:" + scope.wireValue() + ":" + subjectId + ":" + expEpoch);
         return expEpoch + "." + sig;
     }
 
     /** Verifies a scoped UI card capability token. */
-    public boolean verifyCardTicket(String ticket, String scope, String subjectId) {
+    public boolean verifyCardTicket(String ticket, CardTicketScope scope, String subjectId) {
+        Objects.requireNonNull(scope, "scope");
         if (!isValidUnexpiredShape(ticket, 43)) {
             return false;
         }
         int dot = ticket.indexOf('.');
         String expPart = ticket.substring(0, dot);
         String presentedSig = ticket.substring(dot + 1);
-        String expectedSig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expPart);
+        String expectedSig = hmacHex("ui:" + scope.wireValue() + ":" + subjectId + ":" + expPart);
         return MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII));
     }
 

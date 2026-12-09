@@ -191,6 +191,9 @@ import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.web.mcp.tool.SubmitKind;
+import io.github.jaeseongs95.opermand.web.mcp.tool.TransferDirection;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
@@ -227,12 +230,12 @@ class UiToolDefinitionsTest {
         SeededOutput out = f.seedCompletedCommandWithOutput(UI_OWNER, "ui-no-role-out-00001", "hello output");
         Operation dl = f.seedCompletedDownload(UI_OWNER, "ui-no-role-dl-000001", "secret-dl".getBytes(StandardCharsets.UTF_8));
 
-        String pendingTicket = f.ticketSigner.signCardTicket("approval:decide", pending.id().value(), Duration.ofMinutes(5));
-        String outputTicket = f.ticketSigner.signCardTicket("approval:output", out.operation().id().value(), Duration.ofMinutes(5));
-        String downloadTicket = f.ticketSigner.signCardTicket("approval:download", dl.id().value(), Duration.ofMinutes(5));
-        String transferTicket = f.ticketSigner.signCardTicket("transfer", "upload:default:/tmp/up.txt:false:false", Duration.ofMinutes(5));
+        String pendingTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DECIDE, pending.id().value(), Duration.ofMinutes(5));
+        String outputTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_OUTPUT, out.operation().id().value(), Duration.ofMinutes(5));
+        String downloadTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DOWNLOAD, dl.id().value(), Duration.ofMinutes(5));
+        String transferTicket = f.ticketSigner.signCardTicket(CardTicketScope.TRANSFER, "upload:default:/tmp/up.txt:false:false", Duration.ofMinutes(5));
         String uploadId = "a".repeat(48);
-        String uploadTicket = f.ticketSigner.signCardTicket("upload", uploadId, Duration.ofMinutes(5));
+        String uploadTicket = f.ticketSigner.signCardTicket(CardTicketScope.UPLOAD, uploadId, Duration.ofMinutes(5));
 
         List<Runnable> contexts = List.of(
             SecurityContextHolder::clearContext,
@@ -359,15 +362,15 @@ class UiToolDefinitionsTest {
             assertUiRefused(f.uiSpecs, "show-approval", Map.of("id", crossOp.id().value()), "OPERATION_NOT_FOUND");
             assertUiRefused(disabledFixture.uiSpecs, "show-approval", Map.of("id", crossOp.id().value()), "OPERATION_NOT_FOUND");
         }
-        String crossDecideTicket = f.ticketSigner.signCardTicket("approval:decide", otherPending.id().value(), Duration.ofMinutes(5));
+        String crossDecideTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DECIDE, otherPending.id().value(), Duration.ofMinutes(5));
         assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
             "id", otherPending.id().value(), "action", "approve", "ticket", crossDecideTicket
         ), "OPERATION_NOT_FOUND");
-        String crossOutTicket = f.ticketSigner.signCardTicket("approval:output", otherOut.operation().id().value(), Duration.ofMinutes(5));
+        String crossOutTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_OUTPUT, otherOut.operation().id().value(), Duration.ofMinutes(5));
         assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
             "id", otherOut.operation().id().value(), "outputId", otherOut.outputId().value(), "ticket", crossOutTicket
         ), "OPERATION_NOT_FOUND");
-        String crossDlTicket = f.ticketSigner.signCardTicket("approval:download", otherDl.id().value(), Duration.ofMinutes(5));
+        String crossDlTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DOWNLOAD, otherDl.id().value(), Duration.ofMinutes(5));
         assertUiRefused(f.uiSpecs, "ui-download-link", Map.of(
             "id", otherDl.id().value(), "ticket", crossDlTicket
         ), "OPERATION_NOT_FOUND");
@@ -501,7 +504,7 @@ class UiToolDefinitionsTest {
         assertThat(showQueuedUpload.isError()).isFalse();
 
         Operation pending2 = f.seedPendingCommand(UI_OWNER, "ui-decide-err-000001");
-        String pending2Ticket = f.ticketSigner.signCardTicket("approval:decide", pending2.id().value(), Duration.ofMinutes(5));
+        String pending2Ticket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DECIDE, pending2.id().value(), Duration.ofMinutes(5));
         assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
             "id", pending2.id().value(), "action", "unknown", "ticket", pending2Ticket
         ), "INVALID_OPERATION_INPUT");
@@ -536,7 +539,7 @@ class UiToolDefinitionsTest {
         assertUiRefused(f.uiSpecs, "ui-download-link", Map.of("id", dl.id().value(), "ticket", "bad.ticket"), "REQUEST_REFUSED");
 
         SeededOutput out = f.seedCompletedCommandWithOutput(UI_OWNER, "ui-out-edge-00000001", "hello-json-output");
-        String outTicket = f.ticketSigner.signCardTicket("approval:output", out.operation().id().value(), Duration.ofMinutes(5));
+        String outTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_OUTPUT, out.operation().id().value(), Duration.ofMinutes(5));
         assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
             "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", "bad.ticket"
         ), "REQUEST_REFUSED");
@@ -551,7 +554,7 @@ class UiToolDefinitionsTest {
         ));
         assertThat(readDefaults.isError()).isFalse();
         // Operation without output manifest -> presented.output() == null -> REQUEST_REFUSED
-        String noOutTicket = f.ticketSigner.signCardTicket("approval:output", sourceOp.id().value(), Duration.ofMinutes(5));
+        String noOutTicket = f.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_OUTPUT, sourceOp.id().value(), Duration.ofMinutes(5));
         assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
             "id", sourceOp.id().value(), "outputId", "a".repeat(48), "ticket", noOutTicket
         ), "REQUEST_REFUSED");
@@ -585,7 +588,7 @@ class UiToolDefinitionsTest {
 
         Fixture blankOriginMulti = new Fixture(true, false, false, true, List.of("node-a", "node-b"));
         Operation dlBlankOrigin = blankOriginMulti.seedCompletedDownload(UI_OWNER, "ui-dl-blank-origin-1", "dl".getBytes(StandardCharsets.UTF_8));
-        String dlBlankTicket = blankOriginMulti.ticketSigner.signCardTicket("approval:download", dlBlankOrigin.id().value(), Duration.ofMinutes(5));
+        String dlBlankTicket = blankOriginMulti.ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DOWNLOAD, dlBlankOrigin.id().value(), Duration.ofMinutes(5));
         CallToolResult dlBlankRes = invokeRaw(blankOriginMulti.uiSpecs, "ui-download-link", Map.of(
             "id", dlBlankOrigin.id().value(), "ticket", dlBlankTicket
         ));
@@ -602,7 +605,7 @@ class UiToolDefinitionsTest {
         assertThat(url2).isNotEqualTo(url1);
 
         // Multi-target without "default" rejects omitted target in ui-upload-begin with TARGET_UNAVAILABLE
-        String multiNoTargetTicket = blankOriginMulti.ticketSigner.signCardTicket("transfer", "upload::/tmp/x.bin:false:false", Duration.ofMinutes(5));
+        String multiNoTargetTicket = blankOriginMulti.ticketSigner.signCardTicket(CardTicketScope.TRANSFER, "upload::/tmp/x.bin:false:false", Duration.ofMinutes(5));
         assertUiRefused(blankOriginMulti.uiSpecs, "ui-upload-begin", Map.of(
             "transfer", Map.of("direction", "upload", "remotePath", "/tmp/x.bin"),
             "ticket", multiNoTargetTicket, "fileName", "x.bin", "size", 2, "sha256", sha
@@ -610,12 +613,37 @@ class UiToolDefinitionsTest {
 
         // Multi-target WITH "default" resolves "default" when target is omitted
         Fixture multiWithDefault = new Fixture(true, false, false, false, List.of("node-a", "default"));
-        String multiDefTicket = multiWithDefault.ticketSigner.signCardTicket("transfer", "upload::/tmp/x.bin:false:false", Duration.ofMinutes(5));
+        String multiDefTicket = multiWithDefault.ticketSigner.signCardTicket(CardTicketScope.TRANSFER, "upload::/tmp/x.bin:false:false", Duration.ofMinutes(5));
         CallToolResult multiDefRes = invokeRaw(multiWithDefault.uiSpecs, "ui-upload-begin", Map.of(
             "transfer", Map.of("direction", "upload", "remotePath", "/tmp/x.bin"),
             "ticket", multiDefTicket, "fileName", "x.bin", "size", 2, "sha256", sha
         ));
         assertThat(multiDefRes.isError()).isFalse();
+    }
+
+    @Test
+    @DisplayName("SubmitKind and TransferDirection round-trip wire values and reject null or unknown inputs")
+    void submitKindAndTransferDirectionRoundTripWireValues() {
+        for (SubmitKind kind : SubmitKind.values()) {
+            assertThat(SubmitKind.fromWireValue(kind.wireValue())).contains(kind);
+        }
+        assertThat(SubmitKind.COMMAND.wireValue()).isEqualTo("command");
+        assertThat(SubmitKind.SOURCE.wireValue()).isEqualTo("source");
+        assertThat(SubmitKind.DOWNLOAD.wireValue()).isEqualTo("download");
+        assertThat(SubmitKind.fromWireValue(null)).isEmpty();
+        assertThat(SubmitKind.fromWireValue("")).isEmpty();
+        assertThat(SubmitKind.fromWireValue("COMMAND")).isEmpty();
+        assertThat(SubmitKind.fromWireValue("upload")).isEmpty();
+
+        for (TransferDirection dir : TransferDirection.values()) {
+            assertThat(TransferDirection.fromWireValue(dir.wireValue())).contains(dir);
+        }
+        assertThat(TransferDirection.UPLOAD.wireValue()).isEqualTo("upload");
+        assertThat(TransferDirection.DOWNLOAD.wireValue()).isEqualTo("download");
+        assertThat(TransferDirection.fromWireValue(null)).isEmpty();
+        assertThat(TransferDirection.fromWireValue("")).isEmpty();
+        assertThat(TransferDirection.fromWireValue("UPLOAD")).isEmpty();
+        assertThat(TransferDirection.fromWireValue("copy")).isEmpty();
     }
 
     private static void setRole(String role, Object principal) {

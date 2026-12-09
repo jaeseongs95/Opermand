@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 
@@ -79,5 +80,39 @@ class McpEnvelopeFormatterTest {
         assertThat(uiErr.isError()).isTrue();
         assertThat(mapper.readTree(((McpSchema.TextContent) uiErr.content().getFirst()).text()).path("code").asString())
             .isEqualTo("REQUEST_REFUSED");
+    }
+
+    @Test
+    @DisplayName("Formats runtime exceptions as MCP error envelopes while propagating fatal JVM Error subclasses uncaught")
+    void formatsExceptionsAndPropagatesFatalErrors() throws Exception {
+        CallToolResult publicRuntimeErr = formatter.executePublic(() -> {
+            throw new IllegalStateException("unexpected runtime failure");
+        });
+        assertThat(publicRuntimeErr.isError()).isTrue();
+        assertThat(mapper.readTree(((McpSchema.TextContent) publicRuntimeErr.content().getFirst()).text())
+            .path("error").path("code").asString()).isEqualTo("REQUEST_REFUSED");
+
+        CallToolResult uiRuntimeErr = formatter.executeUi(() -> {
+            throw new IllegalStateException("unexpected ui failure");
+        });
+        assertThat(uiRuntimeErr.isError()).isTrue();
+        assertThat(mapper.readTree(((McpSchema.TextContent) uiRuntimeErr.content().getFirst()).text())
+            .path("code").asString()).isEqualTo("REQUEST_REFUSED");
+
+        assertThatThrownBy(() -> formatter.executePublic(() -> {
+            throw new AssertionError("fatal assertion");
+        })).isInstanceOf(AssertionError.class).hasMessage("fatal assertion");
+
+        assertThatThrownBy(() -> formatter.executePublic(() -> {
+            throw new OutOfMemoryError("heap exhausted");
+        })).isInstanceOf(OutOfMemoryError.class).hasMessage("heap exhausted");
+
+        assertThatThrownBy(() -> formatter.executeUi(() -> {
+            throw new AssertionError("fatal ui assertion");
+        })).isInstanceOf(AssertionError.class).hasMessage("fatal ui assertion");
+
+        assertThatThrownBy(() -> formatter.executeUi(() -> {
+            throw new LinkageError("binary incompatibility");
+        })).isInstanceOf(LinkageError.class).hasMessage("binary incompatibility");
     }
 }

@@ -10,6 +10,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.domain.contract.OperationKindWire;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
@@ -26,6 +27,7 @@ import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
@@ -35,9 +37,6 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 public final class UiApprovalJobPresenter {
 
     public static final Duration CARD_TICKET_TTL = Duration.ofMinutes(15);
-    public static final String SCOPE_DECIDE = "approval:decide";
-    public static final String SCOPE_DOWNLOAD = "approval:download";
-    public static final String SCOPE_OUTPUT = "approval:output";
 
     private final OperationViewPresenter presenter;
     private final WebSecuritySettings securitySettings;
@@ -66,29 +65,27 @@ public final class UiApprovalJobPresenter {
         }
     }
 
-    public String transferSubject(String direction, String remotePath, boolean elevate, boolean overwrite, String target) {
-        return direction + ":" + (target == null ? "" : target) + ":" + remotePath + ":" + elevate + ":" + overwrite;
+    public String transferSubject(TransferDirection direction, String remotePath, boolean elevate, boolean overwrite, String target) {
+        Objects.requireNonNull(direction, "direction");
+        return direction.wireValue() + ":" + (target == null ? "" : target) + ":" + remotePath + ":" + elevate + ":" + overwrite;
     }
 
-    public String ticketScopeForApproval(Operation op) {
+    public CardTicketScope ticketScopeForApproval(Operation op) {
         if (op.state() == OperationState.PENDING) {
-            return SCOPE_DECIDE;
+            return CardTicketScope.APPROVAL_DECIDE;
         }
         if (op.kind() == OperationKind.DOWNLOAD && op.state() == OperationState.COMPLETED) {
-            return SCOPE_DOWNLOAD;
+            return CardTicketScope.APPROVAL_DOWNLOAD;
         }
         if (op.kind() == OperationKind.COMMAND || op.kind() == OperationKind.SOURCE) {
-            return SCOPE_OUTPUT;
+            return CardTicketScope.APPROVAL_OUTPUT;
         }
         return null;
     }
 
-    public String ticketFieldForScope(String scope) {
-        return switch (scope) {
-            case SCOPE_DECIDE -> "decisionTicket";
-            case SCOPE_DOWNLOAD -> "downloadTicket";
-            default -> "outputTicket";
-        };
+    public String ticketFieldForScope(CardTicketScope scope) {
+        Objects.requireNonNull(scope, "scope");
+        return scope.cardMetaField();
     }
 
     public Map<String, Object> baseCardMeta(String subject, String ticket, boolean uiEnabled) {
@@ -125,24 +122,25 @@ public final class UiApprovalJobPresenter {
         Map<String, Object> job = new LinkedHashMap<>();
         job.put("id", op.id().value());
         Map<String, Object> operationDetail = new LinkedHashMap<>();
-        String kind;
         String commandText = "";
-        switch (op.input()) {
+        String kind = switch (op.input()) {
             case CommandInput cmd -> {
-                kind = "command";
                 commandText = cmd.command().value();
-                operationDetail.put("kind", "command");
+                String wire = OperationKindWire.COMMAND.wire();
+                operationDetail.put("kind", wire);
                 operationDetail.put("command", commandText);
+                yield wire;
             }
             case SourceInput src -> {
-                kind = "command";
                 commandText = src.launcher().value();
-                operationDetail.put("kind", "command");
+                String wire = OperationKindWire.COMMAND.wire();
+                operationDetail.put("kind", wire);
                 operationDetail.put("command", commandText);
+                yield wire;
             }
             case UploadInput up -> {
-                kind = "upload";
-                operationDetail.put("kind", "upload");
+                String wire = OperationKindWire.UPLOAD.wire();
+                operationDetail.put("kind", wire);
                 operationDetail.put("artifactId", up.artifactId().value());
                 operationDetail.put("remotePath", up.remotePath().value());
                 operationDetail.put("fileName", up.fileName().value());
@@ -150,19 +148,16 @@ public final class UiApprovalJobPresenter {
                 operationDetail.put("sha256", up.sha256().hex());
                 operationDetail.put("overwrite", up.overwrite() == OverwriteMode.REPLACE);
                 operationDetail.put("elevate", up.elevation() == Elevation.SUDO);
+                yield wire;
             }
             case DownloadInput dl -> {
-                kind = "download";
-                operationDetail.put("kind", "download");
+                String wire = OperationKindWire.DOWNLOAD.wire();
+                operationDetail.put("kind", wire);
                 operationDetail.put("remotePath", dl.remotePath().value());
                 operationDetail.put("elevate", dl.elevation() == Elevation.SUDO);
+                yield wire;
             }
-            default -> {
-                kind = "command";
-                operationDetail.put("kind", "command");
-                operationDetail.put("command", "");
-            }
-        }
+        };
         job.put("kind", kind);
         job.put("operation", operationDetail);
         job.put("command", commandText);

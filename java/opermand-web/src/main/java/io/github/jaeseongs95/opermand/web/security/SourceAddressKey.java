@@ -2,13 +2,9 @@ package io.github.jaeseongs95.opermand.web.security;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
-import java.net.UnknownHostException;
-import java.util.Locale;
 import java.util.Objects;
 
 import jakarta.servlet.http.HttpServletRequest;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Normalized client source key derived from {@code ServletRequest.getRemoteAddr()} (with trusted-loopback
@@ -17,7 +13,6 @@ import org.slf4j.LoggerFactory;
  */
 public record SourceAddressKey(String value) {
 
-    private static final Logger LOG = LoggerFactory.getLogger(SourceAddressKey.class);
     public static final int MAX_LENGTH = 64;
 
     public SourceAddressKey {
@@ -58,28 +53,20 @@ public record SourceAddressKey(String value) {
         return new SourceAddressKey(truncate(scopePrefix + ":" + value));
     }
 
-    /** Normalizes a servlet remote address into a bounded source key (IPv6 -> /64 prefix). */
+    /** Normalizes a servlet remote address into a bounded source key (IPv4 dotted-quad, IPv6 -> /64 prefix). */
     public static SourceAddressKey fromRemoteAddr(String remoteAddr) {
         if (remoteAddr == null || remoteAddr.isBlank()) {
             return new SourceAddressKey("unknown");
         }
-        String host = stripZone(remoteAddr.trim());
-        if (host.indexOf(':') >= 0) {
-            try {
-                InetAddress addr = InetAddress.getByName(host);
-                if (addr instanceof Inet6Address) {
-                    byte[] raw = addr.getAddress();
-                    for (int i = 8; i < raw.length; i++) {
-                        raw[i] = 0;
-                    }
-                    String prefix = InetAddress.getByAddress(raw).getHostAddress() + "/64";
-                    return new SourceAddressKey(truncate(prefix));
-                }
-            } catch (UnknownHostException ex) {
-                LOG.debug("Non-numeric remote address kept as raw truncated key", ex);
-            }
+        String trimmed = remoteAddr.trim();
+        InetAddress addr = parseIpLiteral(trimmed);
+        if (addr instanceof Inet6Address) {
+            return new SourceAddressKey(truncate(formatIpv6Prefix64(addr.getAddress())));
         }
-        return new SourceAddressKey(truncate(host));
+        if (addr != null) {
+            return new SourceAddressKey(truncate(addr.getHostAddress()));
+        }
+        return new SourceAddressKey(truncate(stripZone(trimmed)));
     }
 
     private static String extractRightmostForwardedIp(HttpServletRequest request) {
@@ -147,43 +134,80 @@ public record SourceAddressKey(String value) {
     }
 
     private static boolean isLoopbackLiteral(String remoteAddr) {
-        if (remoteAddr == null || remoteAddr.isBlank()) {
-            return false;
-        }
-        String host = stripZone(remoteAddr.trim());
-        if (!isValidIpLiteral(host)) {
-            return false;
-        }
-        try {
-            return InetAddress.getByName(host).isLoopbackAddress();
-        } catch (UnknownHostException ex) {
-            return false;
-        }
+        InetAddress addr = parseIpLiteral(remoteAddr);
+        return addr != null && addr.isLoopbackAddress();
     }
 
     private static boolean isValidIpLiteral(String candidate) {
+        return parseIpLiteral(candidate) != null;
+    }
+
+    private static InetAddress parseIpLiteral(String candidate) {
         if (candidate == null || candidate.isBlank() || candidate.length() > MAX_LENGTH) {
-            return false;
+            return null;
         }
-        String clean = stripZone(candidate.trim()).toLowerCase(Locale.ROOT);
-        for (int i = 0; i < clean.length(); i++) {
-            char c = clean.charAt(i);
-            boolean hexOrSep = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '.' || c == ':';
-            if (!hexOrSep) {
-                return false;
+        String clean = stripZone(candidate.trim());
+        if (clean.isEmpty() || clean.indexOf('[') >= 0 || clean.indexOf(']') >= 0) {
+            return null;
+        }
+        int lastColon = clean.lastIndexOf(':');
+        if (lastColon < 0) {
+            if (!isStrictDottedQuadIpv4(clean)) {
+                return null;
+            }
+        } else {
+            String suffix = clean.substring(lastColon + 1);
+            if (suffix.indexOf('.') >= 0 && !isStrictDottedQuadIpv4(suffix)) {
+                return null;
             }
         }
         try {
-            InetAddress.getByName(clean);
-            return clean.indexOf('.') >= 0 || clean.indexOf(':') >= 0;
-        } catch (UnknownHostException ex) {
+            return InetAddress.ofLiteral(clean);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isStrictDottedQuadIpv4(String text) {
+        int len = text.length();
+        if (len < 7 || len > 15) {
             return false;
         }
+        int octets = 0;
+        int start = 0;
+        for (int i = 0; i <= len; i++) {
+            if (i == len || text.charAt(i) == '.') {
+                int partLen = i - start;
+                if (partLen < 1 || partLen > 3) {
+                    return false;
+                }
+                if (partLen > 1 && text.charAt(start) == '0') {
+                    return false;
+                }
+                octets++;
+                start = i + 1;
+            } else {
+                char c = text.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+            }
+        }
+        return octets == 4;
+    }
+
+    private static String formatIpv6Prefix64(byte[] raw) {
+        int g0 = ((raw[0] & 0xFF) << 8) | (raw[1] & 0xFF);
+        int g1 = ((raw[2] & 0xFF) << 8) | (raw[3] & 0xFF);
+        int g2 = ((raw[4] & 0xFF) << 8) | (raw[5] & 0xFF);
+        int g3 = ((raw[6] & 0xFF) << 8) | (raw[7] & 0xFF);
+        return Integer.toHexString(g0) + ":" + Integer.toHexString(g1) + ":"
+            + Integer.toHexString(g2) + ":" + Integer.toHexString(g3) + ":0:0:0:0/64";
     }
 
     private static String stripZone(String host) {
         int zoneIndex = host.indexOf('%');
-        return zoneIndex >= 0 ? host.substring(0, zoneIndex) : host;
+        return (zoneIndex >= 0 && host.indexOf(':') >= 0) ? host.substring(0, zoneIndex) : host;
     }
 
     private static String truncate(String raw) {

@@ -59,18 +59,23 @@ public class DownloadCapabilityController {
         @RequestParam(name = "ticket", required = false) String ticket
     ) {
         DirectTransferService.VerifiedDownload verified = openAndVerify(id, nonce, ticket, true);
-        HttpHeaders headers = downloadHeaders(verified.artifact());
-        InputStream stream = new FilterInputStream(Channels.newInputStream(verified.payload().channel())) {
-            @Override
-            public void close() throws IOException {
-                try {
-                    super.close();
-                } finally {
-                    verified.close();
+        try {
+            HttpHeaders headers = downloadHeaders(verified.artifact());
+            InputStream stream = new FilterInputStream(Channels.newInputStream(verified.payload().channel())) {
+                @Override
+                public void close() throws IOException {
+                    try {
+                        super.close();
+                    } finally {
+                        verified.close();
+                    }
                 }
-            }
-        };
-        return ResponseEntity.ok().headers(headers).body(new InputStreamResource(stream));
+            };
+            return ResponseEntity.ok().headers(headers).body(new InputStreamResource(stream));
+        } catch (RuntimeException | Error ex) {
+            closeQuietly(verified, ex);
+            throw ex;
+        }
     }
 
     @RequestMapping(path = "/downloads/{id:[a-f0-9]{48}}/{nonce:[a-f0-9]{32}}", method = RequestMethod.HEAD)
@@ -127,10 +132,11 @@ public class DownloadCapabilityController {
         return headers;
     }
 
-    private static void closeQuietly(DirectTransferService.VerifiedDownload verified) {
+    private static void closeQuietly(DirectTransferService.VerifiedDownload verified, Throwable primary) {
         try {
             verified.close();
         } catch (IOException ex) {
+            primary.addSuppressed(ex);
             LOG.debug("Best-effort close of verified download stream failed", ex);
         }
     }

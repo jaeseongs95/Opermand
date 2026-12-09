@@ -87,54 +87,74 @@ public final class FilesMcpTool implements McpTool {
         return formatter.executePublic(() -> {
             OwnerId callerOwner = support.resolveCallerOwner();
             Map<String, Object> args = support.safeArgs(request);
-            String action = support.requireString(args, "action", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED);
+            String actionRaw = support.requireString(args, "action", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED);
             ArtifactUuid uuid = support.parseUuid(support.requireString(args, "uuid", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
             String opKeyRaw = support.requireString(args, "operationKey", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED);
             support.parseKey(opKeyRaw, ArtifactErrorCode.INVALID_OPERATION_KEY);
+            FilesActionWire action = parseAction(actionRaw);
 
-            if ("stat".equals(action) || "remove".equals(action)) {
-                for (String key : args.keySet()) {
-                    if (!FILES_STAT_REMOVE.contains(key)) {
-                        throw new RequestRefusedException(RequestErrorCode.FILE_ACTION_INPUT_CONFLICT);
-                    }
-                }
-                if ("stat".equals(action)) {
+            return switch (action) {
+                case STAT -> {
+                    requireAllowedKeys(args, FILES_STAT_REMOVE);
                     StagedFileView view = stagedFiles.stat(callerOwner, uuid, opKeyRaw);
-                    return presenter.presentFilesData(FilesActionWire.STAT, uuid.text(), view, null);
+                    yield presenter.presentFilesData(FilesActionWire.STAT, uuid.text(), view, null);
                 }
-                stagedFiles.remove(callerOwner, uuid, opKeyRaw);
-                StagedFileView after = stagedFiles.stat(callerOwner, uuid);
-                return presenter.presentFilesData(FilesActionWire.REMOVE, uuid.text(), after, null);
-            }
-            if (!"copy".equals(action) && !"move".equals(action)) {
-                throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
-            }
-            for (String key : args.keySet()) {
-                if (!FILES_PLACE.contains(key)) {
-                    throw new RequestRefusedException(RequestErrorCode.FILE_ACTION_INPUT_CONFLICT);
+                case REMOVE -> {
+                    requireAllowedKeys(args, FILES_STAT_REMOVE);
+                    stagedFiles.remove(callerOwner, uuid, opKeyRaw);
+                    StagedFileView after = stagedFiles.stat(callerOwner, uuid);
+                    yield presenter.presentFilesData(FilesActionWire.REMOVE, uuid.text(), after, null);
                 }
-            }
-            if (!support.hasNonNull(args, "target") || !support.hasNonNull(args, "expectedTargetRevision") || !support.hasNonNull(args, "remotePath")) {
-                throw new RequestRefusedException(RequestErrorCode.FILE_ACTION_INPUT_REQUIRED);
-            }
-            TargetId targetId = support.parseTargetId(support.requireString(args, "target", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
-            TargetRevision expectedRev = support.parseRevision(support.requireString(args, "expectedTargetRevision", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
-            ResolvedTarget resolved = currentTargets.requireAt(targetId, expectedRev);
-            RemotePath remotePath = directTransfers.parseRemotePath(resolved, support.requireString(args, "remotePath", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
-            OverwriteMode overwrite = support.optBoolean(args, "overwrite", true) ? OverwriteMode.REPLACE : OverwriteMode.FAIL_IF_EXISTS;
-            Elevation elevation = support.optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
-            StagedActionKind kind = "move".equals(action) ? StagedActionKind.MOVE : StagedActionKind.COPY;
-            FilesActionWire wireAction = "move".equals(action) ? FilesActionWire.MOVE : FilesActionWire.COPY;
-
-            StagedPlacement placement = stagedFiles.place(new StagedPlacementRequest(
-                callerOwner, uuid, kind, opKeyRaw, resolved, expectedRev, remotePath, overwrite, elevation));
-            if (placement instanceof StagedPlacement.Refused refused) {
-                throw new ArtifactRefusedException(refused.refusal());
-            }
-            StagedPlacement.Placed placed = (StagedPlacement.Placed) placement;
-            StagedFileView view = stagedFiles.stat(callerOwner, uuid);
-            Operation op = journal.find(placed.operation()).orElse(null);
-            return presenter.presentFilesData(wireAction, uuid.text(), view, op);
+                case COPY -> placeStagedFile(callerOwner, uuid, opKeyRaw, args, StagedActionKind.COPY, FilesActionWire.COPY);
+                case MOVE -> placeStagedFile(callerOwner, uuid, opKeyRaw, args, StagedActionKind.MOVE, FilesActionWire.MOVE);
+            };
         });
+    }
+
+    private FilesData placeStagedFile(
+        OwnerId callerOwner,
+        ArtifactUuid uuid,
+        String opKeyRaw,
+        Map<String, Object> args,
+        StagedActionKind kind,
+        FilesActionWire wireAction
+    ) {
+        requireAllowedKeys(args, FILES_PLACE);
+        if (!support.hasNonNull(args, "target") || !support.hasNonNull(args, "expectedTargetRevision") || !support.hasNonNull(args, "remotePath")) {
+            throw new RequestRefusedException(RequestErrorCode.FILE_ACTION_INPUT_REQUIRED);
+        }
+        TargetId targetId = support.parseTargetId(support.requireString(args, "target", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
+        TargetRevision expectedRev = support.parseRevision(support.requireString(args, "expectedTargetRevision", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
+        ResolvedTarget resolved = currentTargets.requireAt(targetId, expectedRev);
+        RemotePath remotePath = directTransfers.parseRemotePath(resolved, support.requireString(args, "remotePath", RequestErrorCode.FILE_ACTION_INPUT_REQUIRED));
+        OverwriteMode overwrite = support.optBoolean(args, "overwrite", true) ? OverwriteMode.REPLACE : OverwriteMode.FAIL_IF_EXISTS;
+        Elevation elevation = support.optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
+
+        StagedPlacement placement = stagedFiles.place(new StagedPlacementRequest(
+            callerOwner, uuid, kind, opKeyRaw, resolved, expectedRev, remotePath, overwrite, elevation));
+        if (placement instanceof StagedPlacement.Refused refused) {
+            throw new ArtifactRefusedException(refused.refusal());
+        }
+        StagedPlacement.Placed placed = (StagedPlacement.Placed) placement;
+        StagedFileView view = stagedFiles.stat(callerOwner, uuid);
+        Operation op = journal.find(placed.operation()).orElse(null);
+        return presenter.presentFilesData(wireAction, uuid.text(), view, op);
+    }
+
+    private static FilesActionWire parseAction(String raw) {
+        for (FilesActionWire candidate : FilesActionWire.values()) {
+            if (candidate.wire().equals(raw)) {
+                return candidate;
+            }
+        }
+        throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+    }
+
+    private static void requireAllowedKeys(Map<String, Object> args, Set<String> allowed) {
+        for (String key : args.keySet()) {
+            if (!allowed.contains(key)) {
+                throw new RequestRefusedException(RequestErrorCode.FILE_ACTION_INPUT_CONFLICT);
+            }
+        }
     }
 }

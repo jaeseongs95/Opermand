@@ -42,7 +42,7 @@ public class AdminApiConfiguration {
             CURRENT_VERSION,
             null,
             false,
-            "unavailable",
+            ReleaseCheckStatus.UNAVAILABLE,
             ReleaseCheckPort.DEFAULT_RELEASE_URL,
             null,
             clock.instant().toEpochMilli()

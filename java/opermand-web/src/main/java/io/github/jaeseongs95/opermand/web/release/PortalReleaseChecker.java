@@ -30,6 +30,7 @@ import tools.jackson.core.json.JsonFactory;
 
 import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 
 /**
  * {@link ReleaseCheckPort} querying the GitHub Releases API over Spring {@link RestClient} with TTL caching and
@@ -105,7 +106,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
         if (inFlight.compareAndSet(null, created)) {
             try {
                 ReleaseStatusView live = fetchLatest(now);
-                if (!"unavailable".equals(live.status())) {
+                if (live.status() != ReleaseCheckStatus.UNAVAILABLE) {
                     cached = new CachedCheck(live, now.plus(cacheTtl));
                 }
                 created.complete(live);
@@ -156,7 +157,9 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
                 return unavailable(now);
             }
             boolean updateAvailable = compareSemver(latest, currentVersion) > 0;
-            String status = updateAvailable ? "update_available" : "up_to_date";
+            ReleaseCheckStatus status = updateAvailable
+                ? ReleaseCheckStatus.UPDATE_AVAILABLE
+                : ReleaseCheckStatus.UP_TO_DATE;
             String releaseUrl = (payload.htmlUrl() != null && payload.htmlUrl().startsWith("https://"))
                 ? payload.htmlUrl()
                 : DEFAULT_RELEASE_URL;
@@ -180,7 +183,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
             currentVersion,
             null,
             false,
-            "unavailable",
+            ReleaseCheckStatus.UNAVAILABLE,
             DEFAULT_RELEASE_URL,
             null,
             now.toEpochMilli()

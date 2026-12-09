@@ -24,6 +24,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-download-link}. */
@@ -76,7 +77,7 @@ public final class UiDownloadLinkMcpTool implements McpTool {
             Map<String, Object> args = support.safeArgs(request);
             OperationId opId = new OperationId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, UiApprovalJobPresenter.SCOPE_DOWNLOAD, opId.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.APPROVAL_DOWNLOAD, opId.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             ArtifactRecord rec;

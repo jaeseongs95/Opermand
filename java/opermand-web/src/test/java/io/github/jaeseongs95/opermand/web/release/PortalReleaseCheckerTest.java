@@ -19,6 +19,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
 
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  *: tests {@link PortalReleaseChecker} over embedded {@link HttpServer} with injected {@link Clock}
@@ -65,7 +68,7 @@ class PortalReleaseCheckerTest {
 
             // First call fetches live
             ReleaseCheckPort.ReleaseStatusView first = checker.check(false);
-            assertThat(first.status()).isEqualTo("update_available");
+            assertThat(first.status()).isEqualTo(ReleaseCheckStatus.UPDATE_AVAILABLE);
             assertThat(first.updateAvailable()).isTrue();
             assertThat(first.currentVersion()).isEqualTo("3.0.0");
             assertThat(first.latestVersion()).isEqualTo("3.1.0");
@@ -82,7 +85,7 @@ class PortalReleaseCheckerTest {
             // refresh=true bypasses cache
             body.set("{\"tag_name\":\"v3.0.0\",\"html_url\":\"http://insecure.example/releases\",\"draft\":false,\"prerelease\":false}");
             ReleaseCheckPort.ReleaseStatusView refreshed = checker.check(true);
-            assertThat(refreshed.status()).isEqualTo("up_to_date");
+            assertThat(refreshed.status()).isEqualTo(ReleaseCheckStatus.UP_TO_DATE);
             assertThat(refreshed.updateAvailable()).isFalse();
             assertThat(refreshed.latestVersion()).isEqualTo("3.0.0");
             assertThat(refreshed.releaseUrl()).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
@@ -92,7 +95,7 @@ class PortalReleaseCheckerTest {
             clock.advance(Duration.ofMinutes(20));
             status.set(503);
             ReleaseCheckPort.ReleaseStatusView failed = checker.check(false);
-            assertThat(failed.status()).isEqualTo("unavailable");
+            assertThat(failed.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
             assertThat(failed.updateAvailable()).isFalse();
             assertThat(failed.latestVersion()).isNull();
             assertThat(requests.get()).isEqualTo(3);
@@ -100,54 +103,54 @@ class PortalReleaseCheckerTest {
             // Draft/prerelease/malformed payloads return unavailable
             status.set(200);
             body.set("{\"tag_name\":\"v4.0.0\",\"draft\":true,\"prerelease\":false}");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             body.set("{\"tag_name\":\"v4.0.0-rc1\",\"draft\":false,\"prerelease\":false}");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             body.set("{broken-json");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             body.set("[]");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             // Empty body, prerelease=true, non-string fields, blank tag_name, uppercase V and prefixless tag, oversized body, invalid currentVersion
             body.set("");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             body.set("{\"tag_name\":\"v4.0.0\",\"draft\":false,\"prerelease\":true}");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             body.set("{\"tag_name\":123,\"html_url\":456,\"published_at\":789}");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             body.set("{\"tag_name\":\"   \",\"html_url\":null,\"published_at\":null}");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             body.set("{\"tag_name\":\"V3.2.0\",\"html_url\":null,\"published_at\":null,\"draft\":false,\"prerelease\":false}");
             ReleaseCheckPort.ReleaseStatusView upperV = checker.check(true);
-            assertThat(upperV.status()).isEqualTo("update_available");
+            assertThat(upperV.status()).isEqualTo(ReleaseCheckStatus.UPDATE_AVAILABLE);
             assertThat(upperV.latestVersion()).isEqualTo("3.2.0");
             assertThat(upperV.releaseUrl()).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
 
             body.set("{\"tag_name\":\"3.0.1\",\"draft\":false,\"prerelease\":false}");
             ReleaseCheckPort.ReleaseStatusView noPrefix = checker.check(true);
-            assertThat(noPrefix.status()).isEqualTo("update_available");
+            assertThat(noPrefix.status()).isEqualTo(ReleaseCheckStatus.UPDATE_AVAILABLE);
             assertThat(noPrefix.latestVersion()).isEqualTo("3.0.1");
 
             body.set("{\"tag_name\":\"v3.2.0\",\"pad\":\"" + "x".repeat(520 * 1024) + "\"}");
-            assertThat(checker.check(true).status()).isEqualTo("unavailable");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
             PortalReleaseChecker badCurrent = new PortalReleaseChecker(RestClient.create(), clock, url, "not-semver", Duration.ofMinutes(1));
             body.set("{\"tag_name\":\"v3.2.0\",\"draft\":false,\"prerelease\":false}");
-            assertThat(badCurrent.check(true).status()).isEqualTo("unavailable");
+            assertThat(badCurrent.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
         } finally {
             server.stop(0);
         }
 
         // Unreachable host -> honest unavailable
         PortalReleaseChecker dead = new PortalReleaseChecker(RestClient.create(), clock, "http://127.0.0.1:1/latest", "3.0.0", Duration.ofMinutes(1));
-        assertThat(dead.check(true).status()).isEqualTo("unavailable");
+        assertThat(dead.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
         // Negative TTL rejected
         assertThatThrownBy(() -> new PortalReleaseChecker(RestClient.create(), clock, "https://example.invalid", "3.0.0", Duration.ofSeconds(-1)))
@@ -232,7 +235,7 @@ class PortalReleaseCheckerTest {
         followerThread.join(5_000L);
         assertThat(followerThread.isAlive()).isFalse();
         assertThat(followerResult.get()).isNotNull();
-        assertThat(followerResult.get().status()).isEqualTo("unavailable");
+        assertThat(followerResult.get().status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
         assertThat(followerResult.get().latestVersion()).isNull();
 
         // 2. Follower interrupted while another request is in-flight preserves interrupt flag and returns unavailable
@@ -259,7 +262,7 @@ class PortalReleaseCheckerTest {
             Thread.currentThread().interrupt();
             try {
                 ReleaseCheckPort.ReleaseStatusView interruptedView = interruptChecker.check(false);
-                assertThat(interruptedView.status()).isEqualTo("unavailable");
+                assertThat(interruptedView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
             } finally {
                 Thread.interrupted();
@@ -268,6 +271,29 @@ class PortalReleaseCheckerTest {
             releaseSecondLeader.countDown();
             holderFuture.handle((ok, err) -> null).get(5, java.util.concurrent.TimeUnit.SECONDS);
         }
+    }
+
+    @Test
+    @DisplayName("ReleaseCheckStatus round-trips wire values, rejects unknown values, and serializes as expected JSON strings")
+    void releaseCheckStatusWireValuesAndJsonSerialization() {
+        JsonMapper mapper = JsonMapper.builder().build();
+        for (ReleaseCheckStatus status : ReleaseCheckStatus.values()) {
+            assertThat(ReleaseCheckStatus.fromWireValue(status.wireValue())).contains(status);
+            ReleaseCheckPort.ReleaseStatusView view = new ReleaseCheckPort.ReleaseStatusView(
+                "4.3.5", "4.4.0", status == ReleaseCheckStatus.UPDATE_AVAILABLE, status, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L
+            );
+            JsonNode tree = mapper.readTree(mapper.writeValueAsString(view));
+            assertThat(tree.path("status").asString()).isEqualTo(status.wireValue());
+        }
+        assertThat(ReleaseCheckStatus.UNAVAILABLE.wireValue()).isEqualTo("unavailable");
+        assertThat(ReleaseCheckStatus.UP_TO_DATE.wireValue()).isEqualTo("up_to_date");
+        assertThat(ReleaseCheckStatus.UPDATE_AVAILABLE.wireValue()).isEqualTo("update_available");
+        assertThat(ReleaseCheckStatus.fromWireValue(null)).isEmpty();
+        assertThat(ReleaseCheckStatus.fromWireValue("")).isEmpty();
+        assertThat(ReleaseCheckStatus.fromWireValue("UNAVAILABLE")).isEmpty();
+        assertThat(ReleaseCheckStatus.fromWireValue("unknown")).isEmpty();
+        assertThatThrownBy(() -> new ReleaseCheckPort.ReleaseStatusView("4.3.5", null, false, null, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L))
+            .isInstanceOf(NullPointerException.class);
     }
 
     private static final class MutableClock extends Clock {

@@ -20,6 +20,7 @@ import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-read-command-output}. */
@@ -74,7 +75,7 @@ public final class UiReadCommandOutputMcpTool implements McpTool {
             OperationId opId = new OperationId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
             String outputId = support.requireString(args, "outputId", RequestErrorCode.INVALID_OPERATION_INPUT);
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, UiApprovalJobPresenter.SCOPE_OUTPUT, opId.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.APPROVAL_OUTPUT, opId.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             Operation op = journal.find(opId).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
