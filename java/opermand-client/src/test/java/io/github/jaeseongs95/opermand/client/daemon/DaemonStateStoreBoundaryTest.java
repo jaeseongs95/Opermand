@@ -123,16 +123,27 @@ class DaemonStateStoreBoundaryTest {
             assertThat(unchanged).isEqualTo(enriched);
 
             // updateWatchProgress with null target and null nextStatus preserves existing values.
-            DaemonStateStore.WatchEntry progress = store.updateWatchProgress(initial.watchId(), null, null, null, 4L, null);
+            DaemonStateStore.WatchEntry progress = store.updateWatchProgress(initial.watchId(), null, null, null, 4L, (WatchState) null);
             assertThat(progress).isNotNull();
             assertThat(progress.target()).isEqualTo("srv-enriched");
             assertThat(progress.status()).isEqualTo("ACTIVE");
             assertThat(progress.lastSeenVersion()).isEqualTo(4L);
+            assertThat(store.updateWatchProgress(initial.watchId(), null, null, null, 4L, (String) null).status())
+                .isEqualTo("ACTIVE");
 
             // Active watch belongs to codex, not claude-code; marking terminal clears active status.
             assertThat(store.hasActiveWatchesForSession("claude-code", SESSION_A)).isFalse();
             assertThat(store.hasActiveWatchesForSession("codex", SESSION_A)).isTrue();
-            store.updateWatchProgress(initial.watchId(), OP_ID_A, null, "srv-enriched", 5L, "TERMINAL_RECORDED");
+            assertThatThrownBy(() -> store.updateWatchProgress(initial.watchId(), OP_ID_A, null, "srv-enriched", 5L, "INVALID_STATUS"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported watch status");
+            assertThatThrownBy(() -> store.reportWakeResult("any-rcpt", (WakeState) null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported wakeState");
+            assertThatThrownBy(() -> store.reportWakeResult("any-rcpt", WakeState.PENDING, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported wakeState");
+            store.updateWatchProgress(initial.watchId(), OP_ID_A, null, "srv-enriched", 5L, WatchState.TERMINAL_RECORDED);
             assertThat(store.hasActiveWatchesForSession("codex", SESSION_A)).isFalse();
         } finally {
             store.close();

@@ -7,12 +7,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.springframework.core.env.Environment;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
@@ -51,17 +53,25 @@ public final class CompletionWaker {
             || receiptId == null || !UUID_PATTERN.matcher(receiptId).matches()) {
             return WakeResult.unavailable("INVALID_WAKE_TARGET");
         }
-        if ("claude-code".equals(host)) {
-            return WakeResult.deferred("CLAUDE_NATIVE_HOOK_WAITING");
+        Optional<HostKind> hostKind = HostKind.fromWireValue(host);
+        if (hostKind.isEmpty()) {
+            return WakeResult.unavailable("HOST_WAKE_UNSUPPORTED");
+        }
+        return wake(hostKind.orElseThrow(), sessionId, receiptId, explicitExecutable);
+    }
+
+    public WakeResult wake(HostKind host, String sessionId, String receiptId, String explicitExecutable) {
+        Objects.requireNonNull(host, "host");
+        if (sessionId == null || !UUID_PATTERN.matcher(sessionId).matches()
+            || receiptId == null || !UUID_PATTERN.matcher(receiptId).matches()) {
+            return WakeResult.unavailable("INVALID_WAKE_TARGET");
         }
         String marker = "[opermand:completion:" + receiptId + "]";
-        if ("codex".equals(host)) {
-            return wakeCodex(sessionId, marker, explicitExecutable);
-        }
-        if ("antigravity".equals(host)) {
-            return wakeAntigravity(sessionId, marker, explicitExecutable);
-        }
-        return WakeResult.unavailable("HOST_WAKE_UNSUPPORTED");
+        return switch (host) {
+            case CLAUDE_CODE -> WakeResult.deferred("CLAUDE_NATIVE_HOOK_WAITING");
+            case CODEX -> wakeCodex(sessionId, marker, explicitExecutable);
+            case ANTIGRAVITY -> wakeAntigravity(sessionId, marker, explicitExecutable);
+        };
     }
 
     private WakeResult wakeAntigravity(String sessionId, String marker, String explicitExecutable) {
@@ -234,21 +244,25 @@ public final class CompletionWaker {
         return value.trim();
     }
 
-    public record WakeResult(String state, String reasonCode) {
+    public record WakeResult(WakeOutcome state, String reasonCode) {
+        public WakeResult {
+            Objects.requireNonNull(state, "state");
+        }
+
         public static WakeResult requested() {
-            return new WakeResult("requested", null);
+            return new WakeResult(WakeOutcome.REQUESTED, null);
         }
 
         public static WakeResult deferred(String reasonCode) {
-            return new WakeResult("deferred", reasonCode);
+            return new WakeResult(WakeOutcome.DEFERRED, reasonCode);
         }
 
         public static WakeResult unavailable(String reasonCode) {
-            return new WakeResult("unavailable", reasonCode);
+            return new WakeResult(WakeOutcome.UNAVAILABLE, reasonCode);
         }
 
         public static WakeResult unknown(String reasonCode) {
-            return new WakeResult("unknown", reasonCode);
+            return new WakeResult(WakeOutcome.UNKNOWN, reasonCode);
         }
     }
 }

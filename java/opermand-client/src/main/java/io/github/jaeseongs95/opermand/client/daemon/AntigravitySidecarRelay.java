@@ -9,7 +9,9 @@ import java.util.regex.Pattern;
 
 import tools.jackson.databind.JsonNode;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
+import io.github.jaeseongs95.opermand.client.watch.WakeOutcome;
 
 /**
  * Pattern S1 privilege-separated Antigravity App Sidecar wake relay ({@code opermand-client relay --host antigravity}).
@@ -66,8 +68,8 @@ public final class AntigravitySidecarRelay {
         long clampedWait = Math.clamp(waitMs, 0L, 25_000L);
         long startNanos = System.nanoTime();
         Optional<JsonNode> replyOpt = ipcClient.send(
-            "claim_wake",
-            Map.of("host", "antigravity", "leaseMs", DEFAULT_LEASE_MS, "waitMs", clampedWait)
+            DaemonIpcCommand.CLAIM_WAKE,
+            Map.of("host", HostKind.ANTIGRAVITY.wireValue(), "leaseMs", DEFAULT_LEASE_MS, "waitMs", clampedWait)
         );
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
         if (replyOpt.isEmpty()) {
@@ -86,16 +88,19 @@ public final class AntigravitySidecarRelay {
         String receipt = reply.path("receipt").asString("");
         int wakeAttempts = reply.path("wakeAttempts").asInt(1);
         if (!UUID_PATTERN.matcher(sessionId).matches() || !UUID_PATTERN.matcher(receipt).matches()) {
-            ipcClient.send("report_wake", Map.of("receipt", receipt, "wakeState", "FAILED", "reason", "INVALID_WAKE_UUID"));
+            ipcClient.send(
+                DaemonIpcCommand.REPORT_WAKE,
+                Map.of("receipt", receipt, "wakeState", WakeState.FAILED.wireValue(), "reason", "INVALID_WAKE_UUID")
+            );
             return new PollOutcome(false, true);
         }
         CompletionWaker.WakeResult result;
         try {
-            result = waker.wake("antigravity", sessionId, receipt, explicitExecutable);
+            result = waker.wake(HostKind.ANTIGRAVITY, sessionId, receipt, explicitExecutable);
         } catch (Throwable err) {
             try {
                 ipcClient.send(
-                    "release_wake",
+                    DaemonIpcCommand.RELEASE_WAKE,
                     Map.of("receipt", receipt, "retryAfterMs", 500L, "reason", err.getClass().getSimpleName())
                 );
             } catch (Throwable releaseErr) {
@@ -103,29 +108,24 @@ public final class AntigravitySidecarRelay {
             }
             throw err;
         }
-        if ("unknown".equals(result.state()) && wakeAttempts < MAX_TRANSIENT_WAKE_ATTEMPTS) {
+        if (result.state() == WakeOutcome.UNKNOWN && wakeAttempts < MAX_TRANSIENT_WAKE_ATTEMPTS) {
             Map<String, Object> releaseReq = new java.util.LinkedHashMap<>();
             releaseReq.put("receipt", receipt);
             releaseReq.put("retryAfterMs", TRANSIENT_WAKE_RETRY_DELAY_MS);
             if (result.reasonCode() != null) {
                 releaseReq.put("reason", result.reasonCode());
             }
-            ipcClient.send("release_wake", releaseReq);
+            ipcClient.send(DaemonIpcCommand.RELEASE_WAKE, releaseReq);
             return new PollOutcome(false, true);
         }
-        String mapped = switch (result.state()) {
-            case "requested" -> "REQUESTED";
-            case "deferred" -> "DEFERRED";
-            case "unavailable" -> "UNAVAILABLE";
-            default -> "FAILED";
-        };
+        WakeState mapped = WakeState.fromDispatchOutcome(result.state());
         Map<String, Object> report = new java.util.LinkedHashMap<>();
         report.put("receipt", receipt);
-        report.put("wakeState", mapped);
+        report.put("wakeState", mapped.wireValue());
         if (result.reasonCode() != null) {
             report.put("reason", result.reasonCode());
         }
-        ipcClient.send("report_wake", report);
+        ipcClient.send(DaemonIpcCommand.REPORT_WAKE, report);
         return new PollOutcome(false, true);
     }
 

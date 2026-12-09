@@ -40,6 +40,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.autostart.AutostartConfig;
 import io.github.jaeseongs95.opermand.client.autostart.ClientAutostartManager;
@@ -49,6 +50,7 @@ import io.github.jaeseongs95.opermand.client.autostart.HookLauncher;
 import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
 import io.github.jaeseongs95.opermand.client.daemon.AntigravitySidecarRelay;
 import io.github.jaeseongs95.opermand.client.daemon.DaemonIpcClient;
+import io.github.jaeseongs95.opermand.client.daemon.DaemonIpcCommand;
 import io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
@@ -89,7 +91,6 @@ public final class ClientCommand {
     );
     private static final java.util.regex.Pattern HEX48_ID = java.util.regex.Pattern.compile("^[a-f0-9]{48}$");
     private static final java.util.regex.Pattern OPERATION_KEY_ID = java.util.regex.Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
-    private static final Set<String> SUPPORTED_HOSTS = Set.of("claude-code", "codex", "antigravity");
     private static final Set<String> ANTIGRAVITY_NON_CONTINUABLE_STOP_REASONS = Set.of(
         "USER_CANCELED",
         "ERROR",
@@ -341,7 +342,8 @@ public final class ClientCommand {
         if (parsed.tokenStdin) {
             throw new IllegalArgumentException("--token-stdin cannot be combined with hook mode stdin");
         }
-        String host = validateHost(parsed.host);
+        HostKind hostKind = validateHost(parsed.host);
+        String host = hostKind.wireValue();
         HookContext context = readHookContext();
         String sessionId = firstNonBlank(parsed.sessionId, context.sessionId);
         String event = firstNonBlank(parsed.event, context.event);
@@ -350,7 +352,7 @@ public final class ClientCommand {
             : null;
         boolean matchedOpermandTool = isOpermandToolName(context.toolName, context.mcpServerName, context.mcpToolName)
             || (routeConfig != null && routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).isPresent());
-        if ("claude-code".equals(host) && "PostToolUse".equals(event)
+        if (hostKind == HostKind.CLAUDE_CODE && "PostToolUse".equals(event)
             && context.toolName != null && !matchedOpermandTool) {
             return 0;
         }
@@ -384,7 +386,7 @@ public final class ClientCommand {
             } finally {
                 releaseWaiterSlot(waiterSlot);
             }
-            if ("claude-code".equals(host) && !pending.isEmpty()) {
+            if (hostKind == HostKind.CLAUDE_CODE && !pending.isEmpty()) {
                 Map<String, Object> wake = new LinkedHashMap<>();
                 wake.put("notice", "[Opermand completion notice]");
                 wake.put("host", host);
@@ -401,7 +403,7 @@ public final class ClientCommand {
                 .orElseGet(() -> inbox.listPending(host, sessionId));
         }
 
-        if ("antigravity".equals(host)) {
+        if (hostKind == HostKind.ANTIGRAVITY) {
             writeAntigravityHookOutput(event, context.stopBlocked(), pending);
             return 0;
         }
@@ -492,7 +494,7 @@ public final class ClientCommand {
             record.put("host", host);
             record.put("sessionId", sessionId);
             record.put("requestId", requestId);
-            record.put("state", wakeResult.state());
+            record.put("state", wakeResult.state().wireValue());
             if (wakeResult.reasonCode() != null) {
                 record.put("reasonCode", wakeResult.reasonCode());
             }
@@ -873,7 +875,7 @@ public final class ClientCommand {
             Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
             SafeFilesystem fs = new SafeFilesystem();
             DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
-            Optional<JsonNode> status = ipcClient.send("status", Map.of());
+            Optional<JsonNode> status = ipcClient.send(DaemonIpcCommand.STATUS, Map.of());
             if (status.isPresent() && status.orElseThrow().path("ok").asBoolean(false)) {
                 return;
             }
@@ -926,7 +928,7 @@ public final class ClientCommand {
         report.put("ok", true);
         report.put("inbox", inboxPath.toString());
         if (parsed.host != null) {
-            report.put("host", validateHost(parsed.host));
+            report.put("host", validateHost(parsed.host).wireValue());
         }
         if (normalizedOrigin != null) {
             report.put("origin", normalizedOrigin);
@@ -954,7 +956,7 @@ public final class ClientCommand {
             report.put("cloudflaredConfigured", true);
         }
         Path stateDir = resolveStateDir(parsed, inboxPath);
-        Optional<JsonNode> daemonStatus = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem()).send("status", Map.of());
+        Optional<JsonNode> daemonStatus = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem()).send(DaemonIpcCommand.STATUS, Map.of());
         if (daemonStatus.isPresent() && daemonStatus.orElseThrow().path("ok").asBoolean(false)) {
             JsonNode ds = daemonStatus.orElseThrow();
             report.put("daemonRunning", true);
@@ -975,7 +977,7 @@ public final class ClientCommand {
         if (parsed.stop) {
             SafeFilesystem fs = new SafeFilesystem();
             DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
-            Optional<JsonNode> stopped = ipcClient.send("shutdown", Map.of());
+            Optional<JsonNode> stopped = ipcClient.send(DaemonIpcCommand.SHUTDOWN, Map.of());
             boolean wasRunning = stopped.isPresent() && stopped.orElseThrow().path("ok").asBoolean(false);
             if (!wasRunning) {
                 out.println(writeJson(Map.of("ok", true, "stopped", false, "stateDir", stateDir.toString())));
@@ -1039,9 +1041,9 @@ public final class ClientCommand {
     }
 
     private int runRelay(ParsedArgs parsed) {
-        String host = validateHost(parsed.host != null ? parsed.host : "antigravity");
-        if (!"antigravity".equals(host)) {
-            throw new IllegalArgumentException("relay currently supports --host antigravity only");
+        HostKind host = parsed.host != null ? validateHost(parsed.host) : HostKind.ANTIGRAVITY;
+        if (host != HostKind.ANTIGRAVITY) {
+            throw new IllegalArgumentException("relay currently supports --host " + HostKind.ANTIGRAVITY.wireValue() + " only");
         }
         Path inboxPath = resolveInboxPath(parsed.inbox);
         Path stateDir = resolveStateDir(parsed, inboxPath);
@@ -1104,7 +1106,7 @@ public final class ClientCommand {
         long startNanos = nanoClock.getAsLong();
         long selfPid = ProcessHandle.current().pid();
         while (true) {
-            boolean ipcDown = ipcClient.send("status", Map.of()).isEmpty();
+            boolean ipcDown = ipcClient.send(DaemonIpcCommand.STATUS, Map.of()).isEmpty();
             boolean processGone = daemonPid <= 0L
                 || daemonPid == selfPid
                 || !ProcessHandle.of(daemonPid).map(ProcessHandle::isAlive).orElse(false);
@@ -1180,7 +1182,7 @@ public final class ClientCommand {
         if (op.targetId() != null && !op.targetId().isBlank()) {
             payload.put("target", op.targetId());
         }
-        Optional<JsonNode> reply = ipcClient.send("register_watch", payload);
+        Optional<JsonNode> reply = ipcClient.send(DaemonIpcCommand.REGISTER_WATCH, payload);
         return reply.isPresent() && reply.orElseThrow().path("ok").asBoolean(false);
     }
 
@@ -1212,7 +1214,7 @@ public final class ClientCommand {
             req.put("sessionId", sessionId);
             req.put("afterSeq", afterSeq);
             req.put("timeoutMs", sliceMs);
-            Optional<JsonNode> reply = ipcClient.send("wait_next", req);
+            Optional<JsonNode> reply = ipcClient.send(DaemonIpcCommand.WAIT_NEXT, req);
             if (reply.isEmpty() || !reply.orElseThrow().path("ok").asBoolean(false)) {
                 return Optional.empty();
             }
@@ -1253,7 +1255,7 @@ public final class ClientCommand {
         req.put("host", host);
         req.put("sessionId", sessionId);
         req.put("afterSeq", 0L);
-        Optional<JsonNode> reply = ipcClient.send("list_pending", req);
+        Optional<JsonNode> reply = ipcClient.send(DaemonIpcCommand.LIST_PENDING, req);
         if (reply.isEmpty() || !reply.orElseThrow().path("ok").asBoolean(false)) {
             return Optional.empty();
         }
@@ -1373,7 +1375,7 @@ public final class ClientCommand {
 
     private int runRecord(ParsedArgs parsed) {
         CompletionInbox inbox = openInbox(parsed.inbox);
-        String host = validateHost(requireOption(parsed.host, "--host"));
+        String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
         String sessionId = requireOption(parsed.sessionId, "--session");
         String requestId = requireOption(parsed.requestId, "--request-id");
         String receipt = firstNonBlank(parsed.receipt, UUID.randomUUID().toString());
@@ -1411,7 +1413,7 @@ public final class ClientCommand {
             Path lockPath = CompletionInbox.validateSafePath(parsed.watcherLock.trim());
             Optional<HookLauncher.WatcherLock> acquired = HookLauncher.tryAcquireWatcherAliveLock(lockPath);
             if (acquired.isEmpty()) {
-                String host = validateHost(requireOption(parsed.host, "--host"));
+                String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
                 String sessionId = requireOption(parsed.sessionId, "--session");
                 out.println(writeJson(Map.of("mode", "server", "alreadyWatching", true, "host", host, "sessionId", sessionId)));
                 return 0;
@@ -1432,7 +1434,8 @@ public final class ClientCommand {
         if (requestId == null && operationKey == null) {
             throw new IllegalArgumentException("Missing required option: <requestId> or --operation-key");
         }
-        String host = validateHost(requireOption(parsed.host, "--host"));
+        HostKind hostKind = validateHost(requireOption(parsed.host, "--host"));
+        String host = hostKind.wireValue();
         String sessionId = requireOption(parsed.sessionId, "--session");
         CompletionInbox inbox = openInbox(parsed.inbox);
 
@@ -1489,7 +1492,7 @@ public final class ClientCommand {
             CompletionWaker.WakeResult wakeResult = null;
             if (outcome.reachedTerminal() && outcome.notice() != null) {
                 CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
-                wakeResult = waker.wake(host, sessionId, outcome.notice().receipt(), parsed.wakeExecutable);
+                wakeResult = waker.wake(hostKind, sessionId, outcome.notice().receipt(), parsed.wakeExecutable);
                 recordLastWakeStatus(inbox, host, sessionId, outcome.notice().requestId(), wakeResult);
             }
             List<CompletionNotice> pending = inbox.listPending(host, sessionId);
@@ -1508,7 +1511,7 @@ public final class ClientCommand {
             }
             if (wakeResult != null) {
                 Map<String, Object> wakeMap = new LinkedHashMap<>();
-                wakeMap.put("state", wakeResult.state());
+                wakeMap.put("state", wakeResult.state().wireValue());
                 if (wakeResult.reasonCode() != null) {
                     wakeMap.put("reasonCode", wakeResult.reasonCode());
                 }
@@ -1556,7 +1559,7 @@ public final class ClientCommand {
 
     private int runAck(ParsedArgs parsed) {
         CompletionInbox inbox = openInbox(parsed.inbox);
-        String host = validateHost(requireOption(parsed.host, "--host"));
+        String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
         String sessionId = requireOption(parsed.sessionId, "--session");
         String receipt = requireOption(parsed.receipt, "--receipt");
         String claim = requireOption(parsed.claim, "--claim");
@@ -1568,7 +1571,7 @@ public final class ClientCommand {
         req.put("sessionId", sessionId);
         req.put("receipt", receipt);
         req.put("claim", claim);
-        Optional<JsonNode> daemonAck = ipcClient.send("ack", req);
+        Optional<JsonNode> daemonAck = ipcClient.send(DaemonIpcCommand.ACK, req);
         if (daemonAck.isPresent() && daemonAck.orElseThrow().path("ok").asBoolean(false)) {
             JsonNode ackNode = daemonAck.orElseThrow();
             try {
@@ -2126,11 +2129,8 @@ public final class ClientCommand {
         return resolveOptionalToken(parsed);
     }
 
-    private static String validateHost(String host) {
-        if (host == null || !SUPPORTED_HOSTS.contains(host)) {
-            throw new IllegalArgumentException("Unsupported hook host: " + host);
-        }
-        return host;
+    private static HostKind validateHost(String host) {
+        return HostKind.requireWireValue(host, "Unsupported hook host");
     }
 
     private static String requireOption(String value, String flagName) {

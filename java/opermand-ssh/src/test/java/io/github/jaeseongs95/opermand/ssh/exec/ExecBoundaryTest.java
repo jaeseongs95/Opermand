@@ -9,13 +9,11 @@ import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
-import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
 import io.github.jaeseongs95.opermand.app.remote.RemoteStopPolicy;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
-import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
@@ -44,7 +42,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -64,6 +61,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.future.DefaultOpenFuture;
@@ -576,36 +575,129 @@ class ExecBoundaryTest {
     @Test
     @DisplayName("Single-permit ProcessTreeKill waits past forceClose when main channel ignores signals and runs remote cleanup")
     void singlePermitProcessTreeKillWaitsPastForceCloseAndRunsCleanup() throws Exception {
-        SshSettings singlePermit = new SshSettings(
-            Duration.ofSeconds(10), SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_HEARTBEAT_NO_REPLY_MAX,
-            SshSettings.DEFAULT_IDLE_PROBE_AFTER, SshSettings.DEFAULT_EXEC_REPLY_TIMEOUT, 1,
-            SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.TOFU, Path.of("unused-known-hosts"));
+        Duration grace = Duration.ofMillis(200);
+        Duration holdPastGrace = Duration.ofMillis(450);
+        CountDownLatch firstOutput = new CountDownLatch(1);
+        CountDownLatch ioTasksSubmitted = new CountDownLatch(3);
+        CountDownLatch preCancelTimers = new CountDownLatch(2);
+        CountDownLatch killTaskStarted = new CountDownLatch(1);
+        AtomicBoolean cancelRequested = new AtomicBoolean();
+        AtomicInteger postCancelTimers = new AtomicInteger();
+        AtomicBoolean forceCloseHeldPastGrace = new AtomicBoolean();
+        AtomicReference<Thread> killThread = new AtomicReference<>();
+        var virtualExec = Executors.newVirtualThreadPerTaskExecutor();
+        ThreadPoolTaskScheduler delegateScheduler = new ThreadPoolTaskScheduler();
+        delegateScheduler.setPoolSize(4);
+        delegateScheduler.setDaemon(true);
+        delegateScheduler.initialize();
         try (EmbeddedSshServer server = EmbeddedSshServer.builder()
             .password("u", "p")
             .script("hang-ignore-signals", ScriptedCommand.printsThenHangs("ready\n"))
             .script("taskkill-tree", ScriptedCommand.exits(0, "", ""))
             .start();
-             AdapterFixture adapter = AdapterFixture.start(singlePermit)) {
-            adapter.profiles().put("target", AdapterFixture.profileFor(server, "u"));
-            adapter.credentials().password("target", "p");
-
-            CancelSource cancel = new CancelSource();
-            RemoteTarget target = new RemoteTarget(TARGET.id(), TARGET.revision(), new ProfileAlias("target"), AccessMode.READ_WRITE);
+             SshTestClient client = SshTestClient.startAcceptingAnyHostKey();
+             ClientSession session = client.open(server, "u", "p")) {
+            TestChannelLeases.Handle leaseHandle = TestChannelLeases.create(session, false, 1, 1, Clock.systemUTC());
             RemoteExecution exec = new RemoteExecution(
-                target,
+                TARGET,
                 new PreparedCommand("hang-ignore-signals", StdinBytes.none(), CommandKind.COMMAND),
-                new ExecutionLimits(Duration.ofSeconds(10), Duration.ofMillis(120), DataSize.ofKilobytes(64)),
+                new ExecutionLimits(Duration.ofSeconds(10), grace, DataSize.ofKilobytes(64)),
                 ExecReply.AWAITED,
                 new RemoteStopPolicy.ProcessTreeKill(new PreparedCommand("taskkill-tree", StdinBytes.none(), CommandKind.COMMAND)));
 
-            var report = adapter.executor().run(exec, frame -> {
-                cancel.cancel();
-                return new SinkResult.Accepted();
-            }, new ExecutionControl(cancel, () -> { }));
+            TaskExecutor trackingExecutor = task -> {
+                if (!cancelRequested.get()) {
+                    ioTasksSubmitted.countDown();
+                    virtualExec.execute(task);
+                    return;
+                }
+                virtualExec.execute(() -> {
+                    if (killThread.compareAndSet(null, Thread.currentThread())) {
+                        killTaskStarted.countDown();
+                    }
+                    task.run();
+                });
+            };
+            TaskScheduler gatingScheduler = new TaskScheduler() {
+                @Override
+                public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                    if (!cancelRequested.get()) {
+                        preCancelTimers.countDown();
+                        return delegateScheduler.schedule(task, startTime);
+                    }
+                    // 3rd post-cancel timer is forceClose(grace); hold it past grace after cleanup enters awaitMainChannelClosed.
+                    if (postCancelTimers.incrementAndGet() == 3) {
+                        return delegateScheduler.schedule(() -> {
+                            try {
+                                if (killTaskStarted.await(5, TimeUnit.SECONDS)) {
+                                    Thread worker = killThread.get();
+                                    long pollDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                                    while (worker != null
+                                            && worker.getState() != Thread.State.TIMED_WAITING
+                                            && worker.getState() != Thread.State.TERMINATED
+                                            && System.nanoTime() < pollDeadline) {
+                                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                                    }
+                                    long releaseAt = System.nanoTime() + holdPastGrace.toNanos();
+                                    while (System.nanoTime() < releaseAt && !Thread.currentThread().isInterrupted()) {
+                                        long remaining = releaseAt - System.nanoTime();
+                                        if (remaining > 0) {
+                                            LockSupport.parkNanos(remaining);
+                                        }
+                                    }
+                                    forceCloseHeldPastGrace.set(true);
+                                }
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            task.run();
+                        }, Instant.now());
+                    }
+                    return delegateScheduler.schedule(task, startTime);
+                }
 
-            assertThat(report.outcome().reason()).isEqualTo(ExecutionReason.CANCEL);
-            assertThat(report.outcome().cleanup()).isEqualTo(CleanupState.COMPLETE);
+                @Override public ScheduledFuture<?> schedule(Runnable task, org.springframework.scheduling.Trigger trigger) { return delegateScheduler.schedule(task, trigger); }
+                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, Duration period) { return delegateScheduler.scheduleAtFixedRate(task, startTime, period); }
+                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Duration period) { return delegateScheduler.scheduleAtFixedRate(task, period); }
+                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, startTime, delay); }
+                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, delay); }
+            };
+
+            CancelSource cancel = new CancelSource();
+            ExecSupervisor sup = new ExecSupervisor(
+                exec,
+                frame -> {
+                    firstOutput.countDown();
+                    return new SinkResult.Accepted();
+                },
+                new ExecutionControl(cancel, () -> { }),
+                leaseHandle.lease(),
+                new TimelineRecorder(Clock.systemUTC()),
+                gatingScheduler,
+                trackingExecutor,
+                Clock.systemUTC(),
+                new ChannelSignals(),
+                AdapterFixture.defaultSettings(),
+                new ExecOutcomes());
+
+            CompletableFuture<ExecutionOutcome> running = CompletableFuture.supplyAsync(sup::run, virtualExec);
+            assertThat(firstOutput.await(10, TimeUnit.SECONDS)).as("initial output arrived").isTrue();
+            assertThat(ioTasksSubmitted.await(10, TimeUnit.SECONDS)).as("main I/O tasks submitted").isTrue();
+            assertThat(preCancelTimers.await(10, TimeUnit.SECONDS)).as("pre-cancel timers scheduled").isTrue();
+
+            cancelRequested.set(true);
+            cancel.cancel();
+
+            ExecutionOutcome outcome = running.get(15, TimeUnit.SECONDS);
+            assertThat(forceCloseHeldPastGrace.get()).as("forceClose was deterministically held past stopGrace").isTrue();
+            assertThat(outcome.reason()).isEqualTo(ExecutionReason.CANCEL);
+            assertThat(outcome.cleanup()).isEqualTo(CleanupState.COMPLETE);
+            assertThat(sup.isProcessTreeCleanupConfirmed()).isTrue();
             assertThat(server.startedCommands().snapshot()).contains("hang-ignore-signals", "taskkill-tree");
+        } finally {
+            delegateScheduler.shutdown();
+            virtualExec.shutdownNow();
+            virtualExec.awaitTermination(5, TimeUnit.SECONDS);
         }
     }
 

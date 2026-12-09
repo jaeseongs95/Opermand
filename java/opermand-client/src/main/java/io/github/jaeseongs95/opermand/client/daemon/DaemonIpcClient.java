@@ -45,6 +45,12 @@ public final class DaemonIpcClient {
         this.readTimeoutBufferMs = Math.clamp(readTimeoutBufferMs, 50L, 30_000L);
     }
 
+    /** Sends a typed authenticated IPC command to the running daemon; returns empty if no daemon is reachable. */
+    public Optional<JsonNode> send(DaemonIpcCommand command, Map<String, Object> fields) {
+        Objects.requireNonNull(command, "command");
+        return send(command.wireValue(), fields);
+    }
+
     /** Sends an authenticated IPC command to the running daemon; returns empty if no daemon is reachable. */
     public Optional<JsonNode> send(String command, Map<String, Object> fields) {
         Objects.requireNonNull(command, "command");
