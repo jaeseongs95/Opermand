@@ -27,6 +27,7 @@ public final class OAuthUriPolicy {
     private static final String SCHEME_HTTPS = "https";
     private static final String SCHEME_HTTP = "http";
     private static final String WILDCARD_SUFFIX = "/*";
+    private static final String LABEL_REDIRECT_URI = "Redirect URI";
 
     public void validateRedirectUriForRegistration(String rawUri, OAuthRegistrationKind registrationKind) {
         if (rawUri == null || rawUri.isBlank() || rawUri.length() > 2000) {
@@ -39,11 +40,11 @@ public final class OAuthUriPolicy {
         }
         String parseTarget = wildcard ? rawUri.substring(0, rawUri.length() - 1) + "wildcard" : rawUri;
         URI uri = parseStrictUri(parseTarget);
-        rejectUserInfoOrFragment(uri, "Redirect URI");
-        rejectUnsafePathSegments(uri.getRawPath(), "Redirect URI");
+        rejectUserInfoOrFragment(uri, LABEL_REDIRECT_URI);
+        rejectUnsafePathSegments(uri.getRawPath(), LABEL_REDIRECT_URI);
 
         String scheme = lower(uri.getScheme());
-        String host = requireHost(uri, "Redirect URI");
+        String host = requireHost(uri, LABEL_REDIRECT_URI);
         if (SCHEME_HTTPS.equals(scheme)) {
             if (wildcard) {
                 validateHttpsWildcardPrefix(rawUri, uri);

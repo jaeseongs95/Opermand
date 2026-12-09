@@ -70,6 +70,15 @@ class OAuthStoreIntegrationTest {
             .isInstanceOf(UnsafeStorageException.class);
         Files.deleteIfExists(linkFile);
 
+        // Corrupted key file formats (missing newline, 3 lines, empty line) must be refused
+        Path badKey = keyDir.resolve("ok_bad_fmt.ed25519");
+        for (String badContent : List.of("singlelineonly", "line1\nline2\nline3", "   \nline2", "line1\n   ")) {
+            Files.writeString(badKey, badContent);
+            Files.setPosixFilePermissions(badKey, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+            assertThatThrownBy(() -> store.loadAllKeys(keyDir)).isInstanceOf(UnsafeStorageException.class);
+        }
+        Files.deleteIfExists(badKey);
+
         // Delete existing key file cleanly
         store.deleteKeyFileIfExists(keyDir, keyId);
         assertThat(Files.exists(keyDir.resolve(keyId.value() + ".ed25519"))).isFalse();

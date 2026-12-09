@@ -80,7 +80,7 @@ Configure the six terminal-only security-boundary variables in `/etc/opermand/op
 BRIDGE_OAUTH_ENABLED=true
 BRIDGE_OAUTH_PUBLIC_URL=https://mcp.example.com/mcp
 BRIDGE_OAUTH_AUTHORIZATION_URL=https://approve.example.com/oauth/authorize
-BRIDGE_OAUTH_KEY_DIR=/var/lib/opermand/oauth-keys
+BRIDGE_OAUTH_KEY_DIRECTORY=/var/lib/opermand/oauth-keys
 BRIDGE_ADMIN_OAUTH_ENABLED=true
 BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL=https://mcp.example.com/mcp
 ```

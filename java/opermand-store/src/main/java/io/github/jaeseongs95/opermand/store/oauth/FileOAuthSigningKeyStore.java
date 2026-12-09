@@ -43,6 +43,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
 
     private static final String KEY_EXTENSION = ".ed25519";
+    private static final String CORRUPTED_KEY_FORMAT = "corrupted Ed25519 key file format";
     private static final String ED25519_ALGORITHM = "Ed25519";
     private static final int MAX_KEY_FILE_BYTES = 16_384;
     private static final byte[] ED25519_X509_PREFIX = new byte[] {
@@ -226,44 +227,46 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
     }
 
     private static byte[][] splitTwoLines(byte[] raw, Path file) {
-        int start = 0;
-        int end = raw.length;
-        while (start < end && isWhitespace(raw[start])) {
-            start++;
-        }
-        while (end > start && isWhitespace(raw[end - 1])) {
-            end--;
-        }
-        int newline = -1;
-        for (int i = start; i < end; i++) {
-            if (raw[i] == '\n' || raw[i] == '\r') {
-                newline = i;
-                break;
-            }
-        }
+        int start = skipWhitespaceForward(raw, 0, raw.length);
+        int end = skipWhitespaceBackward(raw, start, raw.length);
+        int newline = findNewline(raw, start, end);
         if (newline < 0) {
-            throw new UnsafeStorageException(file.toString(), "corrupted Ed25519 key file format");
+            throw new UnsafeStorageException(file.toString(), CORRUPTED_KEY_FORMAT);
         }
-        int line0End = newline;
-        while (line0End > start && isWhitespace(raw[line0End - 1])) {
-            line0End--;
-        }
-        int line1Start = newline + 1;
-        while (line1Start < end && isWhitespace(raw[line1Start])) {
-            line1Start++;
-        }
-        for (int i = line1Start; i < end; i++) {
-            if (raw[i] == '\n' || raw[i] == '\r') {
-                throw new UnsafeStorageException(file.toString(), "corrupted Ed25519 key file format");
-            }
-        }
-        if (line0End <= start || end <= line1Start) {
-            throw new UnsafeStorageException(file.toString(), "corrupted Ed25519 key file format");
+        int line0End = skipWhitespaceBackward(raw, start, newline);
+        int line1Start = skipWhitespaceForward(raw, newline + 1, end);
+        if (findNewline(raw, line1Start, end) >= 0 || line0End <= start || end <= line1Start) {
+            throw new UnsafeStorageException(file.toString(), CORRUPTED_KEY_FORMAT);
         }
         return new byte[][] {
             Arrays.copyOfRange(raw, start, line0End),
             Arrays.copyOfRange(raw, line1Start, end)
         };
+    }
+
+    private static int skipWhitespaceForward(byte[] raw, int from, int to) {
+        int i = from;
+        while (i < to && isWhitespace(raw[i])) {
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipWhitespaceBackward(byte[] raw, int from, int to) {
+        int i = to;
+        while (i > from && isWhitespace(raw[i - 1])) {
+            i--;
+        }
+        return i;
+    }
+
+    private static int findNewline(byte[] raw, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (raw[i] == '\n' || raw[i] == '\r') {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static boolean isWhitespace(byte b) {

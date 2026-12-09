@@ -275,3 +275,140 @@ test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', 
   await renderOAuthView(root, {});
   assert.equal(fetchedClients, false, 'should not fetch clients when admin OAuth is disabled');
 });
+
+test('renderOAuthView step-up reauth automatically retries consent POST without lock deadlock', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-4');
+  let consentPostCount = 0;
+  let reauthCount = 0;
+  let assignedUrl = null;
+  globalThis.location = { assign: url => { assignedUrl = url; } };
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+    if (url === '/api/oauth/consent/current' && method === 'GET') {
+      return jsonResponse({
+        pending: true,
+        clientId: 'oc_stepup_1',
+        clientName: 'StepUp Client',
+        registrationKind: 'MANUAL',
+        redirectUri: 'http://127.0.0.1:4567/cb',
+        redirectHost: '127.0.0.1',
+        resourceUri: 'https://mcp.example/mcp',
+        scopes: ['mcp:tools'],
+        suggestedOwnerId: 'oauth:stepup-1',
+        expiresAt: '2026-12-09T01:00:00Z',
+      });
+    }
+    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
+    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    if (url === '/api/session' && method === 'GET') return jsonResponse({ authenticated: true, mode: 'token' });
+    if (url === '/api/session/reauth' && method === 'POST') {
+      reauthCount += 1;
+      return jsonResponse({ authenticated: true, mode: 'token' });
+    }
+    if (url === '/api/oauth/consent/current' && method === 'POST') {
+      consentPostCount += 1;
+      if (consentPostCount === 1) {
+        return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED', message: 'Step-up required' }, 403);
+      }
+      return jsonResponse({ redirectUrl: 'http://127.0.0.1:4567/cb?code=after_stepup' });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  let cleanupFn = null;
+  await renderOAuthView(root, { registerCleanup: fn => { cleanupFn = fn; }, session: { authenticated: true, mode: 'token' } });
+
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.type === 'button')[0];
+  await approveBtn.click();
+  await flush();
+  await flush();
+
+  // Step-up prompt must be mounted with password input and verify button
+  const tokenInput = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
+  assert.ok(tokenInput, 'step-up token input must be rendered');
+  const stepUpBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('small'));
+  const verifyBtn = stepUpBtns[0];
+  assert.ok(verifyBtn, 'step-up verify button must be rendered');
+
+  tokenInput.value = 'admin-secret-token';
+  await verifyBtn.click();
+  await flush();
+  await flush();
+
+  assert.equal(reauthCount, 1, 'reauth endpoint must be called once');
+  assert.equal(consentPostCount, 2, 'consent POST must be automatically retried after step-up reauth');
+  assert.equal(assignedUrl, 'http://127.0.0.1:4567/cb?code=after_stepup');
+
+  cleanupFn?.();
+});
+
+test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyButton, closePanel, and makeStatusPill', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-5');
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+    if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
+    if (url === '/api/oauth/clients' && method === 'GET') {
+      return jsonResponse({
+        clients: [
+          { clientId: 'oc_act', clientName: 'Active', registrationKind: 'MANUAL', tokenEndpointAuthMethod: 'none', revokedAt: null },
+          { clientId: 'oc_rev', clientName: 'Revoked', registrationKind: 'MANUAL', tokenEndpointAuthMethod: 'none', revokedAt: '2026-12-09T00:00:00Z' },
+        ],
+      });
+    }
+    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys' && method === 'GET') {
+      return jsonResponse({
+        keys: [
+          { keyId: 'ok_1', state: 'ACTIVE', createdAt: '2026-12-09T00:00:00Z' },
+          { keyId: 'ok_2', state: 'VERIFY_ONLY', createdAt: '2026-12-09T00:00:00Z' },
+          { keyId: 'ok_3', state: 'RETIRED', createdAt: '2026-12-09T00:00:00Z' },
+        ],
+      });
+    }
+    if (url === '/api/oauth/clients' && method === 'POST') {
+      return jsonResponse({
+        client: { clientId: 'oc_c', clientName: 'C', registrationKind: 'MANUAL', tokenEndpointAuthMethod: 'client_secret_post', revokedAt: null },
+        clientSecret: 'ocs_copy_me',
+      }, 201);
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  await renderOAuthView(root, {});
+
+  // Empty state for connections must pass { title } so <strong> renders inside .empty-state
+  const emptyStates = root.queryAll(n => n.className === 'empty-state');
+  assert.equal(emptyStates.length, 1);
+  const strongInEmpty = emptyStates[0].queryAll(n => n.tagName === 'STRONG');
+  assert.equal(strongInEmpty.length, 1, 'createEmptyState must receive { title } object');
+  assert.ok(strongInEmpty[0].textContent.length > 0);
+
+  // Status pills must map to ok / warn / danger / neutral classes
+  const pills = root.queryAll(n => n.className.includes('status-pill'));
+  assert.ok(pills.some(p => p.className.includes('status-pill ok')), 'active pill must have ok class');
+  assert.ok(pills.some(p => p.className.includes('status-pill danger')), 'revoked pill must have danger class');
+  assert.ok(pills.some(p => p.className.includes('status-pill warn')), 'VERIFY_ONLY pill must have warn class');
+
+  // Submit client to check secret banner makeCopyButton + t('closePanel')
+  const clientForm = root.queryAll(n => n.tagName === 'FORM')[1];
+  const inputs = clientForm.queryAll(n => n.tagName === 'INPUT');
+  inputs[0].value = 'CopyCheck';
+  inputs[1].value = 'https://a.example/cb';
+  await clientForm.dispatch('submit');
+  await flush();
+
+  const secretSlot = root.queryAll(n => n.className === 'oauth-client-secret-slot')[0];
+  const secretBtns = secretSlot.queryAll(n => n.tagName === 'BUTTON');
+  assert.equal(secretBtns.length, 2, 'copy + close buttons must render');
+  assert.equal(secretBtns[0].className, 'btn secondary small', 'makeCopyButton must preserve default button class');
+  assert.equal(secretBtns[1].textContent, 'Close', 'dismiss button must use t(closePanel)');
+});

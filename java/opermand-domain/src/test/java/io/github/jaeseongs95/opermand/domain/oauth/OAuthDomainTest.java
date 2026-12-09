@@ -50,4 +50,22 @@ class OAuthDomainTest {
         assertThat(OAuthAuthCodeId.random().value()).isNotBlank();
         assertThatThrownBy(() -> new OAuthClientId("bad id!")).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void protocolErrorsRevocationReasonsAndKeyStatesExposeWireValues() {
+        for (OAuthProtocolError err : OAuthProtocolError.values()) {
+            assertThat(err.wire()).isNotBlank();
+            assertThat(err.httpStatus()).isGreaterThanOrEqualTo(400);
+        }
+        assertThat(OAuthRevocationReason.values()).isNotEmpty();
+        assertThat(OAuthKeyState.values()).containsExactlyInAnyOrder(
+            OAuthKeyState.ACTIVE, OAuthKeyState.VERIFY_ONLY, OAuthKeyState.RETIRED
+        );
+        assertThat(OAuthRegistrationKind.values()).isNotEmpty();
+        assertThatThrownBy(() -> new OAuthFamilyId("bad")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new OAuthAuthCodeId("bad")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new OAuthKeyId("bad id")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(OAuthScope.parseSpaceDelimited(null)).isEmpty();
+        assertThat(OAuthScope.parseSpaceDelimited("   ")).isEmpty();
+    }
 }

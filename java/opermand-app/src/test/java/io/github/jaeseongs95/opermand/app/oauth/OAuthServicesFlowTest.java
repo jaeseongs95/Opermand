@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -55,6 +56,9 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import org.springframework.dao.DataIntegrityViolationException;
 
 class OAuthServicesFlowTest {
 
@@ -264,6 +268,199 @@ class OAuthServicesFlowTest {
         assertThat(policyHolder.current()).isEqualTo(updatedPolicy);
     }
 
+
+    @Test
+    void tokensAndAccessTokenCodecRejectMalformedInputs() throws Exception {
+        assertThat(OAuthTokens.constantTimeEquals(null, "a")).isFalse();
+        assertThat(OAuthTokens.constantTimeEquals("a", null)).isFalse();
+        assertThat(OAuthTokens.constantTimeEquals("abc", "abcd")).isFalse();
+        assertThat(OAuthTokens.isValidPkceChallenge(null)).isFalse();
+        assertThat(OAuthTokens.isValidPkceChallenge("short")).isFalse();
+        assertThat(OAuthTokens.verifyPkceS256(null, "x".repeat(43))).isFalse();
+        assertThat(OAuthTokens.verifyPkceS256("short", "x".repeat(43))).isFalse();
+        assertThat(OAuthTokens.verifyPkceS256("a".repeat(129), "x".repeat(43))).isFalse();
+        assertThat(OAuthTokens.verifyPkceS256("bad!char".repeat(8), "x".repeat(43))).isFalse();
+        assertThat(OAuthTokens.verifyPkceS256("a".repeat(43), "b".repeat(43))).isFalse();
+
+        OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(JsonMapper.shared());
+        OAuthKeyRingSnapshot ring = keyRingHolder.current();
+        LoadedSigningKey activeKey = ring.activeKey().orElseThrow();
+        Base64.Encoder b64 = Base64.getUrlEncoder().withoutPadding();
+
+        assertThat(codec.verify(null, ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        assertThat(codec.verify("a".repeat(9000), ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        assertThat(codec.verify("only.two", ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        assertThat(codec.verify("!!!.@@@.###", ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+
+        String notJson = b64.encodeToString("not-json".getBytes(StandardCharsets.UTF_8));
+        assertThat(codec.verify(notJson + "." + notJson + "." + notJson, ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true))
+            .isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+
+        String badAlgHdr = b64.encodeToString("{\"alg\":\"HS256\",\"typ\":\"at+jwt\",\"kid\":\"k1\"}".getBytes(StandardCharsets.UTF_8));
+        String badTypHdr = b64.encodeToString("{\"alg\":\"EdDSA\",\"typ\":\"jwt\",\"kid\":\"k1\"}".getBytes(StandardCharsets.UTF_8));
+        String unknownKidHdr = b64.encodeToString("{\"alg\":\"EdDSA\",\"typ\":\"at+jwt\",\"kid\":\"ok_missing\"}".getBytes(StandardCharsets.UTF_8));
+        String emptyPayload = b64.encodeToString("{}".getBytes(StandardCharsets.UTF_8));
+        String fakeSig = b64.encodeToString(new byte[64]);
+        assertThat(codec.verify(badAlgHdr + "." + emptyPayload + "." + fakeSig, ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        assertThat(codec.verify(badTypHdr + "." + emptyPayload + "." + fakeSig, ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        assertThat(codec.verify(unknownKidHdr + "." + emptyPayload + "." + fakeSig, ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+
+        // Validly signed token with wrong issuer / audience / tampered signature
+        String validJwt = codec.sign(new OAuthAccessTokenCodec.AccessTokenIssueRequest(
+            activeKey, "https://mcp.example", PUBLIC_URL,
+            new OAuthAccessTokenCodec.AccessTokenSubject(new OwnerId("oauth:u1"), new OAuthClientId("oc_client_01"), OAuthFamilyId.random(), Set.of(OAuthScope.MCP_TOOLS)),
+            clock.instant(), clock.instant().plusSeconds(300)
+        ));
+        assertThat(codec.verify(validJwt, ring, "https://other.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        assertThat(codec.verify(validJwt, ring, "https://mcp.example", "https://other.example/mcp", clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        assertThat(codec.verify(validJwt.substring(0, validJwt.length() - 2) + "AA", ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+    }
+
+    @Test
+    void consentServiceCoversValidationDenialAndHandoffBoundaries() throws Exception {
+        DcrResult dcr = tokenService.registerDcrClient("Consent Client", List.of("http://127.0.0.1/cb"), "none");
+        String cid = ((DcrResult.Registered) dcr).clientId();
+        String challenge = pkceChallenge(OAuthTokens.randomOpaqueToken(new SecureRandom(), 32));
+
+        // Validation rejections
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "token", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", challenge, "plain", PUBLIC_URL, "mcp:tools", "s1")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", "short", "S256", PUBLIC_URL, "mcp:tools", "s1")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", challenge, "S256", "https://wrong.example/mcp", "mcp:tools", "s1")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "bad:scope", "s1")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+        assertThat(consentService.createHandoff(new AuthorizeRequest("oc_unknown", "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "https://unregistered.example/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+
+        // Empty/unknown handoff lookups
+        assertThat(consentService.hasPendingHandoff(null)).isFalse();
+        assertThat(consentService.hasPendingHandoff("   ")).isFalse();
+        assertThat(consentService.hasPendingHandoff("unknown-cookie")).isFalse();
+        assertThat(consentService.currentConsent(null)).isEmpty();
+        assertThat(consentService.currentConsent("unknown-cookie")).isEmpty();
+        assertThat(consentService.decideConsent(null, true, "oauth:u1", "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
+
+        // Create handoff with default scopes (null scope) and DENY it
+        HandoffResult created = consentService.createHandoff(new AuthorizeRequest(
+            cid, "http://127.0.0.1:50000/cb", "code", challenge, "S256", PUBLIC_URL, null, "st-deny"
+        ));
+        assertThat(created).isInstanceOf(HandoffResult.Created.class);
+        String cookie = ((HandoffResult.Created) created).rawHandoffToken();
+        assertThat(consentService.hasPendingHandoff(cookie)).isTrue();
+        assertThat(consentService.currentConsent(cookie)).isPresent();
+
+        ConsentDecisionResult denied = consentService.decideConsent(cookie, false, null, "admin");
+        assertThat(denied).isInstanceOf(ConsentDecisionResult.Redirect.class);
+        assertThat(((ConsentDecisionResult.Redirect) denied).redirectUrl()).contains("error=access_denied").contains("state=st-deny");
+        assertThat(consentService.hasPendingHandoff(cookie)).isFalse();
+        assertThat(consentService.currentConsent(cookie)).isEmpty();
+        assertThat(consentService.decideConsent(cookie, false, null, "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
+    }
+
+    @Test
+    void keyAdminAndTokenServiceAndPruneCoverErrorAndFallbackPaths() throws Exception {
+        // KeyAdmin listKeys + retire / forceRetire boundaries
+        List<SigningKeyRow> keys = keyAdminService.listKeys();
+        assertThat(keys).hasSize(1);
+        OAuthKeyId activeId = keys.get(0).keyId();
+
+        assertThatThrownBy(() -> keyAdminService.retireKey(new OAuthKeyId("ok_missing"), "admin")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> keyAdminService.forceRetireKey(new OAuthKeyId("ok_missing"), "admin")).isInstanceOf(IllegalArgumentException.class);
+
+        // Gracefully retire ACTIVE key -> VERIFY_ONLY + replacement ACTIVE key
+        SigningKeyRow retiredRow = keyAdminService.retireKey(activeId, "admin");
+        assertThat(retiredRow.state()).isEqualTo(OAuthKeyState.VERIFY_ONLY);
+        SigningKeyRow replacement = keyAdminService.listKeys().stream()
+            .filter(k -> k.state() == OAuthKeyState.ACTIVE).findFirst().orElseThrow();
+        assertThat(replacement.keyId()).isNotEqualTo(activeId);
+        // Retiring a VERIFY_ONLY key throws IllegalStateException
+        assertThatThrownBy(() -> keyAdminService.retireKey(activeId, "admin")).isInstanceOf(IllegalArgumentException.class);
+        // Force-retire VERIFY_ONLY key -> RETIRED
+        SigningKeyRow forceRetiredVerifyOnly = keyAdminService.forceRetireKey(activeId, "admin");
+        assertThat(forceRetiredVerifyOnly.state()).isEqualTo(OAuthKeyState.RETIRED);
+        // Force-retire ACTIVE replacement key -> RETIRED + new replacement generated
+        SigningKeyRow forceRetiredActive = keyAdminService.forceRetireKey(replacement.keyId(), "admin");
+        assertThat(forceRetiredActive.state()).isEqualTo(OAuthKeyState.RETIRED);
+        assertThat(keyAdminService.listKeys()).hasSizeGreaterThanOrEqualTo(3);
+
+        // TokenService DCR + Exchange rejection branches
+        assertThat(tokenService.registerDcrClient(" ", List.of("http://127.0.0.1/cb"), "none")).isInstanceOf(DcrResult.Registered.class);
+        assertThat(tokenService.registerDcrClient("Bad", List.of(), "none")).isInstanceOf(DcrResult.Rejected.class);
+        assertThat(tokenService.registerDcrClient("Bad", List.of("http://remote.example/cb"), "none")).isInstanceOf(DcrResult.Rejected.class);
+        assertThat(tokenService.registerDcrClient("Bad", List.of("http://127.0.0.1/cb"), "client_secret_basic")).isInstanceOf(DcrResult.Rejected.class);
+
+        assertThat(tokenService.exchangeToken(new TokenRequest("client_credentials", null, null, null, null, PUBLIC_URL, "oc_1", null, OAuthClientAuthMethod.NONE)))
+            .isInstanceOf(TokenExchangeResult.Rejected.class);
+        assertThat(tokenService.exchangeToken(new TokenRequest("authorization_code", "code1", "http://127.0.0.1/cb", "v".repeat(43), null, PUBLIC_URL, "bad client!", null, OAuthClientAuthMethod.NONE)))
+            .isInstanceOf(TokenExchangeResult.Rejected.class);
+        assertThat(tokenService.exchangeToken(new TokenRequest("authorization_code", "code1", "http://127.0.0.1/cb", "v".repeat(43), null, PUBLIC_URL, "oc_missing", null, OAuthClientAuthMethod.NONE)))
+            .isInstanceOf(TokenExchangeResult.Rejected.class);
+        assertThat(tokenService.exchangeToken(new TokenRequest("refresh_token", null, null, null, "ort_missing", PUBLIC_URL, "oc_missing", null, OAuthClientAuthMethod.NONE)))
+            .isInstanceOf(TokenExchangeResult.Rejected.class);
+
+        // Confidential client wrong secret
+        RegisteredClient conf = adminService.registerManualClient("Conf", List.of("https://conf.example/cb"), OAuthClientAuthMethod.CLIENT_SECRET_POST, "admin");
+        assertThat(tokenService.exchangeToken(new TokenRequest(
+            "authorization_code", "code1", "https://conf.example/cb", "v".repeat(43), null, PUBLIC_URL,
+            conf.client().clientId().value(), "wrong-secret", OAuthClientAuthMethod.CLIENT_SECRET_POST
+        ))).isInstanceOf(TokenExchangeResult.Rejected.class);
+        assertThat(tokenService.exchangeToken(new TokenRequest(
+            "authorization_code", "code1", "https://conf.example/cb", "v".repeat(43), null, PUBLIC_URL,
+            conf.client().clientId().value(), null, OAuthClientAuthMethod.NONE
+        ))).isInstanceOf(TokenExchangeResult.Rejected.class);
+
+        // Revoke token edge cases (null/blank/unknown/wrong client)
+        tokenService.revokeToken(null, conf.client().clientId().value(), conf.oneTimeClientSecret(), OAuthClientAuthMethod.CLIENT_SECRET_POST);
+        tokenService.revokeToken("ort_unknown", conf.client().clientId().value(), conf.oneTimeClientSecret(), OAuthClientAuthMethod.CLIENT_SECRET_POST);
+        tokenService.revokeToken("ort_unknown", conf.client().clientId().value(), "wrong-secret", OAuthClientAuthMethod.CLIENT_SECRET_POST);
+
+        // PruneService individual DCR fallback + batch loops
+        OAuthRepository pruningRepo = new InMemoryOAuthRepository() {
+            private boolean rDone, fDone, aDone, cDone;
+            @Override public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) {
+                if (rDone) return List.of();
+                rDone = true;
+                return List.of("h1", "h2");
+            }
+            @Override public int deleteRefreshTokensByHashes(List<String> hashes) { return hashes.size(); }
+            @Override public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) {
+                if (fDone) return List.of();
+                fDone = true;
+                return List.of("of_1");
+            }
+            @Override public int deleteTokenFamiliesByIds(List<String> familyIds) { return familyIds.size(); }
+            @Override public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) {
+                if (aDone) return List.of();
+                aDone = true;
+                return List.of("oa_1");
+            }
+            @Override public int deleteAuthCodesByIds(List<String> ids) { return ids.size(); }
+            @Override public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) {
+                if (cDone) return List.of();
+                cDone = true;
+                return List.of("oc_ok", "oc_fk_conflict");
+            }
+            @Override public int deleteClientById(String clientId) {
+                if ("oc_fk_conflict".equals(clientId)) {
+                    throw new DataIntegrityViolationException("fk still referenced");
+                }
+                return 1;
+            }
+        };
+        OAuthPruneService fallbackPruner = new OAuthPruneService(pruningRepo, settings, keyStore, bootstrapService, txManager, clock);
+        OAuthPruneService.PruneSummary summary = fallbackPruner.pruneOnce(policyHolder.current());
+        assertThat(summary.deletedRefreshTokens()).isEqualTo(2);
+        assertThat(summary.deletedTokenFamilies()).isEqualTo(1);
+        assertThat(summary.deletedAuthCodes()).isEqualTo(1);
+        assertThat(summary.deletedUnusedDcrClients()).isEqualTo(1);
+    }
+
     private static String pkceChallenge(String verifier) throws Exception {
         return Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
@@ -338,7 +535,7 @@ class OAuthServicesFlowTest {
         }
     }
 
-    private static final class InMemoryOAuthRepository implements OAuthRepository {
+    private static class InMemoryOAuthRepository implements OAuthRepository {
         final Map<OAuthClientId, ClientRow> clients = new LinkedHashMap<>();
         final Map<OAuthAuthCodeId, AuthCodeRow> authCodes = new LinkedHashMap<>();
         final Map<OAuthFamilyId, TokenFamilyRow> families = new LinkedHashMap<>();
