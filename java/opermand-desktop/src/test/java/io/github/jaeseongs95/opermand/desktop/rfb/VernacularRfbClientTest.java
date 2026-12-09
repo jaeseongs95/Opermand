@@ -881,6 +881,128 @@ class VernacularRfbClientTest {
         }
     }
 
+    @Test
+    @DisplayName("Delivers tear-free snapshots during concurrent in-place framebuffer updates while preserving zero idle copies")
+    void deliversTearFreeSnapshotsDuringConcurrentUpdatesAndPreservesZeroIdleCopies() throws Exception {
+        // 1. Direct callback concurrency test: in-progress partial mutation on ImageBuffer blocks awaitFrame until onScreenUpdate
+        // captures an isolated copy on the RFB receiver thread, unaffected by immediate subsequent mutations.
+        VernacularRfbClient directClient = new VernacularRfbClient(classifier, RfbSessionOptions.defaults(true));
+        com.shinyhut.vernacular.client.rendering.ImageBuffer buffer =
+            new com.shinyhut.vernacular.client.rendering.ImageBuffer(8, 6, false);
+        buffer.fillRect(0, 0, 8, 6, 0x112233);
+        directClient.onScreenUpdate(buffer);
+        assertThat(directClient.frameCopyCount()).isZero();
+
+        // Simulate RFB receiver starting an in-place update and writing only the top half of the frame
+        directClient.onFramebufferUpdateStart();
+        buffer.fillRect(0, 0, 8, 3, 0xAABBCC);
+
+        AtomicReference<VernacularRfbClient.RawSnapshot> observedRef = new AtomicReference<>();
+        AtomicReference<Throwable> observerError = new AtomicReference<>();
+        CountDownLatch observerDone = new CountDownLatch(1);
+        Thread observerThread = Thread.ofVirtual().start(() -> {
+            try {
+                observedRef.set(directClient.awaitFrame(Duration.ofSeconds(5)));
+            } catch (Throwable ex) {
+                observerError.set(ex);
+            } finally {
+                observerDone.countDown();
+            }
+        });
+
+        awaitCondition(() -> directClient.observeWaiters() == 1);
+        assertThat(observerDone.getCount()).isEqualTo(1L);
+        assertThat(directClient.frameCopyCount()).isZero();
+
+        // Finish writing bottom half and deliver complete frame, then immediately mutate buffer again in-place
+        buffer.fillRect(0, 3, 8, 3, 0xAABBCC);
+        directClient.onScreenUpdate(buffer);
+        buffer.fillRect(0, 0, 8, 6, 0xDDEEFF);
+
+        assertThat(observerDone.await(5, TimeUnit.SECONDS)).isTrue();
+        observerThread.join(2000);
+        assertThat(observerError.get()).isNull();
+        VernacularRfbClient.RawSnapshot snapshot = observedRef.get();
+        assertThat(snapshot).isNotNull();
+        assertThat(snapshot.width()).isEqualTo(8);
+        assertThat(snapshot.height()).isEqualTo(6);
+        for (int pixel : snapshot.pixels()) {
+            assertThat(pixel & 0xFFFFFF).isEqualTo(0xAABBCC);
+        }
+        assertThat(directClient.frameCopyCount()).isEqualTo(1L);
+        assertThat(directClient.observeWaiters()).isZero();
+
+        // 2. Waiter timeout cleans up pendingObserveFuture so subsequent idle updates still perform zero copies
+        VernacularRfbClient timeoutClient = new VernacularRfbClient(classifier, RfbSessionOptions.defaults(true));
+        timeoutClient.onFramebufferUpdateStart();
+        assertThatThrownBy(() -> timeoutClient.awaitFrame(Duration.ofMillis(30)))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TIMEOUT));
+        assertThat(timeoutClient.observeWaiters()).isZero();
+        timeoutClient.onScreenUpdate(buffer);
+        assertThat(timeoutClient.frameCopyCount()).isZero();
+
+        // 3. Live RFB session through GuardedRfbSocket: mid-frame partial pixel delivery holds observer until full frame completes
+        try (ScriptedRfbServer server = new ScriptedRfbServer(8, 6)) {
+            server.start();
+            CountDownLatch sent1 = new CountDownLatch(1);
+            CountDownLatch midSent2 = new CountDownLatch(1);
+            CountDownLatch resume2 = new CountDownLatch(1);
+            CountDownLatch sent2 = new CountDownLatch(1);
+            server.enqueue(new FrameDirective(8, 6, 0x112233, false, sent1, null));
+            server.enqueue(new FrameDirective(8, 6, 0x55AA66, false, sent2, null, midSent2, resume2));
+
+            try (RfbClientPort port = factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                VernacularRfbClient liveClient = (VernacularRfbClient) port;
+                assertThat(sent1.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(midSent2.await(5, TimeUnit.SECONDS)).isTrue();
+                awaitCondition(liveClient::isUpdateInProgress);
+                assertThat(liveClient.frameCopyCount()).isZero();
+
+                AtomicReference<DesktopFrame> liveFrameRef = new AtomicReference<>();
+                AtomicReference<Throwable> liveErrorRef = new AtomicReference<>();
+                CountDownLatch liveDone = new CountDownLatch(1);
+                Thread liveObserver = Thread.ofVirtual().start(() -> {
+                    try {
+                        liveFrameRef.set(liveClient.observe(Duration.ofSeconds(5)));
+                    } catch (Throwable ex) {
+                        liveErrorRef.set(ex);
+                    } finally {
+                        liveDone.countDown();
+                    }
+                });
+                try {
+                    awaitCondition(() -> liveClient.observeWaiters() == 1);
+                    resume2.countDown();
+                    assertThat(sent2.await(5, TimeUnit.SECONDS)).isTrue();
+                    assertThat(liveDone.await(5, TimeUnit.SECONDS)).isTrue();
+                    liveObserver.join(2000);
+                } finally {
+                    resume2.countDown();
+                }
+                assertThat(liveErrorRef.get()).isNull();
+                DesktopFrame liveFrame = liveFrameRef.get();
+                assertThat(liveFrame).isNotNull();
+                BufferedImage img = ImageIO.read(new ByteArrayInputStream(liveFrame.pngBytes()));
+                for (int y = 0; y < img.getHeight(); y++) {
+                    for (int x = 0; x < img.getWidth(); x++) {
+                        assertThat(img.getRGB(x, y) & 0xFFFFFF).isEqualTo(0x55AA66);
+                    }
+                }
+                assertThat(liveClient.frameCopyCount()).isEqualTo(1L);
+            }
+        }
+    }
+
+    private static void awaitCondition(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        Instant deadline = Clock.systemUTC().instant().plusSeconds(5);
+        while (!condition.getAsBoolean() && Clock.systemUTC().instant().isBefore(deadline)) {
+            CountDownLatch pause = new CountDownLatch(1);
+            pause.await(5, TimeUnit.MILLISECONDS);
+        }
+        assertThat(condition.getAsBoolean()).isTrue();
+    }
+
     private static int readPixelRgb(byte[] pngBytes) {
         try {
             BufferedImage img = ImageIO.read(new ByteArrayInputStream(pngBytes));
@@ -911,8 +1033,20 @@ class VernacularRfbClientTest {
         int rgb,
         boolean resize,
         CountDownLatch sentLatch,
-        CountDownLatch nextRequestLatch
+        CountDownLatch nextRequestLatch,
+        CountDownLatch midFrameSentLatch,
+        CountDownLatch resumeFrameLatch
     ) {
+        private FrameDirective(
+            int width,
+            int height,
+            int rgb,
+            boolean resize,
+            CountDownLatch sentLatch,
+            CountDownLatch nextRequestLatch
+        ) {
+            this(width, height, rgb, resize, sentLatch, nextRequestLatch, null, null);
+        }
     }
 
     private static final class KeyEventFaultSocket extends Socket {
@@ -1109,7 +1243,19 @@ class VernacularRfbClientTest {
                             out.writeInt(-223); // DesktopSize
                             out.flush();
                         }
-                        sendRaw(out, directive.width(), directive.height(), directive.rgb(), bpp, bigEndian, rShift, gShift, bShift);
+                        sendRaw(
+                            out,
+                            directive.width(),
+                            directive.height(),
+                            directive.rgb(),
+                            bpp,
+                            bigEndian,
+                            rShift,
+                            gShift,
+                            bShift,
+                            directive.midFrameSentLatch(),
+                            directive.resumeFrameLatch()
+                        );
                         directive.sentLatch().countDown();
                         pendingNextRequestAck = directive.nextRequestLatch();
                     }
@@ -1159,7 +1305,9 @@ class VernacularRfbClientTest {
             boolean bigEndian,
             int rShift,
             int gShift,
-            int bShift
+            int bShift,
+            CountDownLatch midFrameSentLatch,
+            CountDownLatch resumeFrameLatch
         ) throws IOException {
             out.writeByte(0);
             out.writeByte(0);
@@ -1174,10 +1322,24 @@ class VernacularRfbClientTest {
             int b = rgb & 0xFF;
             int pixel = (r << rShift) | (g << gShift) | (b << bShift);
             int bytesPerPixel = Math.max(1, bpp / 8);
-            for (int i = 0; i < w * h; i++) {
+            int totalPixels = w * h;
+            int splitPoint = totalPixels / 2;
+            for (int i = 0; i < totalPixels; i++) {
                 for (int idx = 0; idx < bytesPerPixel; idx++) {
                     int shift = (bigEndian ? (bytesPerPixel - 1 - idx) : idx) * 8;
                     out.writeByte((pixel >>> shift) & 0xFF);
+                }
+                if (midFrameSentLatch != null && i + 1 == splitPoint) {
+                    out.flush();
+                    midFrameSentLatch.countDown();
+                    if (resumeFrameLatch != null) {
+                        try {
+                            resumeFrameLatch.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
                 }
             }
             out.flush();

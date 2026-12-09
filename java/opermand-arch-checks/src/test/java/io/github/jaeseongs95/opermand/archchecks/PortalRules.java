@@ -650,7 +650,7 @@ final class PortalRules {
     /**
      * A-MCP-TOOL: every {@code McpTool} implementation lives in {@code web.mcp.tool}, is {@code final}, and ends with {@code McpTool};
      * only {@code PublicToolDefinitions} and {@code UiToolDefinitions} may construct or build {@code SyncToolSpecification} or {@code AsyncToolSpecification}
-     * so no MCP tool can bypass the per-tool SHA-256 description gate.
+     * (stateful or stateless) so no MCP tool can bypass the per-tool SHA-256 description gate.
      */
     static List<ArchRule> mcpTools(ModuleTable table) {
         String mcpPkg = table.packageOf("web") + ".mcp";
@@ -661,7 +661,11 @@ final class PortalRules {
             "io.modelcontextprotocol.server.McpServerFeatures$SyncToolSpecification",
             "io.modelcontextprotocol.server.McpServerFeatures$SyncToolSpecification$Builder",
             "io.modelcontextprotocol.server.McpServerFeatures$AsyncToolSpecification",
-            "io.modelcontextprotocol.server.McpServerFeatures$AsyncToolSpecification$Builder"
+            "io.modelcontextprotocol.server.McpServerFeatures$AsyncToolSpecification$Builder",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$SyncToolSpecification",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$SyncToolSpecification$Builder",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$AsyncToolSpecification",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$AsyncToolSpecification$Builder"
         );
         return List.of(
             ArchRuleDefinition.classes()

@@ -1378,7 +1378,7 @@ class DesktopSessionCoordinatorTest {
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
 
-        // 5. Session closed concurrently while rfbClientFactory.open() is in flight -> closes client quietly and throws DESKTOP_EXPIRED
+        // 5. Session closed concurrently while rfbClientFactory.open() is in flight -> closes client quietly, throws DESKTOP_CLOSED, and persists CLOSED lease
         AtomicReference<DesktopSessionCoordinator> raceCoordRef = new AtomicReference<>();
         FakeRfbClient lateClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator raceCloseCoord = new DesktopSessionCoordinator(
@@ -1390,10 +1390,13 @@ class DesktopSessionCoordinatorTest {
             classifier, digester, clock, testSettings(tmpDir)
         );
         raceCoordRef.set(raceCloseCoord);
-        assertThatThrownBy(() -> raceCloseCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-race-close-000001")))
+        RequestKey raceCloseKey = new RequestKey("op-race-close-000001");
+        assertThatThrownBy(() -> raceCloseCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), raceCloseKey))
             .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
         assertThat(lateClient.closed).isTrue();
+        assertThat(leaseStore.findByOperationKey(raceCloseKey))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
 
         // 6. Shutdown race between initial check and reserveLiveSlot -> throws DESKTOP_CLOSED
         AtomicReference<DesktopSessionCoordinator> shutdownRaceRef = new AtomicReference<>();
@@ -2716,6 +2719,257 @@ class DesktopSessionCoordinatorTest {
             new DesktopSessionCoordinator.ManagedXvncEndpoint(5940, 40, 75940L, null, "/tmp/.opermand-vnc-shut"),
             "s-after-shut"
         );
+    }
+
+    @Test
+    @DisplayName("openTransport concurrent explicit close classifies DESKTOP_CLOSED with CLOSED lease while concurrent expiration classifies DESKTOP_EXPIRED with EXPIRED lease")
+    void openTransportDistinguishesConcurrentCloseFromExpirationAndPersistsMatchingLeaseState(@TempDir Path tmpDir) throws Exception {
+        ResolvedTarget rfb = resolvedRfbTarget("rfb-open-race", 5901, Toggle.ON);
+
+        // 1. Concurrent explicit close() during openTransport(), even when cleanupFailedOpen() reaches the DB before close()'s own closeQuietly()
+        MutableClock closeClock = new MutableClock(T0);
+        InMemoryLeaseStore backingCloseStore = new InMemoryLeaseStore();
+        AtomicInteger closeRaceExpireCalls = new AtomicInteger();
+        CountDownLatch inOpenTransport = new CountDownLatch(1);
+        CountDownLatch closeDisposedSession = new CountDownLatch(1);
+        CountDownLatch openFinishedCleanup = new CountDownLatch(1);
+        AtomicBoolean delayFirstCloseWrite = new AtomicBoolean(true);
+        DesktopLeaseStore racingCloseStore = new DesktopLeaseStore() {
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return backingCloseStore.findByOperationKey(operationKey);
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                return backingCloseStore.findBySessionId(sessionId);
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                backingCloseStore.insert(record);
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                if (delayFirstCloseWrite.compareAndSet(true, false)) {
+                    // Signal open() to resume right after close() disposed the live session and before close() writes to DB
+                    closeDisposedSession.countDown();
+                    awaitLatch(openFinishedCleanup);
+                }
+                return backingCloseStore.closeIfOpen(sessionId, expectedVersion, closedAt);
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                closeRaceExpireCalls.incrementAndGet();
+                return backingCloseStore.expireIfOpen(sessionId, expectedVersion, expiredAt);
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return backingCloseStore.expireAllOpen(expiredAt);
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return backingCloseStore.listOpen();
+            }
+
+            @Override
+            public long countOpen() {
+                return backingCloseStore.countOpen();
+            }
+        };
+        FakeRfbClient lateCloseClient = new FakeRfbClient(classifier);
+        DesktopSessionCoordinator closeCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(racingCloseStore, digester, closeClock),
+            id -> new TargetLookup.Found(rfb),
+            simpleForwarder(45971),
+            (h, p, o, c) -> {
+                inOpenTransport.countDown();
+                awaitLatch(closeDisposedSession);
+                return lateCloseClient;
+            },
+            new OwnedForwardRegistry(classifier, closeClock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            closeClock,
+            testSettings(tmpDir)
+        );
+        RequestKey closeKey = new RequestKey("op-open-race-close-01");
+        try (ExecutorService exec = Executors.newSingleThreadExecutor()) {
+            try {
+                Future<DesktopFailureException> openResult = exec.submit(() -> {
+                    try {
+                        closeCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), closeKey);
+                        return null;
+                    } catch (DesktopFailureException ex) {
+                        return ex;
+                    } finally {
+                        openFinishedCleanup.countDown();
+                    }
+                });
+                awaitLatch(inOpenTransport);
+                DesktopLeaseRecord inserted = backingCloseStore.findByOperationKey(closeKey).orElseThrow();
+                CloseResult closeResult = closeCoord.close(OWNER_1, inserted.sessionId(), inserted.epoch());
+                assertThat(closeResult.session().state()).isEqualTo("closed");
+
+                DesktopFailureException openEx = openResult.get(5, TimeUnit.SECONDS);
+                assertThat(openEx).isNotNull();
+                assertThat(openEx.errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED);
+                assertThat(lateCloseClient.closed).isTrue();
+                assertThat(closeRaceExpireCalls.get()).isZero();
+                assertThat(backingCloseStore.findByOperationKey(closeKey))
+                    .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+            } finally {
+                closeDisposedSession.countDown();
+                openFinishedCleanup.countDown();
+                closeCoord.closeAll();
+            }
+        }
+
+        // 2. Concurrent closeAll() during openTransport() -> DESKTOP_CLOSED and CLOSED lease with zero expireIfOpen calls
+        MutableClock closeAllClock = new MutableClock(T0);
+        InMemoryLeaseStore backingCloseAllStore = new InMemoryLeaseStore();
+        AtomicInteger closeAllExpireCalls = new AtomicInteger();
+        DesktopLeaseStore countingCloseAllStore = new DesktopLeaseStore() {
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return backingCloseAllStore.findByOperationKey(operationKey);
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                return backingCloseAllStore.findBySessionId(sessionId);
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                backingCloseAllStore.insert(record);
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                return backingCloseAllStore.closeIfOpen(sessionId, expectedVersion, closedAt);
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                closeAllExpireCalls.incrementAndGet();
+                return backingCloseAllStore.expireIfOpen(sessionId, expectedVersion, expiredAt);
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return backingCloseAllStore.expireAllOpen(expiredAt);
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return backingCloseAllStore.listOpen();
+            }
+
+            @Override
+            public long countOpen() {
+                return backingCloseAllStore.countOpen();
+            }
+        };
+        AtomicReference<DesktopSessionCoordinator> closeAllCoordRef = new AtomicReference<>();
+        FakeRfbClient lateCloseAllClient = new FakeRfbClient(classifier);
+        DesktopSessionCoordinator closeAllCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(countingCloseAllStore, digester, closeAllClock),
+            id -> new TargetLookup.Found(rfb),
+            simpleForwarder(45972),
+            (h, p, o, c) -> {
+                closeAllCoordRef.get().closeAll();
+                return lateCloseAllClient;
+            },
+            new OwnedForwardRegistry(classifier, closeAllClock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            closeAllClock,
+            testSettings(tmpDir)
+        );
+        closeAllCoordRef.set(closeAllCoord);
+        RequestKey closeAllKey = new RequestKey("op-open-race-all-0001");
+        assertDesktopError(
+            () -> closeAllCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), closeAllKey),
+            DesktopErrorCode.DESKTOP_CLOSED
+        );
+        assertThat(lateCloseAllClient.closed).isTrue();
+        assertThat(closeAllExpireCalls.get()).isZero();
+        assertThat(backingCloseAllStore.findByOperationKey(closeAllKey))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+
+        // 3. Concurrent reapExpiredSessions() during openTransport() -> DESKTOP_EXPIRED and EXPIRED lease
+        MutableClock reapClock = new MutableClock(T0);
+        InMemoryLeaseStore reapStore = new InMemoryLeaseStore();
+        AtomicReference<DesktopSessionCoordinator> reapCoordRef = new AtomicReference<>();
+        FakeRfbClient lateReapClient = new FakeRfbClient(classifier);
+        DesktopSessionCoordinator reapCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(reapStore, digester, reapClock),
+            id -> new TargetLookup.Found(rfb),
+            simpleForwarder(45973),
+            (h, p, o, c) -> {
+                reapClock.advance(Duration.ofMinutes(20));
+                assertThat(reapCoordRef.get().reapExpiredSessions()).isEqualTo(1);
+                return lateReapClient;
+            },
+            new OwnedForwardRegistry(classifier, reapClock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            reapClock,
+            testSettings(tmpDir)
+        );
+        reapCoordRef.set(reapCoord);
+        RequestKey reapKey = new RequestKey("op-open-race-exp-0001");
+        try {
+            assertDesktopError(
+                () -> reapCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), reapKey),
+                DesktopErrorCode.DESKTOP_EXPIRED
+            );
+            assertThat(lateReapClient.closed).isTrue();
+            assertThat(reapStore.findByOperationKey(reapKey))
+                .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
+        } finally {
+            reapCoord.closeAll();
+        }
+
+        // 4. Lease expires during openTransport() even before reapExpiredSessions() runs -> DESKTOP_EXPIRED and EXPIRED lease
+        MutableClock directExpClock = new MutableClock(T0);
+        InMemoryLeaseStore directExpStore = new InMemoryLeaseStore();
+        FakeRfbClient lateDirectExpClient = new FakeRfbClient(classifier);
+        DesktopSessionCoordinator directExpCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(directExpStore, digester, directExpClock),
+            id -> new TargetLookup.Found(rfb),
+            simpleForwarder(45974),
+            (h, p, o, c) -> {
+                directExpClock.advance(Duration.ofMinutes(20));
+                return lateDirectExpClient;
+            },
+            new OwnedForwardRegistry(classifier, directExpClock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            directExpClock,
+            testSettings(tmpDir)
+        );
+        RequestKey directExpKey = new RequestKey("op-open-race-ttl-0001");
+        try {
+            assertDesktopError(
+                () -> directExpCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), directExpKey),
+                DesktopErrorCode.DESKTOP_EXPIRED
+            );
+            assertThat(lateDirectExpClient.closed).isTrue();
+            assertThat(directExpStore.findByOperationKey(directExpKey))
+                .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
+        } finally {
+            directExpCoord.closeAll();
+        }
     }
 
     private static RemoteForwarder simpleForwarder(int localPort) {

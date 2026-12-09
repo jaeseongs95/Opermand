@@ -69,6 +69,8 @@ final class VernacularRfbClient implements RfbClientPort {
     private Socket socket;
     private VernacularClient client;
     private CompletableFuture<RawSnapshot> pendingObserveFuture;
+    private int observeWaiters;
+    private boolean updateInProgress;
     private ImageBuffer latestBuffer;
     private long latestBufferVersion;
     private long snappedBufferVersion;
@@ -88,7 +90,7 @@ final class VernacularRfbClient implements RfbClientPort {
     private int[] cachedPixels;
     private byte[] cachedPng;
 
-    private static final class RawSnapshot {
+    static final class RawSnapshot {
         private final int width;
         private final int height;
         private final long geometryRevision;
@@ -101,19 +103,19 @@ final class VernacularRfbClient implements RfbClientPort {
             this.pixels = pixels;
         }
 
-        private int width() {
+        int width() {
             return width;
         }
 
-        private int height() {
+        int height() {
             return height;
         }
 
-        private long geometryRevision() {
+        long geometryRevision() {
             return geometryRevision;
         }
 
-        private int[] pixels() {
+        int[] pixels() {
             return pixels;
         }
     }
@@ -131,7 +133,8 @@ final class VernacularRfbClient implements RfbClientPort {
                 connectedSocket,
                 classifier,
                 options.allowNoneSecurity(),
-                options.maxPixels()
+                options.maxPixels(),
+                this::onFramebufferUpdateStart
             );
         } catch (IOException ex) {
             closeQuietSocket(connectedSocket);
@@ -305,12 +308,14 @@ final class VernacularRfbClient implements RfbClientPort {
             }
         }
         synchronized (lock) {
+            updateInProgress = false;
             if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
                 pendingObserveFuture.completeExceptionally(
                     new DesktopFailureException(
                         classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
                     )
                 );
+                pendingObserveFuture = null;
             }
         }
     }
@@ -402,18 +407,45 @@ final class VernacularRfbClient implements RfbClientPort {
         return 0x1000000 + codePoint;
     }
 
-    private RawSnapshot awaitFrame(Duration timeout) {
+    void onFramebufferUpdateStart() {
+        synchronized (lock) {
+            updateInProgress = true;
+        }
+    }
+
+    int observeWaiters() {
+        synchronized (lock) {
+            return observeWaiters;
+        }
+    }
+
+    boolean isUpdateInProgress() {
+        synchronized (lock) {
+            return updateInProgress;
+        }
+    }
+
+    RawSnapshot awaitFrame(Duration timeout) {
         CompletableFuture<RawSnapshot> waiter;
         synchronized (lock) {
-            if (latestBuffer != null) {
-                if (latestFrame != null && snappedBufferVersion == latestBufferVersion) {
-                    return latestFrame;
-                }
+            if (fatalFailure != null) {
+                throw new DesktopFailureException(fatalFailure);
+            }
+            if (closed.get()) {
+                throw new DesktopFailureException(
+                    classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
+                );
+            }
+            if (latestFrame != null && snappedBufferVersion == latestBufferVersion) {
+                return latestFrame;
+            }
+            if (latestBuffer != null && !updateInProgress) {
                 RawSnapshot snapshot = copyBuffer(latestBuffer, geometryRevision);
                 latestFrame = snapshot;
                 snappedBufferVersion = latestBufferVersion;
                 return snapshot;
             }
+            observeWaiters++;
             if (pendingObserveFuture == null || pendingObserveFuture.isDone()) {
                 pendingObserveFuture = new CompletableFuture<>();
             }
@@ -437,6 +469,13 @@ final class VernacularRfbClient implements RfbClientPort {
                 classifier.classify(DesktopErrorCode.DESKTOP_CAPTURE_UNAVAILABLE, false, ExecutionAttempt.UNKNOWN, ""),
                 ex.getCause()
             );
+        } finally {
+            synchronized (lock) {
+                observeWaiters = Math.max(0, observeWaiters - 1);
+                if (observeWaiters == 0 && pendingObserveFuture == waiter && !waiter.isDone()) {
+                    pendingObserveFuture = null;
+                }
+            }
         }
     }
 
@@ -455,6 +494,7 @@ final class VernacularRfbClient implements RfbClientPort {
             return;
         }
         synchronized (lock) {
+            updateInProgress = false;
             if (width != lastWidth || height != lastHeight) {
                 geometryRevision++;
                 lastWidth = width;
@@ -462,12 +502,14 @@ final class VernacularRfbClient implements RfbClientPort {
             }
             latestBuffer = buffer;
             latestBufferVersion++;
-            if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
+            if (observeWaiters > 0 || (pendingObserveFuture != null && !pendingObserveFuture.isDone())) {
                 RawSnapshot snapshot = copyBuffer(buffer, geometryRevision);
                 latestFrame = snapshot;
                 snappedBufferVersion = latestBufferVersion;
-                pendingObserveFuture.complete(snapshot);
-                pendingObserveFuture = null;
+                if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
+                    pendingObserveFuture.complete(snapshot);
+                    pendingObserveFuture = null;
+                }
             }
         }
     }
@@ -491,11 +533,13 @@ final class VernacularRfbClient implements RfbClientPort {
 
     private void failAsync(DesktopFailure failure) {
         synchronized (lock) {
+            updateInProgress = false;
             if (fatalFailure == null) {
                 fatalFailure = failure;
             }
             if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
                 pendingObserveFuture.completeExceptionally(new DesktopFailureException(fatalFailure));
+                pendingObserveFuture = null;
             }
         }
     }

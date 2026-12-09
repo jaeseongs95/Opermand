@@ -474,17 +474,22 @@ class RemoteManagedXvncEndpointResolverTest {
         assertThat(ep.rfbPort()).isEqualTo(5930);
         String launchScript = cmds.getFirst();
         assertThat(launchScript)
-            .contains("[ ! -L /tmp ] && [ -d /tmp ] && [ -w /tmp ]")
+            .contains("[ ! -L /tmp ] && [ -d /tmp ] && [ -k /tmp ] && [ -w /tmp ]")
+            .contains("Remote /tmp must be a writable sticky non-symlink directory.")
             .contains("if [ -L /tmp/.X11-unix ]; then echo \"Remote /tmp/.X11-unix must not be a symbolic link.\" >&2; exit 1; fi;")
             .contains("if [ -e /tmp/.X11-unix ]; then [ -d /tmp/.X11-unix ] && [ -k /tmp/.X11-unix ] && [ -w /tmp/.X11-unix ]")
             .contains("\"/tmp/.opermand-vnc-XXXXXX\"")
             .doesNotContain("${TMPDIR");
-        // lstat symlink rejection must appear strictly before stat-based existence test (-e) so dangling symlinks cannot bypass it
+        // /tmp sticky-bit preflight must run strictly before creating temporary auth directories,
+        // and lstat symlink rejection must appear strictly before stat-based existence test (-e) so dangling symlinks cannot bypass it
+        assertThat(launchScript.indexOf("[ -k /tmp ]"))
+            .isLessThan(launchScript.indexOf("mktemp -d \"/tmp/.opermand-vnc-XXXXXX\""));
         assertThat(launchScript.indexOf("if [ -L /tmp/.X11-unix ]"))
             .isLessThan(launchScript.indexOf("if [ -e /tmp/.X11-unix ]"));
 
-        // Rejection details for dangling symlink, non-sticky, and non-writable /tmp/.X11-unix propagate as X11 preflight failures
+        // Rejection details for non-sticky/unsafe /tmp and dangling symlink, non-sticky, or non-writable /tmp/.X11-unix propagate as X11 preflight failures
         for (String expectedStderr : List.of(
+            "Remote /tmp must be a writable sticky non-symlink directory.",
             "Remote /tmp/.X11-unix must not be a symbolic link.",
             "Remote /tmp/.X11-unix must be a writable sticky directory."
         )) {

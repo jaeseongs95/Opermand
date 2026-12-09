@@ -253,11 +253,7 @@ public final class DesktopSessionCoordinator {
                 if (backend == DesktopLeaseBackend.XVNC) {
                     endpointLifecycle.releaseEndpointSync(target, expectedRevision, endpoint, fresh.sessionId);
                 }
-                throw new DesktopFailureException(
-                    expiredDuringResolve
-                        ? classifier.leaseExpired()
-                        : classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
+                throw terminationFailure(expiredDuringResolve);
             }
 
             RfbClientPort client = endpointLifecycle.openTransport(
@@ -266,18 +262,25 @@ public final class DesktopSessionCoordinator {
             synchronized (fresh.ioLock) {
                 if (fresh.closed) {
                     closeQuietly(client);
-                    throw new DesktopFailureException(classifier.leaseExpired());
+                    throw terminationFailure(fresh.expired);
+                }
+                Instant nowAfterOpen = clock.instant();
+                if (!fresh.expiresAt.isAfter(nowAfterOpen)) {
+                    closeQuietly(client);
+                    throw terminationFailure(true);
                 }
                 fresh.client = client;
-                fresh.readiness = client.readState(clock.instant());
-                fresh.idleExpiresAt = minInstant(fresh.expiresAt, clock.instant().plus(settings.idleTtl()));
+                fresh.readiness = client.readState(nowAfterOpen);
+                fresh.idleExpiresAt = minInstant(fresh.expiresAt, nowAfterOpen.plus(settings.idleTtl()));
                 fresh.lifecycle = LiveDesktopSession.Lifecycle.READY;
             }
             fresh.readyFuture.complete(null);
             completed = true;
             return fresh.snapshot();
         } catch (DesktopFailureException ex) {
-            if (ex.errorCode() == DesktopErrorCode.DESKTOP_START_TIMEOUT && !lease.expiresAt().isAfter(clock.instant())) {
+            if (ex.errorCode() != DesktopErrorCode.DESKTOP_EXPIRED
+                && (fresh.expired
+                    || (ex.errorCode() == DesktopErrorCode.DESKTOP_START_TIMEOUT && !lease.expiresAt().isAfter(clock.instant())))) {
                 DesktopFailureException expiredEx = new DesktopFailureException(classifier.leaseExpired(), ex);
                 openFailure = expiredEx;
                 throw expiredEx;
@@ -728,19 +731,28 @@ public final class DesktopSessionCoordinator {
     }
 
     private void cleanupFailedOpen(LiveDesktopSession fresh, Throwable openFailure) {
-        boolean expiredOpen = openFailure instanceof DesktopFailureException dfe
-            && dfe.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED;
+        boolean expiredOpen = fresh.expired || (openFailure instanceof DesktopFailureException dfe
+            && dfe.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED);
         if (openFailure != null && !fresh.readyFuture.isDone()) {
             fresh.readyFuture.completeExceptionally(openFailure);
         }
         synchronized (fresh.ioLock) {
             disposeLocked(fresh, false, expiredOpen, false);
+            expiredOpen = expiredOpen || fresh.expired;
         }
         if (expiredOpen) {
             leaseSync.expireQuietly(fresh.sessionId);
         } else {
             leaseSync.closeQuietly(fresh.sessionId, fresh.epoch);
         }
+    }
+
+    private DesktopFailureException terminationFailure(boolean expired) {
+        return new DesktopFailureException(
+            expired
+                ? classifier.leaseExpired()
+                : classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+        );
     }
 
     private TeardownReceipt disposeLocked(
@@ -758,11 +770,7 @@ public final class DesktopSessionCoordinator {
         }
         session.lifecycle = LiveDesktopSession.Lifecycle.CLOSED;
         if (!session.readyFuture.isDone()) {
-            session.readyFuture.completeExceptionally(new DesktopFailureException(
-                expired
-                    ? classifier.leaseExpired()
-                    : classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-            ));
+            session.readyFuture.completeExceptionally(terminationFailure(expired));
         }
         session.cancelSource.cancel();
         boolean releaseSent = false;

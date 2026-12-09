@@ -45,13 +45,17 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     private static final Logger LOG = LoggerFactory.getLogger(CapacityService.class);
     private static final long INITIAL_VERSION = 1L;
 
+    private record CachedRuntime(CapacityState state) {
+        static final CachedRuntime EMPTY = new CachedRuntime(null);
+    }
+
     private final RuntimeCapacityStore store;
     private final MaintenanceStore maintenance;
     private final ConfiguredTargets configuredTargets;
     private final IntSupplier cpus;
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
-    private final AtomicReference<CapacityState> cachedRuntimeState = new AtomicReference<>();
+    private final AtomicReference<CachedRuntime> cachedRuntimeState = new AtomicReference<>();
     private volatile ConcurrencyLimits baseLimits = ConcurrencyLimits.defaults();
 
     @Autowired
@@ -84,7 +88,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     @Override
     public void run() {
         CapacityState persisted = readTx.execute(status -> store.read().orElse(null));
-        cachedRuntimeState.set(persisted);
+        cachedRuntimeState.set(cacheEntry(persisted));
     }
 
     /** Binds startup defaults (observer/unknown budget and bootstrap fallback) before serving requests. */
@@ -98,14 +102,13 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
      */
     @Override
     public ConcurrencyLimits currentLimits() {
-        CapacityState runtime = cachedRuntimeState.get();
-        if (runtime == null) {
-            runtime = readTx.execute(status -> store.read().orElse(null));
-            if (runtime != null) {
-                cachedRuntimeState.compareAndSet(null, runtime);
-            }
+        CachedRuntime cached = cachedRuntimeState.get();
+        if (cached == null) {
+            CapacityState loaded = readTx.execute(status -> store.read().orElse(null));
+            CachedRuntime candidate = cacheEntry(loaded);
+            cached = cachedRuntimeState.compareAndSet(null, candidate) ? candidate : cachedRuntimeState.get();
         }
-        return buildEffectiveLimits(baseLimits, configuredTargets.entries(), runtime);
+        return buildEffectiveLimits(baseLimits, configuredTargets.entries(), cached.state());
     }
 
     /** Builds effective {@link ConcurrencyLimits} from base defaults, configured targets, and optional runtime state. */
@@ -148,13 +151,13 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     public CapacityState current() {
         CapacityState existing = readTx.execute(status -> store.read().orElse(null));
         if (existing != null) {
-            cachedRuntimeState.set(existing);
+            cachedRuntimeState.set(cacheEntry(existing));
             return existing;
         }
         CapacityState initial = defaults();
         try {
             CapacityState created = Objects.requireNonNull(writeTx.execute(status -> store.initialize(initial)), "capacity");
-            cachedRuntimeState.set(created);
+            cachedRuntimeState.set(cacheEntry(created));
             return created;
         } catch (DuplicateKeyException e) {
             LOG.info("Another writer initialized the runtime capacity first; reading the stored state in a fresh transaction", e);
@@ -162,7 +165,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
             if (winner == null) {
                 throw new IllegalStateException("The runtime capacity row vanished after a duplicate insert", e);
             }
-            cachedRuntimeState.set(winner);
+            cachedRuntimeState.set(cacheEntry(winner));
             return winner;
         }
     }
@@ -197,16 +200,21 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     }
 
     private void publishAfterCommit(CapacityState updated) {
+        CachedRuntime next = cacheEntry(updated);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    cachedRuntimeState.set(updated);
+                    cachedRuntimeState.set(next);
                 }
             });
         } else {
-            cachedRuntimeState.set(updated);
+            cachedRuntimeState.set(next);
         }
+    }
+
+    private static CachedRuntime cacheEntry(CapacityState state) {
+        return state == null ? CachedRuntime.EMPTY : new CachedRuntime(state);
     }
 
     private void requireKnownTargets(CapacityState stored, List<CapacityState.TargetCapacity> proposed) {

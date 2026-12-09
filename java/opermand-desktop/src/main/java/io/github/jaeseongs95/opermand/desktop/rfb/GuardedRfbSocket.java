@@ -108,6 +108,7 @@ final class GuardedRfbSocket extends Socket {
     private final DesktopFailureClassifier classifier;
     private final boolean allowNoneSecurity;
     private final long maxPixels;
+    private final Runnable onFramebufferUpdateStart;
     private final GuardedInputStream guardedIn;
     private final GuardedOutputStream guardedOut;
 
@@ -120,10 +121,21 @@ final class GuardedRfbSocket extends Socket {
         boolean allowNoneSecurity,
         long maxPixels
     ) throws IOException {
+        this(delegate, classifier, allowNoneSecurity, maxPixels, () -> { });
+    }
+
+    GuardedRfbSocket(
+        Socket delegate,
+        DesktopFailureClassifier classifier,
+        boolean allowNoneSecurity,
+        long maxPixels,
+        Runnable onFramebufferUpdateStart
+    ) throws IOException {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.allowNoneSecurity = allowNoneSecurity;
         this.maxPixels = maxPixels;
+        this.onFramebufferUpdateStart = Objects.requireNonNull(onFramebufferUpdateStart, "onFramebufferUpdateStart");
         this.guardedIn = new GuardedInputStream(delegate.getInputStream());
         this.guardedOut = new GuardedOutputStream(delegate.getOutputStream());
     }
@@ -538,6 +550,7 @@ final class GuardedRfbSocket extends Socket {
                 case MSG_FRAMEBUFFER_UPDATE -> {
                     byte[] rest = readExact(3);
                     int numRectangles = readUnsignedShortBigEndian(rest, 1);
+                    onFramebufferUpdateStart.run();
                     stage(new byte[]{(byte) msgType, rest[0], rest[1], rest[2]});
                     remainingRectangles = numRectangles;
                     phase = numRectangles > 0 ? Phase.FB_RECT_HEADER : Phase.SERVER_MESSAGE;
