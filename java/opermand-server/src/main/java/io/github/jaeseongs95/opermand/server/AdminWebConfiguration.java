@@ -1,7 +1,6 @@
 package io.github.jaeseongs95.opermand.server;
 
 import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
@@ -126,11 +125,7 @@ public class AdminWebConfiguration {
         Environment environment
     ) {
         return factory -> {
-            try {
-                factory.setAddress(InetAddress.getByName("127.0.0.1"));
-            } catch (UnknownHostException ex) {
-                throw new IllegalStateException("Failed to resolve loopback address 127.0.0.1", ex);
-            }
+            factory.setAddress(InetAddress.ofLiteral("127.0.0.1"));
             Integer override = environment.getProperty(PORT_OVERRIDE_PROPERTY, Integer.class);
             factory.setPort(override != null ? override : properties.admin().port());
             factory.getSettings().getSession().setTimeout(BrowserSessionAdapter.IDLE_TIMEOUT);

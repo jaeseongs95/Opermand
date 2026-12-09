@@ -145,6 +145,8 @@ class FileArtifactPayloadStoreTest {
         }
         ArtifactId id = ids.next();
         store.append(id, 0, new byte[] {1, 2, 3, 4});
+        TestStorage.assertOwnerOnly(root);
+        TestStorage.assertOwnerOnly(root.resolve(id.value()));
         if (Files.getFileStore(root).supportsFileAttributeView(POSIX_VIEW)) {
             assertThat(Files.getPosixFilePermissions(root)).isEqualTo(PosixFilePermissions.fromString("rwx------"));
             assertThat(Files.getPosixFilePermissions(root.resolve(id.value()))).isEqualTo(PosixFilePermissions.fromString("rw-------"));
@@ -344,7 +346,6 @@ class FileArtifactPayloadStoreTest {
             walk.filter(path -> !path.equals(root)).forEach(files::add);
         }
         assertThat(files).hasSize(3);
-        boolean posix = Files.getFileStore(root).supportsFileAttributeView(POSIX_VIEW);
         boolean counted = Files.getFileStore(root).supportsFileAttributeView(UNIX_VIEW);
         for (Path path : files) {
             assertThat(Files.isSymbolicLink(path)).isFalse();
@@ -352,10 +353,7 @@ class FileArtifactPayloadStoreTest {
                 if (counted) {
                     assertThat(Files.getAttribute(path, "unix:nlink", LinkOption.NOFOLLOW_LINKS)).isEqualTo(1);
                 }
-                if (posix) {
-                    assertThat(Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).stream().map(Enum::name).filter(name -> !name.startsWith("OWNER")).toList())
-                        .isEmpty();
-                }
+                TestStorage.assertOwnerOnly(path);
             } else {
                 assertThat(path.getFileName().toString()).isEqualTo("orphans");
             }
@@ -550,6 +548,32 @@ class FileArtifactPayloadStoreTest {
 
         assertRefused(cleanStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> cleanStore.open(jId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+    }
+
+    @Test
+    @DisplayName("held() refuses a linked orphans directory (NTFS junction on Windows, symlink on POSIX) without reading external files")
+    void heldRefusesLinkedOrphansDirectory(@TempDir Path dir) throws Exception {
+        FileArtifactPayloadStore store = storeIn(dir);
+        store.stored();
+        Path externalOrphans = Files.createDirectories(dir.resolve("external-orphans"));
+        ArtifactId externalId = ids.next();
+        Files.writeString(externalOrphans.resolve(externalId.value()), "outside-orphan-payload", StandardCharsets.UTF_8);
+
+        Path orphansLink = dir.resolve("artifacts").resolve("orphans");
+        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", orphansLink.toAbsolutePath().toString(), externalOrphans.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).isZero();
+        } else {
+            Files.createSymbolicLink(orphansLink, externalOrphans);
+        }
+        try {
+            assertRefused(store::held, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        } finally {
+            Files.deleteIfExists(orphansLink);
+        }
     }
 
     private FileArtifactPayloadStore storeIn(Path dir) {

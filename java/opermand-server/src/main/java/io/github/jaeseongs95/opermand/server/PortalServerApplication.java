@@ -25,6 +25,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Executable entry point of Opermand 3.0.0: one non-web parent context ({@link PortalParentConfiguration}) and
@@ -122,7 +123,15 @@ public final class PortalServerApplication {
         if (rawDataDir == null || rawDataDir.isBlank()) {
             rawDataDir = env.getProperty("bridge.data.dir");
         }
-        return (rawDataDir != null && !rawDataDir.isBlank()) ? Path.of(rawDataDir.trim()) : null;
+        if (rawDataDir == null || rawDataDir.isBlank()) {
+            return null;
+        }
+        String trimmed = rawDataDir.trim();
+        if (PrivateFileVault.isUncOrDevicePath(trimmed)) {
+            LOG.warn("Ignoring unsafe UNC or device BRIDGE_DATA_DIR while resolving startup failure dataDir");
+            return null;
+        }
+        return Path.of(trimmed);
     }
 
     static boolean hasWindowsServiceFlag(String[] args) {

@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Validates the filesystem backing {@code BRIDGE_DATA_DIR} at startup:
@@ -122,19 +123,7 @@ public class StorageLocationValidator {
     }
 
     static boolean isUncOrDevicePath(String rawPath) {
-        if (rawPath == null || rawPath.isEmpty()) {
-            return false;
-        }
-        String p = rawPath.trim();
-        if (p.length() >= 2) {
-            char c0 = p.charAt(0);
-            char c1 = p.charAt(1);
-            if ((c0 == '\\' || c0 == '/') && (c1 == '\\' || c1 == '/')) {
-                return true;
-            }
-        }
-        String upper = p.toUpperCase(Locale.ROOT).replace('/', '\\');
-        return upper.startsWith("\\\\?\\UNC\\") || upper.startsWith("\\\\.\\");
+        return PrivateFileVault.isUncOrDevicePath(rawPath);
     }
 
     private static Path nearestExisting(Path path) {

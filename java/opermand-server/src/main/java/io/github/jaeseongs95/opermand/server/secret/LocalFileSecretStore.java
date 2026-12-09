@@ -89,6 +89,11 @@ public class LocalFileSecretStore implements SecretProvider {
             throw new SecretResolutionException(reference, "Secret name must not contain path separators or traversal segments");
         }
         try {
+            PrivateFileVault.requireLocalPath(storeDir);
+        } catch (UnsafeStorageException ex) {
+            throw new SecretResolutionException(reference, "UNC network share and Win32 device paths are not permitted in secret store", ex);
+        }
+        try {
             PrivateFileVault.requireNoLinkOrReparseInChain(storeDir);
         } catch (IOException | UnsafeStorageException ex) {
             throw new SecretResolutionException(reference, "Symbolic links and NTFS junctions are not permitted in secret store", ex);

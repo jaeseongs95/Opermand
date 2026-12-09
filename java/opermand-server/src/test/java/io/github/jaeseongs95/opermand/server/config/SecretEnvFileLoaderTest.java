@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +26,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 class SecretEnvFileLoaderTest {
@@ -145,5 +147,32 @@ class SecretEnvFileLoaderTest {
         assertThatThrownBy(() -> loader.loadInto(env, junction.resolve("opermand.env")))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("unsafe");
+    }
+
+    @Test
+    @DisplayName("Rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device opermand.secret-env-file paths before any OS I/O")
+    void rejectsUncMixedSlashAndDevicePathsBeforeIo() {
+        for (String unsafeFile : List.of(
+            "\\\\127.0.0.1\\share\\secret.env",
+            "//127.0.0.1/share/secret.env",
+            "\\/127.0.0.1/share/secret.env",
+            "/\\127.0.0.1/share/secret.env",
+            "\\\\.\\pipe\\secret",
+            "\\\\?\\UNC\\127.0.0.1\\share\\secret.env",
+            "C:relative\\secret.env",
+            "C:\\temp\\NUL.env"
+        )) {
+            StandardEnvironment env = new StandardEnvironment();
+            env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(SecretEnvFileLoader.FILE_PROPERTY, unsafeFile)));
+            assertThatThrownBy(() -> loader.postProcessEnvironment(env, null))
+                .as("postProcessEnvironment for %s", unsafeFile)
+                .isInstanceOf(IllegalStateException.class)
+                .hasCauseInstanceOf(UnsafeStorageException.class);
+        }
+
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, Path.of("\\\\127.0.0.1\\share\\secret.env")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
     }
 }

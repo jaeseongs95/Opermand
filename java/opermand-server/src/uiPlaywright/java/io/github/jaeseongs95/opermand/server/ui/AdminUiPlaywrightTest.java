@@ -86,6 +86,7 @@ import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
@@ -1052,7 +1053,7 @@ class AdminUiPlaywrightTest {
                     updated ? "4.4.0" : "4.3.5",
                     "4.4.0",
                     !updated,
-                    updated ? "up_to_date" : "update_available",
+                    updated ? ReleaseCheckStatus.UP_TO_DATE : ReleaseCheckStatus.UPDATE_AVAILABLE,
                     ReleaseCheckPort.DEFAULT_RELEASE_URL,
                     "2026-12-02T00:00:00Z",
                     1_764_640_000_000L,

@@ -44,39 +44,51 @@ public class StartupFailureGuard {
     private static final Logger LOG = LoggerFactory.getLogger(StartupFailureGuard.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int MAX_MARKER_BYTES = 32 * 1024;
-    private static final int MAX_RESTORE_BYTES = 2 * 1024 * 1024;
+    static final int MAX_RESTORE_BYTES = 2 * 1024 * 1024;
+    private static final long MAX_JAR_RESTORE_BYTES = 256L * 1024 * 1024;
+    private static final int COPY_BUFFER_BYTES = 64 * 1024;
 
     private final Path markerPath;
     private final PrivateStorages privateStorages = PrivateFileVault.defaultStorages();
 
     public StartupFailureGuard(Path dataDir) {
-        Objects.requireNonNull(dataDir, "dataDir");
-        this.markerPath = dataDir.toAbsolutePath().normalize().resolve(PENDING_FILE_NAME);
+        PrivateFileVault.requireLocalPath(dataDir);
+        Path normalized = dataDir.toAbsolutePath().normalize();
+        PrivateFileVault.requireLocalPath(normalized);
+        this.markerPath = normalized.resolve(PENDING_FILE_NAME);
     }
 
     public Path markerPath() {
         return markerPath;
     }
 
-    /** Returns {@code true} if a pending environment-change marker currently exists. */
+    /** Returns {@code true} if a pending environment-change marker currently exists on a safe local non-link path. */
     public boolean hasPending() {
-        return Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS);
+        try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(markerPath);
+            return Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | UnsafeStorageException ex) {
+            LOG.warn("Refusing unsafe pending marker path '{}': {}", markerPath, ex.getMessage());
+            return false;
+        }
     }
 
     /** Writes a fresh pending marker ({@code attempts=0}) atomically before restarting after an environment change. */
     public void writePending(Path targetFile, Path backupFile) {
         Objects.requireNonNull(targetFile, "targetFile");
         Objects.requireNonNull(backupFile, "backupFile");
-        Path normalizedTarget = targetFile.toAbsolutePath().normalize();
-        Path normalizedBackup = backupFile.toAbsolutePath().normalize();
         try {
+            PrivateFileVault.requireLocalPath(targetFile);
+            PrivateFileVault.requireLocalPath(backupFile);
+            Path normalizedTarget = targetFile.toAbsolutePath().normalize();
+            Path normalizedBackup = backupFile.toAbsolutePath().normalize();
             PrivateFileVault.requireNoLinkOrReparseInChain(normalizedTarget);
             PrivateFileVault.requireNoLinkOrReparseInChain(normalizedBackup);
+            writeMarker(normalizedTarget, normalizedBackup, 0);
         } catch (IOException | UnsafeStorageException ex) {
             IOException io = ex instanceof IOException ioEx ? ioEx : new IOException(ex.getMessage(), ex);
-            throw new UncheckedIOException("Refusing symbolic link or NTFS junction in pending marker paths", io);
+            throw new UncheckedIOException("Refusing unsafe path, symbolic link, or NTFS junction in pending marker paths", io);
         }
-        writeMarker(normalizedTarget, normalizedBackup, 0);
     }
 
     /**
@@ -159,6 +171,8 @@ public class StartupFailureGuard {
             throw new IllegalArgumentException("Incomplete pending environment-change marker");
         }
         int attempts = Integer.parseInt(attemptsRaw);
+        PrivateFileVault.requireLocalPath(target);
+        PrivateFileVault.requireLocalPath(backup);
         return new PendingState(Path.of(target), Path.of(backup), attempts);
     }
 
@@ -168,8 +182,7 @@ public class StartupFailureGuard {
             PrivateFileVault vault = new PrivateFileVault(privateStorages);
             Path parent = markerPath.getParent();
             if (parent != null) {
-                vault.requireDirectoryNonLink(parent);
-                privateStorages.createFolder(parent);
+                vault.ensureDirectory(parent);
             }
             PrivateFileVault.requireNoLinkOrReparseInChain(markerPath);
             if (Files.exists(markerPath, LinkOption.NOFOLLOW_LINKS)) {
@@ -192,36 +205,71 @@ public class StartupFailureGuard {
     }
 
     private void atomicCopy(Path source, Path destination) throws IOException {
+        atomicCopy(source, destination, maxRestoreBytes(source));
+    }
+
+    void atomicCopy(Path source, Path destination, long maxBytes) throws IOException {
+        PrivateFileVault.requireLocalPath(source);
+        PrivateFileVault.requireLocalPath(destination);
         PrivateFileVault vault = new PrivateFileVault(privateStorages);
         vault.requireRegularNonLink(source);
         Path normalizedDest = destination.toAbsolutePath().normalize();
         Path parent = normalizedDest.getParent();
         if (parent != null) {
-            vault.requireDirectoryNonLink(parent);
-            privateStorages.createFolder(parent);
+            vault.ensureDirectory(parent);
         }
         PrivateFileVault.requireNoLinkOrReparseInChain(normalizedDest);
         if (Files.exists(normalizedDest, LinkOption.NOFOLLOW_LINKS)) {
             vault.requireRegularNonLink(normalizedDest);
         }
         Path tmp = normalizedDest.resolveSibling(normalizedDest.getFileName() + ".rollback.tmp-" + randomHex16());
-        byte[] backupBytes = readBoundedUnboundedIfJar(vault, source);
-        try (FileChannel ch = privateStorages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            writeAll(ch, backupBytes);
-            ch.force(true);
-        }
+        boolean moved = false;
         try {
+            try (FileChannel in = FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+                 FileChannel out = privateStorages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                long declaredSize = in.size();
+                if (declaredSize > maxBytes) {
+                    throw new IOException("Backup file exceeds maximum allowed size (" + declaredSize + " > " + maxBytes + "): " + source.getFileName());
+                }
+                ByteBuffer buffer = ByteBuffer.allocate(COPY_BUFFER_BYTES);
+                long totalCopied = 0L;
+                while (true) {
+                    buffer.clear();
+                    int read = in.read(buffer);
+                    if (read < 0) {
+                        break;
+                    }
+                    if (read == 0) {
+                        continue;
+                    }
+                    totalCopied += read;
+                    if (totalCopied > maxBytes) {
+                        throw new IOException("Backup file exceeds maximum allowed size (" + totalCopied + " > " + maxBytes + "): " + source.getFileName());
+                    }
+                    buffer.flip();
+                    while (buffer.hasRemaining()) {
+                        out.write(buffer);
+                    }
+                }
+                out.force(true);
+            }
             atomicMove(tmp, normalizedDest);
+            moved = true;
             privateStorages.requireOwnerOnlyFile(normalizedDest);
         } finally {
-            Files.deleteIfExists(tmp);
+            if (!moved) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException cleanupEx) {
+                    LOG.debug("Best-effort rollback temp cleanup failed for '{}': {}", tmp.getFileName(), cleanupEx.getMessage());
+                }
+            }
         }
     }
 
-    private static byte[] readBoundedUnboundedIfJar(PrivateFileVault vault, Path source) throws IOException {
+    private static long maxRestoreBytes(Path source) {
         String name = source.getFileName() != null ? source.getFileName().toString() : "";
-        int limit = name.contains(".jar") ? 256 * 1024 * 1024 : MAX_RESTORE_BYTES;
-        return vault.readBoundedRegularFile(source, limit);
+        return name.contains(".jar") ? MAX_JAR_RESTORE_BYTES : MAX_RESTORE_BYTES;
     }
 
     private static void writeAll(FileChannel channel, byte[] bytes) throws IOException {

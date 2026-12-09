@@ -428,6 +428,22 @@ class ServerCoreCoverageTest {
         assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], plainEnv))
             .isEqualTo(fallbackDataDir);
 
+        for (String unsafeDataDir : List.of(
+            "\\\\127.0.0.1\\share\\opermand",
+            "//127.0.0.1/share/opermand",
+            "\\/127.0.0.1/share/opermand",
+            "/\\127.0.0.1/share/opermand",
+            "\\\\.\\pipe\\opermand",
+            "\\\\?\\UNC\\127.0.0.1\\share\\opermand",
+            "C:relative\\opermand",
+            "C:\\temp\\CON"
+        )) {
+            MockEnvironment unsafeEnv = new MockEnvironment().withProperty("BRIDGE_DATA_DIR", unsafeDataDir);
+            assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], unsafeEnv))
+                .as("resolveFailureDataDir for %s", unsafeDataDir)
+                .isNull();
+        }
+
         // 4. launch() happy path and start() with null mcpOverrides/adminOverrides
         Path sshConfig = tempDir.resolve("ssh-launch.toml");
         java.nio.file.Files.writeString(sshConfig, """

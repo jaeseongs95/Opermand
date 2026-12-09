@@ -84,6 +84,7 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
         Objects.requireNonNull(environment, "environment");
         Objects.requireNonNull(overrideFile, "overrideFile");
         try {
+            PrivateFileVault.requireLocalPath(overrideFile);
             PrivateFileVault.requireNoLinkOrReparseInChain(overrideFile);
         } catch (IOException | UnsafeStorageException ex) {
             throw new IllegalStateException("Runtime override file link chain is unsafe: " + overrideFile, ex);
@@ -177,6 +178,8 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        return Path.of(raw.trim()).toAbsolutePath().normalize();
+        String trimmed = raw.trim();
+        PrivateFileVault.requireLocalPath(trimmed);
+        return Path.of(trimmed).toAbsolutePath().normalize();
     }
 }

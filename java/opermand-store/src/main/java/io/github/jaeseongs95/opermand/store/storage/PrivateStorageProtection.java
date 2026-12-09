@@ -11,28 +11,36 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.ProtectionCheck;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
-import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 
 /**
- * {@link StorageProtection} over {@link PrivateStorages}: the artifact folder and the output folder must be folders the stores can use. A folder that does not exist yet is
- * created private to its owner (the stores do the same on first use); a folder that exists is used as it is, whoever else may use it and however it is reached (a link is
- * followed). The answer is {@link ProtectionCheck.Unprotected}, with the cause, when the path is not a folder or when the file store cannot make a new folder private to its
- * owner (it offers neither permission bits nor an access control list): the folder is then not created with wide rights. Nothing is thrown: a guard that fails is an answer.
+ * {@link StorageProtection} over {@link PrivateStorages}: every storage folder and all of its existing ancestors must be real
+ * local directories (never symbolic links, NTFS junctions, or UNC/device paths). Missing folders are created private to their
+ * owner segment-by-segment after pre-validating every area so a linked {@code BRIDGE_DATA_DIR} is rejected with zero side effects.
+ * Existing real directories are accepted as they are. Nothing is thrown: a guard that fails returns {@link ProtectionCheck.Unprotected}.
  */
 @Component
 public class PrivateStorageProtection implements StorageProtection {
 
     private final StorageRoots roots;
     private final PrivateStorages storages;
+    private final PrivateFileVault vault;
 
     public PrivateStorageProtection(StorageRoots roots, PrivateStorages storages) {
         this.roots = roots;
         this.storages = storages;
+        this.vault = new PrivateFileVault(storages);
     }
 
     @Override
     public ProtectionCheck check() {
+        for (StorageArea area : StorageArea.values()) {
+            try {
+                PrivateFileVault.requireNoLinkOrReparseInChain(folderOf(area));
+            } catch (IOException | RuntimeException e) {
+                return new ProtectionCheck.Unprotected(area, e);
+            }
+        }
         for (StorageArea area : StorageArea.values()) {
             try {
                 requireUsable(folderOf(area));
@@ -53,9 +61,12 @@ public class PrivateStorageProtection implements StorageProtection {
     }
 
     private void requireUsable(Path folder) throws IOException {
-        if (!Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) {
-            storages.createFolder(folder);
+        PrivateFileVault.requireNoLinkOrReparseInChain(folder);
+        if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) {
+            storages.requireFolder(folder);
+            vault.requireDirectoryNonLink(folder);
+            return;
         }
-        storages.requireFolder(folder);
+        vault.ensureDirectory(folder);
     }
 }

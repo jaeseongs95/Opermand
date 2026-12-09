@@ -11,9 +11,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
 
 /**
@@ -24,7 +26,9 @@ public final class SettingsKeys {
 
     public static final String RESOURCE_PATH = "settings/settings-keys.json";
 
-    private static final JsonFactory JSON = new JsonFactory();
+    private static final JsonFactory JSON = JsonFactory.builder()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .build();
 
     private final String keyPrefix;
     private final List<String> adminAuthModes;
@@ -76,6 +80,11 @@ public final class SettingsKeys {
                     default -> parser.skipChildren();
                 }
             }
+            if (parser.nextToken() != null) {
+                throw new IllegalStateException("Unexpected trailing tokens in settings catalog JSON");
+            }
+        } catch (JacksonException ex) {
+            throw new IllegalStateException("Invalid settings catalog JSON: " + ex.getOriginalMessage(), ex);
         }
         return new SettingsKeys(prefix, modes, allowed, removed, defs);
     }

@@ -139,10 +139,17 @@ class OperationMapperAndStorageEdgeTest {
         RecordedResult.Refused restoredRefused = (RecordedResult.Refused) mapper.result(refusedRow, List.of());
         assertThat(restoredRefused.failure()).isEqualTo(new DispatchFailure.Unclassified());
 
-        // Unknown reconciliation outcome string throws IllegalStateException
-        OperationReconciliationRow badRec = new OperationReconciliationRow(OP_ID_HEX, "BOGUS_OUTCOME", null, T1, "OWNER");
+        // Null reconciliation outcome throws IllegalStateException; enum wire-value conversion rejects null and unknown values
+        OperationReconciliationRow badRec = new OperationReconciliationRow(OP_ID_HEX, null, null, T1, OperationReconciliationRow.ReconciledBy.OWNER);
         assertThatThrownBy(() -> mapper.snapshot(opRow, input, new DecisionRecord.NoDecision(), new RecordedResult.NoResult(), badRec))
                 .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> ReconciliationOutcome.fromWireValue("BOGUS_OUTCOME"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ReconciliationOutcome.fromWireValue(null))
+                .isInstanceOf(IllegalArgumentException.class);
+        for (ReconciliationOutcome outcome : ReconciliationOutcome.values()) {
+            assertThat(ReconciliationOutcome.fromWireValue(outcome.wireValue())).isEqualTo(outcome);
+        }
     }
 
     @Test
@@ -167,13 +174,29 @@ class OperationMapperAndStorageEdgeTest {
         OperationRow cancelledRow = mapper.operationRow(cancelledSnap, 1L, T0, T0);
         assertThat(cancelledRow.cancellationRequestedAt()).isEqualTo(T1);
 
-        // NeverRan reconciliation round-trip
+        // NeverRan, Failed, and Completed reconciliation round-trips
         ReconciledAs neverRan = new ReconciledAs(new ReconciliationEvidence.NeverRan(), T2);
         OperationReconciliationRow neverRanRow = mapper.reconciliationRow(OP_ID, neverRan);
-        assertThat(neverRanRow.outcome()).isEqualTo("NEVER_RAN");
+        assertThat(neverRanRow.outcome()).isEqualTo(ReconciliationOutcome.NEVER_RAN);
+        assertThat(neverRanRow.evidenceKind()).isNull();
+        assertThat(neverRanRow.reconciledBy()).isEqualTo(OperationReconciliationRow.ReconciledBy.OWNER);
         OperationSnapshot withNeverRan = mapper.snapshot(cancelledRow, boundDownload, new DecisionRecord.NoDecision(), new RecordedResult.NoResult(), neverRanRow);
         assertThat(withNeverRan.cancellation()).isEqualTo(new CancellationRequest.RequestedAt(T1));
         assertThat(withNeverRan.reconciledAs()).isEqualTo(neverRan);
+
+        ReconciledAs completedRec = new ReconciledAs(new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(T2)), T2);
+        OperationReconciliationRow completedRow = mapper.reconciliationRow(OP_ID, completedRec);
+        assertThat(completedRow.outcome()).isEqualTo(ReconciliationOutcome.COMPLETED);
+        assertThat(completedRow.evidenceKind()).isEqualTo(OperationReconciliationRow.EvidenceKind.OWNER_CONFIRMED);
+        assertThat(mapper.snapshot(cancelledRow, boundDownload, new DecisionRecord.NoDecision(), new RecordedResult.NoResult(), completedRow).reconciledAs())
+                .isEqualTo(completedRec);
+
+        ReconciledAs failedRec = new ReconciledAs(new ReconciliationEvidence.Failed(), T2);
+        OperationReconciliationRow failedRow = mapper.reconciliationRow(OP_ID, failedRec);
+        assertThat(failedRow.outcome()).isEqualTo(ReconciliationOutcome.FAILED);
+        assertThat(failedRow.evidenceKind()).isNull();
+        assertThat(mapper.snapshot(cancelledRow, boundDownload, new DecisionRecord.NoDecision(), new RecordedResult.NoResult(), failedRow).reconciledAs())
+                .isEqualTo(failedRec);
 
         // Captured stdout/stderr + FilePublished + FileRead(true)
         StreamCapture.Captured stdoutCap = new StreamCapture.Captured(128L, 128L, 128L, Truncation.COMPLETE);
@@ -343,7 +366,7 @@ class OperationMapperAndStorageEdgeTest {
         Mockito.when(m.reconciliations.findById(OP_ID_HEX)).thenReturn(Optional.of(sameRecRow));
         m.storage.persist(beforeRunning, reconciledOp, 2L);
 
-        OperationReconciliationRow diffRecRow = new OperationReconciliationRow(OP_ID_HEX, "NEVER_RAN", null, T2, "OWNER");
+        OperationReconciliationRow diffRecRow = new OperationReconciliationRow(OP_ID_HEX, ReconciliationOutcome.NEVER_RAN, null, T2, OperationReconciliationRow.ReconciledBy.OWNER);
         Mockito.when(m.reconciliations.findById(OP_ID_HEX)).thenReturn(Optional.of(diffRecRow));
         assertThatThrownBy(() -> m.storage.persist(beforeRunning, reconciledOp, 2L))
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));

@@ -295,4 +295,23 @@ class BridgeTargetsConverterTest {
             "[{\"id\":\"w\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"os\":\"windows\",\"desktop\":{\"backend\":\"rdp\",\"credentialRef\":\"   \"}}]"
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("requires credentialRef");
     }
+
+    @Test
+    @DisplayName("rejects duplicate JSON keys at top-level, aliased fields, and nested windows/desktop objects")
+    void rejectsDuplicateJsonKeysAtAllLevels() {
+        for (String duplicateJson : java.util.List.of(
+            "[{\"id\":\"t1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"allowedRoot\":\"/srv/safe\",\"allowedRoot\":\"/etc\"}]",
+            "[{\"id\":\"t1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"enabled\":false,\"enabled\":true}]",
+            "[{\"id\":\"t1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"writeProfile\":\"w2\"}]",
+            "[{\"id\":\"t1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"pythonExecutable\":\"/usr/bin/py1\",\"posixPython\":\"/usr/bin/py2\"}]",
+            "[{\"id\":\"w1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"windows\",\"windows\":{\"workdir\":\"C:\\\\safe\",\"workdir\":\"C:\\\\evil\"}}]",
+            "[{\"id\":\"w1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"windows\",\"windows\":{\"pythonExecutable\":\"C:\\\\py1.exe\",\"python\":\"C:\\\\py2.exe\"}}]",
+            "[{\"id\":\"d1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"desktop\":{\"backend\":\"rfb\",\"port\":5901,\"port\":5902}}]",
+            "[{\"id\":\"d1\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"desktop\":{\"backend\":\"none\",\"backend\":\"xvnc\"}}]"
+        )) {
+            assertThatThrownBy(() -> converter.convert(duplicateJson))
+                .as("duplicate JSON should be rejected: %s", duplicateJson)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }

@@ -7,7 +7,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -124,5 +127,38 @@ class OptionsParserAndCommandTest {
         assertThat(exit2).isEqualTo(1);
         assertThat(Files.exists(envOut)).isFalse();
         assertThat(buf2.toString(StandardCharsets.UTF_8)).contains("not written");
+    }
+
+    @Test
+    @DisplayName("MigrateCommand refuses a linked target ancestor (NTFS junction on Windows, symlink on POSIX) without creating directories inside external target")
+    void migrateCommandRefusesLinkedTargetAncestorWithoutSideEffects(@TempDir Path tempDir) throws Exception {
+        Path srcWithOps = Files.createDirectories(tempDir.resolve("src-ops-link"));
+        Files.writeString(srcWithOps.resolve("operations.sqlite"), "placeholder", StandardCharsets.UTF_8);
+        Path externalTarget = Files.createDirectories(tempDir.resolve("external-target"));
+        Path linkedParent = createDirectoryLink(tempDir.resolve("linked-target"), externalTarget);
+        try {
+            Path targetInsideLink = linkedParent.resolve("new-child-dir");
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            int exit = new MigrateCommand(new PrintStream(buffer, true, StandardCharsets.UTF_8))
+                .run(new String[] {"--source=" + srcWithOps, "--target=" + targetInsideLink});
+            assertThat(exit).isEqualTo(1);
+            assertThat(Files.exists(externalTarget.resolve("new-child-dir"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(linkedParent);
+        }
+    }
+
+    private static Path createDirectoryLink(Path link, Path target) throws Exception {
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
+        } else {
+            Files.createSymbolicLink(link, target);
+        }
+        return link;
     }
 }

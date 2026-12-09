@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.migrate.source;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -14,6 +15,7 @@ import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
 
 import io.github.jaeseongs95.opermand.migrate.source.SourceUnusableException.Problem;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * A 2.x SQLite file opened for reading and nothing else. The file must be a regular file, not a link, and must have no journal or write-ahead file next to it: a journal
@@ -34,8 +36,10 @@ final class SqliteFile implements AutoCloseable {
 
     static SqliteFile openReadOnly(Path file) {
         String name = file.getFileName().toString();
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-            throw new SourceUnusableException(Problem.UNSAFE_FILE, name + " is not a regular file (a link or something else); it is not read");
+        try {
+            PrivateFileVault.defaultVault().requireRegularNonLinkIo(file);
+        } catch (IOException e) {
+            throw new SourceUnusableException(Problem.UNSAFE_FILE, name + " is not a regular file (a link or something else); it is not read", e);
         }
         for (String suffix : SIDECARS) {
             if (Files.exists(file.resolveSibling(name + suffix), LinkOption.NOFOLLOW_LINKS)) {

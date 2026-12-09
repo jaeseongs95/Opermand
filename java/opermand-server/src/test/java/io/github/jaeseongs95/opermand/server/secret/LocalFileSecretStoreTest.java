@@ -341,4 +341,24 @@ class LocalFileSecretStoreTest {
             Files.deleteIfExists(linkedOuter);
         }
     }
+
+    @Test
+    @DisplayName("rejects UNC, mixed-slash UNC, Win32 device, and reserved device store directories before any OS I/O")
+    void rejectsUncAndDeviceStoreDirsBeforeIo(@TempDir Path dir) {
+        for (Path unsafeDir : List.of(
+            Path.of("\\\\127.0.0.1\\share\\secrets"),
+            Path.of("\\/127.0.0.1/share/secrets"),
+            Path.of("/\\127.0.0.1/share/secrets"),
+            Path.of("\\\\.\\pipe\\secrets"),
+            Path.of("\\\\?\\UNC\\127.0.0.1\\share\\secrets"),
+            dir.resolve("CON"),
+            dir.resolve("nul.txt")
+        )) {
+            LocalFileSecretStore store = new LocalFileSecretStore(unsafeDir);
+            assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/token")))
+                .as("resolve for %s", unsafeDir)
+                .isInstanceOf(SecretResolutionException.class)
+                .hasCauseInstanceOf(UnsafeStorageException.class);
+        }
+    }
 }

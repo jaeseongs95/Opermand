@@ -13,7 +13,9 @@ import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +61,35 @@ class MigrateSourceUnitTest {
         assertThatThrownBy(() -> new LegacyDirectory(badFpDir).fingerprints())
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
+    }
+
+    @Test
+    @DisplayName("LegacyDirectory refuses linked source directories and linked ancestors (NTFS junction on Windows, symlink on POSIX)")
+    void legacyDirectoryRefusesLinkedDirectories(@TempDir Path tempDir) throws Exception {
+        Path externalDir = Files.createDirectories(tempDir.resolve("external-legacy"));
+        Files.writeString(externalDir.resolve("extra.txt"), "external", StandardCharsets.UTF_8);
+        Path linkedRoot = createDirectoryLink(tempDir.resolve("linked-legacy"), externalDir);
+        try {
+            assertThatThrownBy(() -> new LegacyDirectory(linkedRoot))
+                .isInstanceOf(SourceUnusableException.class)
+                .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_A_DIRECTORY));
+        } finally {
+            Files.deleteIfExists(linkedRoot);
+        }
+    }
+
+    private static Path createDirectoryLink(Path link, Path target) throws Exception {
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
+        } else {
+            Files.createSymbolicLink(link, target);
+        }
+        return link;
     }
 
     @Test

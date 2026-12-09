@@ -196,6 +196,8 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Path file = fileOf(preparedRoot(), id);
         try {
             vault.deleteIfExists(file);
+        } catch (UnsafeStorageException e) {
+            throw unsafe(e);
         } catch (IOException e) {
             throw ioFailure(e);
         }
@@ -241,12 +243,23 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         return Set.copyOf(found);
     }
 
-    /** The number and the logical sizes of the regular files in {@code orphans/}; a link is not followed and not counted, a missing folder is zero. */
+    /** The number and the logical sizes of the regular files in {@code orphans/}; links and NTFS junctions are refused, a missing folder is zero. */
     @Override
     public Held held() {
         Path quarantine = root.resolve(QUARANTINE_FOLDER);
-        if (!Files.isDirectory(quarantine, LinkOption.NOFOLLOW_LINKS)) {
-            return new Held(0L, 0L);
+        try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(quarantine);
+            if (!Files.exists(quarantine, LinkOption.NOFOLLOW_LINKS)) {
+                return new Held(0L, 0L);
+            }
+            BasicFileAttributes dirAttrs = PrivateFileVault.requireNotLinkOrReparse(quarantine);
+            if (!dirAttrs.isDirectory()) {
+                return new Held(0L, 0L);
+            }
+        } catch (UnsafeStorageException e) {
+            throw unsafe(e);
+        } catch (IOException e) {
+            throw ioFailure(e);
         }
         long files = 0L;
         long total = 0L;
@@ -257,7 +270,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
                     continue;
                 }
                 BasicFileAttributes attributes = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (attributes.isRegularFile()) {
+                if (attributes.isRegularFile() && !attributes.isSymbolicLink() && !attributes.isOther()) {
                     files++;
                     String idPart = name.substring(0, 48);
                     total += codec.plaintextLengthOrRawSize(entry, ChunkedAeadCodec.Scope.ARTIFACT, idPart);

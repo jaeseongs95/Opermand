@@ -32,6 +32,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
 
 /**
@@ -42,7 +43,9 @@ import tools.jackson.core.json.JsonFactory;
 @ConfigurationPropertiesBinding
 public class BridgeTargetsConverter implements Converter<String, ConfiguredTargetList> {
 
-    private static final JsonFactory JSON = new JsonFactory();
+    private static final JsonFactory JSON = JsonFactory.builder()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .build();
 
     @Override
     public ConfiguredTargetList convert(String source) {
@@ -83,6 +86,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         boolean enabled = true;
         TargetOs os = TargetOs.LINUX;
         String topPythonExecutable = null;
+        boolean seenTopPython = false;
         String rawAllowedRoot = null;
         String windowsPythonExecutable = null;
         String windowsWorkdir = null;
@@ -101,7 +105,13 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
                 case "credentialRevision" -> credentialRevision = readRequiredString(parser, token, "credentialRevision");
                 case "enabled" -> enabled = readBoolean(parser, token, "enabled");
                 case "os" -> os = parseOs(readRequiredString(parser, token, "os"));
-                case "pythonExecutable", "posixPython" -> topPythonExecutable = readOptionalString(parser, token);
+                case "pythonExecutable", "posixPython" -> {
+                    if (seenTopPython) {
+                        throw new IllegalArgumentException("Duplicate field in BRIDGE_TARGETS entry: " + field);
+                    }
+                    seenTopPython = true;
+                    topPythonExecutable = readOptionalString(parser, token);
+                }
                 case "allowedRoot" -> rawAllowedRoot = readOptionalString(parser, token);
                 case "windows" -> {
                     if (token == JsonToken.START_OBJECT) {
@@ -165,12 +175,19 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
 
     private WindowsParsed readWindows(JsonParser parser) {
         String pythonExecutable = null;
+        boolean seenPython = false;
         String workdir = null;
         while (parser.nextToken() != JsonToken.END_OBJECT) {
             String field = parser.currentName();
             JsonToken token = parser.nextToken();
             switch (field) {
-                case "pythonExecutable", "python" -> pythonExecutable = readOptionalString(parser, token);
+                case "pythonExecutable", "python" -> {
+                    if (seenPython) {
+                        throw new IllegalArgumentException("Duplicate field in windows block: " + field);
+                    }
+                    seenPython = true;
+                    pythonExecutable = readOptionalString(parser, token);
+                }
                 case "workdir" -> workdir = readOptionalString(parser, token);
                 default -> throw new IllegalArgumentException("Unknown field in windows block: " + field);
             }

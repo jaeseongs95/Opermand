@@ -15,9 +15,12 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -256,6 +259,76 @@ class FileOutputPayloadStoreTest {
     }
 
     @Test
+    @DisplayName("streamDigest hashes spools exceeding 64 KiB across multiple streaming buffer iterations identically to full decrypted stream")
+    void streamDigestHandlesMultiBufferSpoolsOver64KiB(@TempDir Path folder) throws IOException {
+        FileOutputPayloadStore store = store(folder, 512 * 1024);
+        OutputId id = id("7");
+        byte[] chunk = new byte[25_000];
+        for (int i = 0; i < chunk.length; i++) {
+            chunk[i] = (byte) ((i * 31 + 7) & 0xFF);
+        }
+        for (int frame = 0; frame < 7; frame++) {
+            StreamKind kind = (frame % 2 == 0) ? StreamKind.STDOUT : StreamKind.STDERR;
+            store.append(id, new StreamFrame(kind, chunk));
+        }
+
+        byte[] streamed = readAll(store.openStream(id));
+        assertThat(streamed.length).isGreaterThan(150 * 1024);
+        Digest digest = store.streamDigest(id);
+        assertThat(digest).isEqualTo(new Sha256Digester().digest(streamed));
+    }
+
+    @Test
+    @DisplayName("OutputFiles refuses linked root and linked payload entries (NTFS junction on Windows, symlink on POSIX)")
+    void outputFilesRefusesLinkedRootAndEntries(@TempDir Path folder) throws Exception {
+        Path externalOutputs = Files.createDirectories(folder.resolve("external-outputs"));
+        OutputId id = id("8");
+        Path externalPayload = Files.writeString(externalOutputs.resolve(id.value() + "00"), "external-data", StandardCharsets.UTF_8);
+
+        Path linkedRoot = createDirectoryLink(folder.resolve("linked-outputs"), externalOutputs);
+        try {
+            OutputFiles linkedFiles = new OutputFiles(new StorageRoots(folder.resolve("artifacts"), linkedRoot), TestStorage.rules());
+            assertThatThrownBy(linkedFiles::directory).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThatThrownBy(linkedFiles::storedIds).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThatThrownBy(() -> linkedFiles.openRead(linkedRoot.resolve(id.value() + "00"))).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThatThrownBy(() -> linkedFiles.sizeOf(linkedRoot.resolve(id.value() + "00"))).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThat(Files.readString(externalPayload, StandardCharsets.UTF_8)).isEqualTo("external-data");
+        } finally {
+            Files.deleteIfExists(linkedRoot);
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("OutputFiles refuses file symbolic link in place of payload without reading or truncating external target")
+    void outputFilesRefusesFileSymlinkPayload(@TempDir Path folder) throws Exception {
+        Path outputs = Files.createDirectories(folder.resolve("outputs"));
+        OutputFiles files = new OutputFiles(new StorageRoots(folder.resolve("artifacts"), outputs), TestStorage.rules());
+        Path external = Files.writeString(folder.resolve("outside.txt"), "do-not-touch", StandardCharsets.UTF_8);
+        OutputId id = id("9");
+        Path symlink = Files.createSymbolicLink(outputs.resolve(id.value() + "00"), external);
+        try {
+            assertThatThrownBy(() -> files.requireRegular(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThatThrownBy(() -> files.openRead(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThatThrownBy(() -> files.sizeOf(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThatThrownBy(() -> files.openFresh(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThatThrownBy(files::storedIds).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+            assertThat(Files.readString(external, StandardCharsets.UTF_8)).isEqualTo("do-not-touch");
+        } finally {
+            Files.deleteIfExists(symlink);
+        }
+    }
+
+    @Test
     @DisplayName("S3-AR-06: an output without a spool (never written, or finished and its spool removed) is refused as OUTPUT_CAPTURE_FAILED, by openStream and by streamDigest")
     void anOutputWithoutASpoolHasNoStream(@TempDir Path folder) {
         FileOutputPayloadStore store = store(folder, 1024);
@@ -352,6 +425,20 @@ class FileOutputPayloadStoreTest {
         assertThatThrownBy(() -> alwaysDenied.moveIntoPlace(stuckPart, stuckTarget))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
         assertThat(alwaysDeniedCalls).hasValue(5);
+    }
+
+    private static Path createDirectoryLink(Path link, Path target) throws Exception {
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
+        } else {
+            Files.createSymbolicLink(link, target);
+        }
+        return link;
     }
 
     private record RuntimeExceptionOrIo(IOException io, UnsupportedOperationException unsupported) {

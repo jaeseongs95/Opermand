@@ -25,6 +25,7 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -224,6 +225,36 @@ class RuntimeEnvOverrideLoaderTest {
         assertThatThrownBy(() -> loader.loadInto(env, junction.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME)))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("unsafe");
+    }
+
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device BRIDGE_DATA_DIR values before any OS I/O")
+    void rejectsUncMixedSlashAndDeviceDataDirsBeforeIo() {
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        for (String unsafeDir : List.of(
+            "\\\\127.0.0.1\\nonexistent-opermand-share",
+            "//127.0.0.1/nonexistent-opermand-share",
+            "\\/127.0.0.1/nonexistent-opermand-share",
+            "/\\127.0.0.1/nonexistent-opermand-share",
+            "\\\\.\\pipe\\opermand",
+            "\\\\?\\UNC\\127.0.0.1\\share",
+            "C:relative\\data",
+            "C:\\temp\\CON"
+        )) {
+            StandardEnvironment env = new StandardEnvironment();
+            env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", unsafeDir)));
+            assertThatThrownBy(() -> RuntimeEnvOverrideLoader.resolveDataDir(env))
+                .as("resolveDataDir for %s", unsafeDir)
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> loader.postProcessEnvironment(env, new SpringApplication()))
+                .as("postProcessEnvironment for %s", unsafeDir)
+                .isInstanceOf(UnsafeStorageException.class);
+        }
+
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, Path.of("\\\\127.0.0.1\\nonexistent-opermand-share\\opermand-overrides.env")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
     }
 
     private static void grantEveryoneReadAcl(Path file) throws IOException, InterruptedException {

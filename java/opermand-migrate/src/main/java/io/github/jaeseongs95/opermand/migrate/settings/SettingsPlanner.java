@@ -66,7 +66,7 @@ public final class SettingsPlanner {
             }
         }
         parsed.duplicates().forEach(key -> notes.add("written more than once in the 2.x file, the last one is carried over (as 2.x read it): " + key));
-        notes.add(0, "carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
+        notes.addFirst("carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
         if (dataDir != null) {
             String normalizedDir = dataDir.toAbsolutePath().toString().replace('\\', '/');
             if (normalizedDir.indexOf('\r') >= 0 || normalizedDir.indexOf('\n') >= 0 || normalizedDir.indexOf('\0') >= 0) {

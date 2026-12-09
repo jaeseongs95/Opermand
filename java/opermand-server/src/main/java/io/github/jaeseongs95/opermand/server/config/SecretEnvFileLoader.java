@@ -42,7 +42,13 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
         if (configured == null || configured.isBlank()) {
             return;
         }
-        Path file = Path.of(configured.trim());
+        String trimmed = configured.trim();
+        try {
+            PrivateFileVault.requireLocalPath(trimmed);
+        } catch (UnsafeStorageException ex) {
+            throw new IllegalStateException("Secret environment file path is unsafe: " + trimmed, ex);
+        }
+        Path file = Path.of(trimmed);
         loadInto(environment, file);
     }
 
@@ -51,6 +57,7 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
         Objects.requireNonNull(environment, "environment");
         Objects.requireNonNull(file, "file");
         try {
+            PrivateFileVault.requireLocalPath(file);
             PrivateFileVault.requireNoLinkOrReparseInChain(file);
         } catch (IOException | UnsafeStorageException ex) {
             throw new IllegalStateException("Secret environment file link chain is unsafe: " + file, ex);

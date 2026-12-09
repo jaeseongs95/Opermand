@@ -51,6 +51,7 @@ import org.springframework.scheduling.Trigger;
 
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort.SelfUpdateResult;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
@@ -156,7 +157,7 @@ class PortalReleaseUpdaterTest {
 
             // 4. Downgrade/no-update rejected
             PortalReleaseUpdater downgrade = updater(
-                refresh -> new ReleaseCheckPort.ReleaseStatusView("3.3.0", "3.2.0", false, "up_to_date", ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L),
+                refresh -> new ReleaseCheckPort.ReleaseStatusView("3.3.0", "3.2.0", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L),
                 List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/"
             );
             assertThatThrownBy(() -> downgrade.triggerUpdate(null))
@@ -459,7 +460,7 @@ class PortalReleaseUpdaterTest {
 
     private static ReleaseCheckPort.ReleaseStatusView available(String current, String latest) {
         return new ReleaseCheckPort.ReleaseStatusView(
-            current, latest, true, "update_available", ReleaseCheckPort.DEFAULT_RELEASE_URL, "2026-12-02T04:00:00Z", 1L
+            current, latest, true, ReleaseCheckStatus.UPDATE_AVAILABLE, ReleaseCheckPort.DEFAULT_RELEASE_URL, "2026-12-02T04:00:00Z", 1L
         );
     }
 

@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -258,8 +257,8 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
             return true;
         }
         try {
-            return InetAddress.getByName(unwrapped).isLoopbackAddress();
-        } catch (UnknownHostException ex) {
+            return InetAddress.ofLiteral(unwrapped).isLoopbackAddress();
+        } catch (IllegalArgumentException ex) {
             return false;
         }
     }
