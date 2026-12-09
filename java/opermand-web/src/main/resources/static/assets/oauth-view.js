@@ -1,0 +1,423 @@
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import {
+  alertBox,
+  createEmptyState,
+  createLoadingState,
+  el,
+  makeCopyButton,
+  makePageHeader,
+  makeStatusPill,
+  mountLiveStepUp,
+  runLocked,
+  showErrorFeedback,
+  showToast,
+} from './dom.js';
+import { formatTime, t } from './i18n.js';
+
+export async function renderOAuthView(
+  root,
+  { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null } = {}
+) {
+  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const contentSlot = el('div', {}, createLoadingState());
+  let loadAbort = null;
+
+  registerCleanup?.(() => {
+    loadAbort?.controller.abort();
+    loadAbort = null;
+  });
+
+  root.replaceChildren(
+    el('section', { className: 'card' },
+      makePageHeader({ title: t('oauthTitle'), subtitle: t('oauthSubtitle') }),
+      feedbackSlot
+    ),
+    contentSlot
+  );
+
+  function showStepUpPrompt(retryFn, lockButtons = []) {
+    return mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
+      retryFn,
+      lockButtons,
+      isStale,
+    });
+  }
+
+  async function runWithStepUp(btn, action) {
+    return runLocked(btn, async () => {
+      try {
+        await action();
+      } catch (err) {
+        if (err?.status === 403 && err?.code === 'OWNER_REAUTH_REQUIRED') {
+          showStepUpPrompt(() => runWithStepUp(btn, action), btn ? [btn] : []);
+          return;
+        }
+        showErrorFeedback(feedbackSlot, err?.message || t('requestFailed'));
+      }
+    });
+  }
+
+  async function loadAll() {
+    loadAbort?.controller.abort();
+    loadAbort = createLinkedAbortController(signal);
+    const reqSignal = loadAbort.signal;
+    contentSlot.replaceChildren(el('section', { className: 'card' }, createLoadingState()));
+    try {
+      const policy = await apiRequest('/api/oauth/policy', { signal: reqSignal });
+      if (isStale() || reqSignal.aborted) return;
+
+      const sections = [];
+      sections.push(buildStatusAndPolicyCard(policy));
+
+      if (policy.adminOAuthEnabled) {
+        const [consent, clientsRes, connectionsRes, keysRes] = await Promise.all([
+          apiRequest('/api/oauth/consent/current', { signal: reqSignal }).catch(() => ({ pending: false })),
+          apiRequest('/api/oauth/clients', { signal: reqSignal }),
+          apiRequest('/api/oauth/connections', { signal: reqSignal }),
+          apiRequest('/api/oauth/keys', { signal: reqSignal }),
+        ]);
+        if (isStale() || reqSignal.aborted) return;
+
+        if (consent?.pending) {
+          sections.unshift(buildConsentCard(consent));
+        }
+        sections.push(buildClientsCard(clientsRes?.clients || []));
+        sections.push(buildConnectionsCard(connectionsRes?.connections || []));
+        sections.push(buildKeysCard(keysRes?.keys || []));
+      } else {
+        sections.push(
+          el('section', { className: 'card' },
+            alertBox('info', t('oauthDisabledNotice'))
+          )
+        );
+      }
+      contentSlot.replaceChildren(...sections);
+    } catch (err) {
+      if (isAbortError(err) || isStale()) return;
+      contentSlot.replaceChildren(
+        el('section', { className: 'card' }, alertBox('error', err?.message || t('requestFailed')))
+      );
+    }
+  }
+
+  function buildConsentCard(consent) {
+    const ownerInput = el('input', {
+      type: 'text',
+      value: consent.suggestedOwnerId || '',
+      placeholder: 'oauth:client-name',
+      className: 'env-control',
+    });
+    const approveBtn = el('button', { type: 'button', className: 'btn', textContent: t('oauthConsentApprove') });
+    const denyBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('oauthConsentDeny') });
+
+    const submitDecision = async (decision, triggerBtn) => {
+      await runWithStepUp(triggerBtn, async () => {
+        const res = await apiRequest('/api/oauth/consent/current', {
+          method: 'POST',
+          body: decision === 'approve'
+            ? { decision: 'approve', ownerId: ownerInput.value.trim() }
+            : { decision: 'deny' },
+        });
+        if (res?.redirectUrl) {
+          globalThis.location.assign(res.redirectUrl);
+        } else {
+          await loadAll();
+        }
+      });
+    };
+
+    approveBtn.addEventListener('click', () => void submitDecision('approve', approveBtn));
+    denyBtn.addEventListener('click', () => void submitDecision('deny', denyBtn));
+
+    return el('section', { className: 'card' },
+      el('h2', { textContent: t('oauthConsentTitle') }),
+      consent.registrationKind === 'DCR'
+        ? alertBox('warn', t('oauthConsentDcrWarn'))
+        : null,
+      el('dl', { className: 'kv-list' },
+        el('dt', { textContent: t('oauthClientName') }),
+        el('dd', { textContent: `${consent.clientName} (${consent.clientId})` }),
+        el('dt', { textContent: t('oauthRedirectHost') }),
+        el('dd', { textContent: `${consent.redirectHost} — ${consent.redirectUri}` }),
+        el('dt', { textContent: t('oauthResourceUri') }),
+        el('dd', { textContent: consent.resourceUri }),
+        el('dt', { textContent: t('oauthScopes') }),
+        el('dd', { textContent: (consent.scopes || []).join(' ') }),
+        el('dt', { textContent: t('oauthOwnerIdLabel') }),
+        el('dd', {}, ownerInput)
+      ),
+      el('div', { className: 'actions inline-controls' }, approveBtn, denyBtn)
+    );
+  }
+
+  function buildStatusAndPolicyCard(policy) {
+    const b = policy.bounds || {};
+    const accessInput = el('input', { type: 'number', min: String(b.minAccessTokenTtlSeconds ?? 60), max: String(b.maxAccessTokenTtlSeconds ?? 86400), value: String(policy.accessTokenTtlSeconds) });
+    const refreshInput = el('input', { type: 'number', min: String(b.minRefreshTokenTtlSeconds ?? 300), max: String(b.maxRefreshTokenTtlSeconds ?? 31536000), value: String(policy.refreshTokenTtlSeconds) });
+    const authCodeInput = el('input', { type: 'number', min: String(b.minAuthCodeTtlSeconds ?? 30), max: String(b.maxAuthCodeTtlSeconds ?? 600), value: String(policy.authCodeTtlSeconds) });
+    const handoffInput = el('input', { type: 'number', min: String(b.minHandoffTtlSeconds ?? 60), max: String(b.maxHandoffTtlSeconds ?? 900), value: String(policy.handoffTtlSeconds) });
+    const dcrSelect = el('select', {},
+      el('option', { value: 'false', textContent: 'false' }),
+      el('option', { value: 'true', textContent: 'true' })
+    );
+    dcrSelect.value = policy.dcrEnabled ? 'true' : 'false';
+    const dcrMaxInput = el('input', { type: 'number', min: String(b.minDcrMaxClients ?? 1), max: String(b.maxDcrMaxClients ?? 10000), value: String(policy.dcrMaxClients) });
+    const pruneInput = el('input', { type: 'number', min: String(b.minPruneRetentionSeconds ?? 3600), max: String(b.maxPruneRetentionSeconds ?? 7776000), value: String(policy.pruneRetentionSeconds) });
+
+    const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('oauthPolicySave') });
+
+    const form = el('form', {
+      onSubmit: ev => {
+        ev.preventDefault();
+        const accessTtl = Number.parseInt(accessInput.value, 10);
+        const refreshTtl = Number.parseInt(refreshInput.value, 10);
+        if (Number.isFinite(accessTtl) && Number.isFinite(refreshTtl) && accessTtl > refreshTtl) {
+          showErrorFeedback(feedbackSlot, t('oauthPolicyAccessGtRefresh'));
+          return;
+        }
+        void runWithStepUp(saveBtn, async () => {
+          const updated = await apiRequest('/api/oauth/policy', {
+            method: 'PUT',
+            body: {
+              accessTokenTtlSeconds: accessTtl,
+              refreshTokenTtlSeconds: refreshTtl,
+              authCodeTtlSeconds: Number.parseInt(authCodeInput.value, 10),
+              handoffTtlSeconds: Number.parseInt(handoffInput.value, 10),
+              dcrEnabled: dcrSelect.value === 'true',
+              dcrMaxClients: Number.parseInt(dcrMaxInput.value, 10),
+              pruneRetentionSeconds: Number.parseInt(pruneInput.value, 10),
+            },
+          });
+          showToast(updated?.persistedToEnv ? t('oauthPolicySavedEnv') : t('oauthPolicySavedMemory'), 'ok');
+          await loadAll();
+        });
+      },
+    },
+    el('div', { className: 'form-grid' },
+      fieldRow(t('envKey_BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS_label'), accessInput, '60..86400s'),
+      fieldRow(t('envKey_BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS_label'), refreshInput, '300..31536000s'),
+      fieldRow(t('envKey_BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS_label'), authCodeInput, '30..600s'),
+      fieldRow(t('envKey_BRIDGE_OAUTH_HANDOFF_TTL_SECONDS_label'), handoffInput, '60..900s'),
+      fieldRow(t('envKey_BRIDGE_OAUTH_DCR_ENABLED_label'), dcrSelect, 'RFC 7591'),
+      fieldRow(t('envKey_BRIDGE_OAUTH_DCR_MAX_CLIENTS_label'), dcrMaxInput, '1..10000'),
+      fieldRow(t('envKey_BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS_label'), pruneInput, '3600..7776000s')
+    ),
+    el('div', { className: 'actions inline-controls' }, saveBtn)
+    );
+
+    return el('section', { className: 'card' },
+      el('div', { className: 'card-header' },
+        el('h2', { textContent: t('oauthPolicyTitle') }),
+        el('div', { className: 'inline-controls' },
+          makeStatusPill(policy.mcpOAuthEnabled ? 'ok' : 'muted', `MCP OAuth: ${policy.mcpOAuthEnabled ? 'ON' : 'OFF'}`),
+          makeStatusPill(policy.adminOAuthEnabled ? 'ok' : 'muted', `Admin OAuth: ${policy.adminOAuthEnabled ? 'ON' : 'OFF'}`)
+        )
+      ),
+      el('p', { className: 'muted', textContent: t('oauthPolicyHint') }),
+      form
+    );
+  }
+
+  function buildClientsCard(clients) {
+    const secretSlot = el('div');
+    const nameInput = el('input', { type: 'text', placeholder: 'My Remote MCP Client', required: true });
+    const redirectInput = el('input', { type: 'url', placeholder: 'https://client.example/callback', required: true });
+    const authSelect = el('select', {},
+      el('option', { value: 'none', textContent: 'none (Public + PKCE)' }),
+      el('option', { value: 'client_secret_post', textContent: 'client_secret_post' }),
+      el('option', { value: 'client_secret_basic', textContent: 'client_secret_basic' })
+    );
+    const addBtn = el('button', { type: 'submit', className: 'btn', textContent: t('oauthClientRegisterBtn') });
+
+    const form = el('form', {
+      onSubmit: ev => {
+        ev.preventDefault();
+        void runWithStepUp(addBtn, async () => {
+          const created = await apiRequest('/api/oauth/clients', {
+            method: 'POST',
+            body: {
+              clientName: nameInput.value.trim(),
+              redirectUris: redirectInput.value.split(',').map(v => v.trim()).filter(Boolean),
+              tokenEndpointAuthMethod: authSelect.value,
+            },
+          });
+          nameInput.value = '';
+          redirectInput.value = '';
+          showToast(t('oauthClientCreated'), 'ok');
+          if (created?.clientSecret) {
+            secretSlot.replaceChildren(
+              alertBox('warn', `${t('oauthClientSecretOnce')} ${created.clientSecret}`),
+              makeCopyButton(created.clientSecret, t('copy'))
+            );
+          }
+          await loadAll();
+        });
+      },
+    },
+    el('div', { className: 'form-grid' },
+      fieldRow(t('oauthClientName'), nameInput),
+      fieldRow(t('oauthRedirectUris'), redirectInput),
+      fieldRow(t('oauthAuthMethod'), authSelect)
+    ),
+    el('div', { className: 'actions inline-controls' }, addBtn)
+    );
+
+    const listEl = clients.length === 0
+      ? createEmptyState(t('oauthClientsEmpty'))
+      : el('table', { className: 'data-table' },
+        el('thead', {},
+          el('tr', {},
+            el('th', { textContent: t('oauthClientName') }),
+            el('th', { textContent: 'client_id' }),
+            el('th', { textContent: t('oauthKind') }),
+            el('th', { textContent: t('status') }),
+            el('th', { textContent: t('actions') })
+          )
+        ),
+        el('tbody', {},
+          ...clients.map(c => {
+            const revoked = Boolean(c.revokedAt);
+            const revokeBtn = el('button', {
+              type: 'button',
+              className: 'btn danger small',
+              textContent: t('revoke'),
+              disabled: revoked,
+              onClick: () => void runWithStepUp(revokeBtn, async () => {
+                await apiRequest(`/api/oauth/clients/${encodeURIComponent(c.clientId)}/revoke`, { method: 'POST' });
+                showToast(t('oauthClientRevoked'), 'ok');
+                await loadAll();
+              }),
+            });
+            return el('tr', {},
+              el('td', { textContent: c.clientName }),
+              el('td', {}, el('code', { textContent: c.clientId })),
+              el('td', { textContent: `${c.registrationKind} / ${c.tokenEndpointAuthMethod}` }),
+              el('td', {}, makeStatusPill(revoked ? 'danger' : 'ok', revoked ? t('revoked') : t('active'))),
+              el('td', {}, revoked ? el('span', { className: 'muted', textContent: '—' }) : revokeBtn)
+            );
+          })
+        )
+      );
+
+    return el('section', { className: 'card' },
+      el('h2', { textContent: t('oauthClientsTitle') }),
+      secretSlot,
+      form,
+      listEl
+    );
+  }
+
+  function buildConnectionsCard(connections) {
+    const listEl = connections.length === 0
+      ? createEmptyState(t('oauthConnectionsEmpty'))
+      : el('table', { className: 'data-table' },
+        el('thead', {},
+          el('tr', {},
+            el('th', { textContent: 'owner_id' }),
+            el('th', { textContent: 'client_id' }),
+            el('th', { textContent: t('oauthScopes') }),
+            el('th', { textContent: t('expiresAt') }),
+            el('th', { textContent: t('actions') })
+          )
+        ),
+        el('tbody', {},
+          ...connections.map(conn => {
+            const revokeBtn = el('button', {
+              type: 'button',
+              className: 'btn danger small',
+              textContent: t('revoke'),
+              onClick: () => void runWithStepUp(revokeBtn, async () => {
+                await apiRequest(`/api/oauth/connections/${encodeURIComponent(conn.familyId)}/revoke`, { method: 'POST' });
+                showToast(t('oauthConnectionRevoked'), 'ok');
+                await loadAll();
+              }),
+            });
+            return el('tr', {},
+              el('td', {}, el('code', { textContent: conn.ownerId })),
+              el('td', {}, el('code', { textContent: conn.clientId })),
+              el('td', { textContent: conn.grantedScopes }),
+              el('td', { textContent: formatTime(conn.expiresAt) }),
+              el('td', {}, revokeBtn)
+            );
+          })
+        )
+      );
+
+    return el('section', { className: 'card' },
+      el('h2', { textContent: t('oauthConnectionsTitle') }),
+      listEl
+    );
+  }
+
+  function buildKeysCard(keys) {
+    const listEl = keys.length === 0
+      ? createEmptyState(t('oauthKeysEmpty'))
+      : el('table', { className: 'data-table' },
+        el('thead', {},
+          el('tr', {},
+            el('th', { textContent: 'kid' }),
+            el('th', { textContent: t('status') }),
+            el('th', { textContent: t('createdAt') }),
+            el('th', { textContent: t('actions') })
+          )
+        ),
+        el('tbody', {},
+          ...keys.map(k => {
+            const actions = [];
+            if (k.state === 'ACTIVE') {
+              const retireBtn = el('button', {
+                type: 'button',
+                className: 'btn secondary small',
+                textContent: t('oauthKeyRetire'),
+                onClick: () => void runWithStepUp(retireBtn, async () => {
+                  await apiRequest(`/api/oauth/keys/${encodeURIComponent(k.keyId)}/retire`, { method: 'POST' });
+                  showToast(t('oauthKeyRotated'), 'ok');
+                  await loadAll();
+                }),
+              });
+              actions.push(retireBtn);
+            }
+            if (k.state !== 'RETIRED') {
+              const forceBtn = el('button', {
+                type: 'button',
+                className: 'btn danger small',
+                textContent: t('oauthKeyForceRetire'),
+                onClick: () => void runWithStepUp(forceBtn, async () => {
+                  await apiRequest(`/api/oauth/keys/${encodeURIComponent(k.keyId)}/force-retire`, { method: 'POST' });
+                  showToast(t('oauthKeyForceRetired'), 'ok');
+                  await loadAll();
+                }),
+              });
+              actions.push(forceBtn);
+            }
+            const pillTone = k.state === 'ACTIVE' ? 'ok' : (k.state === 'VERIFY_ONLY' ? 'warn' : 'muted');
+            return el('tr', {},
+              el('td', {}, el('code', { textContent: k.keyId })),
+              el('td', {}, makeStatusPill(pillTone, k.state)),
+              el('td', { textContent: formatTime(k.createdAt) }),
+              el('td', { className: 'inline-controls' }, ...(actions.length ? actions : [el('span', { className: 'muted', textContent: '—' })]))
+            );
+          })
+        )
+      );
+
+    return el('section', { className: 'card' },
+      el('h2', { textContent: t('oauthKeysTitle') }),
+      listEl
+    );
+  }
+
+  function fieldRow(labelText, inputEl, hintText = '') {
+    return el('label', { className: 'field' },
+      el('span', { className: 'field-label', textContent: labelText }),
+      inputEl,
+      hintText ? el('small', { className: 'muted', textContent: hintText }) : null
+    );
+  }
+
+  await loadAll();
+}

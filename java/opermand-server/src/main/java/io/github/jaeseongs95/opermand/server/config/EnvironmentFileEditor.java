@@ -30,6 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MutablePropertySources;
@@ -53,7 +54,10 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
+import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthPolicyPersistencePort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
@@ -62,7 +66,7 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
  * atomic file replacement, {@link StartupFailureGuard} rollback markers, and {@link RestartRequester} integration
  *.
  */
-public class EnvironmentFileEditor implements EnvironmentEditorPort {
+public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicyPersistencePort {
 
     private static final Logger LOG = LoggerFactory.getLogger(EnvironmentFileEditor.class);
     static final Set<String> SECRET_KEYS = Set.of(
@@ -104,6 +108,12 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     private final SecureRandom secureRandom = new SecureRandom();
     private final byte[] revisionHmacKey = randomKey32(secureRandom);
     private final Object envLock = new Object();
+    private volatile OAuthServerSettings.RuntimePolicyHolder oauthPolicyHolder;
+
+    @Autowired(required = false)
+    public void setOAuthPolicyHolder(OAuthServerSettings.RuntimePolicyHolder holder) {
+        this.oauthPolicyHolder = holder;
+    }
 
     public EnvironmentFileEditor(
         Path envFile,
@@ -321,6 +331,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
                 }
                 throw ex;
             }
+            syncOAuthPolicyIfChanged(req.changes().keySet(), updated);
             String newRevision = revisionMacHex(nextBytes);
             return new EnvironmentMutationView(
                 true,
@@ -439,6 +450,41 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
                     throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
                 }
             }
+            case BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_ACCESS_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_ACCESS_TOKEN_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_REFRESH_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_REFRESH_TOKEN_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_AUTH_CODE_TTL_SECONDS, OAuthRuntimePolicy.MAX_AUTH_CODE_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_HANDOFF_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_HANDOFF_TTL_SECONDS, OAuthRuntimePolicy.MAX_HANDOFF_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_DCR_ENABLED -> {
+                if (!"true".equals(value) && !"false".equals(value)) {
+                    throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                }
+            }
+            case BRIDGE_OAUTH_DCR_MAX_CLIENTS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_DCR_MAX_CLIENTS, OAuthRuntimePolicy.MAX_DCR_MAX_CLIENTS);
+                }
+            }
+            case BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_PRUNE_RETENTION_SECONDS, OAuthRuntimePolicy.MAX_PRUNE_RETENTION_SECONDS);
+                }
+            }
             case BRIDGE_DISPLAY_NAME, BRIDGE_TARGET_DISPLAY_NAME, BRIDGE_UI_TOOL_PREFIX,
                 BRIDGE_UPLOAD_SOURCE_HOSTS, BRIDGE_DEFAULT_TARGET -> {
             }
@@ -466,6 +512,93 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             if (idleSeconds > maxSeconds) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
             }
+        }
+        String oauthAccessRaw = effectiveCombinationValue(env, "BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", baseEnvironment);
+        String oauthRefreshRaw = effectiveCombinationValue(env, "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", baseEnvironment);
+        if (oauthAccessRaw != null && !oauthAccessRaw.isEmpty() && oauthRefreshRaw != null && !oauthRefreshRaw.isEmpty()) {
+            long accessSeconds = parseBoundedLong(oauthAccessRaw, OAuthRuntimePolicy.MIN_ACCESS_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_ACCESS_TOKEN_TTL_SECONDS);
+            long refreshSeconds = parseBoundedLong(oauthRefreshRaw, OAuthRuntimePolicy.MIN_REFRESH_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_REFRESH_TOKEN_TTL_SECONDS);
+            if (accessSeconds > refreshSeconds) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            }
+        }
+    }
+
+    @Override
+    public boolean persistPolicy(OAuthRuntimePolicy policy) {
+        Objects.requireNonNull(policy, "policy");
+        synchronized (envLock) {
+            byte[] currentBytes = readCurrentBytes();
+            String currentRevision = revisionMacHex(currentBytes);
+            Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
+            if (managedOverrideMode) {
+                updated.keySet().retainAll(EDITABLE_KEYS);
+            }
+            updated.put("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", Long.toString(policy.accessTokenTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", Long.toString(policy.refreshTokenTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS", Long.toString(policy.authCodeTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_HANDOFF_TTL_SECONDS", Long.toString(policy.handoffTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_DCR_ENABLED", Boolean.toString(policy.dcrEnabled()));
+            updated.put("BRIDGE_OAUTH_DCR_MAX_CLIENTS", Integer.toString(policy.dcrMaxClients()));
+            updated.put("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", Long.toString(policy.pruneRetention().toSeconds()));
+            validateEffectiveCombination(updated);
+            byte[] nextBytes = formatEnv(updated).getBytes(StandardCharsets.UTF_8);
+            Path backupFile = writeOwnerOnlyBackup(currentBytes, currentRevision);
+            boolean wroteNewPending = false;
+            if (!startupFailureGuard.hasPending()) {
+                startupFailureGuard.writePending(envFile, backupFile);
+                wroteNewPending = true;
+            }
+            try {
+                writeEnvAtomically(nextBytes);
+            } catch (RuntimeException ex) {
+                if (wroteNewPending) {
+                    startupFailureGuard.clearPendingOnHealthyStartup();
+                }
+                throw ex;
+            }
+            return true;
+        }
+    }
+
+    private void syncOAuthPolicyIfChanged(Set<String> changedKeys, Map<String, String> updated) {
+        OAuthServerSettings.RuntimePolicyHolder holder = this.oauthPolicyHolder;
+        if (holder == null) {
+            return;
+        }
+        boolean touched = changedKeys.stream().anyMatch(k -> k.startsWith("BRIDGE_OAUTH_"));
+        if (!touched) {
+            return;
+        }
+        PropertyResolver baseEnvironment = managedOverrideMode ? runtimeBaseResolver() : null;
+        OAuthRuntimePolicy cur = holder.current();
+        long access = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", baseEnvironment), cur.accessTokenTtl().toSeconds());
+        long refresh = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", baseEnvironment), cur.refreshTokenTtl().toSeconds());
+        long authCode = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS", baseEnvironment), cur.authCodeTtl().toSeconds());
+        long handoff = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_HANDOFF_TTL_SECONDS", baseEnvironment), cur.handoffTtl().toSeconds());
+        String dcrEnabledRaw = effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_ENABLED", baseEnvironment);
+        boolean dcrEnabled = (dcrEnabledRaw == null || dcrEnabledRaw.isEmpty()) ? cur.dcrEnabled() : Boolean.parseBoolean(dcrEnabledRaw);
+        int dcrMax = (int) parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_MAX_CLIENTS", baseEnvironment), cur.dcrMaxClients());
+        long prune = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", baseEnvironment), cur.pruneRetention().toSeconds());
+        holder.update(new OAuthRuntimePolicy(
+            java.time.Duration.ofSeconds(access),
+            java.time.Duration.ofSeconds(refresh),
+            java.time.Duration.ofSeconds(authCode),
+            java.time.Duration.ofSeconds(handoff),
+            dcrEnabled,
+            dcrMax,
+            java.time.Duration.ofSeconds(prune)
+        ));
+    }
+
+    private static long parseLongOr(String raw, long fallback) {
+        if (raw == null || raw.isEmpty()) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ex) {
+            return fallback;
         }
     }
 

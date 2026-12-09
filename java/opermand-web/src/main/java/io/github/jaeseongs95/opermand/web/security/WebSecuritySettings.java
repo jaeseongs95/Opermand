@@ -158,7 +158,9 @@ public record WebSecuritySettings(
         }
         mcpAgentTokens = mcpAgentTokens == null ? Map.of() : Map.copyOf(mcpAgentTokens);
         for (Map.Entry<String, SecretValue> entry : mcpAgentTokens.entrySet()) {
-            if (entry.getKey() == null || entry.getKey().isBlank() || "owner".equalsIgnoreCase(entry.getKey())) {
+            String key = entry.getKey();
+            if (key == null || key.isBlank() || "owner".equalsIgnoreCase(key)
+                || key.indexOf(':') >= 0 || key.toLowerCase(java.util.Locale.ROOT).startsWith("oauth:")) {
                 throw new IllegalArgumentException("Invalid MCP agent id");
             }
             validateTokenLength("BRIDGE_MCP_AGENT_TOKENS", entry.getValue());

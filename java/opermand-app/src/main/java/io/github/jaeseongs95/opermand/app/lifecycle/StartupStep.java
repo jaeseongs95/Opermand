@@ -18,6 +18,8 @@ public interface StartupStep {
     int PROTECTION = 100;
     /** The file stores against their rows: quarantine, unacknowledged tails, finished deletions, pending outputs. */
     int STORAGE = 200;
+    /** OAuth 2.1 signing key directory check, key bootstrap (file I/O before DB sync), and key-ring publication. */
+    int OAUTH = 250;
     /** The journal after a restart, the settlement of what the last run left half done, and the opening of the dispatcher. It is the last: nothing is dispatched before it. */
     int JOURNAL = 300;
 

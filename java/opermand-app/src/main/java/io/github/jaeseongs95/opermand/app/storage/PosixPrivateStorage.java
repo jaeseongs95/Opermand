@@ -143,6 +143,45 @@ public final class PosixPrivateStorage implements PrivateStorage {
         }
     }
 
+    /** Enforces strict owner-only permissions (0700 or narrower, no group/other bits) and process-owner UID match on existing private directories. */
+    @Override
+    public void verifyOwnerOnlyDirectory(Path directory) throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UnsafeStorageException(directory.toString(), "not a directory");
+        }
+        Set<PosixFilePermission> permissions = existingFileReader.permissionsOf(directory);
+        if (!Collections.disjoint(permissions, GROUP_AND_OTHERS)) {
+            throw new UnsafeStorageException(directory.toString(),
+                "private directory permissions " + PosixFilePermissions.toString(permissions) + " are not restricted to owner only (0700)");
+        }
+        verifyProcessOwnsDirectory(directory);
+    }
+
+    private static void verifyProcessOwnsDirectory(Path directory) throws IOException {
+        try {
+            Object dirUid = Files.getAttribute(directory, "unix:uid", LinkOption.NOFOLLOW_LINKS);
+            Path probe = Files.createTempFile(directory, ".opermand-uid-", ".tmp", FILE_MODE);
+            try {
+                Object procUid = Files.getAttribute(probe, "unix:uid", LinkOption.NOFOLLOW_LINKS);
+                if (dirUid != null && procUid != null && !dirUid.equals(procUid)) {
+                    throw new UnsafeStorageException(directory.toString(),
+                        "private directory owner uid " + dirUid + " does not match current process uid " + procUid);
+                }
+            } finally {
+                Files.deleteIfExists(probe);
+            }
+        } catch (UnsupportedOperationException ignored) {
+            String procUser = ProcessHandle.current().info().user().orElse(null);
+            if (procUser != null && !procUser.isBlank()) {
+                String dirOwner = Files.getOwner(directory, LinkOption.NOFOLLOW_LINKS).getName();
+                if (!procUser.equals(dirOwner)) {
+                    throw new UnsafeStorageException(directory.toString(),
+                        "private directory owner " + dirOwner + " does not match current process user " + procUser);
+                }
+            }
+        }
+    }
+
     private void requireOwnerOnly(Path created, List<Path> removeOnFailure) {
         String reason;
         Exception cause = null;

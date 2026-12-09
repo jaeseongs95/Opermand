@@ -39,4 +39,11 @@ public interface PrivateStorage {
      */
     default void verifyOwnerOnly(Path file) throws IOException {
     }
+
+    /**
+     * Verifies that an existing private directory (such as an OAuth signing key directory) is not a symlink
+     * and is restricted to its owner only.
+     */
+    default void verifyOwnerOnlyDirectory(Path directory) throws IOException {
+    }
 }

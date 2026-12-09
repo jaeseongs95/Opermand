@@ -36,6 +36,8 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
+
 /**
  * {@link AdminAuthMethod} for {@link AdminAuthMode#OIDC} using Spring Security OAuth2 Login (stage 4 design §0.3, A.3, B-4a, B-8a).
  *
@@ -82,6 +84,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     private final ObjectProvider<ClientRegistrationRepository> clientRegistrations;
     private final ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService;
     private final AdminPersistentSessionService persistentSessionService;
+    private final OAuthConsentService oauthConsentService;
 
     public OidcAdminAuthMethod(
         WebSecuritySettings settings,
@@ -101,7 +104,6 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         );
     }
 
-    @Autowired
     public OidcAdminAuthMethod(
         WebSecuritySettings settings,
         OwnerSubjectPolicy ownerSubjectPolicy,
@@ -115,6 +117,27 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService,
         ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
     ) {
+        this(
+            settings, ownerSubjectPolicy, requestPolicy, loginThrottle, refusalRecorder, preAuthSessionGuard,
+            sessionAdapter, securityRefusal, clientRegistrations, customOidcUserService, persistentSessionServiceProvider, null
+        );
+    }
+
+    @Autowired
+    public OidcAdminAuthMethod(
+        WebSecuritySettings settings,
+        OwnerSubjectPolicy ownerSubjectPolicy,
+        AdminRequestPolicy requestPolicy,
+        LoginThrottle loginThrottle,
+        LoginRefusalRecorder refusalRecorder,
+        PreAuthSessionGuard preAuthSessionGuard,
+        BrowserSessionAdapter sessionAdapter,
+        SecurityRefusal securityRefusal,
+        ObjectProvider<ClientRegistrationRepository> clientRegistrations,
+        ObjectProvider<OAuth2UserService<OidcUserRequest, OidcUser>> customOidcUserService,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider,
+        ObjectProvider<OAuthConsentService> oauthConsentServiceProvider
+    ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.ownerSubjectPolicy = Objects.requireNonNull(ownerSubjectPolicy, "ownerSubjectPolicy");
         this.requestPolicy = Objects.requireNonNull(requestPolicy, "requestPolicy");
@@ -126,6 +149,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         this.clientRegistrations = Objects.requireNonNull(clientRegistrations, "clientRegistrations");
         this.customOidcUserService = Objects.requireNonNull(customOidcUserService, "customOidcUserService");
         this.persistentSessionService = persistentSessionServiceProvider != null ? persistentSessionServiceProvider.getIfAvailable() : null;
+        this.oauthConsentService = oauthConsentServiceProvider != null ? oauthConsentServiceProvider.getIfAvailable() : null;
     }
 
     @Override
@@ -226,8 +250,12 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         loginThrottle.recordSuccess(source.scoped(THROTTLE_SCOPE));
         refusalRecorder.recordLoginSuccess(source);
 
+        String destination = (oauthConsentService != null
+            && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request)))
+            ? "/oauth"
+            : "/";
         response.setStatus(HttpServletResponse.SC_FOUND);
-        response.setHeader(HttpHeaders.LOCATION, "/");
+        response.setHeader(HttpHeaders.LOCATION, destination);
     }
 
     /**

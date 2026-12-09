@@ -1,0 +1,53 @@
+package io.github.jaeseongs95.opermand.domain.oauth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+
+class OAuthDomainTest {
+
+    @Test
+    void ownerIdFormatEnforcesOAuthPrefixAndCharset() {
+        OwnerId parsed = OAuthOwnerIdFormat.parse("oauth:claude-desktop_1");
+        assertThat(parsed.value()).isEqualTo("oauth:claude-desktop_1");
+
+        assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("claude-desktop")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("oauth:")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("oauth:UPPER")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("oauth:bad:colon")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void scopeParsingAndFormattingIsDeterministic() {
+        Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited("offline_access mcp:tools");
+        assertThat(scopes).containsExactlyInAnyOrder(OAuthScope.MCP_TOOLS, OAuthScope.OFFLINE_ACCESS);
+        assertThat(OAuthScope.formatSpaceDelimited(scopes)).isEqualTo("mcp:tools offline_access");
+
+        assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited("unknown:scope"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void clientAuthMethodParsesWireValues() {
+        assertThat(OAuthClientAuthMethod.fromWire("none")).isEqualTo(OAuthClientAuthMethod.NONE);
+        assertThat(OAuthClientAuthMethod.fromWire("none").isConfidential()).isFalse();
+        assertThat(OAuthClientAuthMethod.fromWire("client_secret_post").isConfidential()).isTrue();
+        assertThat(OAuthClientAuthMethod.fromWire("client_secret_basic").isConfidential()).isTrue();
+        assertThatThrownBy(() -> OAuthClientAuthMethod.fromWire("private_key_jwt"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void valueIdsValidateFormat() {
+        assertThat(new OAuthClientId("oc_abc12345").value()).isEqualTo("oc_abc12345");
+        assertThat(new OAuthKeyId("ok_2026_01").value()).isEqualTo("ok_2026_01");
+        assertThat(OAuthFamilyId.random().value()).isNotBlank();
+        assertThat(OAuthAuthCodeId.random().value()).isNotBlank();
+        assertThatThrownBy(() -> new OAuthClientId("bad id!")).isInstanceOf(IllegalArgumentException.class);
+    }
+}

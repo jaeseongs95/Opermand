@@ -116,26 +116,39 @@ public final class AclPrivateStorage implements PrivateStorage {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new UnsafeStorageException(file.toString(), "not a regular file");
         }
-        AclFileAttributeView aclView = aclViewReader.viewOf(file);
+        verifyOwnerOnlyAclEntries(file, "private file");
+    }
+
+    /** Enforces strict owner-only ACLs on existing private directories: every ALLOW entry must match the directory owner. */
+    @Override
+    public void verifyOwnerOnlyDirectory(Path directory) throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UnsafeStorageException(directory.toString(), "not a directory");
+        }
+        verifyOwnerOnlyAclEntries(directory, "private directory");
+    }
+
+    private void verifyOwnerOnlyAclEntries(Path target, String label) throws IOException {
+        AclFileAttributeView aclView = aclViewReader.viewOf(target);
         if (aclView == null) {
-            throw new UnsafeStorageException(file.toString(), "the file store has no access control list view");
+            throw new UnsafeStorageException(target.toString(), "the file store has no access control list view");
         }
         UserPrincipal owner = aclView.getOwner();
         List<AclEntry> entries = aclView.getAcl();
         if (entries == null || entries.isEmpty()) {
-            throw new UnsafeStorageException(file.toString(), "the file has no access control list entries");
+            throw new UnsafeStorageException(target.toString(), "the " + label + " has no access control list entries");
         }
         boolean hasOwnerAllow = false;
         for (AclEntry entry : entries) {
             if (entry.type() == AclEntryType.ALLOW) {
                 if (!entry.principal().equals(owner)) {
-                    throw new UnsafeStorageException(file.toString(), "private file grants access beyond its owner");
+                    throw new UnsafeStorageException(target.toString(), label + " grants access beyond its owner");
                 }
                 hasOwnerAllow = true;
             }
         }
         if (!hasOwnerAllow) {
-            throw new UnsafeStorageException(file.toString(), "private file has no owner allow access control entry");
+            throw new UnsafeStorageException(target.toString(), label + " has no owner allow access control entry");
         }
     }
 

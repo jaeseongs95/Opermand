@@ -12,6 +12,7 @@ import {
   renderDevicesView,
   renderHistoryView,
   renderLoginView,
+  renderOAuthView,
   renderPreferencesView,
   renderReconciliationView,
   renderServersView,
@@ -180,6 +181,7 @@ function routeTitleFor(pathname, authed) {
     case '/settings': return t('serversTitle');
     case '/devices': return t('devicesTitle');
     case '/sessions': return t('sessionsTitle');
+    case '/oauth': return t('oauthTitle');
     case '/reconciliation': return t('reconciliationTitle');
     case '/bridge': return t('envTitle');
     case '/updates': return t('updatesTitle');
@@ -359,7 +361,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
         }
         updateChrome(refreshed);
         void refreshVersion(false);
-        navigate('/', { moveFocus: true });
+        navigate(refreshed?.hasPendingOAuthConsent ? '/oauth' : '/', { moveFocus: true });
       },
     });
     if (moveFocus) mainContent?.focus();
@@ -388,6 +390,15 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
         onSessionUpdated: updated => updateChrome(updated),
         isStale,
         signal: routeSignal,
+      });
+      break;
+    case '/oauth':
+      await renderOAuthView(viewRoot, {
+        registerCleanup,
+        isStale,
+        signal: routeSignal,
+        session: currentSession,
+        onSessionUpdated: updated => updateChrome(updated),
       });
       break;
     case '/sessions':

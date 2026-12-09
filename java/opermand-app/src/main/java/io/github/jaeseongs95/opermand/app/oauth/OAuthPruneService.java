@@ -1,0 +1,158 @@
+package io.github.jaeseongs95.opermand.app.oauth;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
+
+/**
+ * Transaction and savepoint ({@code PROPAGATION_NESTED}) owner for OAuth 2.1 batch pruning ({@code A-TX-BOUNDARY}).
+ * Keeps all transaction boundaries in {@code opermand-app}, never in {@code opermand-store}.
+ */
+@Service
+public final class OAuthPruneService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(OAuthPruneService.class);
+    public static final int BATCH_SIZE = 500;
+
+    private final OAuthRepository repository;
+    private final TransactionTemplate tx;
+    private final TransactionTemplate nestedTx;
+    private final Clock clock;
+
+    public OAuthPruneService(OAuthRepository repository, PlatformTransactionManager txManager, Clock clock) {
+        this.repository = Objects.requireNonNull(repository, "repository");
+        this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
+        TransactionTemplate nested = new TransactionTemplate(txManager);
+        nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        this.nestedTx = nested;
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public record PruneSummary(
+        int retiredKeys,
+        int deletedRefreshTokens,
+        int deletedTokenFamilies,
+        int deletedAuthCodes,
+        int deletedUnusedDcrClients
+    ) {
+    }
+
+    public PruneSummary pruneOnce(OAuthRuntimePolicy policy) {
+        Instant now = clock.instant();
+        Instant cutoff = now.minus(policy.pruneRetention());
+        Instant keyRetireCutoff = now.minus(policy.accessTokenTtl());
+
+        int retiredKeys = retireEligibleVerifyOnlyKeys(keyRetireCutoff, now);
+        int deletedRefresh = deleteRefreshTokenBatches(cutoff);
+        int deletedFamilies = deleteTokenFamilyBatches(cutoff);
+        int deletedCodes = deleteAuthCodeBatches(cutoff);
+        int deletedClients = deleteUnusedDcrClientBatches(cutoff);
+        return new PruneSummary(retiredKeys, deletedRefresh, deletedFamilies, deletedCodes, deletedClients);
+    }
+
+    private int retireEligibleVerifyOnlyKeys(Instant retireRequestedBefore, Instant now) {
+        Integer count = tx.execute(status -> {
+            List<OAuthKeyId> ready = repository.findVerifyOnlyKeysReadyToRetire(retireRequestedBefore, BATCH_SIZE);
+            int retired = 0;
+            for (OAuthKeyId keyId : ready) {
+                retired += repository.markSigningKeyRetired(keyId, now);
+            }
+            return retired;
+        });
+        return count == null ? 0 : count;
+    }
+
+    private int deleteRefreshTokenBatches(Instant cutoff) {
+        int total = 0;
+        while (true) {
+            Integer deleted = tx.execute(status -> {
+                List<String> hashes = repository.findPrunableRefreshTokenHashes(cutoff, BATCH_SIZE);
+                if (hashes.isEmpty()) {
+                    return 0;
+                }
+                return repository.deleteRefreshTokensByHashes(hashes);
+            });
+            int batch = deleted == null ? 0 : deleted;
+            total += batch;
+            if (batch < BATCH_SIZE) {
+                return total;
+            }
+        }
+    }
+
+    private int deleteTokenFamilyBatches(Instant cutoff) {
+        int total = 0;
+        while (true) {
+            Integer deleted = tx.execute(status -> {
+                List<String> ids = repository.findPrunableTokenFamilyIds(cutoff, BATCH_SIZE);
+                if (ids.isEmpty()) {
+                    return 0;
+                }
+                return repository.deleteTokenFamiliesByIds(ids);
+            });
+            int batch = deleted == null ? 0 : deleted;
+            total += batch;
+            if (batch < BATCH_SIZE) {
+                return total;
+            }
+        }
+    }
+
+    private int deleteAuthCodeBatches(Instant cutoff) {
+        int total = 0;
+        while (true) {
+            Integer deleted = tx.execute(status -> {
+                List<String> ids = repository.findPrunableAuthCodeIds(cutoff, BATCH_SIZE);
+                if (ids.isEmpty()) {
+                    return 0;
+                }
+                return repository.deleteAuthCodesByIds(ids);
+            });
+            int batch = deleted == null ? 0 : deleted;
+            total += batch;
+            if (batch < BATCH_SIZE) {
+                return total;
+            }
+        }
+    }
+
+    private int deleteUnusedDcrClientBatches(Instant createdBefore) {
+        int total = 0;
+        while (true) {
+            Integer deleted = tx.execute(status -> {
+                List<String> ids = repository.findPrunableUnusedDcrClientIds(createdBefore, BATCH_SIZE);
+                if (ids.isEmpty()) {
+                    return 0;
+                }
+                int removed = 0;
+                for (String clientId : ids) {
+                    try {
+                        Integer one = nestedTx.execute(nested -> repository.deleteClientById(clientId));
+                        if (one != null) {
+                            removed += one;
+                        }
+                    } catch (DataIntegrityViolationException concurrentRef) {
+                        LOG.debug("Skipped pruning DCR client {} due to concurrent reference", clientId);
+                    }
+                }
+                return removed;
+            });
+            int batch = deleted == null ? 0 : deleted;
+            total += batch;
+            if (batch < BATCH_SIZE) {
+                return total;
+            }
+        }
+    }
+}

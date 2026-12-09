@@ -37,7 +37,7 @@ public class AdminRouteMatchers {
     );
 
     private static final Pattern DOWNLOAD_CAPABILITY_PATH = Pattern.compile("^/downloads/" + HEX48 + "/" + HEX32 + "$");
-    private static final Pattern STATIC_SHELL_PATH = Pattern.compile("^(/|/settings|/bridge|/updates|/preferences|/servers|/history|/devices|/sessions|/reconciliation|/login|/app\\.js|/favicon\\.ico|/signed-out)$");
+    private static final Pattern STATIC_SHELL_PATH = Pattern.compile("^(/|/settings|/bridge|/updates|/preferences|/servers|/history|/devices|/sessions|/reconciliation|/oauth|/login|/app\\.js|/favicon\\.ico|/signed-out)$");
     private static final List<String> ALLOWED_ASSET_EXTENSIONS = List.of(".js", ".css", ".svg", ".png", ".ico", ".woff2", ".json");
     private static final Pattern ASSET_SEGMENT = Pattern.compile("^[A-Za-z0-9_-][A-Za-z0-9._-]*$");
     private static final Pattern MAINTENANCE_PATH = Pattern.compile("^/api/maintenance(?:/.*)?$");
@@ -172,6 +172,11 @@ public class AdminRouteMatchers {
             String path = pathOf(request);
             return "/api/session".equals(path) || "/api/source-offer".equals(path);
         };
+    }
+
+    /** Matches {@code GET /oauth/authorize} (OAuth 2.1 browser handoff entry point). */
+    public RequestMatcher oauthAuthorize() {
+        return request -> "GET".equalsIgnoreCase(request.getMethod()) && "/oauth/authorize".equals(pathOf(request));
     }
 
     /** Matches {@code auth30: login} endpoints. */

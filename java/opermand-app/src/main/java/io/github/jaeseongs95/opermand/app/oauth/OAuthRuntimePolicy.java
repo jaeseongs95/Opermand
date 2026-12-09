@@ -1,0 +1,81 @@
+package io.github.jaeseongs95.opermand.app.oauth;
+
+import java.time.Duration;
+import java.util.Objects;
+
+/**
+ * Immutable snapshot of admin-configurable OAuth 2.1 runtime policies (token TTLs, DCR limits, prune retention).
+ * Held in a parent-context {@code AtomicReference<OAuthRuntimePolicy>} so updates from the admin page take effect
+ * immediately for newly issued tokens, authorization codes, browser handoffs, and DCR checks without restarting.
+ */
+public record OAuthRuntimePolicy(
+    Duration accessTokenTtl,
+    Duration refreshTokenTtl,
+    Duration authCodeTtl,
+    Duration handoffTtl,
+    boolean dcrEnabled,
+    int dcrMaxClients,
+    Duration pruneRetention
+) {
+
+    public static final long MIN_ACCESS_TOKEN_TTL_SECONDS = 60L;
+    public static final long MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400L;
+    public static final long DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 900L;
+
+    public static final long MIN_REFRESH_TOKEN_TTL_SECONDS = 300L;
+    public static final long MAX_REFRESH_TOKEN_TTL_SECONDS = 31_536_000L;
+    public static final long DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 2_592_000L;
+
+    public static final long MIN_AUTH_CODE_TTL_SECONDS = 30L;
+    public static final long MAX_AUTH_CODE_TTL_SECONDS = 600L;
+    public static final long DEFAULT_AUTH_CODE_TTL_SECONDS = 120L;
+
+    public static final long MIN_HANDOFF_TTL_SECONDS = 60L;
+    public static final long MAX_HANDOFF_TTL_SECONDS = 900L;
+    public static final long DEFAULT_HANDOFF_TTL_SECONDS = 300L;
+
+    public static final int MIN_DCR_MAX_CLIENTS = 1;
+    public static final int MAX_DCR_MAX_CLIENTS = 10_000;
+    public static final int DEFAULT_DCR_MAX_CLIENTS = 100;
+
+    public static final long MIN_PRUNE_RETENTION_SECONDS = 3_600L;
+    public static final long MAX_PRUNE_RETENTION_SECONDS = 7_776_000L;
+    public static final long DEFAULT_PRUNE_RETENTION_SECONDS = 604_800L;
+
+    public OAuthRuntimePolicy {
+        Objects.requireNonNull(accessTokenTtl, "accessTokenTtl");
+        Objects.requireNonNull(refreshTokenTtl, "refreshTokenTtl");
+        Objects.requireNonNull(authCodeTtl, "authCodeTtl");
+        Objects.requireNonNull(handoffTtl, "handoffTtl");
+        Objects.requireNonNull(pruneRetention, "pruneRetention");
+        validateBounds("accessTokenTtl", accessTokenTtl.toSeconds(), MIN_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS);
+        validateBounds("refreshTokenTtl", refreshTokenTtl.toSeconds(), MIN_REFRESH_TOKEN_TTL_SECONDS, MAX_REFRESH_TOKEN_TTL_SECONDS);
+        if (accessTokenTtl.compareTo(refreshTokenTtl) > 0) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS must not exceed BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS");
+        }
+        validateBounds("authCodeTtl", authCodeTtl.toSeconds(), MIN_AUTH_CODE_TTL_SECONDS, MAX_AUTH_CODE_TTL_SECONDS);
+        validateBounds("handoffTtl", handoffTtl.toSeconds(), MIN_HANDOFF_TTL_SECONDS, MAX_HANDOFF_TTL_SECONDS);
+        if (dcrMaxClients < MIN_DCR_MAX_CLIENTS || dcrMaxClients > MAX_DCR_MAX_CLIENTS) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_MAX_CLIENTS must be between " + MIN_DCR_MAX_CLIENTS + " and " + MAX_DCR_MAX_CLIENTS);
+        }
+        validateBounds("pruneRetention", pruneRetention.toSeconds(), MIN_PRUNE_RETENTION_SECONDS, MAX_PRUNE_RETENTION_SECONDS);
+    }
+
+    public static OAuthRuntimePolicy defaults() {
+        return new OAuthRuntimePolicy(
+            Duration.ofSeconds(DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
+            Duration.ofSeconds(DEFAULT_REFRESH_TOKEN_TTL_SECONDS),
+            Duration.ofSeconds(DEFAULT_AUTH_CODE_TTL_SECONDS),
+            Duration.ofSeconds(DEFAULT_HANDOFF_TTL_SECONDS),
+            false,
+            DEFAULT_DCR_MAX_CLIENTS,
+            Duration.ofSeconds(DEFAULT_PRUNE_RETENTION_SECONDS)
+        );
+    }
+
+    private static void validateBounds(String name, long value, long min, long max) {
+        if (value < min || value > max) {
+            throw new IllegalArgumentException(name + " must be between " + min + " and " + max + " seconds");
+        }
+    }
+}

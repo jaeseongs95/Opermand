@@ -149,7 +149,7 @@ public class AdminSecurityConfiguration {
             )
             .authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
-                .requestMatchers(routes.staticResources(), routes.sessionProbe(), routes.downloadCapability(), routes.loginEndpoints()).permitAll()
+                .requestMatchers(routes.staticResources(), routes.sessionProbe(), routes.downloadCapability(), routes.loginEndpoints(), routes.oauthAuthorize()).permitAll()
                 .anyRequest().hasRole("OWNER")
             )
             .exceptionHandling(eh -> eh
@@ -305,7 +305,7 @@ public class AdminSecurityConfiguration {
                     preAuthSessionGuard.release(existing.getId());
                     existing.invalidate();
                 }
-                if (!routes.sessionProbe().matches(request)) {
+                if (!routes.sessionProbe().matches(request) && !routes.oauthAuthorize().matches(request)) {
                     securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
                     return;
                 }
@@ -350,7 +350,8 @@ public class AdminSecurityConfiguration {
                 if (!AdminPersistentSessionService.hasSessionCookie(request)
                     && !routes.sessionProbe().matches(request)
                     && !routes.staticResources().matches(request)
-                    && !routes.loginEndpoints().matches(request)) {
+                    && !routes.loginEndpoints().matches(request)
+                    && !routes.oauthAuthorize().matches(request)) {
                     securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
                     return;
                 }

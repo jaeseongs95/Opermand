@@ -12,6 +12,7 @@ import org.springframework.util.ClassUtils;
 import io.github.jaeseongs95.opermand.app.capacity.CapacityService;
 import io.github.jaeseongs95.opermand.app.lifecycle.StartupProtection;
 import io.github.jaeseongs95.opermand.app.lifecycle.StartupStep;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyBootstrapService;
 import io.github.jaeseongs95.opermand.app.recovery.StartupRecovery;
 import io.github.jaeseongs95.opermand.app.target.TargetManagementService;
 
@@ -37,6 +38,7 @@ class StartupOrderTest {
             CapacityService.class,
             StartupProtection.class,
             StorageStartup.class,
+            OAuthKeyBootstrapService.class,
             StartupRecovery.class
         );
     }

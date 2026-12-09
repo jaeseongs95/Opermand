@@ -45,13 +45,13 @@ class ProductScriptsTest {
     @Test
     @DisplayName("the scripts are directly under db/expand, numbered 1 to 19 without a gap; there is no db/migration, no folder per DBMS, and no contract script yet")
     void theScriptsAreOneFolderOfConsecutiveNumbers() throws IOException {
-        assertThat(MigrationScript.load(Phase.EXPAND.location())).extracting(MigrationScript::version).containsExactlyElementsOf(LongStream.rangeClosed(1, 19).boxed().toList());
+        assertThat(MigrationScript.load(Phase.EXPAND.location())).extracting(MigrationScript::version).containsExactlyElementsOf(LongStream.rangeClosed(1, 20).boxed().toList());
 
         List<String> scripts = new ArrayList<>();
         for (Resource script : RESOURCES.getResources("classpath*:db/expand/**/*.sql")) {
             scripts.add(script.getURL().getPath());
         }
-        assertThat(scripts).hasSize(19).allMatch(path -> DIRECT_CHILD.matcher(path).matches());
+        assertThat(scripts).hasSize(20).allMatch(path -> DIRECT_CHILD.matcher(path).matches());
         assertThat(RESOURCES.getResources("classpath*:db/migration/**")).as("no Flyway-era folder, no folder per DBMS").isEmpty();
         assertThat(MigrationScript.load(Phase.CONTRACT.location())).as("the product has no contract script yet").isEmpty();
     }
@@ -63,13 +63,13 @@ class ProductScriptsTest {
         DataSource database = freshDatabase();
         JdbcTemplate jdbc = new JdbcTemplate(database);
 
-        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND)).isEqualTo(19);
+        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND)).isEqualTo(20);
 
         assertThat(jdbc.queryForObject("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'", String.class)).isEqualTo("REGULAR");
         assertThat(history(jdbc, Phase.EXPAND)).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED",
             "7/1/SUCCEEDED", "8/1/SUCCEEDED", "9/1/SUCCEEDED", "10/1/SUCCEEDED", "11/1/SUCCEEDED", "12/1/SUCCEEDED", "13/1/SUCCEEDED", "14/1/SUCCEEDED", "15/1/SUCCEEDED",
-            "16/1/SUCCEEDED", "17/1/SUCCEEDED", "18/1/SUCCEEDED", "19/1/SUCCEEDED");
-        assertThat(count(jdbc, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_TYPE = 'BASE TABLE'")).isEqualTo(38);
+            "16/1/SUCCEEDED", "17/1/SUCCEEDED", "18/1/SUCCEEDED", "19/1/SUCCEEDED", "20/1/SUCCEEDED");
+        assertThat(count(jdbc, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_TYPE = 'BASE TABLE'")).isEqualTo(43);
         assertThat(tableExists(jdbc, "PUBLIC", "managed_target")).isTrue();
         assertThat(tableExists(jdbc, "PUBLIC", "agent_cli_request")).isFalse();
         assertThat(tableExists(jdbc, "PUBLIC", "flyway_schema_history")).isFalse();
@@ -79,7 +79,7 @@ class ProductScriptsTest {
     @DisplayName("upgrading from V1..V16 to V17 drops agent_cli_request, removes legacy AGENT_CLI rows, normalizes surviving decision/result rows, and preserves COMMAND rows")
     void upgradingFromV16ToV17RemovesAgentCliDataSafely() {
         List<MigrationScript> all = MigrationScript.load(Phase.EXPAND.location());
-        assertThat(all).hasSize(19);
+        assertThat(all).hasSize(20);
         DataSource database = freshDatabase();
         JdbcTemplate jdbc = new JdbcTemplate(database);
         assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all.subList(0, 16))).isEqualTo(16);
@@ -127,7 +127,7 @@ class ProductScriptsTest {
             + " dispatch_stage, evidence_kind, result_texts_attachment_id) VALUES ('" + cmdOp
             + "', 'REFUSED', 'FAILED', 'NO_EXIT', 'NONE', 'REFUSED', 'PLAN_EXPIRED', 'CLI_GUARD', 'NO_EVIDENCE', '" + att + "')");
 
-        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all)).isEqualTo(3);
+        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all)).isEqualTo(4);
 
         assertThat(tableExists(jdbc, "PUBLIC", "agent_cli_request")).isFalse();
         assertThat(count(jdbc, "SELECT COUNT(*) FROM operation")).isEqualTo(1);

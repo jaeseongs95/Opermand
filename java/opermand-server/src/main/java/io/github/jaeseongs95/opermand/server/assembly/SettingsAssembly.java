@@ -36,6 +36,8 @@ import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
+import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
 import io.github.jaeseongs95.opermand.app.policy.ConfiguredFilePathPolicy;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
@@ -560,5 +562,32 @@ public class SettingsAssembly {
             }
             expandDef.setDependsOn(dependsOn.toArray(String[]::new));
         };
+    }
+
+    @Bean
+    public OAuthServerSettings oauthServerSettings(BridgeProperties properties, ObjectProvider<StorageRoots> storageRootsProvider) {
+        StorageRoots roots = storageRootsProvider.getIfAvailable();
+        Path configuredDir = properties.oauth().key().directory();
+        Path keyDir = configuredDir != null
+            ? configuredDir
+            : (roots != null ? roots.keyring().resolve("oauth") : null);
+        return new OAuthServerSettings(
+            properties.oauth().enabled(),
+            properties.admin().oauth().enabled(),
+            properties.oauth().publicUrl().url(),
+            properties.oauth().authorization().url(),
+            properties.admin().oauth().mcp().resource().url(),
+            keyDir
+        );
+    }
+
+    @Bean
+    public OAuthServerSettings.RuntimePolicyHolder oauthRuntimePolicyHolder(BridgeProperties properties) {
+        return new OAuthServerSettings.RuntimePolicyHolder(properties.oauth().toRuntimePolicy());
+    }
+
+    @Bean
+    public OAuthServerSettings.KeyRingHolder oauthKeyRingHolder() {
+        return new OAuthServerSettings.KeyRingHolder();
     }
 }

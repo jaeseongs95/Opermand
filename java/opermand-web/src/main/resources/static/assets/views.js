@@ -25,6 +25,7 @@ import {
 } from './i18n.js';
 
 export { detectBrowserLang, getLang, getLangPreference, setLangPreference, t };
+export { renderOAuthView } from './oauth-view.js';
 
 export function renderLoginView(root, session, { hasError, onAuthenticated }) {
   const card = el('section', { className: 'card auth-card' },

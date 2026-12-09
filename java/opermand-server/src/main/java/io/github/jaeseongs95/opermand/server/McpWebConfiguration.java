@@ -38,7 +38,19 @@ import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
 import io.github.jaeseongs95.opermand.server.health.AdmissionHealthIndicator;
 import io.github.jaeseongs95.opermand.server.health.StorageHealthIndicator;
 import io.github.jaeseongs95.opermand.web.mcp.McpServerConfiguration;
+import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
+import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthMetadataController;
+import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthTokenController;
+import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
 import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
+import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator;
+import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
  * MCP child web context serving {@code POST /mcp} (Streamable HTTP) and unauthenticated Actuator {@code GET /health}
@@ -101,5 +113,50 @@ public class McpWebConfiguration {
             "storage", storageHealthIndicator,
             "admission", admissionHealthIndicator
         ));
+    }
+
+    @Bean
+    public OAuthDcrRateLimiter oauthDcrRateLimiter(ObjectProvider<Clock> clockProvider) {
+        return new OAuthDcrRateLimiter(clockProvider.getIfAvailable(Clock::systemUTC), 10, 60L);
+    }
+
+    @Bean
+    public OAuthBearerAuthenticator oauthBearerAuthenticator(
+        OAuthServerSettings settings,
+        OAuthServerSettings.KeyRingHolder keyRingHolder,
+        OAuthAccessTokenCodec tokenCodec,
+        OAuthTokenService tokenService,
+        OAuthUriPolicy uriPolicy,
+        ObjectProvider<Clock> clockProvider
+    ) {
+        return new OAuthBearerAuthenticator(
+            settings, keyRingHolder, tokenCodec, tokenService, uriPolicy,
+            clockProvider.getIfAvailable(Clock::systemUTC)
+        );
+    }
+
+    @Bean
+    public OAuthMetadataController oauthMetadataController(
+        OAuthServerSettings settings,
+        OAuthServerSettings.RuntimePolicyHolder policyHolder,
+        OAuthServerSettings.KeyRingHolder keyRingHolder,
+        OAuthUriPolicy uriPolicy
+    ) {
+        return new OAuthMetadataController(settings, policyHolder, keyRingHolder, uriPolicy);
+    }
+
+    @Bean
+    public OAuthTokenController oauthTokenController(
+        OAuthTokenService tokenService,
+        WebSecuritySettings securitySettings,
+        ObjectProvider<Clock> clockProvider,
+        OAuthDcrRateLimiter oauthDcrRateLimiter
+    ) {
+        return new OAuthTokenController(
+            tokenService,
+            securitySettings,
+            new LoginThrottle(clockProvider.getIfAvailable(Clock::systemUTC)),
+            oauthDcrRateLimiter
+        );
     }
 }

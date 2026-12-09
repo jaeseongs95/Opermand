@@ -21,6 +21,7 @@ const HIDDEN_DUPLICATE_KEYS = new Set([
 const ENV_GROUP_ORDER = [
   { id: 'general', titleKey: 'envGroupGeneral' },
   { id: 'security', titleKey: 'envGroupSecurity' },
+  { id: 'oauth', titleKey: 'envGroupOAuth' },
   { id: 'transfer', titleKey: 'envGroupTransfer' },
   { id: 'capacity', titleKey: 'envGroupCapacity' },
   { id: 'other', titleKey: 'envGroupOther' },
@@ -37,6 +38,14 @@ const ENV_FIELD_META = {
   BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: 'strict' },
   BRIDGE_STEP_UP_WINDOW_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '900' },
   BRIDGE_ADMIN_SESSION_IDLE_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '1800' },
+
+  BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '900' },
+  BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '2592000' },
+  BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '120' },
+  BRIDGE_OAUTH_HANDOFF_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '300' },
+  BRIDGE_OAUTH_DCR_ENABLED: { group: 'oauth', kind: 'bool', defaultVal: 'false' },
+  BRIDGE_OAUTH_DCR_MAX_CLIENTS: { group: 'oauth', kind: 'int', defaultVal: '100' },
+  BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '604800' },
 
   BRIDGE_TRANSFER_MAX_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '67108864' },
   BRIDGE_TRANSFER_BUDGET_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '536870912' },
