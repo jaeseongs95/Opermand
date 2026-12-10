@@ -53,7 +53,10 @@ import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator;
 import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator.AuthResult;
 import io.github.jaeseongs95.opermand.web.security.OAuthHandoffCookie;
+import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
+import io.github.jaeseongs95.opermand.web.security.SourceAddressKey;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import java.util.concurrent.atomic.AtomicReference;
 
 class OAuthBearerAndCookieTest {
 
@@ -178,6 +181,40 @@ class OAuthBearerAndCookieTest {
         assertThat(OAuthHandoffCookie.read(plainReq)).isEqualTo("tok-loop");
         plainReq.setCookies(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-host"));
         assertThat(OAuthHandoffCookie.read(plainReq)).isEqualTo("tok-host");
+    }
+
+
+    @Test
+    void dcrRateLimiterEnforcesWindowLimitsResetsAndEvictsExpiredEntries() {
+        AtomicReference<Instant> nowRef = new AtomicReference<>(T0);
+        Clock mutableClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return nowRef.get(); }
+        };
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new OAuthDcrRateLimiter(mutableClock, 0, 60))
+            .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new OAuthDcrRateLimiter(mutableClock, 5, 0))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        OAuthDcrRateLimiter limiter = new OAuthDcrRateLimiter(mutableClock, 2, 60);
+        SourceAddressKey k1 = SourceAddressKey.fromRemoteAddr("203.0.113.1");
+        assertThat(limiter.tryAcquire(k1)).isZero();
+        assertThat(limiter.tryAcquire(k1)).isZero();
+        assertThat(limiter.tryAcquire(k1)).isGreaterThan(0L);
+
+        // Advance past window -> resets cleanly
+        nowRef.set(T0.plusSeconds(65));
+        assertThat(limiter.tryAcquire(k1)).isZero();
+
+        // Populate >4096 entries in old window, then advance window to trigger evictExpired
+        for (int i = 0; i < 4105; i++) {
+            int b3 = (i / 250) % 250;
+            int b4 = (i % 250) + 1;
+            limiter.tryAcquire(SourceAddressKey.fromRemoteAddr("198.51." + b3 + "." + b4));
+        }
+        nowRef.set(T0.plusSeconds(180));
+        assertThat(limiter.tryAcquire(k1)).isZero();
     }
 
     private static PlatformTransactionManager noopTxManager() {

@@ -358,6 +358,50 @@ class OAuthControllersMockMvcTest {
             .andReturn();
         String refreshToken = jsonMapper.readTree(tokRes.getResponse().getContentAsString()).path("refresh_token").asString();
 
+        // 8b. GET /api/oauth/connections lists active connection & DELETE revokes it (+ invalid id -> 400)
+        MvcResult connRes = mockMvc.perform(get("/api/oauth/connections")
+                .session(ownerSession)
+                .principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.connections[0].clientId").value(clientId))
+            .andReturn();
+        String familyId = jsonMapper.readTree(connRes.getResponse().getContentAsString())
+            .path("connections").get(0).path("familyId").asString();
+
+        mockMvc.perform(post("/api/oauth/connections/bad-family-id/revoke")
+                .session(ownerSession)
+                .principal(ownerAuth))
+            .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/oauth/connections/" + familyId + "/revoke")
+                .session(ownerSession)
+                .principal(ownerAuth))
+            .andExpect(status().isOk());
+
+        // 8c. Malformed Basic Authorization headers on /oauth/token -> 401 invalid_client
+        for (String badAuth : List.of(
+            "Basic !!!not-base64!!!",
+            "Basic " + Base64.getEncoder().encodeToString("nocolon".getBytes(StandardCharsets.UTF_8)),
+            "Basic " + Base64.getEncoder().encodeToString(":secret".getBytes(StandardCharsets.UTF_8))
+        )) {
+            mockMvc.perform(post("/oauth/token")
+                    .header(HttpHeaders.AUTHORIZATION, badAuth)
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .param("grant_type", "authorization_code")
+                    .param("code", "dummy"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("invalid_client"));
+        }
+
+        // 8d. Invalid consent decision string returns 400
+        mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"invalid_choice\"}"))
+            .andExpect(status().isBadRequest());
+
         // 9. Unauthenticated revoke is rejected with 401 invalid_client
         mockMvc.perform(post("/oauth/revoke")
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -371,6 +415,30 @@ class OAuthControllersMockMvcTest {
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .param("token", refreshToken))
             .andExpect(status().isOk());
+
+        // 10b. Malformed DCR bodies & malformed Basic auth on /oauth/revoke
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{not-valid-json"))
+            .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":\"Bad\",\"redirect_uris\":\"not-an-array\"}"))
+            .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":\"Bad\",\"redirect_uris\":[]}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").value("invalid_redirect_uri"));
+
+        mockMvc.perform(post("/oauth/revoke")
+                .header(HttpHeaders.AUTHORIZATION, "Basic !!!bad!!!")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("token", refreshToken))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.error").value("invalid_client"));
 
         // 11. DCR registration works over HTTP
         mockMvc.perform(post("/oauth/register")

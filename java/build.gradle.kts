@@ -28,6 +28,10 @@ sonar {
         property("sonar.sourceEncoding", "UTF-8")
         property("sonar.verbose", "false")
         property("sonar.log.level", "INFO")
+        property(
+            "sonar.javascript.lcov.reportPaths",
+            layout.buildDirectory.file("reports/js/lcov.info").get().asFile.absolutePath
+        )
     }
 }
 

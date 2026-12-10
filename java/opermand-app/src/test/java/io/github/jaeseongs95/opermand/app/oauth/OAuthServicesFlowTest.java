@@ -313,7 +313,10 @@ class OAuthServicesFlowTest {
         ));
         assertThat(codec.verify(validJwt, ring, "https://other.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
         assertThat(codec.verify(validJwt, ring, "https://mcp.example", "https://other.example/mcp", clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
-        assertThat(codec.verify(validJwt.substring(0, validJwt.length() - 2) + "AA", ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+        int lastDot = validJwt.lastIndexOf('.');
+        char flipped = validJwt.charAt(lastDot + 1) == 'A' ? 'B' : 'A';
+        String tamperedJwt = validJwt.substring(0, lastDot + 1) + flipped + validJwt.substring(lastDot + 2);
+        assertThat(codec.verify(tamperedJwt, ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
     }
 
     @Test
@@ -459,6 +462,78 @@ class OAuthServicesFlowTest {
         assertThat(summary.deletedTokenFamilies()).isEqualTo(1);
         assertThat(summary.deletedAuthCodes()).isEqualTo(1);
         assertThat(summary.deletedUnusedDcrClients()).isEqualTo(1);
+    }
+
+
+    @Test
+    void keyRingSnapshotAndAdditionalServiceBranches() throws Exception {
+        // OAuthKeyRingSnapshot null/blank/containsKey/jwksKeys branches
+        OAuthKeyRingSnapshot emptySnap = new OAuthKeyRingSnapshot(null, null);
+        assertThat(emptySnap.activeKey()).isEmpty();
+        assertThat(emptySnap.verificationKey(null)).isEmpty();
+        assertThat(emptySnap.verificationKey("   ")).isEmpty();
+        assertThat(emptySnap.jwksKeys()).isEmpty();
+        assertThat(emptySnap.containsKey(new OAuthKeyId("ok_none_01"))).isFalse();
+
+        OAuthKeyRingSnapshot currentSnap = keyRingHolder.current();
+        LoadedSigningKey act = currentSnap.activeKey().orElseThrow();
+        assertThat(currentSnap.containsKey(act.keyId())).isTrue();
+        assertThat(currentSnap.jwksKeys()).isNotEmpty();
+
+        // OAuthKeyAdminService: forceRetire on already RETIRED key + audit failure safety
+        SigningKeyRow retiredOnce = keyAdminService.forceRetireKey(act.keyId(), "admin");
+        assertThat(retiredOnce.state()).isEqualTo(OAuthKeyState.RETIRED);
+        assertThatThrownBy(() -> keyAdminService.forceRetireKey(act.keyId(), "admin")).isInstanceOf(IllegalArgumentException.class);
+
+        OAuthKeyId active2 = keyAdminService.listKeys().stream()
+            .filter(k -> k.state() == OAuthKeyState.ACTIVE).findFirst().orElseThrow().keyId();
+        failAudit.set(true);
+        try {
+            assertThat(keyAdminService.retireKey(active2, "admin").state()).isEqualTo(OAuthKeyState.VERIFY_ONLY);
+            assertThat(keyAdminService.forceRetireKey(active2, "admin").state()).isEqualTo(OAuthKeyState.RETIRED);
+        } finally {
+            failAudit.set(false);
+        }
+        OAuthServerSettings fullyDisabled = OAuthServerSettings.disabled();
+        assertThat(fullyDisabled.anyOAuthEnabled()).isFalse();
+        assertThat(new OAuthServerSettings(false, true, PUBLIC_URL, AUTH_URL, PUBLIC_URL, settings.keyDirectory()).anyOAuthEnabled()).isTrue();
+        OAuthKeyAdminService noKeyDirAdmin = new OAuthKeyAdminService(fullyDisabled, keyStore, repo, bootstrapService, e -> {}, txManager, clock);
+        assertThatThrownBy(() -> noKeyDirAdmin.retireKey(active2, "admin")).isInstanceOf(IllegalStateException.class);
+
+        OAuthKeyId active3 = keyAdminService.listKeys().stream()
+            .filter(k -> k.state() == OAuthKeyState.ACTIVE).findFirst().orElseThrow().keyId();
+        InMemoryOAuthRepository racingRepo = new InMemoryOAuthRepository() {
+            @Override public int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) { return 0; }
+        };
+        racingRepo.keys.putAll(repo.keys);
+        OAuthKeyAdminService racingKeyAdmin = new OAuthKeyAdminService(settings, keyStore, racingRepo, bootstrapService, e -> {}, txManager, clock);
+        assertThatThrownBy(() -> racingKeyAdmin.retireKey(active3, "admin")).isInstanceOf(IllegalStateException.class);
+
+        OAuthServerSettings disabledSettings = new OAuthServerSettings(false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL, settings.keyDirectory());
+        OAuthKeyAdminService disabledKeyAdmin = new OAuthKeyAdminService(disabledSettings, keyStore, repo, bootstrapService, e -> {}, txManager, clock);
+        assertThat(disabledKeyAdmin.listKeys()).isNotEmpty();
+        assertThatThrownBy(() -> disabledKeyAdmin.retireKey(active2, "admin")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> disabledKeyAdmin.forceRetireKey(active2, "admin")).isInstanceOf(IllegalArgumentException.class);
+
+        // OAuthTokenService: DCR null authMethod, overly long name, disabled & max-clients limit
+        assertThat(tokenService.registerDcrClient("a".repeat(300), List.of("http://127.0.0.1/cb"), null))
+            .isEqualTo(new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA));
+        OAuthRuntimePolicy prev = policyHolder.current();
+        policyHolder.update(new OAuthRuntimePolicy(
+            prev.accessTokenTtl(), prev.refreshTokenTtl(), prev.authCodeTtl(), prev.handoffTtl(),
+            false, prev.dcrMaxClients(), prev.pruneRetention()
+        ));
+        assertThat(tokenService.registerDcrClient("Blocked", List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
+
+        policyHolder.update(new OAuthRuntimePolicy(
+            prev.accessTokenTtl(), prev.refreshTokenTtl(), prev.authCodeTtl(), prev.handoffTtl(),
+            true, 1, prev.pruneRetention()
+        ));
+        assertThat(tokenService.registerDcrClient("First", List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Registered.class);
+        assertThat(tokenService.registerDcrClient("Second", List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
     }
 
     private static String pkceChallenge(String verifier) throws Exception {

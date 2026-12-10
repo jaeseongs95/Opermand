@@ -417,7 +417,10 @@ function buildKeysCard(ctx, keys) {
 
 async function fetchAdminSections(ctx, policy, reqSignal) {
   if (!policy.adminOAuthEnabled) {
-    return [el('section', { className: 'card' }, alertBox('info', t('oauthDisabledNotice')))];
+    return {
+      consentCard: null,
+      sections: [el('section', { className: 'card', 'data-oauth-section': 'disabled' }, alertBox('info', t('oauthDisabledNotice')))],
+    };
   }
   const [consent, clientsRes, connectionsRes, keysRes] = await Promise.all([
     apiRequest('/api/oauth/consent/current', { signal: reqSignal }).catch(() => ({ pending: false })),
@@ -426,16 +429,51 @@ async function fetchAdminSections(ctx, policy, reqSignal) {
     apiRequest('/api/oauth/keys', { signal: reqSignal }),
   ]);
   if (ctx.isStale() || reqSignal.aborted) return null;
-  const sections = [];
-  if (consent?.pending) {
-    sections.push(buildConsentCard(ctx, consent));
+  const consentCard = consent?.pending ? buildConsentCard(ctx, consent) : null;
+  if (consentCard) consentCard.setAttribute?.('data-oauth-section', 'consent');
+  return {
+    consentCard,
+    sections: [
+      buildClientsCard(ctx, clientsRes?.clients || []),
+      buildConnectionsCard(ctx, connectionsRes?.connections || []),
+      buildKeysCard(ctx, keysRes?.keys || []),
+    ],
+  };
+}
+
+function assembleOrderedSections(ctx, policy, fetched) {
+  const statusCard = buildStatusAndPolicyCard(ctx, policy);
+  statusCard.setAttribute?.('data-oauth-section', 'status');
+  if (fetched.consentCard) {
+    return [fetched.consentCard, statusCard, ...fetched.sections];
   }
-  sections.push(
-    buildClientsCard(ctx, clientsRes?.clients || []),
-    buildConnectionsCard(ctx, connectionsRes?.connections || []),
-    buildKeysCard(ctx, keysRes?.keys || [])
-  );
-  return sections;
+  return [statusCard, ...fetched.sections];
+}
+
+async function loadOAuthViewData(ctx, routeSignal) {
+  ctx.loadAbort?.controller.abort();
+  ctx.loadAbort?.dispose?.();
+  const currentLoad = createLinkedAbortController(routeSignal);
+  ctx.loadAbort = currentLoad;
+  const reqSignal = currentLoad.signal;
+  ctx.contentSlot.replaceChildren(el('section', { className: 'card' }, createLoadingState()));
+  try {
+    const policy = await apiRequest('/api/oauth/policy', { signal: reqSignal });
+    if (ctx.isStale() || reqSignal.aborted) return;
+    const fetched = await fetchAdminSections(ctx, policy, reqSignal);
+    if (!fetched) return;
+    ctx.contentSlot.replaceChildren(...assembleOrderedSections(ctx, policy, fetched));
+  } catch (err) {
+    if (isAbortError(err) || ctx.isStale()) return;
+    ctx.contentSlot.replaceChildren(
+      el('section', { className: 'card' }, alertBox('error', err?.message || t('requestFailed')))
+    );
+  } finally {
+    currentLoad.dispose?.();
+    if (ctx.loadAbort === currentLoad) {
+      ctx.loadAbort = null;
+    }
+  }
 }
 
 export async function renderOAuthView(
@@ -454,6 +492,7 @@ export async function renderOAuthView(
     pendingCreatedSecret: null,
     loadAll: null,
   };
+  ctx.loadAll = () => loadOAuthViewData(ctx, signal);
 
   registerCleanup?.(() => {
     ctx.loadAbort?.controller.abort();
@@ -469,35 +508,6 @@ export async function renderOAuthView(
     ),
     contentSlot
   );
-
-  ctx.loadAll = async () => {
-    ctx.loadAbort?.controller.abort();
-    ctx.loadAbort?.dispose?.();
-    const currentLoad = createLinkedAbortController(signal);
-    ctx.loadAbort = currentLoad;
-    const reqSignal = currentLoad.signal;
-    contentSlot.replaceChildren(el('section', { className: 'card' }, createLoadingState()));
-    try {
-      const policy = await apiRequest('/api/oauth/policy', { signal: reqSignal });
-      if (isStale() || reqSignal.aborted) return;
-      const adminSections = await fetchAdminSections(ctx, policy, reqSignal);
-      if (!adminSections) return;
-      const ordered = adminSections[0]?.querySelector?.('dl.kv-list')
-        ? [adminSections[0], buildStatusAndPolicyCard(ctx, policy), ...adminSections.slice(1)]
-        : [buildStatusAndPolicyCard(ctx, policy), ...adminSections];
-      contentSlot.replaceChildren(...ordered);
-    } catch (err) {
-      if (isAbortError(err) || isStale()) return;
-      contentSlot.replaceChildren(
-        el('section', { className: 'card' }, alertBox('error', err?.message || t('requestFailed')))
-      );
-    } finally {
-      currentLoad.dispose?.();
-      if (ctx.loadAbort === currentLoad) {
-        ctx.loadAbort = null;
-      }
-    }
-  };
 
   await ctx.loadAll();
 }

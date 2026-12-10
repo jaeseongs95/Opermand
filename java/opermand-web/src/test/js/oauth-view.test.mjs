@@ -52,6 +52,42 @@ class FakeElement {
   scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
   remove() { this.isConnected = false; }
   append(...nodes) { this.children.push(...nodes); }
+  matchesSelector(selector) {
+    const attrMatch = selector.match(/^([a-z0-9-]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i);
+    if (attrMatch) {
+      const [, tag, attr, val] = attrMatch;
+      if (tag && this.tagName !== tag.toUpperCase()) return false;
+      const actual = this.getAttribute(attr);
+      return val === undefined ? actual !== null : actual === val;
+    }
+    const parts = selector.split('.');
+    const tag = parts[0];
+    const classes = parts.slice(1).filter(Boolean);
+    if (tag && this.tagName !== tag.toUpperCase()) return false;
+    const myClasses = String(this.className || '').split(/\s+/).filter(Boolean);
+    return classes.every((c) => myClasses.includes(c));
+  }
+
+  querySelector(selector) {
+    for (const child of this.children) {
+      if (!(child instanceof FakeElement)) continue;
+      if (child.matchesSelector(selector)) return child;
+      const nested = child.querySelector(selector);
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  querySelectorAll(selector) {
+    const out = [];
+    for (const child of this.children) {
+      if (!(child instanceof FakeElement)) continue;
+      if (child.matchesSelector(selector)) out.push(child);
+      out.push(...child.querySelectorAll(selector));
+    }
+    return out;
+  }
+
   replaceChildren(...nodes) { this.children = [...nodes]; }
   queryAll(pred) {
     const out = [];
@@ -411,4 +447,49 @@ test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyBut
   assert.equal(secretBtns.length, 2, 'copy + close buttons must render');
   assert.equal(secretBtns[0].className, 'btn secondary small', 'makeCopyButton must preserve default button class');
   assert.equal(secretBtns[1].textContent, 'Close', 'dismiss button must use t(closePanel)');
+});
+
+test('renderOAuthView places consent card before status card when pending, and status card first when idle', async () => {
+  const { renderOAuthView } = await import('../../main/resources/static/assets/oauth-view.js');
+  const runCase = async (pending) => {
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (url === '/api/oauth/policy') return jsonResponse(basePolicy(true));
+      if (url === '/api/oauth/consent/current') {
+        return jsonResponse(pending ? {
+          pending: true, clientId: 'oc_order_1', clientName: 'Order Client',
+          redirectUri: 'http://127.0.0.1:4321/cb', redirectHost: '127.0.0.1',
+          registrationKind: 'DCR', scopes: ['mcp:tools'],
+          suggestedOwnerId: 'oauth:order-client', expiresAt: '2026-12-10T01:00:00Z',
+        } : { pending: false });
+      }
+      if (url === '/api/oauth/clients') return jsonResponse({ clients: [] });
+      if (url === '/api/oauth/connections') return jsonResponse({ connections: [] });
+      if (url === '/api/oauth/keys') return jsonResponse({ keys: [] });
+      return jsonResponse({});
+    };
+    try {
+      const root = document.createElement('div');
+      await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false });
+      const contentSlot = root.children[1];
+      return {
+        sectionOrder: contentSlot.children.map((c) => c.getAttribute('data-oauth-section')),
+        hasConsentKv: Boolean(contentSlot.querySelector('section[data-oauth-section="consent"]')?.querySelector('dl.kv-list')),
+        hasStatusCard: Boolean(contentSlot.querySelector('section[data-oauth-section="status"]')),
+      };
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  };
+
+  const withConsent = await runCase(true);
+  assert.equal(withConsent.sectionOrder[0], 'consent');
+  assert.equal(withConsent.sectionOrder[1], 'status');
+  assert.equal(withConsent.hasConsentKv, true);
+  assert.equal(withConsent.hasStatusCard, true);
+
+  const withoutConsent = await runCase(false);
+  assert.equal(withoutConsent.sectionOrder[0], 'status');
+  assert.equal(withoutConsent.hasConsentKv, false);
+  assert.equal(withoutConsent.hasStatusCard, true);
 });
