@@ -291,39 +291,56 @@ class OAuthBoundaryCoverageTest {
 
     @Test
     void posixPrivateStorageValidatesOwnerOnlyModesUidMismatchAndFallback(@TempDir Path tempDir) throws Exception {
-        PosixPrivateStorage storage = new PosixPrivateStorage();
-        Path dir = tempDir.resolve("privdir");
-        storage.createFolder(dir);
-        storage.verifyOwnerOnlyDirectory(dir);
+        Path dir = Files.createDirectory(tempDir.resolve("privdir"));
+        Path file = Files.writeString(dir.resolve("key.ed25519"), "secret");
 
-        Path file = dir.resolve("key.ed25519");
-        Files.writeString(file, "secret");
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
-        storage.verifyOwnerOnly(file);
+        var mode = new java.util.concurrent.atomic.AtomicReference<>(PosixFilePermissions.fromString("rwx------"));
+        PosixPrivateStorage simulatedPosix = new PosixPrivateStorage(path -> mode.get(), path -> 1000, path -> 1000);
+        simulatedPosix.verifyOwnerOnlyDirectory(dir);
+        assertThatThrownBy(() -> simulatedPosix.verifyOwnerOnlyDirectory(file)).isInstanceOf(UnsafeStorageException.class);
 
-        // Group-readable file must fail
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r-----"));
-        assertThatThrownBy(() -> storage.verifyOwnerOnly(file)).isInstanceOf(UnsafeStorageException.class);
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+        mode.set(PosixFilePermissions.fromString("rwxr-x---"));
+        assertThatThrownBy(() -> simulatedPosix.verifyOwnerOnlyDirectory(dir)).isInstanceOf(UnsafeStorageException.class);
 
-        // Group-accessible directory must fail
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-x---"));
-        assertThatThrownBy(() -> storage.verifyOwnerOnlyDirectory(dir)).isInstanceOf(UnsafeStorageException.class);
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        mode.set(PosixFilePermissions.fromString("rw-------"));
+        simulatedPosix.verifyOwnerOnly(file);
 
-        // UID mismatch via UidReader must fail
+        mode.set(PosixFilePermissions.fromString("rw-r-----"));
+        assertThatThrownBy(() -> simulatedPosix.verifyOwnerOnly(file)).isInstanceOf(UnsafeStorageException.class);
+
+        // UID mismatch via UidReader must fail across both POSIX and Windows hosts
         PosixPrivateStorage mismatchedUidStorage = new PosixPrivateStorage(
-            path -> Files.getPosixFilePermissions(path, java.nio.file.LinkOption.NOFOLLOW_LINKS),
-            path -> -99999
+            path -> PosixFilePermissions.fromString("rw-------"),
+            path -> -99999,
+            path -> 1000
         );
         assertThatThrownBy(() -> mismatchedUidStorage.verifyOwnerOnly(file)).isInstanceOf(UnsafeStorageException.class);
 
-        // UnsupportedOperationException from UidReader falls back to owner-name match (succeeds for own file)
+        // UnsupportedOperationException from UidReader falls back to owner-name match (succeeds for own file on any OS)
         PosixPrivateStorage fallbackStorage = new PosixPrivateStorage(
-            path -> Files.getPosixFilePermissions(path, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+            path -> PosixFilePermissions.fromString("rw-------"),
             path -> { throw new UnsupportedOperationException("no unix:uid"); }
         );
         fallbackStorage.verifyOwnerOnly(file);
+
+        // Native store rule verification on the current host filesystem (POSIX or Windows NTFS ACL)
+        var store = Files.getFileStore(tempDir);
+        PosixPrivateStorage nativePosix = new PosixPrivateStorage();
+        if (nativePosix.supports(store)) {
+            Path nativeDir = tempDir.resolve("native-posix");
+            nativePosix.createFolder(nativeDir);
+            nativePosix.verifyOwnerOnlyDirectory(nativeDir);
+            Path nativeFile = Files.writeString(nativeDir.resolve("native.ed25519"), "secret");
+            Files.setPosixFilePermissions(nativeFile, PosixFilePermissions.fromString("rw-------"));
+            nativePosix.verifyOwnerOnly(nativeFile);
+        } else {
+            var nativeAcl = new io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage();
+            if (nativeAcl.supports(store)) {
+                Path nativeDir = tempDir.resolve("native-acl");
+                nativeAcl.createFolder(nativeDir);
+                nativeAcl.verifyOwnerOnlyDirectory(nativeDir);
+            }
+        }
     }
 
     private static PlatformTransactionManager noopTxManager() {

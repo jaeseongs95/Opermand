@@ -3,10 +3,13 @@ package io.github.jaeseongs95.opermand.server.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.StandardOpenOption;
+import java.util.Set;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,13 +34,14 @@ class OAuthEnvironmentEditorTest {
 
     @Test
     void sevenOAuthKeysAreEditableAndLiveSyncRuntimePolicyWhileSixBoundaryKeysAreReadOnly(@TempDir Path tmp) throws Exception {
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Path envFile = tmp.resolve("opermand.env");
         Path backupDir = tmp.resolve("backups");
-        Files.writeString(envFile, "BRIDGE_DISPLAY_NAME=Test\n", StandardCharsets.UTF_8);
-        Files.setPosixFilePermissions(envFile, PosixFilePermissions.fromString("rw-------"));
+        try (FileChannel channel = storages.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            channel.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=Test\n".getBytes(StandardCharsets.UTF_8)));
+        }
 
         Clock clock = Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC);
-        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         StartupFailureGuard guard = new StartupFailureGuard(tmp.resolve("pending.json"));
         EnvironmentFileEditor editor = new EnvironmentFileEditor(
             envFile,

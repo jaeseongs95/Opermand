@@ -178,7 +178,7 @@ public final class AclPrivateStorage implements PrivateStorage {
         }
     }
 
-    private static boolean principalMatchesProcessUser(String aclOwner, String procUser) {
+    static boolean principalMatchesProcessUser(String aclOwner, String procUser) {
         String a = aclOwner.trim().toLowerCase(Locale.ROOT);
         String b = procUser.trim().toLowerCase(Locale.ROOT);
         if (a.equals(b)) {

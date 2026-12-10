@@ -50,7 +50,8 @@ class OAuthStoreIntegrationTest {
 
     @Test
     void fileSigningKeyStorePersistsLoadsDeletesAndRejectsSymlinks(@TempDir Path tempDir) throws Exception {
-        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
+        PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(privateStorages);
         Path keyDir = tempDir.resolve("oauth-keys");
         OAuthKeyId keyId = new OAuthKeyId("ok_store_test_1");
 
@@ -62,19 +63,46 @@ class OAuthStoreIntegrationTest {
         assertThat(loaded).containsKey(keyId.value());
         assertThat(loaded.get(keyId.value()).rawPublicKeyBase64Url()).isEqualTo(generated.rawPublicKeyBase64Url());
 
-        // Symlinked key file must be refused on load (O_NOFOLLOW + symlink guard)
+        // Symlinked key file (or NTFS junction on unprivileged Windows) must be refused on load
         Path targetFile = Files.writeString(tempDir.resolve("outside.ed25519"), "dummy");
         Path linkFile = keyDir.resolve("ok_symlink_key.ed25519");
-        Files.createSymbolicLink(linkFile, targetFile);
-        assertThatThrownBy(() -> store.loadAllKeys(keyDir))
-            .isInstanceOf(UnsafeStorageException.class);
-        Files.deleteIfExists(linkFile);
+        boolean fileSymlinkCreated = false;
+        try {
+            Files.createSymbolicLink(linkFile, targetFile);
+            fileSymlinkCreated = true;
+        } catch (java.nio.file.FileSystemException | UnsupportedOperationException ignoredOnUnprivilegedWindows) {
+            // Unprivileged Windows without Developer Mode blocks file symlinks; verify NTFS junction rejection below instead.
+        }
+        if (fileSymlinkCreated) {
+            try {
+                assertThatThrownBy(() -> store.loadAllKeys(keyDir))
+                    .isInstanceOf(UnsafeStorageException.class);
+            } finally {
+                Files.deleteIfExists(linkFile);
+            }
+        } else {
+            Path junctionTarget = Files.createDirectory(tempDir.resolve("junction-target"));
+            Path junctionDir = tempDir.resolve("oauth-junction-keys");
+            Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), junctionTarget.toString())
+                .redirectErrorStream(true)
+                .start();
+            String mklinkOut = new String(mklink.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(mklink.waitFor()).as("mklink /J output: %s", mklinkOut).isZero();
+            try {
+                assertThatThrownBy(() -> store.loadAllKeys(junctionDir))
+                    .isInstanceOf(UnsafeStorageException.class);
+            } finally {
+                Files.deleteIfExists(junctionDir);
+            }
+        }
 
-        // Corrupted key file formats (missing newline, 3 lines, empty line) must be refused
+        // Corrupted key file formats (missing newline, 3 lines, empty line) must be refused across POSIX and Windows ACL stores
         Path badKey = keyDir.resolve("ok_bad_fmt.ed25519");
         for (String badContent : List.of("singlelineonly", "line1\nline2\nline3", "   \nline2", "line1\n   ")) {
-            Files.writeString(badKey, badContent);
-            Files.setPosixFilePermissions(badKey, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+            Files.deleteIfExists(badKey);
+            try (var ch = privateStorages.open(badKey, java.util.Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
+                ch.write(java.nio.ByteBuffer.wrap(badContent.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            }
             assertThatThrownBy(() -> store.loadAllKeys(keyDir)).isInstanceOf(UnsafeStorageException.class);
         }
         Files.deleteIfExists(badKey);
