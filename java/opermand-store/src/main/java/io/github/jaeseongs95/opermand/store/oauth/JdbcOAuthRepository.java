@@ -4,10 +4,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.jdbc.core.PreparedStatementCallback;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -27,7 +30,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
-import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,19 +43,61 @@ public class JdbcOAuthRepository implements OAuthRepository {
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
 
+    private static final String FIND_VERIFY_ONLY_KEYS_READY_TO_RETIRE_SQL = """
+        SELECT key_id
+        FROM oauth_signing_key
+        WHERE key_state = 'VERIFY_ONLY'
+          AND retire_requested_at IS NOT NULL
+          AND retire_requested_at <= :before
+        ORDER BY key_id ASC
+        """;
+
+    private static final String FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL = """
+        SELECT r.token_hash
+        FROM oauth_refresh_token r
+        JOIN oauth_token_family f ON f.family_id = r.family_id
+        WHERE (f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff)
+           OR (f.expires_at <= :cutoff)
+           OR (r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff)
+        ORDER BY r.token_hash ASC
+        """;
+
+    private static final String FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL = """
+        SELECT f.family_id
+        FROM oauth_token_family f
+        WHERE ((f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff) OR f.expires_at <= :cutoff)
+          AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
+        ORDER BY f.family_id ASC
+        """;
+
+    private static final String FIND_PRUNABLE_AUTH_CODE_IDS_SQL = """
+        SELECT id
+        FROM oauth_auth_code
+        WHERE (expires_at IS NOT NULL AND expires_at <= :cutoff)
+           OR (expires_at IS NULL AND handoff_expires_at <= :cutoff)
+        ORDER BY id ASC
+        """;
+
+    private static final String FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL = """
+        SELECT c.client_id
+        FROM oauth_client c
+        WHERE c.reg_kind = 'DCR'
+          AND c.created_at <= :before
+          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id)
+          AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id)
+        ORDER BY c.client_id ASC
+        """;
+
     private final NamedParameterJdbcTemplate jdbc;
-    private final SqlBuilder sqlBuilder;
     private final UtcTimestamps timestamps;
     private final JsonMapper jsonMapper;
 
     public JdbcOAuthRepository(
         NamedParameterJdbcTemplate jdbc,
-        SqlBuilder sqlBuilder,
         UtcTimestamps timestamps,
         JsonMapper jsonMapper
     ) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
-        this.sqlBuilder = Objects.requireNonNull(sqlBuilder, "sqlBuilder");
         this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
     }
@@ -133,16 +177,11 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant retireRequestedBefore, int limit) {
-        String sql = "SELECT key_id FROM oauth_signing_key "
-            + "WHERE key_state = 'VERIFY_ONLY' AND retire_requested_at IS NOT NULL AND retire_requested_at <= :before "
-            + "ORDER BY key_id ASC " + sqlBuilder.generateLimit(":limit");
-        return jdbc.query(
-            sql,
-            new MapSqlParameterSource()
-                .addValue("before", timestamps.write(retireRequestedBefore))
-                .addValue("limit", limit),
-            (rs, i) -> new OAuthKeyId(rs.getString("key_id"))
-        );
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_VERIFY_ONLY_KEYS_READY_TO_RETIRE_SQL,
+            new MapSqlParameterSource("before", timestamps.write(retireRequestedBefore)),
+            readLimited(limit, (rs, i) -> new OAuthKeyId(rs.getString("key_id")))
+        ));
     }
 
     // ---- Clients ----
@@ -505,19 +544,11 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) {
-        String sql = "SELECT r.token_hash FROM oauth_refresh_token r "
-            + "JOIN oauth_token_family f ON f.family_id = r.family_id "
-            + "WHERE (f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff) "
-            + "OR (f.expires_at <= :cutoff) "
-            + "OR (r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff) "
-            + "ORDER BY r.token_hash ASC " + sqlBuilder.generateLimit(":limit");
-        return jdbc.queryForList(
-            sql,
-            new MapSqlParameterSource()
-                .addValue("cutoff", timestamps.write(cutoff))
-                .addValue("limit", limit),
-            String.class
-        );
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL,
+            new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
     }
 
     @Override
@@ -533,17 +564,11 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) {
-        String sql = "SELECT f.family_id FROM oauth_token_family f "
-            + "WHERE ((f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff) OR f.expires_at <= :cutoff) "
-            + "AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id) "
-            + "ORDER BY f.family_id ASC " + sqlBuilder.generateLimit(":limit");
-        return jdbc.queryForList(
-            sql,
-            new MapSqlParameterSource()
-                .addValue("cutoff", timestamps.write(cutoff))
-                .addValue("limit", limit),
-            String.class
-        );
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL,
+            new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
     }
 
     @Override
@@ -559,17 +584,11 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) {
-        String sql = "SELECT id FROM oauth_auth_code "
-            + "WHERE (expires_at IS NOT NULL AND expires_at <= :cutoff) "
-            + "OR (expires_at IS NULL AND handoff_expires_at <= :cutoff) "
-            + "ORDER BY id ASC " + sqlBuilder.generateLimit(":limit");
-        return jdbc.queryForList(
-            sql,
-            new MapSqlParameterSource()
-                .addValue("cutoff", timestamps.write(cutoff))
-                .addValue("limit", limit),
-            String.class
-        );
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_AUTH_CODE_IDS_SQL,
+            new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
     }
 
     @Override
@@ -585,18 +604,11 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) {
-        String sql = "SELECT c.client_id FROM oauth_client c "
-            + "WHERE c.reg_kind = 'DCR' AND c.created_at <= :before "
-            + "AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id) "
-            + "AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id) "
-            + "ORDER BY c.client_id ASC " + sqlBuilder.generateLimit(":limit");
-        return jdbc.queryForList(
-            sql,
-            new MapSqlParameterSource()
-                .addValue("before", timestamps.write(createdBefore))
-                .addValue("limit", limit),
-            String.class
-        );
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL,
+            new MapSqlParameterSource("before", timestamps.write(createdBefore)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
     }
 
     @Override
@@ -607,7 +619,24 @@ public class JdbcOAuthRepository implements OAuthRepository {
         );
     }
 
-    // ---- Row mappers ----
+    // ---- Row mappers & helpers ----
+
+    private static <T> PreparedStatementCallback<List<T>> readLimited(int limit, RowMapper<T> mapper) {
+        return ps -> {
+            if (limit <= 0) {
+                return List.of();
+            }
+            ps.setMaxRows(limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<T> rows = new ArrayList<>(Math.min(limit, 64));
+                int index = 0;
+                while (rs.next() && rows.size() < limit) {
+                    rows.add(mapper.mapRow(rs, index++));
+                }
+                return List.copyOf(rows);
+            }
+        };
+    }
 
     private SigningKeyRow mapSigningKey(ResultSet rs, int rowNum) throws SQLException {
         return new SigningKeyRow(

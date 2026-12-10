@@ -77,12 +77,21 @@ public class McpSecurityConfiguration {
     }
 
     SecurityFilterChain mcpSecurityFilterChain(WebSecuritySettings settings, ObjectProvider<Clock> clockProvider) throws ServletException {
-        return mcpSecurityFilterChain(settings, clockProvider, null, null);
+        return buildMcpSecurityFilterChain(settings, clockProvider, null, null);
     }
 
     @Bean
     @Order(2)
     public SecurityFilterChain mcpSecurityFilterChain(
+        WebSecuritySettings settings,
+        ObjectProvider<Clock> clockProvider,
+        ObjectProvider<OAuthServerSettings> oauthSettingsProvider,
+        ObjectProvider<OAuthBearerAuthenticator> oauthAuthenticatorProvider
+    ) throws ServletException {
+        return buildMcpSecurityFilterChain(settings, clockProvider, oauthSettingsProvider, oauthAuthenticatorProvider);
+    }
+
+    private static SecurityFilterChain buildMcpSecurityFilterChain(
         WebSecuritySettings settings,
         ObjectProvider<Clock> clockProvider,
         ObjectProvider<OAuthServerSettings> oauthSettingsProvider,

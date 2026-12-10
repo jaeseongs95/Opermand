@@ -429,3 +429,59 @@ test('devices, sessions, and reconciliation views propagate route AbortSignal an
     assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0, `No error alert after abort in ${label}`);
   }
 });
+
+test('app routes directly to /oauth and post-login onAuthenticated redirects to /oauth when hasPendingOAuthConsent is true', async () => {
+  for (const [pendingConsent, expectedPath] of [[true, '/oauth'], [false, '/']]) {
+    api.invalidateSessionState();
+    let authenticated = false;
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/session') {
+        return jsonResponse(authenticated
+          ? { mode: 'token', authenticated: true, csrfToken: 'tok-csrf-oauth', adminOAuthEnabled: true, hasPendingOAuthConsent: pendingConsent }
+          : { mode: 'token', authenticated: false, csrfToken: 'pre-login-csrf' });
+      }
+      if (url === '/api/source-offer') return jsonResponse({ url: 'https://github.com/jaeseongs95/Opermand' });
+      if ((url === '/login/token' || url === '/api/login') && opts.method === 'POST') {
+        authenticated = true;
+        return jsonResponse({ ok: true });
+      }
+      if (url === '/api/version') return jsonResponse({ currentVersion: '4.3.5', status: 'up_to_date' });
+      if (url === '/api/targets') return jsonResponse({ targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
+      if (url.startsWith('/api/pending')) return jsonResponse([]);
+      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+      if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
+      if (url === '/api/oauth/policy') {
+        return jsonResponse({
+          oauthEnabled: true, adminOAuthEnabled: true,
+          issuer: 'https://mcp.example', authorizationEndpoint: 'https://admin.example/oauth/authorize',
+          mcpResourceUrl: 'https://mcp.example/mcp',
+          accessTokenTtlSeconds: 900, refreshTokenTtlSeconds: 604800, authCodeTtlSeconds: 60,
+          handoffTtlSeconds: 300, dcrEnabled: false, dcrMaxClients: 32, pruneRetentionSeconds: 604800,
+        });
+      }
+      if (url === '/api/oauth/clients') return jsonResponse({ clients: [] });
+      if (url === '/api/oauth/connections') return jsonResponse({ connections: [] });
+      if (url === '/api/oauth/keys') return jsonResponse({ keys: [] });
+      return jsonResponse({}, 404);
+    };
+
+    globalThis.location.pathname = '/';
+    dispatchWin('pageshow', { persisted: true });
+    await flush(35);
+
+    const viewRoot = elementsById.get('view-root');
+    const tokenInput = viewRoot.queryAll(n => n.id === 'login-token-input')[0];
+    const loginForm = viewRoot.queryAll(n => n.tagName === 'FORM')[0];
+    assert.ok(tokenInput && loginForm, 'Expected token login form when unauthenticated');
+    tokenInput.value = 'valid-admin-token';
+    for (const fn of loginForm.listeners.get('submit') || []) {
+      await fn({ preventDefault: () => {} });
+    }
+    await flush(45);
+    assert.equal(globalThis.location.pathname, expectedPath);
+    if (pendingConsent) {
+      assert.ok(globalThis.document.title.includes('OAuth'), 'Route title for /oauth must include OAuth');
+    }
+  }
+});

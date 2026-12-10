@@ -296,8 +296,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
 
     private static void requireLocalPath(Path path) {
         String raw = path.toString();
-        if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")
-            || raw.startsWith("\\\\?\\") || raw.startsWith("\\\\.\\")) {
+        if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {
             throw new UnsafeStorageException(raw, "UNC or device path is forbidden for OAuth signing key directory");
         }
     }

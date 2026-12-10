@@ -104,7 +104,18 @@ public final class OAuthAccessTokenCodec {
         }
     }
 
-    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signature) {
+    private static final class DecodedJwt {
+        private final Map<String, Object> header;
+        private final Map<String, Object> payload;
+        private final String signingInput;
+        private final byte[] signature;
+
+        private DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signature) {
+            this.header = header;
+            this.payload = payload;
+            this.signingInput = signingInput;
+            this.signature = signature;
+        }
     }
 
     public String sign(AccessTokenIssueRequest req) {
@@ -159,7 +170,7 @@ public final class OAuthAccessTokenCodec {
         if (sigError != null) {
             return sigError;
         }
-        return verifyPayloadClaims(decoded.payload(), expectedIssuer, expectedAudience, now, requireMcpToolsScope);
+        return verifyPayloadClaims(decoded.payload, expectedIssuer, expectedAudience, now, requireMcpToolsScope);
     }
 
     private DecodedJwt decodeJwt(String jwt) {
@@ -181,7 +192,7 @@ public final class OAuthAccessTokenCodec {
     }
 
     private static VerifyResult verifyHeaderAndSignature(DecodedJwt decoded, OAuthKeyRingSnapshot keyRing) {
-        Map<String, Object> header = decoded.header();
+        Map<String, Object> header = decoded.header;
         if (!ALG_EDDSA.equals(header.get("alg")) || !TYP_AT_JWT.equals(header.get("typ"))) {
             return new VerifyResult.Invalid("invalid_header");
         }
@@ -196,8 +207,8 @@ public final class OAuthAccessTokenCodec {
         try {
             Signature verifier = Signature.getInstance(JCA_ED25519);
             verifier.initVerify(key.publicKey());
-            verifier.update(decoded.signingInput().getBytes(StandardCharsets.US_ASCII));
-            if (!verifier.verify(decoded.signature())) {
+            verifier.update(decoded.signingInput.getBytes(StandardCharsets.US_ASCII));
+            if (!verifier.verify(decoded.signature)) {
                 return new VerifyResult.Invalid("invalid_signature");
             }
             return null;
