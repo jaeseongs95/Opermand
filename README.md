@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.3.4 .
+docker build -f docker/Dockerfile.java -t opermand:4.4.0 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.3.4
+  opermand:4.4.0
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 4.3.4:
+Core environment variables supported by Opermand 4.4.0:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -120,6 +120,7 @@ Core environment variables supported by Opermand 4.3.4:
 | `BRIDGE_ADMIN_PORT` | No | `39125` | Local listening port for the administrator web portal and API |
 | `BRIDGE_DATA_DIR` | No | Platform default | Durable storage directory for database, staged transfers, and audit logs |
 | `BRIDGE_HOST_KEY_MODE` | No | `strict` | SSH host key verification mode (`strict` or `tofu`; pre-populate `known_hosts` or set `tofu` for first-connect onboarding) |
+| `BRIDGE_OAUTH_ENABLED` | No | `false` | Enables the optional built-in OAuth 2.1 authorization and resource server for remote MCP clients (see [HTTPS & OIDC / OAuth 2.1](docs/oidc-https.md)) |
 | `BRIDGE_UI_ENABLED` | No | `false` | Enables optional MCP Apps UI tools (`BRIDGE_UI_TOOL_PREFIX`, default `opermand_`) |
 | `BRIDGE_TRANSFER_MAX_BYTES` | No | `67108864` | Maximum size per transferred file (64 MiB default) |
 | `BRIDGE_TRANSFER_BUDGET_BYTES` | No | `536870912` | Shared staging storage budget across targets (512 MiB default) |
@@ -134,12 +135,16 @@ Core environment variables supported by Opermand 4.3.4:
 - **Rate Limiting & Safe Storage**: Authentication endpoints enforce scoped rate limits, and private files and environment updates enforce owner-only permissions and optimistic revision checks.
 - **Vulnerability Reporting**: Do not report security issues in public GitHub issues. See [SECURITY.md](SECURITY.md) for private reporting and supported versions.
 
+## Built-in OAuth 2.1 for Remote MCP
+
+Opermand includes an optional built-in OAuth 2.1 authorization server for remote MCP clients with PKCE `S256`, Ed25519 signing keys, RFC 9728/8414/7009/7591 endpoints, and Admin Console management (`/oauth`). See [HTTPS & OIDC / OAuth 2.1](docs/oidc-https.md) and [Administrator ENV Editor](docs/environment-editor.md).
+
 ## Documentation
 
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v4.3.4 Release Notes](docs/releases/v4.3.4.md) | Latest 4.3.4 mobile approval/denial stability and lifecycle sync ([한국어](docs/releases/v4.3.4.ko.md)) |
+| [v4.4.0 Release Notes](docs/releases/v4.4.0.md) | Latest 4.4.0 built-in OAuth 2.1 remote MCP server, `/oauth` console, desktop controls, and security hardening ([한국어](docs/releases/v4.4.0.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
 | [Governance](GOVERNANCE.md) | Project governance and verification boundaries ([한국어](GOVERNANCE.ko.md)) |
 | [Contributing Policy](CONTRIBUTING.md) | Sole-copyright contribution policy and maintainer verification commands ([한국어](CONTRIBUTING.ko.md)) |
@@ -178,7 +183,3 @@ Opermand (version 3.0.0 and later) is licensed under the [GNU Affero General Pub
 A separate commercial license is available from the copyright holder (`Jaeseong Song`). To preserve sole copyright ownership for dual licensing, this repository does not accept external pull requests or code contributions; see [CONTRIBUTING.md](CONTRIBUTING.md) ([한국어](CONTRIBUTING.ko.md)).
 
 Releases up to and including `2.4.2` were published under the MIT License; MIT terms continue to apply only to copies of those previously published releases. Files carrying their own notices (`native/freerdp-input/` and `java/gradle/wrapper/`, `Apache-2.0`) retain their respective licenses.
-
-## Built-in OAuth 2.1 for Remote MCP
-
-Opermand includes an optional built-in OAuth 2.1 authorization server for remote MCP clients with PKCE `S256`, Ed25519 signing keys, RFC 9728/8414/7009/7591 endpoints, and Admin Console management (`/oauth`). See [HTTPS & OIDC / OAuth 2.1](docs/oidc-https.md) and [Administrator ENV Editor](docs/environment-editor.md).

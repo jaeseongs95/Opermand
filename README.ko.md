@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.3.4 .
+docker build -f docker/Dockerfile.java -t opermand:4.4.0 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.3.4
+  opermand:4.4.0
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,7 +105,7 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 4.3.4가 지원하는 핵심 환경변수입니다:
+Opermand 4.4.0이 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
@@ -120,6 +120,7 @@ Opermand 4.3.4가 지원하는 핵심 환경변수입니다:
 | `BRIDGE_ADMIN_PORT` | 아니오 | `39125` | 관리자 웹 포털 및 API 로컬 수신 포트 |
 | `BRIDGE_DATA_DIR` | 아니오 | OS 기본값 | DB, 임시 파일 저장소, 감사 로그를 보관하는 영속 디렉터리 |
 | `BRIDGE_HOST_KEY_MODE` | 아니오 | `strict` | SSH 호스트 키 검증 모드(`strict` 또는 `tofu`; 미등록 호스트 자동 신뢰가 필요하면 `known_hosts`를 사전 등록하거나 `tofu` 지정) |
+| `BRIDGE_OAUTH_ENABLED` | 아니오 | `false` | 원격 MCP 클라이언트용 선택형 내장 OAuth 2.1 인가·리소스 서버 활성화 여부 ([HTTPS · OIDC · OAuth 2.1](docs/oidc-https.ko.md) 참고) |
 | `BRIDGE_UI_ENABLED` | 아니오 | `false` | 선택형 MCP Apps UI 도구 활성화 여부(접두사 `BRIDGE_UI_TOOL_PREFIX`, 기본 `opermand_`) |
 | `BRIDGE_TRANSFER_MAX_BYTES` | 아니오 | `67108864` | 파일당 최대 전송 크기(기본 64 MiB) |
 | `BRIDGE_TRANSFER_BUDGET_BYTES` | 아니오 | `536870912` | 대상 간 공유 임시 저장 예산(기본 512 MiB) |
@@ -134,12 +135,16 @@ Opermand 4.3.4가 지원하는 핵심 환경변수입니다:
 - **속도 제한 및 안전한 파일 저장**: 인증 엔드포인트는 범위별 속도 제한을 적용하며, 비공개 파일과 환경설정 변경은 소유자 전용 권한 및 낙관적 revision 검증을 수행합니다.
 - **취약점 제보**: 보안 취약점은 공개 GitHub Issue에 등록하지 마세요. 비공개 제보 절차와 지원 버전은 [SECURITY.ko.md](SECURITY.ko.md)를 참고하세요.
 
+## 원격 MCP용 내장 OAuth 2.1
+
+Opermand는 원격 MCP 클라이언트를 위한 내장 OAuth 2.1 인가 서버(PKCE `S256`, Ed25519 서명 키 회전, RFC 9728/8414/7009/7591 엔드포인트, 관리자 콘솔 `/oauth`)를 선택적으로 제공합니다. 자세한 설정은 [HTTPS · OIDC · OAuth 2.1](docs/oidc-https.ko.md)과 [관리자 ENV 편집기](docs/environment-editor.ko.md)를 참고하세요.
+
 ## 문서 안내
 
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v4.3.4 릴리즈 노트](docs/releases/v4.3.4.ko.md) | 최신 4.3.4 모바일 승인·거부 안정화 및 수명주기 동기화 ([English](docs/releases/v4.3.4.md)) |
+| [v4.4.0 릴리즈 노트](docs/releases/v4.4.0.ko.md) | 최신 4.4.0 내장 OAuth 2.1 원격 MCP 서버, `/oauth` 콘솔, 데스크톱 제어 및 보안 강화 ([English](docs/releases/v4.4.0.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
 | [거버넌스](GOVERNANCE.ko.md) | 프로젝트 거버넌스 및 검증 경계 ([English](GOVERNANCE.md)) |
 | [기여 정책](CONTRIBUTING.ko.md) | 단독 저작권 기반 기여 정책 및 유지관리자 검증 명령 ([English](CONTRIBUTING.md)) |
@@ -178,7 +183,3 @@ Opermand(3.0.0 이상)는 [GNU Affero General Public License 3판 또는 (선택
 저작권자(`Jaeseong Song`)로부터 별도의 상용 라이선스를 취득할 수 있습니다. 듀얼 라이선스를 위한 단독 저작권 유지를 위해 이 저장소는 외부 pull request와 코드 기여를 받지 않으며, 자세한 정책은 [CONTRIBUTING.ko.md](CONTRIBUTING.ko.md)([English](CONTRIBUTING.md))를 참고하세요.
 
 `2.4.2` 이하 릴리즈는 MIT 라이선스로 공개되었으며, MIT 조건은 이미 공개된 해당 릴리즈 사본에만 계속 적용됩니다. 자체 라이선스 고지가 포함된 파일(`native/freerdp-input/`, `java/gradle/wrapper/`, `Apache-2.0`)은 각 라이선스를 유지합니다.
-
-## 원격 MCP용 내장 OAuth 2.1
-
-Opermand는 원격 MCP 클라이언트를 위한 내장 OAuth 2.1 인가 서버(PKCE `S256`, Ed25519 서명 키 회전, RFC 9728/8414/7009/7591 엔드포인트, 관리자 콘솔 `/oauth`)를 선택적으로 제공합니다. 자세한 설정은 [HTTPS · OIDC · OAuth 2.1](docs/oidc-https.ko.md)과 [관리자 ENV 편집기](docs/environment-editor.ko.md)를 참고하세요.

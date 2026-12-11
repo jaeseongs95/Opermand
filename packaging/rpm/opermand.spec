@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.3.5}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.4.0}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,8 +102,8 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
-* Tue Dec 08 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.5-1
-- Pin Node 24 for Admin UI JS unit tests, upgrade Spring Boot, Tomcat, Logback, Spring AI, json-smart, and Gradle Wrapper security patch releases, extract shared domain enums, harden Windows/Linux service installers and FreeRDP 3.32.2 native patch tooling, and align documentation and bilingual parity.
+* Fri Dec 11 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.4.0-1
+- Add optional built-in OAuth 2.1 authorization and resource server for remote MCP clients (V20 schema, PKCE S256, Ed25519 JWKS, token rotation/revocation, optional DCR, and /oauth Admin Console), add desktop status and direct canvas keyboard controls, enable Gradle PGP dependency verification with Node 24 JS test integration, and harden command grammars, local non-link storage, transport bounds, and OS service installers.
 
 * Mon Dec 07 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.3.4-1
 - Stabilize mobile Admin UI approvals and denials: exclude static assets, source-offer, download capability, and login/OIDC routes from persistent cookie rotation, align iOS AppleWebKit standalone/WebView fingerprinting with iOS Safari, add bounded single-retry CSRF recovery, proxy HTML-intercept detection, bfcache/background session sync, inline per-card step-up/re-login prompts, mutual approve/deny locking, and 44px mobile touch targets.

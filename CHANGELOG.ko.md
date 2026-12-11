@@ -8,6 +8,24 @@
 
 ## [미발행]
 
+## [4.4.0] - 2026-12-11
+
+> `v4.4.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.4.0.ko.md](docs/releases/v4.4.0.ko.md)([English](docs/releases/v4.4.0.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **명령 문법 허용목록·비링크 파일시스템 검증 및 메모리 키 소거**: POSIX 유틸리티 및 Windows PowerShell cmdlet의 읽기 전용 허용목록을 강제하고 URI·경로 정규화 및 민감 경로 경계를 확대했으며, 비공개 키 디렉터리·비밀 저장소·전송 아티팩트·백업 복원 스트림·서비스 설치 스크립트·`opermand-client` 락/WAL 경로 전반에서 로컬 전용 비링크(심볼릭 링크·Windows NTFS 정션 차단) 검증과 메모리 내 암호화 키·자격증명 즉시 소거를 적용했습니다.
+- **OAuth 2.1 토큰 바인딩·전송 계층 상한 및 공급망 서명 검증**: 대상 리소스(`aud`) 바인딩 Ed25519 `at+jwt` 검증, 회전 리프레시 토큰 재사용 탐지 시 패밀리 전체 폐기, 브라우저 바인딩 `__Host-portal-oauth-handoff` 동의 쿠키, MCP HTTP 요청 본문 상한 및 무-DNS IP 리터럴 파싱, X11 sticky-bit 사전 검증과 비다운그레이드 RFB 인증, Gradle PGP 의존성 서명 검증 및 FreeRDP `3.32.2`·컨테이너 다이제스트 고정을 적용했습니다.
+
+### 신규 기능
+- **원격 MCP용 내장 OAuth 2.1 서버 및 `/oauth` 관리자 콘솔 (`V20`)**: 정적 `BRIDGE_MCP_TOKEN` 호환성을 유지한 채 선택형 OAuth 2.1 엔드포인트(`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/.well-known/jwks.json`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, 선택형 `/oauth/register`), 이식형 `V20__oauth_server.sql` 영속 스키마, 단계적 재인증 연동 소유자 동의 핸드오프, 기밀·공개 클라이언트 등록, 활성 연결 해지, Ed25519 서명 키 회전·은퇴, 7개 운영 정책 키의 실시간 관리를 추가했습니다.
+- **원격 데스크톱 상태 API·캔버스 키보드 입력 및 활성 세션 잠금**: `GET /api/desktop/status`, 포커스 해제 제어를 포함한 캔버스 직접 키보드·단축키 입력 전달, 활성 데스크톱 세션 중 대상·언어 전환 잠금을 추가했습니다.
+
+### 변경사항
+- **데스크톱 코디네이터 분리·공통 열거형 및 Node 24 빌드 통합**: 원격 데스크톱 세션 조정기와 프레임 단위 RFB 리더를 분리하고 강타입 도메인·웹 열거형을 추출했으며, Node 24 관리자 UI JS 단위 테스트(`jsTest`)와 LCOV 리포트를 Gradle `check`에 통합하고 Java 25·OAuth 2.1 기준에 맞춰 영문·한글 문서를 갱신했습니다.
+
+### 버그 수정
+- **데스크톱 종료·만료 집계 분리, 스트리밍 복원 및 교차 플랫폼 락 정리**: 데스크톱 세션의 명시적 종료와 임대 만료 집계를 분리하고 테어링 없는 프레임 스냅샷과 화면 이탈 시 세션 정리를 보장했으며, 롤백 시 DB 백업 스트리밍 복원, Windows NTFS·POSIX 환경에서의 감시 락 채널·데몬 IPC 자원 해제, OAuth 정리 쿼리의 정적 SQL 행 상한 적용을 수정했습니다.
+
 ## [4.3.4] - 2026-12-07
 
 > `v4.3.4` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.3.4.ko.md](docs/releases/v4.3.4.ko.md)([English](docs/releases/v4.3.4.md))에서 확인할 수 있습니다.
@@ -435,7 +453,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...develop
+[4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0
 [4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4
 [4.3.3]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...v4.3.3
 [4.3.2]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...v4.3.2

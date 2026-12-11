@@ -212,7 +212,7 @@ class OptionalAdminControllersTest {
             .andExpect(jsonPath("$.restartRequested").value(true));
 
         assertThat(new AdminApiConfiguration().defaultReleaseCheckPort(java.time.Clock.systemUTC()).check(false).currentVersion())
-            .isEqualTo("4.3.5");
+            .isEqualTo("4.4.0");
     }
 
     private AdminRequestHelper minimalHelper() {

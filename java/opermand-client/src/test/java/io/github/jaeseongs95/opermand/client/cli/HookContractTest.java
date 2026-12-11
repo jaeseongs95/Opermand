@@ -74,9 +74,9 @@ class HookContractTest {
         assertThat(agyPostTool.path("hooks").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PostToolUse");
 
-        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.3.5");
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.4.0");
         JsonNode codexPlugin = JSON.readTree(readResource("/hooks/codex-plugin.json"));
-        assertThat(codexPlugin.path("version").stringValue()).isEqualTo("4.3.5");
+        assertThat(codexPlugin.path("version").stringValue()).isEqualTo("4.4.0");
         assertThat(codexPlugin.path("extensions").path("com.openai").path("hooks").stringValue()).isEqualTo("./hooks/codex.json");
 
         JsonNode agySidecar = JSON.readTree(readResource("/hooks/antigravity-sidecar.json"));

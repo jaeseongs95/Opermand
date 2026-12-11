@@ -799,10 +799,10 @@ class AdminUiPlaywrightTest {
             updateBtn.waitFor();
             assertThat(updateBtn.textContent()).isEqualTo("Update now");
             updateBtn.click();
-            assertThat(updateBtn.textContent()).contains("4.4.0");
+            assertThat(updateBtn.textContent()).contains("4.5.0");
             updateBtn.click();
 
-            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("4.4.0")).waitFor();
+            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("4.5.0")).waitFor();
             assertThat(portal.admin().getBean(StubUpdateRecorder.class).calls()).isEqualTo(1);
         }
     }
@@ -1050,8 +1050,8 @@ class AdminUiPlaywrightTest {
             return refresh -> {
                 boolean updated = recorder.calls() > 0;
                 return new ReleaseCheckPort.ReleaseStatusView(
-                    updated ? "4.4.0" : "4.3.5",
-                    "4.4.0",
+                    updated ? "4.5.0" : "4.4.0",
+                    "4.5.0",
                     !updated,
                     updated ? ReleaseCheckStatus.UP_TO_DATE : ReleaseCheckStatus.UPDATE_AVAILABLE,
                     ReleaseCheckPort.DEFAULT_RELEASE_URL,
@@ -1075,7 +1075,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "4.3.5", "4.4.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "4.4.0", "4.5.0", "Update staged cleanly", true);
                 }
             };
         }
