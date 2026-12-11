@@ -34,32 +34,58 @@ class MaintenanceServiceTest {
     private static final Clock CLOCK = Clock.fixed(T0, ZoneOffset.UTC);
 
     private static final class MemoryMaintenanceStore implements MaintenanceStore {
-        private Instant reservedAt;
+        private Reservation current;
 
         @Override
         public boolean occupied() {
-            return reservedAt != null;
+            return current != null;
         }
 
         @Override
         public Optional<Instant> reservedAt() {
-            return Optional.ofNullable(reservedAt);
+            return Optional.ofNullable(current).map(Reservation::reservedAt);
+        }
+
+        @Override
+        public Optional<Reservation> reservation() {
+            return Optional.ofNullable(current);
         }
 
         @Override
         public void reserve(Instant at) {
-            if (reservedAt != null) {
+            reserve(at, null);
+        }
+
+        @Override
+        public void reserve(Instant at, String ownerId) {
+            if (current != null) {
                 throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
             }
-            this.reservedAt = at;
+            this.current = new Reservation(at, ownerId, null, null);
+        }
+
+        @Override
+        public void saveBaseline(String ownerId, Instant capturedAt, String countsJson) {
+            if (current == null || (current.ownerId() != null && !current.ownerId().equals(ownerId))) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            this.current = new Reservation(current.reservedAt(), current.ownerId(), capturedAt, countsJson);
         }
 
         @Override
         public void release() {
-            if (reservedAt == null) {
+            if (current == null) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
-            this.reservedAt = null;
+            this.current = null;
+        }
+
+        @Override
+        public void release(String ownerId) {
+            if (current == null || (current.ownerId() != null && !current.ownerId().equals(ownerId))) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+            }
+            this.current = null;
         }
     }
 
@@ -165,9 +191,127 @@ class MaintenanceServiceTest {
         MaintenanceService nullQueueService = new MaintenanceService(store, (OperationQueueView) null, CLOCK);
         nullQueueService.reserve("carol");
         assertThat(nullQueueService.capturePreservation("carol").captured()).isTrue();
-        assertThat(nullQueueService.comparePreservation("carol", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isTrue();
-        MaintenanceService.ReleaseResult plainRelease = nullQueueService.release("carol", false, null);
+        // Simulated restart with a new MaintenanceService instance retains persisted owner & baseline
+        MaintenanceService restarted = new MaintenanceService(store, queue, CLOCK);
+        assertThat(restarted.status("carol").status()).isEqualTo(MaintenanceState.RESERVED_BY_OWNER.wireValue());
+        assertThat(restarted.status("dave").status()).isEqualTo(MaintenanceState.RESERVED.wireValue());
+        assertThat(restarted.comparePreservation("carol", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isTrue();
+        assertThatThrownBy(() -> restarted.release("dave", true, MaintenanceService.BASELINE_PRESERVATION_CONTRACT))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
+        MaintenanceService.ReleaseResult plainRelease = restarted.release("carol", false, null);
         assertThat(plainRelease.released()).isTrue();
         assertThat(plainRelease.comparisonContract()).isNull();
+    }
+
+    @Test
+    @DisplayName("Handles nullable reservation timestamps, missing baseline fields on compare/release, invalid release contracts, and malformed baseline JSON")
+    void handlesNullableReservationFieldsInvalidReleaseContractsAndMalformedBaselinePayloads() {
+        MemoryMaintenanceStore store = new MemoryMaintenanceStore();
+        StubQueueView queue = new StubQueueView();
+        MaintenanceService service = new MaintenanceService(store, queue, CLOCK);
+
+        // Reservation with null reservedAt reports reserved=true and reservedAt=null
+        store.current = new MaintenanceStore.Reservation(null, "alice", null, null);
+        MaintenanceService.Status nullTimestampStatus = service.status("alice");
+        assertThat(nullTimestampStatus.reserved()).isTrue();
+        assertThat(nullTimestampStatus.status()).isEqualTo(MaintenanceState.RESERVED_BY_OWNER.wireValue());
+        assertThat(nullTimestampStatus.reservedAt()).isNull();
+
+        // Release with compareRequired=true rejects unknown contract and missing baselineCapturedAt
+        assertThatThrownBy(() -> service.release("alice", true, "unsupported-contract"))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
+        assertThatThrownBy(() -> service.release("alice", true, null))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
+
+        // Reservation with baselineCapturedAt present but baselineCountsJson null refuses both compare and compare-required release
+        store.current = new MaintenanceStore.Reservation(T0, "alice", T0, null);
+        assertThatThrownBy(() -> service.comparePreservation("alice", MaintenanceService.BASELINE_PRESERVATION_CONTRACT))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
+        assertThatThrownBy(() -> service.release("alice", true, MaintenanceService.BASELINE_PRESERVATION_CONTRACT))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
+
+        // encodeCounts/decodeCounts multi-entry round-trip, whitespace formatting, and fail-closed validation on malformed payloads
+        Map<OperationState, Integer> multiMap = new EnumMap<>(OperationState.class);
+        multiMap.put(OperationState.COMPLETED, 2);
+        multiMap.put(OperationState.FAILED, 1);
+        StateCounts multi = new StateCounts(multiMap);
+        String encoded = service.encodeCounts(multi);
+        assertThat(service.decodeCounts(encoded)).isEqualTo(multi);
+        assertThat(service.decodeCounts(" { \"COMPLETED\" : 2 , \"FAILED\" : 1 } ")).isEqualTo(multi);
+        assertThat(service.decodeCounts("  { }  ")).isEqualTo(StateCounts.none());
+
+        for (String invalid : List.of(
+            "   ",
+            "not-braced",
+            "{unclosed",
+            "{NO_COLON}",
+            "{:1}",
+            "{a:1}",
+            "{COMPLETED\":1}",
+            "{\"COMPLETED:1}",
+            "[]",
+            "123",
+            "\"COMPLETED\"",
+            "null",
+            "{\"UNKNOWN_STATE\":1}",
+            "{\"COMPLETED\":\"1\"}",
+            "{\"COMPLETED\":1.5}",
+            "{\"COMPLETED\":true}",
+            "{\"COMPLETED\":null}",
+            "{\"COMPLETED\":-1}",
+            "{\"COMPLETED\":999999999999}",
+            "{\"COMPLETED\":1} trailing"
+        )) {
+            assertThatThrownBy(() -> service.decodeCounts(invalid))
+                .as("payload '%s'", invalid)
+                .isInstanceOf(IllegalStateException.class);
+        }
+        assertThatThrownBy(() -> service.decodeCounts(null))
+            .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("MaintenanceStore default methods delegate reservation/reserve/release and guard saveBaseline")
+    void maintenanceStoreDefaultMethodsDelegateAndGuardBaseline() {
+        List<String> calls = new java.util.ArrayList<>();
+        MaintenanceStore minimal = new MaintenanceStore() {
+            private Instant at;
+
+            @Override
+            public boolean occupied() {
+                return at != null;
+            }
+
+            @Override
+            public Optional<Instant> reservedAt() {
+                return Optional.ofNullable(at);
+            }
+
+            @Override
+            public void reserve(Instant reservedAt) {
+                calls.add("reserve:" + reservedAt);
+                this.at = reservedAt;
+            }
+
+            @Override
+            public void release() {
+                calls.add("release");
+                this.at = null;
+            }
+        };
+
+        assertThat(minimal.reservation()).isEmpty();
+        minimal.reserve(T0, "owner-a");
+        assertThat(minimal.occupied()).isTrue();
+        assertThat(minimal.reservation()).contains(new MaintenanceStore.Reservation(T0, null, null, null));
+        assertThatThrownBy(() -> minimal.saveBaseline("owner-a", T0, "{}"))
+            .isInstanceOf(IllegalStateException.class);
+        minimal.release("owner-a");
+        assertThat(minimal.occupied()).isFalse();
+        assertThat(calls).containsExactly("reserve:" + T0, "release");
     }
 }

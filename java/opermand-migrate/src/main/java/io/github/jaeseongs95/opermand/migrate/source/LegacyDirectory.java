@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 
 import io.github.jaeseongs95.opermand.migrate.source.InventoryEntry.Classification;
 import io.github.jaeseongs95.opermand.migrate.source.SourceUnusableException.Problem;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * The folder a 2.x service kept its state in (2.x {@code BRIDGE_TRANSFER_ROOT}, by default {@code /var/lib/ssh-mcp/transfers}). It knows which names 2.x wrote there and what
@@ -31,6 +32,11 @@ public final class LegacyDirectory {
     private final Path root;
 
     public LegacyDirectory(Path root) {
+        try {
+            PrivateFileVault.defaultVault().requireDirectoryNonLinkIo(root);
+        } catch (IOException e) {
+            throw new SourceUnusableException(Problem.NOT_A_DIRECTORY, "The 2.x data folder " + root + " is not a folder (or it is a link); it is not read", e);
+        }
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
             throw new SourceUnusableException(Problem.NOT_A_DIRECTORY, "The 2.x data folder " + root + " is not a folder (or it is a link); it is not read");
         }

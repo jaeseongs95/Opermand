@@ -166,6 +166,36 @@ class OpenOutputTest {
         output.abandon();
     }
 
+    @Test
+    @DisplayName("accept enforces reservedBytes upper bound before unbounded heap growth and keeps streaming SHA-256 identical")
+    void enforcesReservedBytesInAcceptAndComputesStreamingSha256() {
+        OutputFormats formats = new OutputFormats(java.util.Map.of(
+            io.github.jaeseongs95.opermand.app.output.OutputFormat.JSON, new FormatSpan(10, 10, DUMMY_DIGEST, List.of(DUMMY_DIGEST)),
+            io.github.jaeseongs95.opermand.app.output.OutputFormat.TEXT, new FormatSpan(5, 5, DUMMY_DIGEST, List.of(DUMMY_DIGEST))));
+        when(payloads.finish(eq(OUTPUT_ID), any(), any())).thenReturn(formats);
+        when(payloads.retainedBytes(OUTPUT_ID)).thenReturn(0L);
+
+        OpenOutput capped = new OpenOutput(OUTPUT_ID, 4L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        assertThat(capped.accept(new StreamFrame(StreamKind.STDOUT, "abcdefgh".getBytes(StandardCharsets.UTF_8))))
+            .isInstanceOf(SinkResult.Failed.class);
+        ExecutionOutcome out = capped.finish(outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
+            new StreamCapture.NotCaptured(), new StreamCapture.NotCaptured()));
+        assertThat(out.capture()).isEqualTo(CaptureState.FAILED);
+
+        byte[] part1 = "hello ".getBytes(StandardCharsets.UTF_8);
+        byte[] part2 = "world".getBytes(StandardCharsets.UTF_8);
+        byte[] whole = "hello world".getBytes(StandardCharsets.UTF_8);
+        OpenOutput normal = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        normal.accept(new StreamFrame(StreamKind.STDOUT, part1));
+        normal.accept(new StreamFrame(StreamKind.STDERR, part2));
+        normal.finish(outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
+            new StreamCapture.Captured(part1.length, part1.length, part1.length, Truncation.COMPLETE),
+            new StreamCapture.Captured(part2.length, part2.length, part2.length, Truncation.COMPLETE)));
+        ArgumentCaptor<StreamInfo.CompleteStream> captor = ArgumentCaptor.forClass(StreamInfo.CompleteStream.class);
+        verify(manifests).recordStream(eq(OUTPUT_ID), captor.capture());
+        assertThat(captor.getValue().sha256()).isEqualTo(DIGESTER.digest(whole));
+    }
+
     private static ExecutionOutcome outcome(RemoteState remoteState, ExecutionFailure failure, StreamCapture stdout, StreamCapture stderr) {
         return new ExecutionOutcome(ExecutionReason.EXIT, remoteState, new ExitStatus.NoExit(), SignalDelivery.NOT_SENT,
             CleanupState.COMPLETE, Reconciliation.NOT_REQUIRED, OutputState.COMPLETE, CaptureState.OK, new TimeoutMs.None(),

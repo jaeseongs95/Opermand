@@ -1,14 +1,23 @@
 package io.github.jaeseongs95.opermand.server.lifecycle;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class StartupFailureGuardTest {
 
@@ -69,5 +78,88 @@ class StartupFailureGuardTest {
         assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.200"))).isFalse();
         assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.300"))).isTrue();
         assertThat(Files.exists(latestBak)).isTrue();
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on pending marker target or backup ancestors")
+    void rejectsWindowsJunctionInMarkerPaths(@TempDir Path dir) throws Exception {
+        Path realDir = Files.createDirectories(dir.resolve("real"));
+        Path target = Files.writeString(realDir.resolve("opermand.env"), "A=1", StandardCharsets.UTF_8);
+        Path backup = Files.writeString(realDir.resolve("opermand.env.bak"), "A=0", StandardCharsets.UTF_8);
+        Path junction = dir.resolve("junction-dir");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        StartupFailureGuard guard = new StartupFailureGuard(dir.resolve("data"));
+        assertThatThrownBy(() -> guard.writePending(junction.resolve("opermand.env"), backup))
+            .isInstanceOf(UncheckedIOException.class);
+        assertThatThrownBy(() -> guard.writePending(target, junction.resolve("opermand.env.bak")))
+            .isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    @DisplayName("rejects UNC, mixed-slash UNC, Win32 device, and reserved device paths in constructor and marker paths before OS I/O")
+    void rejectsUncAndDevicePathsBeforeIo(@TempDir Path dir) {
+        for (Path unsafePath : List.of(
+            Path.of("\\\\127.0.0.1\\share\\opermand"),
+            Path.of("\\/127.0.0.1/share/opermand"),
+            Path.of("/\\127.0.0.1/share/opermand"),
+            Path.of("\\\\.\\pipe\\opermand"),
+            Path.of("\\\\?\\UNC\\127.0.0.1\\share\\opermand"),
+            dir.resolve("CON"),
+            dir.resolve("nul.txt")
+        )) {
+            assertThatThrownBy(() -> new StartupFailureGuard(unsafePath))
+                .as("StartupFailureGuard(%s)", unsafePath)
+                .isInstanceOf(UnsafeStorageException.class);
+        }
+
+        StartupFailureGuard guard = new StartupFailureGuard(dir.resolve("data"));
+        Path localTarget = dir.resolve("opermand.env");
+        assertThatThrownBy(() -> guard.writePending(Path.of("\\\\127.0.0.1\\share\\opermand.env"), localTarget))
+            .isInstanceOf(UncheckedIOException.class);
+        assertThatThrownBy(() -> guard.writePending(localTarget, Path.of("\\\\127.0.0.1\\share\\opermand.env.bak")))
+            .isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    @DisplayName("atomicCopy streams multi-chunk backups over 64 KiB byte-for-byte and enforces byte limit with temp file cleanup")
+    void atomicCopyStreamsMultiChunkAndCleansTempOnLimitExceeded(@TempDir Path dir) throws Exception {
+        StartupFailureGuard guard = new StartupFailureGuard(dir.resolve("data"));
+        Path workDir = Files.createDirectories(dir.resolve("work"));
+        Path target = workDir.resolve("opermand-server.jar");
+        Path backup = workDir.resolve("opermand-server.jar.bak");
+
+        byte[] originalTarget = "broken-release".getBytes(StandardCharsets.UTF_8);
+        Files.write(target, originalTarget);
+
+        // 200 KiB payload crosses the 64 KiB streaming buffer more than three times
+        byte[] multiChunkBackup = new byte[200 * 1024 + 137];
+        for (int i = 0; i < multiChunkBackup.length; i++) {
+            multiChunkBackup[i] = (byte) ((i * 73 + 19) & 0xFF);
+        }
+        Files.write(backup, multiChunkBackup);
+
+        guard.atomicCopy(backup, target, multiChunkBackup.length);
+        assertThat(Files.readAllBytes(target)).isEqualTo(multiChunkBackup);
+        try (Stream<Path> entries = Files.list(workDir)) {
+            assertThat(entries.map(p -> p.getFileName().toString()).toList())
+                .noneMatch(name -> name.contains(".rollback.tmp-"));
+        }
+
+        // Limit-exceeded backup must fail without modifying target and leave no rollback temp files behind
+        Files.write(target, originalTarget);
+        assertThatThrownBy(() -> guard.atomicCopy(backup, target, 100 * 1024))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("exceeds maximum allowed size");
+        assertThat(Files.readAllBytes(target)).isEqualTo(originalTarget);
+        try (Stream<Path> entries = Files.list(workDir)) {
+            assertThat(entries.map(p -> p.getFileName().toString()).toList())
+                .noneMatch(name -> name.contains(".rollback.tmp-"));
+        }
     }
 }

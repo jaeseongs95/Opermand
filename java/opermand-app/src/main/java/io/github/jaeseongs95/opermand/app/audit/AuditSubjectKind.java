@@ -5,5 +5,6 @@ public enum AuditSubjectKind {
     OPERATION,
     DEVICE,
     TARGET,
+    OAUTH,
     NONE
 }

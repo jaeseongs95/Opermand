@@ -1,7 +1,10 @@
 {
   "version": 1,
   "keyPrefix": "BRIDGE_",
-  "adminAuthModes": ["token", "oidc"],
+  "adminAuthModes": [
+    "token",
+    "oidc"
+  ],
   "defaults": {
     "BRIDGE_UI_ENABLED": "false",
     "BRIDGE_UI_TOOL_PREFIX": "opermand_",
@@ -25,7 +28,20 @@
     "BRIDGE_SOURCE_URL": "",
     "BRIDGE_STEP_UP_WINDOW_SECONDS": "900",
     "BRIDGE_ADMIN_SESSION_IDLE_SECONDS": "1800",
-    "BRIDGE_ADMIN_SESSION_MAX_SECONDS": "86400"
+    "BRIDGE_ADMIN_SESSION_MAX_SECONDS": "86400",
+    "BRIDGE_OAUTH_ENABLED": "false",
+    "BRIDGE_ADMIN_OAUTH_ENABLED": "false",
+    "BRIDGE_OAUTH_PUBLIC_URL": "",
+    "BRIDGE_OAUTH_AUTHORIZATION_URL": "",
+    "BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL": "",
+    "BRIDGE_OAUTH_KEY_DIRECTORY": "",
+    "BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS": "900",
+    "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS": "2592000",
+    "BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS": "120",
+    "BRIDGE_OAUTH_HANDOFF_TTL_SECONDS": "300",
+    "BRIDGE_OAUTH_DCR_ENABLED": "false",
+    "BRIDGE_OAUTH_DCR_MAX_CLIENTS": "100",
+    "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS": "604800"
   },
   "allowedKeys": [
     "BRIDGE_MCP_TOKEN",
@@ -65,20 +81,69 @@
     "BRIDGE_VAULT_URL",
     "BRIDGE_VAULT_MOUNT",
     "BRIDGE_VAULT_TOKEN_REF",
-    "BRIDGE_SOURCE_URL"
+    "BRIDGE_SOURCE_URL",
+    "BRIDGE_OAUTH_ENABLED",
+    "BRIDGE_ADMIN_OAUTH_ENABLED",
+    "BRIDGE_OAUTH_PUBLIC_URL",
+    "BRIDGE_OAUTH_AUTHORIZATION_URL",
+    "BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL",
+    "BRIDGE_OAUTH_KEY_DIRECTORY",
+    "BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS",
+    "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS",
+    "BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS",
+    "BRIDGE_OAUTH_HANDOFF_TTL_SECONDS",
+    "BRIDGE_OAUTH_DCR_ENABLED",
+    "BRIDGE_OAUTH_DCR_MAX_CLIENTS",
+    "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS"
   ],
   "removedKeys": [
-    {"key": "BRIDGE_ACCESS_TEAM_DOMAIN", "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"},
-    {"key": "BRIDGE_ACCESS_AUD", "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"},
-    {"key": "BRIDGE_ACCESS_OWNER_EMAILS", "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"},
-    {"key": "BRIDGE_OIDC_OWNER_EMAILS", "reason": "the OIDC owner is one account, named by its provider subject: BRIDGE_OIDC_OWNER_SUBJECT"},
-    {"key": "BRIDGE_OIDC_JWKS_URL", "reason": "OAuth2 Login finds the signing keys by issuer discovery; the key is not read"},
-    {"key": "BRIDGE_AUDIT_PATH", "reason": "the audit log is a database table; the data folder is BRIDGE_DATA_DIR"},
-    {"key": "BRIDGE_TRANSFER_ROOT", "reason": "transfers live under BRIDGE_DATA_DIR"},
-    {"key": "BRIDGE_COMMAND_AUTOMATION", "reason": "deterministic command policy rules always evaluate in 3.0; there is no global automation toggle"},
-    {"key": "BRIDGE_JEV_ENABLED", "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"},
-    {"key": "BRIDGE_JEV_MAX_CALLS", "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"},
-    {"key": "BRIDGE_JEV_KEY_REF", "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"},
-    {"key": "JEV_API_KEY", "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"}
+    {
+      "key": "BRIDGE_ACCESS_TEAM_DOMAIN",
+      "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"
+    },
+    {
+      "key": "BRIDGE_ACCESS_AUD",
+      "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"
+    },
+    {
+      "key": "BRIDGE_ACCESS_OWNER_EMAILS",
+      "reason": "access mode is removed (2026-11-15 decision 1); use BRIDGE_ADMIN_AUTH_MODE token or oidc"
+    },
+    {
+      "key": "BRIDGE_OIDC_OWNER_EMAILS",
+      "reason": "the OIDC owner is one account, named by its provider subject: BRIDGE_OIDC_OWNER_SUBJECT"
+    },
+    {
+      "key": "BRIDGE_OIDC_JWKS_URL",
+      "reason": "OAuth2 Login finds the signing keys by issuer discovery; the key is not read"
+    },
+    {
+      "key": "BRIDGE_AUDIT_PATH",
+      "reason": "the audit log is a database table; the data folder is BRIDGE_DATA_DIR"
+    },
+    {
+      "key": "BRIDGE_TRANSFER_ROOT",
+      "reason": "transfers live under BRIDGE_DATA_DIR"
+    },
+    {
+      "key": "BRIDGE_COMMAND_AUTOMATION",
+      "reason": "deterministic command policy rules always evaluate in 3.0; there is no global automation toggle"
+    },
+    {
+      "key": "BRIDGE_JEV_ENABLED",
+      "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"
+    },
+    {
+      "key": "BRIDGE_JEV_MAX_CALLS",
+      "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"
+    },
+    {
+      "key": "BRIDGE_JEV_KEY_REF",
+      "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"
+    },
+    {
+      "key": "JEV_API_KEY",
+      "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"
+    }
   ]
 }

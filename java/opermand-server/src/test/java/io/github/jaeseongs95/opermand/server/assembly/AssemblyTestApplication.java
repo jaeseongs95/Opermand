@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
@@ -51,6 +53,21 @@ class AssemblyTestApplication {
     @Bean
     FakePlatform windowsPlatform() {
         return new FakePlatform(TargetOs.WINDOWS);
+    }
+
+    @Bean
+    OAuthServerSettings oauthServerSettings() {
+        return OAuthServerSettings.disabled();
+    }
+
+    @Bean
+    OAuthServerSettings.RuntimePolicyHolder oauthRuntimePolicyHolder() {
+        return new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
+    }
+
+    @Bean
+    OAuthServerSettings.KeyRingHolder oauthKeyRingHolder() {
+        return new OAuthServerSettings.KeyRingHolder();
     }
 
     @Bean

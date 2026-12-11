@@ -1,7 +1,6 @@
 package io.github.jaeseongs95.opermand.server;
 
 import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +48,16 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
+import org.springframework.beans.factory.ObjectProvider;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
+import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
+import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAdminController;
+import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAuthorizeController;
+import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
@@ -126,11 +134,7 @@ public class AdminWebConfiguration {
         Environment environment
     ) {
         return factory -> {
-            try {
-                factory.setAddress(InetAddress.getByName("127.0.0.1"));
-            } catch (UnknownHostException ex) {
-                throw new IllegalStateException("Failed to resolve loopback address 127.0.0.1", ex);
-            }
+            factory.setAddress(InetAddress.ofLiteral("127.0.0.1"));
             Integer override = environment.getProperty(PORT_OVERRIDE_PROPERTY, Integer.class);
             factory.setPort(override != null ? override : properties.admin().port());
             factory.getSettings().getSession().setTimeout(BrowserSessionAdapter.IDLE_TIMEOUT);
@@ -229,5 +233,43 @@ public class AdminWebConfiguration {
             String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", "token");
             return AdminAuthMode.parse(mode) == AdminAuthMode.OIDC;
         }
+    }
+
+    @Bean
+    @ConditionalOnBean({OAuthServerSettings.class, OAuthConsentService.class})
+    public OAuthAuthorizeController oauthAuthorizeController(
+        OAuthServerSettings oauthSettings,
+        OAuthConsentService consentService,
+        WebSecuritySettings securitySettings,
+        ObjectProvider<Clock> clockProvider
+    ) {
+        return new OAuthAuthorizeController(
+            oauthSettings,
+            consentService,
+            securitySettings,
+            new OAuthDcrRateLimiter(clockProvider.getIfAvailable(Clock::systemUTC), 30, 60L)
+        );
+    }
+
+    @Bean
+    @ConditionalOnBean({OAuthServerSettings.class, OAuthConsentService.class, OAuthAdminService.class, OAuthKeyAdminService.class})
+    public OAuthAdminController oauthAdminController(
+        OAuthServerSettings oauthSettings,
+        OAuthServerSettings.RuntimePolicyHolder policyHolder,
+        OAuthConsentService consentService,
+        OAuthAdminService adminService,
+        OAuthKeyAdminService keyAdminService,
+        AdminRequestHelper helper,
+        WebSecuritySettings securitySettings
+    ) {
+        return new OAuthAdminController(
+            oauthSettings,
+            policyHolder,
+            consentService,
+            adminService,
+            keyAdminService,
+            helper,
+            securitySettings
+        );
     }
 }

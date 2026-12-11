@@ -1,0 +1,264 @@
+package io.github.jaeseongs95.opermand.client.fs;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.Locale;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class SafeFilesystemTest {
+
+    private final SafeFilesystem fs = new SafeFilesystem();
+
+    @Test
+    @DisplayName("validateSafePath rejects null, blank, NUL-byte, UNC, and drive-relative inputs")
+    void validateSafePathRejectsBlankNullNulAndUnsafePrefixes(@TempDir Path tempDir) {
+        assertThatThrownBy(() -> fs.validateSafePath((String) null))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> fs.validateSafePath((Path) null))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> fs.validateSafePath("   "))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be blank");
+        assertThatThrownBy(() -> fs.validateSafePath(Path.of("")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be blank");
+        assertThatThrownBy(() -> fs.validateSafePath("safe\0evil"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("NUL byte");
+
+        Path validFile = tempDir.resolve("normal.txt");
+        assertThat(fs.validateSafePath(validFile.toString())).isEqualTo(validFile.toAbsolutePath().normalize());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-", "-o", "--flag", "\u2013dash", "\u2014dash", "\u2015dash"})
+    @DisplayName("validateSafePath rejects paths starting with ASCII or Unicode dashes")
+    void validateSafePathRejectsLeadingDashes(String rawPath) {
+        assertThatThrownBy(() -> fs.validateSafePath(rawPath))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not begin with a dash");
+    }
+
+    @Test
+    @DisplayName("validateSafePath accepts non-dash Unicode prefix above U+2015 and classifies UNC/drive-relative inputs")
+    void validateSafePathUnicodeBoundaryAndUncClassifier(@TempDir Path tempDir) {
+        Path aboveDashRange = fs.validateSafePath("\u2016marker");
+        assertThat(aboveDashRange.getFileName().toString()).isEqualTo("\u2016marker");
+
+        assertThat(fs.isUnsafeUncOrDriveRelative(null)).isTrue();
+        assertThat(fs.isUnsafeUncOrDriveRelative("   ")).isTrue();
+        assertThat(fs.isUnsafeUncOrDriveRelative("\\\\host\\share")).isTrue();
+        assertThat(fs.isUnsafeUncOrDriveRelative("//host/share")).isTrue();
+        assertThat(fs.isUnsafeUncOrDriveRelative("\\/host/share")).isTrue();
+        assertThat(fs.isUnsafeUncOrDriveRelative("/\\host\\share")).isTrue();
+        assertThat(fs.isUnsafeUncOrDriveRelative("C:relative.txt")).isTrue();
+        assertThat(fs.isUnsafeUncOrDriveRelative(tempDir.resolve("safe.txt").toString())).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\\\\host\\share\\a", "//host/share/a", "\\/host/share/a", "/\\host\\share\\a"})
+    @DisplayName("validateSafePath rejects standard and mixed-slash UNC paths")
+    void validateSafePathRejectsUncPaths(String rawUnc) {
+        assertThatThrownBy(() -> fs.validateSafePath(rawUnc))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("UNC");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"C:foo", "z:bar\\baz"})
+    @DisplayName("validateSafePath rejects Windows drive-relative paths")
+    void validateSafePathRejectsDriveRelativePaths(String driveRelative) {
+        assertThatThrownBy(() -> fs.validateSafePath(driveRelative))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
+    }
+
+    @Test
+    @DisplayName("validateSafePath enforces parent traversal guards while allowing benign dot segments")
+    void validateSafePathTraversalBoundaries(@TempDir Path tempDir) {
+        Path parentTraversal = Path.of("dir", "..", "secret");
+        assertThatThrownBy(() -> fs.validateSafePath(parentTraversal))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("traversal");
+
+        Path dotWithDoubleDot = Path.of(".", "prefix..suffix", "file.txt");
+        assertThatThrownBy(() -> fs.validateSafePath(dotWithDoubleDot))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("traversal");
+
+        Path benignDot = Path.of(".", "child.txt");
+        assertThat(fs.validateSafePath(benignDot)).isEqualTo(benignDot.toAbsolutePath().normalize());
+
+        Path benignDoubleDotName = tempDir.resolve("version..2.txt");
+        assertThat(fs.validateSafePath(benignDoubleDotName)).isEqualTo(benignDoubleDotName.toAbsolutePath().normalize());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9", "con.txt", "nul.log"})
+    @DisplayName("validateSafePath rejects reserved Windows device names")
+    void validateSafePathRejectsReservedDeviceNames(String reservedName, @TempDir Path tempDir) {
+        Path candidate = tempDir.resolve(reservedName);
+        assertThatThrownBy(() -> fs.validateSafePath(candidate))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Reserved Windows device name");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"run.cmd", "RUN.BAT", "script.ps1", "hook.Vbs", "cli.js", "job.wsf", "ui.hta", "legacy.com", "screen.SCR"})
+    @DisplayName("validateExecutableFile and rejectForbiddenScriptExtension reject script wrapper extensions")
+    void rejectsForbiddenScriptExtensions(String fileName, @TempDir Path tempDir) throws IOException {
+        Path script = Files.writeString(tempDir.resolve(fileName), "echo hi", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> fs.rejectForbiddenScriptExtension(script))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Script wrapper");
+        assertThatThrownBy(() -> fs.validateExecutableFile(script))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Script wrapper");
+    }
+
+    @Test
+    @DisplayName("validateExecutableFile enforces blank, missing, directory, and root-path guards")
+    void validateExecutableFileBoundaries(@TempDir Path tempDir) throws IOException {
+        assertThatThrownBy(() -> fs.validateExecutableFile((String) null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be blank");
+        assertThatThrownBy(() -> fs.validateExecutableFile("   "))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be blank");
+
+        Path rootPath = tempDir.toAbsolutePath().getRoot();
+        assertThatThrownBy(() -> fs.rejectForbiddenScriptExtension(rootPath))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Script wrapper");
+
+        Path missing = tempDir.resolve("missing.exe");
+        assertThatThrownBy(() -> fs.validateExecutableFile(missing.toString()))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Executable file not found");
+
+        Path subDir = Files.createDirectory(tempDir.resolve("dir-as-exe"));
+        assertThatThrownBy(() -> fs.validateExecutableFile(subDir))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected regular file");
+
+        Path validExe = Files.writeString(tempDir.resolve("client-bin"), "binary", StandardCharsets.UTF_8);
+        assertThat(fs.validateExecutableFile(validExe.toString())).isEqualTo(validExe.toAbsolutePath().normalize());
+    }
+
+    @Test
+    @DisplayName("readBoundedUtf8File enforces maxBytes ceiling, file type checks, and multi-chunk UTF-8 reads")
+    void readBoundedUtf8FileBoundaries(@TempDir Path tempDir) throws IOException {
+        Path small = Files.writeString(tempDir.resolve("exact.txt"), "0123456789abcdef", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> fs.readBoundedUtf8File(small, 0))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("positive");
+        assertThatThrownBy(() -> fs.readBoundedUtf8File(small, -10))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("positive");
+
+        Path missing = tempDir.resolve("absent.txt");
+        assertThatThrownBy(() -> fs.readBoundedUtf8File(missing, 64))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected existing regular file");
+
+        Path dir = Files.createDirectory(tempDir.resolve("not-a-file"));
+        assertThatThrownBy(() -> fs.readBoundedUtf8File(dir, 64))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected regular file");
+
+        assertThat(fs.readBoundedUtf8File(small, 16)).isEqualTo("0123456789abcdef");
+        assertThatThrownBy(() -> fs.readBoundedUtf8File(small, 15))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("maximum allowed size");
+
+        String multiChunkContent = "chunk-line-0123456789\n".repeat(450);
+        Path multiChunk = Files.writeString(tempDir.resolve("multi.txt"), multiChunkContent, StandardCharsets.UTF_8);
+        assertThat(fs.readBoundedUtf8File(multiChunk, 12_000)).isEqualTo(multiChunkContent);
+    }
+
+    @Test
+    @DisplayName("rejectReparsePoint, rejectSymlinkChain, and isSafeRegularFile reject directory links cross-platform")
+    void rejectsDirectoryLinksCrossPlatform(@TempDir Path tempDir) throws Exception {
+        Path outside = Files.createDirectory(tempDir.resolve("outside"));
+        Files.writeString(outside.resolve("secret.txt"), "top-secret", StandardCharsets.UTF_8);
+        Path linkDir = tempDir.resolve("linked-dir");
+        createDirectoryLinkCrossPlatform(linkDir, outside);
+        try {
+            assertThatThrownBy(() -> fs.rejectReparsePoint(linkDir, true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link or reparse point rejected");
+            assertThatThrownBy(() -> fs.rejectSymlinkChain(linkDir.resolve("secret.txt")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("path chain rejected");
+            assertThatThrownBy(() -> fs.validateSafePath(linkDir.resolve("secret.txt")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("path chain rejected");
+            assertThatThrownBy(() -> fs.ensureOwnerDirectory(linkDir.resolve("nested")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("path chain rejected");
+            assertThat(fs.isSafeRegularFile(linkDir)).isFalse();
+        } finally {
+            Files.deleteIfExists(linkDir);
+        }
+    }
+
+    @Test
+    @DisplayName("ensureOwnerDirectory, writeAtomicFsync, and atomicMoveWithRetry enforce I/O error and interruption contracts")
+    void atomicWriteAndMoveRetryErrorBoundaries(@TempDir Path tempDir) throws IOException {
+        Path fileBlockingDir = Files.writeString(tempDir.resolve("file-as-dir"), "x", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> fs.ensureOwnerDirectory(fileBlockingDir))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("Failed creating owner-locked directory");
+
+        Path target = tempDir.resolve("nested").resolve("state.json");
+        fs.writeAtomicFsync(target, "{\"v\":1}");
+        assertThat(Files.readString(target, StandardCharsets.UTF_8)).isEqualTo("{\"v\":1}");
+        fs.writeAtomicFsync(target, "{\"v\":2}");
+        assertThat(Files.readString(target, StandardCharsets.UTF_8)).isEqualTo("{\"v\":2}");
+
+        Path dirTarget = Files.createDirectory(tempDir.resolve("dir-target"));
+        assertThatThrownBy(() -> fs.writeAtomicFsync(dirTarget, "fail"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected regular file");
+
+        Path missingSource = tempDir.resolve("no-such-source.tmp");
+        Path moveDest = tempDir.resolve("move-dest.txt");
+        assertThatThrownBy(() -> fs.atomicMoveWithRetry(missingSource, moveDest))
+            .isInstanceOf(NoSuchFileException.class);
+
+        Thread.currentThread().interrupt();
+        try {
+            assertThatThrownBy(() -> fs.atomicMoveWithRetry(missingSource, moveDest))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Interrupted during atomic move retry");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    private static void createDirectoryLinkCrossPlatform(Path linkDir, Path targetDir) throws IOException, InterruptedException {
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        if (isWindows) {
+            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkDir.toString(), targetDir.toString())
+                .redirectErrorStream(true)
+                .start();
+            int exit = proc.waitFor();
+            assertThat(exit).isZero();
+        } else {
+            Files.createSymbolicLink(linkDir, targetDir);
+        }
+    }
+}

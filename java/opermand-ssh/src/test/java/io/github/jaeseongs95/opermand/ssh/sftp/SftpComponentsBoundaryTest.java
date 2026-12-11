@@ -36,6 +36,7 @@ import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
 import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
@@ -82,6 +83,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.channel.exception.SshChannelOpenException;
@@ -469,19 +471,17 @@ class SftpComponentsBoundaryTest {
         }
 
         // 4. failedStart classification: dead session -> Lost, watch fired -> ChannelFailed(false), EOF -> NotStarted, InterruptedException -> re-interrupts
-        Method failedStart = SudoSftpChannels.class.getDeclaredMethod("failedStart", ClientSession.class, IOException.class, TransferWatch.class);
-        failedStart.setAccessible(true);
-        assertThat(failedStart.invoke(sudo3, stubSession(false), new EOFException("eof"), null))
+        assertThat(sudo3.failedStart(stubSession(false), new EOFException("eof"), null))
             .isInstanceOf(SudoSftpChannels.Opening.Lost.class);
         try (TransferWatch firedWatch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(5), cancelled)) {
-            assertThat(failedStart.invoke(sudo3, stubSession(true), new EOFException("eof"), firedWatch))
+            assertThat(sudo3.failedStart(stubSession(true), new EOFException("eof"), firedWatch))
                 .isEqualTo(new SudoSftpChannels.Opening.ChannelFailed(false));
         }
-        assertThat(failedStart.invoke(sudo3, stubSession(true), new EOFException("eof"), null))
+        assertThat(sudo3.failedStart(stubSession(true), new EOFException("eof"), null))
             .isEqualTo(new SudoSftpChannels.Opening.NotStarted());
         InterruptedIOException iioe = new InterruptedIOException("int");
         iioe.initCause(new InterruptedException("stop"));
-        assertThat(failedStart.invoke(sudo3, stubSession(true), iioe, null))
+        assertThat(sudo3.failedStart(stubSession(true), iioe, null))
             .isEqualTo(new SudoSftpChannels.Opening.ChannelFailed(false));
         assertThat(Thread.interrupted()).isTrue();
     }
@@ -825,5 +825,350 @@ class SftpComponentsBoundaryTest {
             assertThat(uploader.upload(readBackCancel, lease, watch, req, okSource))
                 .isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CANCELLED));
         }
+
+        // 9. Elevated cancel cleanup uses SudoSftpChannels instead of plain channels; LocalFailure reuses open client
+        AtomicInteger plainOpened = new AtomicInteger();
+        AtomicInteger sudoOpened = new AtomicInteger();
+        AtomicInteger removedOnClient = new AtomicInteger();
+        SftpClient cleanupClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            case "remove" -> {
+                removedOnClient.incrementAndGet();
+                yield null;
+            }
+            default -> null;
+        });
+        SftpChannels countingPlain = new SftpChannels() {
+            @Override public SftpClient open(ClientSession session) {
+                plainOpened.incrementAndGet();
+                return cleanupClient;
+            }
+        };
+        SudoSftpChannels countingSudo = new SudoSftpChannels(countingPlain, classifier) {
+            @Override public Opening open(ClientSession session, RemoteTarget target) {
+                sudoOpened.incrementAndGet();
+                return new Opening.Opened(cleanupClient);
+            }
+        };
+        SftpUploader elevatedUploader = new SftpUploader(checker, replacer, classifier, countingPlain, fullSpace, countingSudo);
+        UploadRequest elevatedReq = new UploadRequest(TARGET, new PosixRemotePath("/work/out.bin"),
+            data.length, digest, OverwriteMode.FAIL_IF_EXISTS,
+            new FileAccess.Elevated(new ElevationPlan.SudoNonInteractive(new FixedRemoteCommand("sudo-sftp", "sudo -n /usr/lib/sftp-server"))),
+            new PathPolicyBinding.NoRootPolicy(), new TransferLimits(Duration.ofSeconds(10), DataSize.ofMegabytes(1)));
+        CancelSource elevatedCancel = new CancelSource();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), elevatedCancel)) {
+            SftpClient stopClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> dummyHandle((String) a[0]);
+                case "write" -> {
+                    elevatedCancel.cancel();
+                    yield null;
+                }
+                default -> null;
+            });
+            assertThat(elevatedUploader.upload(stopClient, lease, watch, elevatedReq, okSource))
+                .isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CANCELLED));
+            assertThat(sudoOpened.get()).isEqualTo(1);
+            assertThat(plainOpened.get()).isZero();
+            assertThat(removedOnClient.get()).isEqualTo(1);
+        }
+
+        // LocalFailure reuses open client directly without opening a second SFTP channel
+        AtomicInteger localFailRemovedOnSameClient = new AtomicInteger();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), new CancelSource())) {
+            SftpClient sameClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> dummyHandle((String) a[0]);
+                case "remove" -> {
+                    localFailRemovedOnSameClient.incrementAndGet();
+                    yield null;
+                }
+                default -> null;
+            });
+            PayloadSource failingSource = () -> new PayloadRead(new ReadableByteChannel() {
+                @Override public int read(ByteBuffer dst) throws IOException { throw new IOException("local read failed"); }
+                @Override public boolean isOpen() { return true; }
+                @Override public void close() { }
+            }, data.length);
+            assertThat(elevatedUploader.upload(sameClient, lease, watch, elevatedReq, failingSource))
+                .isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.LOCAL_IO_FAILED));
+            assertThat(localFailRemovedOnSameClient.get()).isEqualTo(1);
+            assertThat(sudoOpened.get()).isEqualTo(1);
+            assertThat(plainOpened.get()).isZero();
+        }
+
+        // 10. TransferWatch disarm() never lets interrupt run after disarm() returns, and disarmAndCheckFired() reports pre-existing or pending cancel
+        AtomicInteger interruptCalls = new AtomicInteger();
+        CancelSource raceCancel = new CancelSource();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), raceCancel)) {
+            watch.interruptWith(interruptCalls::incrementAndGet);
+            assertThat(watch.disarmAndCheckFired()).isEmpty();
+            raceCancel.cancel();
+            assertThat(interruptCalls.get()).isZero();
+        }
+        CancelToken synchronousCancel = new CancelToken() {
+            @Override public boolean requested() { return true; }
+            @Override public java.util.concurrent.CompletionStage<Void> whenRequested() { return new CompletableFuture<>(); }
+        };
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), synchronousCancel)) {
+            watch.interruptWith(interruptCalls::incrementAndGet);
+            assertThat(watch.disarmAndCheckFired()).contains(TransferFailureCause.CANCELLED);
+            assertThat(interruptCalls.get()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("SftpUploader aborts before replacement and cleans up via fresh channel when watch fires between staging and disarm")
+    void sftpUploaderAbortsBeforeReplaceWhenWatchFiresBeforeDisarm() {
+        SftpFailureClassifier classifier = new SftpFailureClassifier();
+        RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK);
+        SpaceProbe spaceProbe = new SpaceProbe();
+        byte[] data = "abc".getBytes(StandardCharsets.UTF_8);
+        Digest digest = new Sha256Digester().digest(data);
+        PayloadSource okSource = () -> new PayloadRead(Channels.newChannel(new ByteArrayInputStream(data)), data.length);
+
+        AtomicInteger freshOpened = new AtomicInteger();
+        AtomicInteger freshRemoved = new AtomicInteger();
+        SftpClient cleanupClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            case "remove" -> {
+                freshRemoved.incrementAndGet();
+                yield null;
+            }
+            default -> null;
+        });
+        SftpChannels countingChannels = new SftpChannels() {
+            @Override public SftpClient open(ClientSession session) {
+                freshOpened.incrementAndGet();
+                return cleanupClient;
+            }
+        };
+        SftpUploader uploader = new SftpUploader(checker, replacer, classifier, countingChannels, spaceProbe);
+        UploadRequest req = new UploadRequest(TARGET, new PosixRemotePath("/work/out.bin"), data.length, digest,
+            OverwriteMode.FAIL_IF_EXISTS, new FileAccess.Direct(), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
+        AtomicInteger discards = new AtomicInteger();
+        SessionLease lease = new SessionLease() {
+            @Override public ClientSession session() { return stubSession(true); }
+            @Override public void openAccepted() {}
+            @Override public void openRejected() {}
+            @Override public void discard() { discards.incrementAndGet(); }
+            @Override public void close() {}
+        };
+
+        CancelSource cancel = new CancelSource();
+        AtomicInteger renameAttempts = new AtomicInteger();
+        AtomicInteger targetLstatCount = new AtomicInteger();
+        AtomicInteger readCalls = new AtomicInteger();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), cancel)) {
+            SftpClient stagingClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        targetLstatCount.incrementAndGet();
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> new SftpClient.CloseableHandle((String) a[0], new byte[] {1}) {
+                    @Override public boolean isOpen() { return true; }
+                    @Override public void close() {
+                        // Fires watch right after staging succeeds and handle closes, before SftpUploader disarms.
+                        cancel.cancel();
+                    }
+                };
+                case "read" -> {
+                    if (readCalls.getAndIncrement() == 0) {
+                        byte[] dst = (byte[]) a[2];
+                        int off = (Integer) a[3];
+                        System.arraycopy(data, 0, dst, off, data.length);
+                        yield data.length;
+                    }
+                    yield -1;
+                }
+                case "rename" -> {
+                    renameAttempts.incrementAndGet();
+                    throw new IOException("channel already closed");
+                }
+                default -> null;
+            });
+
+            UploadResult result = uploader.upload(stagingClient, lease, watch, req, okSource);
+            assertThat(result).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CANCELLED));
+            assertThat(targetLstatCount.get()).as("must not enter replacer pre-replace lstat after fire").isEqualTo(1);
+            assertThat(renameAttempts.get()).as("must not attempt rename after fire").isZero();
+            assertThat(freshOpened.get()).isEqualTo(1);
+            assertThat(freshRemoved.get()).isEqualTo(1);
+            assertThat(discards.get()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("SftpUploader handles cancellation at read-back EOF, Windows elevated cleanup fallback, and every elevated cleanup open failure")
+    void sftpUploaderReadBackEofCancelAndElevatedCleanupFailureBoundaries() {
+        SftpFailureClassifier classifier = new SftpFailureClassifier();
+        RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK);
+        SpaceProbe spaceProbe = new SpaceProbe();
+        byte[] data = "abc".getBytes(StandardCharsets.UTF_8);
+        Digest digest = new Sha256Digester().digest(data);
+        PayloadSource okSource = () -> new PayloadRead(Channels.newChannel(new ByteArrayInputStream(data)), data.length);
+
+        AtomicInteger plainOpened = new AtomicInteger();
+        AtomicInteger plainRemoved = new AtomicInteger();
+        SftpClient plainCleanupClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            case "remove" -> {
+                plainRemoved.incrementAndGet();
+                yield null;
+            }
+            default -> null;
+        });
+        SftpChannels countingPlain = new SftpChannels() {
+            @Override public SftpClient open(ClientSession session) {
+                plainOpened.incrementAndGet();
+                return plainCleanupClient;
+            }
+        };
+        AtomicReference<SudoSftpChannels.Opening> sudoOpening = new AtomicReference<>();
+        AtomicInteger sudoOpened = new AtomicInteger();
+        SudoSftpChannels stubSudo = new SudoSftpChannels(countingPlain, classifier) {
+            @Override public Opening open(ClientSession session, RemoteTarget target) {
+                sudoOpened.incrementAndGet();
+                return sudoOpening.get();
+            }
+        };
+        SftpUploader uploader = new SftpUploader(checker, replacer, classifier, countingPlain, spaceProbe, stubSudo);
+
+        // 1. Cancellation firing right at read-back EOF aborts before atomic replace and cleans up on a fresh plain channel
+        AtomicInteger discards = new AtomicInteger();
+        SessionLease lease = stubLease(true, discards);
+        UploadRequest directReq = new UploadRequest(TARGET, new PosixRemotePath("/work/out.bin"), data.length, digest,
+            OverwriteMode.FAIL_IF_EXISTS, new FileAccess.Direct(), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
+        CancelSource eofCancel = new CancelSource();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), eofCancel)) {
+            SftpClient cancelAtEofClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> dummyHandle((String) a[0]);
+                case "read" -> {
+                    if (((Long) a[1]) == 0) {
+                        System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
+                        yield data.length;
+                    }
+                    eofCancel.cancel();
+                    yield -1;
+                }
+                default -> null;
+            });
+            assertThat(uploader.upload(cancelAtEofClient, lease, watch, directReq, okSource))
+                .isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CANCELLED));
+            assertThat(plainOpened.get()).isEqualTo(1);
+            assertThat(plainRemoved.get()).isEqualTo(1);
+            assertThat(sudoOpened.get()).isZero();
+        }
+
+        // 2. Elevated upload with WindowsAdministratorCheck (non-sudo plan) cleans up via plain SFTP channel
+        UploadRequest winAdminReq = new UploadRequest(TARGET, new WindowsRemotePath("C:/work/out.bin"), data.length, digest,
+            OverwriteMode.FAIL_IF_EXISTS,
+            new FileAccess.Elevated(new ElevationPlan.WindowsAdministratorCheck(new FixedRemoteCommand("admin", "whoami"))),
+            new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
+        CancelSource winCancel = new CancelSource();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), winCancel)) {
+            SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> dummyHandle((String) a[0]);
+                case "write" -> {
+                    winCancel.cancel();
+                    yield null;
+                }
+                default -> null;
+            });
+            assertThat(uploader.upload(stopOnWrite, lease, watch, winAdminReq, okSource))
+                .isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CANCELLED));
+            assertThat(plainOpened.get()).isEqualTo(2);
+            assertThat(plainRemoved.get()).isEqualTo(2);
+            assertThat(sudoOpened.get()).isZero();
+        }
+
+        // 3. Elevated sudo cleanup channel Lost discards lease and reports Unconfirmed(CleanupUnconfirmed)
+        UploadRequest sudoReq = new UploadRequest(TARGET, new PosixRemotePath("/work/out.bin"), data.length, digest,
+            OverwriteMode.FAIL_IF_EXISTS,
+            new FileAccess.Elevated(new ElevationPlan.SudoNonInteractive(new FixedRemoteCommand("sudo", "sudo -n true"))),
+            new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
+        sudoOpening.set(new SudoSftpChannels.Opening.Lost(new IOException("transport dropped")));
+        CancelSource lostCancel = new CancelSource();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), lostCancel)) {
+            SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> dummyHandle((String) a[0]);
+                case "write" -> {
+                    lostCancel.cancel();
+                    yield null;
+                }
+                default -> null;
+            });
+            UploadResult result = uploader.upload(stopOnWrite, lease, watch, sudoReq, okSource);
+            assertThat(result).isInstanceOfSatisfying(UploadResult.Unconfirmed.class, u -> {
+                assertThat(u.cleanup()).isEqualTo(CleanupState.INCOMPLETE);
+                assertThat(u.cause()).isInstanceOf(UnconfirmedCause.CleanupUnconfirmed.class);
+            });
+            assertThat(discards.get()).isEqualTo(1);
+        }
+
+        // 4. Every non-lost elevated cleanup open failure preserves the session lease and reports CleanupUnconfirmed
+        List<SudoSftpChannels.Opening> nonLostFailures = List.of(
+            new SudoSftpChannels.Opening.NoServer(),
+            new SudoSftpChannels.Opening.NotStarted(),
+            new SudoSftpChannels.Opening.ChannelFailed(false),
+            new SudoSftpChannels.Opening.LookRefused(TransferErrorCode.PERMISSION_DENIED)
+        );
+        for (SudoSftpChannels.Opening opening : nonLostFailures) {
+            sudoOpening.set(opening);
+            CancelSource failCancel = new CancelSource();
+            try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), failCancel)) {
+                SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+                    case "lstat" -> {
+                        if (((String) a[0]).endsWith("out.bin")) {
+                            throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                        }
+                        yield dirAttrs();
+                    }
+                    case "open" -> dummyHandle((String) a[0]);
+                    case "write" -> {
+                        failCancel.cancel();
+                        yield null;
+                    }
+                    default -> null;
+                });
+                UploadResult result = uploader.upload(stopOnWrite, lease, watch, sudoReq, okSource);
+                assertThat(result).as(opening.getClass().getSimpleName()).isInstanceOfSatisfying(UploadResult.Unconfirmed.class, u -> {
+                    assertThat(u.cleanup()).isEqualTo(CleanupState.INCOMPLETE);
+                    assertThat(u.cause()).isInstanceOfSatisfying(UnconfirmedCause.CleanupUnconfirmed.class, c ->
+                        assertThat(c.leftoverName()).startsWith(".opermand-").endsWith(".part"));
+                });
+            }
+        }
+        assertThat(discards.get()).isEqualTo(1);
     }
 }

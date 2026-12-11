@@ -1,7 +1,7 @@
 {
   "name": "show-approval",
   "description": "Show the owner approval card for an existing request id. Displaying a card never approves or executes it.",
-  "descriptionSha256": "bcc1a30667e20c040bb27c026bd7394c7b894c7e4a7468022c5746b3a9af33ff",
+  "descriptionSha256": "4f4bc757b508a34db5b14270d3af2399fdf6b750fd524ee350d1160c86e90c1b",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

@@ -23,8 +23,23 @@ public class PortalLifecycle {
         this.shutdownHandler = Objects.requireNonNull(shutdownHandler, "shutdownHandler");
     }
 
+    /** Event published after the parent and web child contexts are ready. */
+    public record ReadyEvent() {
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
+        // Parent readiness alone must not mark the portal healthy or delete rollback markers;
+        // PortalServerApplication publishes ReadyEvent after all child web contexts start.
+    }
+
+    @EventListener(ReadyEvent.class)
+    public void onPortalReady() {
+        markPortalReady();
+    }
+
+    /** Marks the portal ready and clears any pending rollback marker after parent and web child contexts start. */
+    public void markPortalReady() {
         ready.set(true);
         failureGuard.clearPendingOnHealthyStartup();
     }

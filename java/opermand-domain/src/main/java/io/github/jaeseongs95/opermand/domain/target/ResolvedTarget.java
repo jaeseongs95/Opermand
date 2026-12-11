@@ -55,6 +55,28 @@ public record ResolvedTarget(Target target, ConnectionProfile reader, Connection
      * @throws IllegalArgumentException when the jump profiles do not fit the {@code via} links of the profiles
      */
     public static ResolvedTarget of(Target target, ConnectionProfile reader, ConnectionProfile writer, List<ConnectionProfile> jumps, Digester digester) {
-        return new ResolvedTarget(target, reader, writer, TargetRevision.of(target, reader, writer, jumps, digester), TargetConnection.of(writer, jumps, digester));
+        return of(target, reader, writer, jumps, List.of(), digester);
+    }
+
+    /**
+     * The resolved target whose revision covers both write and read jump chains, nearest first.
+     *
+     * @throws IllegalArgumentException when the jump profiles do not fit the {@code via} links of the profiles
+     */
+    public static ResolvedTarget of(
+        Target target,
+        ConnectionProfile reader,
+        ConnectionProfile writer,
+        List<ConnectionProfile> writeJumps,
+        List<ConnectionProfile> readJumps,
+        Digester digester
+    ) {
+        return new ResolvedTarget(
+            target,
+            reader,
+            writer,
+            TargetRevision.of(target, reader, writer, writeJumps, readJumps, digester),
+            TargetConnection.of(writer, writeJumps, digester)
+        );
     }
 }

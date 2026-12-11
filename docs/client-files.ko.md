@@ -1,14 +1,16 @@
 # PC 파일 전송 클라이언트 3.3.0
 
+[English](client-files.md) | **한국어** · [README](../README.ko.md)
+
 ## 완료 알림을 hook으로 받기
 
 기존 원격 MCP 연결은 그대로 사용합니다. 로컬 Java 클라이언트(`opermand-client.jar`)가 완료 metadata를 로컬 JSONL 수신함에 먼저 저장하고, 같은 세션의 네이티브 hook이 본문을 인수해 에이전트 문맥에 넣습니다. Claude Code는 공식 `asyncRewake` 백그라운드 hook이 새 본문을 stderr에 출력하고 exit 2로 종료해 유휴 세션을 깨웁니다. 별도 외부 에이전트 런타임이나 추가 MCP 연결은 필요하지 않습니다.
 
 배포본에는 `opermand-client.jar`와 호스트별 `hooks/*.json`(`hooks/antigravity-sidecar.json` 및 플러그인 매니페스트 `claude-plugin.json`, `codex-plugin.json` 포함)이 포함됩니다. 호스트가 실행할 로컬 hook 정의를 신뢰·재적재해야 하며, 파일을 압축 해제한 것만으로 현재 세션에 적재됐다고 판단하지 않습니다. 기존 다른 hook·인증 설정을 덮어쓰지 마세요.
 
-설치기에 TEST/PROD origin과 기존 cloudflared를 지정하면 `completion-watch.json`을 만들고 기존 호스트 hook에 연결합니다. 등록된 SSH MCP의 `submit`·`observe` 또는 `files`(`copy`/`move`) 호출이 끝나면 훅이 실행 중인 상주 데몬(`daemon`)에 인증된 로컬 IPC로 감시를 등록하거나, 데몬이 실행 중이지 않으면 유한한 백그라운드 워처로 폴백해 관찰을 시작합니다. 에이전트는 별도 watch 명령이나 추가 MCP 연결 없이 다른 일을 계속합니다. 관찰은 원격 명령을 다시 실행하지 않습니다.
+`completion-watch.json`에 환경별 origin과 선택적 `cloudflared` 경로를 구성하고 호스트 hook에 `--watch-config`로 연결하면, 등록된 SSH MCP의 `submit`·`observe` 또는 `files`(`copy`/`move`) 호출이 끝날 때 훅이 실행 중인 상주 데몬(`daemon`)에 인증된 로컬 IPC로 감시를 등록하거나, 데몬이 실행 중이지 않으면 유한한 백그라운드 워처로 폴백해 관찰을 시작합니다. 에이전트는 별도 watch 명령이나 추가 MCP 연결 없이 다른 일을 계속합니다. 관찰은 원격 명령을 다시 실행하지 않습니다.
 
-Codex·Claude Code는 호스트가 전달한 MCP 응답의 ID를 사용합니다. Antigravity는 도구 응답을 제공하지 않으므로 원래 입력의 operationKey 또는 observe ID를 사용하며, operationKey 관찰은 서버의 `/api/operations/by-key` 지원이 필요합니다. 도구 이름이 기본 별칭과 다르면 설치기의 `--test-mcp-tools`·`--prod-mcp-tools`에 실제 submit·observe 이름을 쉼표로 지정합니다. origin·실행 파일은 로컬 설치 설정에서만 읽고 도구 응답에서 가져오지 않습니다.
+Codex·Claude Code는 호스트가 전달한 MCP 응답의 ID를 사용합니다. Antigravity는 도구 응답을 제공하지 않으므로 원래 입력의 operationKey 또는 observe ID를 사용하며, operationKey 관찰은 서버의 `/api/operations/by-key` 지원이 필요합니다. 서버나 도구 이름이 기본 별칭과 다르면 `completion-watch.json`의 각 route `servers`·`tools` 배열에 실제 이름을 지정합니다. origin·실행 파일은 로컬 설치 설정에서만 읽고 도구 응답에서 가져오지 않습니다.
 
 각 호스트 hook을 등록한 다음 실제 `SessionStart` 또는 도구 경계에서 세션 결속을 만듭니다. 세션은 호스트가 제공한 현재 세션 ID만 사용합니다. 다른 세션의 기록을 탐색해 ID를 찾거나 임의 세션을 대신 등록하지 않습니다. 아래 명령은 자동 연결을 지원하지 않는 호스트에서 사용하는 명시적 대체 경로입니다.
 

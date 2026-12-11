@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.ssh.exec;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
@@ -33,9 +34,12 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.ssh.session.TestChannelLeases;
 import io.github.jaeseongs95.opermand.ssh.testkit.AdapterFixture;
+import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
+import io.github.jaeseongs95.opermand.ssh.testkit.ScriptedCommand;
+import io.github.jaeseongs95.opermand.ssh.testkit.SshTestClient;
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -48,22 +52,40 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.future.DefaultOpenFuture;
 import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.session.ClientSession;
+import org.apache.sshd.common.channel.Channel;
+import org.apache.sshd.common.channel.ChannelListener;
 import org.apache.sshd.common.channel.exception.SshChannelOpenException;
 import org.apache.sshd.common.future.DefaultCloseFuture;
 import org.apache.sshd.common.session.ConnectionService;
+import org.apache.sshd.core.CoreModuleProperties;
+import org.apache.sshd.server.Environment;
+import org.apache.sshd.server.ExitCallback;
+import org.apache.sshd.server.Signal;
+import org.apache.sshd.server.channel.ChannelSession;
+import org.apache.sshd.server.command.Command;
+import org.apache.sshd.server.command.CommandFactory;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.util.unit.DataSize;
 
 @Timeout(60)
@@ -92,32 +114,11 @@ class ExecBoundaryTest {
 
         assertThat(pty.exit()).isInstanceOf(ExitStatus.NoExit.class);
 
-        setExitSignal(pty, "SIGKILL");
-        assertThat(pty.exit()).isEqualTo(new ExitStatus.Signaled("KILL"));
+        assertThat(SupervisedExecChannel.parseExit(null, "SIGKILL")).isEqualTo(new ExitStatus.Signaled("KILL"));
+        assertThat(SupervisedExecChannel.parseExit(null, "invalid-signal!")).isEqualTo(new ExitStatus.Signaled("UNKNOWN"));
 
-        setExitSignal(pty, "invalid-signal!");
-        assertThat(pty.exit()).isEqualTo(new ExitStatus.Signaled("UNKNOWN"));
-
-        Field started = SupervisedExecChannel.class.getDeclaredField("requestStarted");
-        started.setAccessible(true);
-        started.setBoolean(pty, true);
+        pty.markRequestStarted();
         assertThat(pty.abandonIfNotSent()).isFalse();
-    }
-
-    private static void setExitSignal(ChannelExec channel, String signal) throws Exception {
-        Class<?> c = channel.getClass();
-        while (c != null) {
-            try {
-                Field f = c.getDeclaredField("exitSignalHolder");
-                f.setAccessible(true);
-                Object holder = f.get(channel);
-                holder.getClass().getMethod("set", Object.class).invoke(holder, signal);
-                return;
-            } catch (NoSuchFieldException ignored) {
-                c = c.getSuperclass();
-            }
-        }
-        throw new AssertionError("exitSignalHolder field not found");
     }
 
     // ---- ExecOutcomes ----
@@ -277,22 +278,23 @@ class ExecBoundaryTest {
         // 1. openFailed with wrapped SshChannelOpenException -> openRejected + CHANNEL_OPEN_FAILED
         ClientSession liveSession = stubClientSession(true, conn, null, null);
         TestChannelLeases.Handle h1 = TestChannelLeases.create(liveSession, false, 1, FIXED_CLOCK);
+        List<Runnable> scheduled1 = new ArrayList<>();
         ExecSupervisor sup1 = new ExecSupervisor(
             new RemoteExecution(TARGET, new PreparedCommand("echo 1", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(100), DataSize.ofKilobytes(64)), ExecReply.AWAITED),
             f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
-            h1.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
+            h1.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(scheduled1), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
 
-        Method openFailed = ExecSupervisor.class.getDeclaredMethod("openFailed", Exception.class);
-        openFailed.setAccessible(true);
-        openFailed.invoke(sup1, new IOException("wrapped", new SshChannelOpenException(1, 2, "refused")));
+        sup1.openFailed(new IOException("wrapped", new SshChannelOpenException(1, 2, "refused")));
         // Closing lease after 1 rejection with limit 1 retires the pooled session
         h1.lease().close();
         assertThat(h1.retired()).isTrue();
         // Calling openFailed and requestWritten after DONE are no-ops
-        openFailed.invoke(sup1, new IOException("second"));
-        sup1.requestWritten();
+        assertThatCode(() -> sup1.openFailed(new IOException("second"))).doesNotThrowAnyException();
+        assertThatCode(sup1::requestWritten).doesNotThrowAnyException();
+        assertThat(scheduled1).isEmpty();
+        assertThat(sup1.isProcessTreeCleanupConfirmed()).isFalse();
 
         // 2. openFailed on dead session with request already started -> sessionLost + settleNow()
         ClientSession deadSession = stubClientSession(false, conn, null, null);
@@ -303,13 +305,8 @@ class ExecBoundaryTest {
             f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             h2.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
-        Field chField = ExecSupervisor.class.getDeclaredField("channel");
-        chField.setAccessible(true);
-        SupervisedExecChannel ch2 = (SupervisedExecChannel) chField.get(sup2);
-        Field reqStarted = SupervisedExecChannel.class.getDeclaredField("requestStarted");
-        reqStarted.setAccessible(true);
-        reqStarted.setBoolean(ch2, true);
-        openFailed.invoke(sup2, new IOException("transport dropped"));
+        sup2.supervisedChannel().markRequestStarted();
+        sup2.openFailed(new IOException("transport dropped"));
         assertThat(h2.retired()).isTrue();
 
         // 3. requestWritten with rejecting executor + ProcessTreeKill + replyTimedOut + signalLater + forceClose + settleIfRunning
@@ -332,25 +329,19 @@ class ExecBoundaryTest {
         for (Runnable r : new ArrayList<>(scheduled)) {
             r.run();
         }
-        Method replyTimedOut = ExecSupervisor.class.getDeclaredMethod("replyTimedOut");
-        replyTimedOut.setAccessible(true);
-        replyTimedOut.invoke(sup3);
-        Method forceClose = ExecSupervisor.class.getDeclaredMethod("forceClose");
-        forceClose.setAccessible(true);
-        forceClose.invoke(sup3);
-        Method signalLater = ExecSupervisor.class.getDeclaredMethod("signalLater", String.class);
-        signalLater.setAccessible(true);
-        signalLater.invoke(sup3, ChannelSignals.KILL);
-        Method settleIfRunning = ExecSupervisor.class.getDeclaredMethod("settleIfRunning");
-        settleIfRunning.setAccessible(true);
-        settleIfRunning.invoke(sup3);
+        sup3.replyTimedOut();
+        sup3.forceClose();
+        sup3.signalLater(ChannelSignals.KILL);
+        sup3.settleIfRunning();
+        assertThat(sup3.isProcessTreeCleanupConfirmed()).isFalse();
 
-        Method closeQuietly = ExecSupervisor.class.getDeclaredMethod("closeQuietly", java.io.Closeable.class);
-        closeQuietly.setAccessible(true);
-        closeQuietly.invoke(sup3, new Object[] {null});
-        closeQuietly.invoke(sup3, (java.io.Closeable) () -> {
+        assertThatCode(() -> sup3.closeQuietly(null)).doesNotThrowAnyException();
+        AtomicBoolean closeAttempted = new AtomicBoolean();
+        assertThatCode(() -> sup3.closeQuietly(() -> {
+            closeAttempted.set(true);
             throw new IOException("pipe closed");
-        });
+        })).doesNotThrowAnyException();
+        assertThat(closeAttempted.get()).isTrue();
 
         // 4. requestStop before requestWritten with DEADLINE and CANCEL -> notDispatched
         TestChannelLeases.Handle h4 = TestChannelLeases.create(liveSession, false, 3, FIXED_CLOCK);
@@ -360,27 +351,17 @@ class ExecBoundaryTest {
             f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             h4.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
-        Method requestStop = ExecSupervisor.class.getDeclaredMethod("requestStop", StopReason.class);
-        requestStop.setAccessible(true);
-        requestStop.invoke(sup4, StopReason.DEADLINE);
-        requestStop.invoke(sup4, StopReason.CANCEL);
+        sup4.requestStop(StopReason.DEADLINE);
+        sup4.requestStop(StopReason.CANCEL);
         // Second settle() call after DONE is a no-op
-        Method settleMethod = ExecSupervisor.class.getDeclaredMethod("settle", ExecutionOutcome.class);
-        settleMethod.setAccessible(true);
-        settleMethod.invoke(sup4, ExecutionOutcome.exited(0, List.of()));
+        sup4.settle(ExecutionOutcome.exited(0, List.of()));
         // Calling beginStopProcedure and scheduleClosing twice exercises idempotency guards
-        Method beginStop = ExecSupervisor.class.getDeclaredMethod("beginStopProcedure");
-        beginStop.setAccessible(true);
-        assertThat(beginStop.invoke(sup4)).isEqualTo(true);
-        assertThat(beginStop.invoke(sup4)).isEqualTo(false);
-        Method schedClosing = ExecSupervisor.class.getDeclaredMethod("scheduleClosing", Duration.class);
-        schedClosing.setAccessible(true);
-        schedClosing.invoke(sup4, Duration.ofMillis(50));
-        Method notDispatchedReason = ExecSupervisor.class.getDeclaredMethod("notDispatchedReason", StopReason.class);
-        notDispatchedReason.setAccessible(true);
-        assertThat(notDispatchedReason.invoke(sup4, StopReason.CANCEL)).isEqualTo(ExecutionReason.CANCEL);
-        assertThatThrownBy(() -> notDispatchedReason.invoke(sup4, StopReason.INPUT_FAILED))
-            .hasCauseInstanceOf(IllegalStateException.class);
+        assertThat(sup4.beginStopProcedure()).isTrue();
+        assertThat(sup4.beginStopProcedure()).isFalse();
+        sup4.scheduleClosing(Duration.ofMillis(50));
+        assertThat(sup4.notDispatchedReason(StopReason.CANCEL)).isEqualTo(ExecutionReason.CANCEL);
+        assertThatThrownBy(() -> sup4.notDispatchedReason(StopReason.INPUT_FAILED))
+            .isInstanceOf(IllegalStateException.class);
 
         // 5. run() with pre-cancelled control settles before channel.open()
         CancelSource preCancel = new CancelSource();
@@ -404,16 +385,19 @@ class ExecBoundaryTest {
         assertThat(supPreCancel.run().reason()).isEqualTo(ExecutionReason.CANCEL);
 
         // 6. replyTimedOut when replyAnswered == true in RUNNING phase is a no-op
+        List<Runnable> repliedScheduled = new ArrayList<>();
         ExecSupervisor supReplied = new ExecSupervisor(
             new RemoteExecution(TARGET, new PreparedCommand("echo 6", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(50), DataSize.ofKilobytes(64)), ExecReply.AWAITED),
             f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             TestChannelLeases.create(liveSession, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
-            new RecordingScheduler(new ArrayList<>()), task -> { }, FIXED_CLOCK,
+            new RecordingScheduler(repliedScheduled), task -> { }, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
         supReplied.requestWritten();
+        int timersBeforeTimeout = repliedScheduled.size();
         supReplied.replyReceived(true);
-        replyTimedOut.invoke(supReplied);
+        assertThatCode(supReplied::replyTimedOut).doesNotThrowAnyException();
+        assertThat(repliedScheduled).as("replyTimedOut after replyReceived must not start stop timers").hasSize(timersBeforeTimeout);
     }
 
     @Test
@@ -451,14 +435,10 @@ class ExecBoundaryTest {
                 TestChannelLeases.create(sess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
                 new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
                 new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
-            Method runKill = ExecSupervisor.class.getDeclaredMethod("runProcessTreeKill", PreparedCommand.class);
-            runKill.setAccessible(true);
-            runKill.invoke(sup, cleanupCmd);
+            sup.runProcessTreeKill(cleanupCmd);
 
-            Field confirmed = ExecSupervisor.class.getDeclaredField("processTreeCleanupConfirmed");
-            confirmed.setAccessible(true);
             boolean expected = code != null && (code == 0 || code == 3);
-            assertThat(confirmed.getBoolean(sup)).as("exit code " + code).isEqualTo(expected);
+            assertThat(sup.isProcessTreeCleanupConfirmed()).as("exit code " + code).isEqualTo(expected);
         }
 
         ClientSession failingSess = stubClientSession(true, failingConnectionService(new IOException()), null, new IOException("no channel"));
@@ -470,11 +450,387 @@ class ExecBoundaryTest {
             TestChannelLeases.create(failingSess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
             new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
-        Method runKill = ExecSupervisor.class.getDeclaredMethod("runProcessTreeKill", PreparedCommand.class);
-        runKill.setAccessible(true);
-        runKill.invoke(sup, cleanupCmd);
-        Field confirmed = ExecSupervisor.class.getDeclaredField("processTreeCleanupConfirmed");
-        confirmed.setAccessible(true);
-        assertThat(confirmed.getBoolean(sup)).isFalse();
+        sup.runProcessTreeKill(cleanupCmd);
+        assertThat(sup.isProcessTreeCleanupConfirmed()).isFalse();
+    }
+
+    @Test
+    @DisplayName("ProcessTreeKill normal exit settles immediately without waiting stopGrace, respects single-permit sessions, and cancels post-settle timers")
+    void processTreeKillNormalExitDoesNotWaitStopGraceAndRespectsPermits() throws Exception {
+        try (EmbeddedSshServer server = EmbeddedSshServer.builder()
+            .password("u", "p").script("echo quick", ScriptedCommand.exits(0, "", "")).start();
+             AdapterFixture adapter = AdapterFixture.start(AdapterFixture.defaultSettings())) {
+            adapter.profiles().put("target", AdapterFixture.profileFor(server, "u"));
+            adapter.credentials().password("target", "p");
+
+            RemoteTarget target = new RemoteTarget(TARGET.id(), TARGET.revision(), new ProfileAlias("target"), AccessMode.READ_WRITE);
+            RemoteExecution exec = new RemoteExecution(
+                target,
+                new PreparedCommand("echo quick", StdinBytes.none(), CommandKind.COMMAND),
+                new ExecutionLimits(Duration.ofSeconds(10), Duration.ofSeconds(10), DataSize.ofKilobytes(64)),
+                ExecReply.AWAITED,
+                new RemoteStopPolicy.ProcessTreeKill(new PreparedCommand("taskkill", StdinBytes.none(), CommandKind.COMMAND)));
+
+            long startNanos = System.nanoTime();
+            var report = adapter.executor().run(exec, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }));
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - startNanos);
+
+            assertThat(report.outcome().reason()).isEqualTo(ExecutionReason.EXIT);
+            assertThat(report.outcome().exit()).isEqualTo(new ExitStatus.Exited(0));
+            assertThat(elapsed).as("normal ProcessTreeKill execution must not stall for 10s stopGrace").isLessThan(Duration.ofSeconds(3));
+        }
+
+        // Single-permit session with open main channel skips cleanup channel rather than violating permits
+        ConnectionService conn = (ConnectionService) Proxy.newProxyInstance(
+            ConnectionService.class.getClassLoader(),
+            new Class<?>[] {ConnectionService.class},
+            (p, m, a) -> 1);
+        AtomicBoolean cleanupOpened = new AtomicBoolean();
+        ChannelExec confirmingCleanup = new ChannelExec("cleanup", StandardCharsets.UTF_8, null, Map.of()) {
+            @Override
+            public OpenFuture open() {
+                DefaultOpenFuture f = new DefaultOpenFuture("open", new Object());
+                f.setOpened();
+                return f;
+            }
+
+            @Override
+            public Set<ClientChannelEvent> waitFor(Collection<ClientChannelEvent> mask, long timeout) {
+                return EnumSet.of(ClientChannelEvent.CLOSED);
+            }
+
+            @Override
+            public Integer getExitStatus() {
+                return 0;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        ClientSession singlePermitSess = (ClientSession) Proxy.newProxyInstance(
+            ClientSession.class.getClassLoader(),
+            new Class<?>[] {ClientSession.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "isOpen" -> true;
+                case "getService" -> conn;
+                case "getProperties" -> Map.of();
+                case "getParentPropertyResolver" -> null;
+                case "createExecChannel" -> {
+                    cleanupOpened.set(true);
+                    yield confirmingCleanup;
+                }
+                case "close" -> new DefaultCloseFuture("stub", new Object());
+                default -> null;
+            });
+        TestChannelLeases.Handle singleHandle = TestChannelLeases.create(singlePermitSess, false, 1, 1, FIXED_CLOCK);
+        PreparedCommand cleanupCmd = new PreparedCommand("taskkill", StdinBytes.none(), CommandKind.COMMAND);
+        RemoteExecution singleReq = new RemoteExecution(TARGET, new PreparedCommand("cmd", StdinBytes.none(), CommandKind.COMMAND),
+            new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(20), DataSize.ofKilobytes(64)),
+            ExecReply.NOT_AWAITED, new RemoteStopPolicy.ProcessTreeKill(cleanupCmd));
+        var trackExec = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            ExecSupervisor singleSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+                singleHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), (TaskExecutor) trackExec::execute, FIXED_CLOCK,
+                new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
+            CoreModuleProperties.CHANNEL_CLOSE_TIMEOUT.set(singleSup.supervisedChannel(), Duration.ofMillis(40));
+            singleSup.runProcessTreeKill(cleanupCmd);
+            assertThat(cleanupOpened.get()).isFalse();
+            assertThat(singleSup.isProcessTreeCleanupConfirmed()).isFalse();
+
+            // Single-permit session whose main channel is already closed proceeds with cleanup and confirms exit 0
+            TestChannelLeases.Handle closedMainHandle = TestChannelLeases.create(singlePermitSess, false, 1, 1, FIXED_CLOCK);
+            ExecSupervisor closedMainSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+                closedMainHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), (TaskExecutor) trackExec::execute, FIXED_CLOCK,
+                new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
+            closedMainSup.supervisedChannel().close(true).await(Duration.ofSeconds(5));
+            closedMainSup.runProcessTreeKill(cleanupCmd);
+            assertThat(cleanupOpened.get()).isTrue();
+            assertThat(closedMainSup.isProcessTreeCleanupConfirmed()).isTrue();
+
+            // scheduleClosing after settle() cancels scheduled timers immediately
+            AtomicBoolean cancelledAfterDone = new AtomicBoolean();
+            TaskScheduler trackingScheduler = new TaskScheduler() {
+                @Override public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                    return new RecordingFuture(() -> cancelledAfterDone.set(true));
+                }
+                @Override public ScheduledFuture<?> schedule(Runnable task, org.springframework.scheduling.Trigger trigger) { return null; }
+                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, Duration period) { return null; }
+                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Duration period) { return null; }
+                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, Duration delay) { return null; }
+                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) { return null; }
+            };
+            ExecSupervisor doneSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+                TestChannelLeases.create(singlePermitSess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
+                trackingScheduler, Runnable::run, FIXED_CLOCK, new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
+            doneSup.settle(ExecutionOutcome.exited(0, List.of()));
+            doneSup.scheduleClosing(Duration.ofMillis(50));
+            assertThat(cancelledAfterDone.get()).isTrue();
+        } finally {
+            trackExec.shutdownNow();
+            trackExec.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("Single-permit ProcessTreeKill waits past forceClose when main channel ignores signals and runs remote cleanup")
+    void singlePermitProcessTreeKillWaitsPastForceCloseAndRunsCleanup() throws Exception {
+        Duration grace = Duration.ofMillis(200);
+        Duration holdPastGrace = Duration.ofMillis(450);
+        CountDownLatch firstOutput = new CountDownLatch(1);
+        CountDownLatch ioTasksSubmitted = new CountDownLatch(3);
+        CountDownLatch preCancelTimers = new CountDownLatch(2);
+        CountDownLatch killTaskStarted = new CountDownLatch(1);
+        AtomicBoolean cancelRequested = new AtomicBoolean();
+        AtomicInteger postCancelTimers = new AtomicInteger();
+        AtomicBoolean forceCloseHeldPastGrace = new AtomicBoolean();
+        AtomicReference<Thread> killThread = new AtomicReference<>();
+        var virtualExec = Executors.newVirtualThreadPerTaskExecutor();
+        ThreadPoolTaskScheduler delegateScheduler = new ThreadPoolTaskScheduler();
+        delegateScheduler.setPoolSize(4);
+        delegateScheduler.setDaemon(true);
+        delegateScheduler.initialize();
+        try (EmbeddedSshServer server = EmbeddedSshServer.builder()
+            .password("u", "p")
+            .script("hang-ignore-signals", ScriptedCommand.printsThenHangs("ready\n"))
+            .script("taskkill-tree", ScriptedCommand.exits(0, "", ""))
+            .start();
+             SshTestClient client = SshTestClient.startAcceptingAnyHostKey();
+             ClientSession session = client.open(server, "u", "p")) {
+            TestChannelLeases.Handle leaseHandle = TestChannelLeases.create(session, false, 1, 1, Clock.systemUTC());
+            RemoteExecution exec = new RemoteExecution(
+                TARGET,
+                new PreparedCommand("hang-ignore-signals", StdinBytes.none(), CommandKind.COMMAND),
+                new ExecutionLimits(Duration.ofSeconds(10), grace, DataSize.ofKilobytes(64)),
+                ExecReply.AWAITED,
+                new RemoteStopPolicy.ProcessTreeKill(new PreparedCommand("taskkill-tree", StdinBytes.none(), CommandKind.COMMAND)));
+
+            TaskExecutor trackingExecutor = task -> {
+                if (!cancelRequested.get()) {
+                    ioTasksSubmitted.countDown();
+                    virtualExec.execute(task);
+                    return;
+                }
+                virtualExec.execute(() -> {
+                    if (killThread.compareAndSet(null, Thread.currentThread())) {
+                        killTaskStarted.countDown();
+                    }
+                    task.run();
+                });
+            };
+            TaskScheduler gatingScheduler = new TaskScheduler() {
+                @Override
+                public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                    if (!cancelRequested.get()) {
+                        preCancelTimers.countDown();
+                        return delegateScheduler.schedule(task, startTime);
+                    }
+                    // 3rd post-cancel timer is forceClose(grace); hold it past grace after cleanup enters awaitMainChannelClosed.
+                    if (postCancelTimers.incrementAndGet() == 3) {
+                        return delegateScheduler.schedule(() -> {
+                            try {
+                                if (killTaskStarted.await(5, TimeUnit.SECONDS)) {
+                                    Thread worker = killThread.get();
+                                    long pollDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                                    while (worker != null
+                                            && worker.getState() != Thread.State.TIMED_WAITING
+                                            && worker.getState() != Thread.State.TERMINATED
+                                            && System.nanoTime() < pollDeadline) {
+                                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                                    }
+                                    long releaseAt = System.nanoTime() + holdPastGrace.toNanos();
+                                    while (System.nanoTime() < releaseAt && !Thread.currentThread().isInterrupted()) {
+                                        long remaining = releaseAt - System.nanoTime();
+                                        if (remaining > 0) {
+                                            LockSupport.parkNanos(remaining);
+                                        }
+                                    }
+                                    forceCloseHeldPastGrace.set(true);
+                                }
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            task.run();
+                        }, Instant.now());
+                    }
+                    return delegateScheduler.schedule(task, startTime);
+                }
+
+                @Override public ScheduledFuture<?> schedule(Runnable task, org.springframework.scheduling.Trigger trigger) { return delegateScheduler.schedule(task, trigger); }
+                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, Duration period) { return delegateScheduler.scheduleAtFixedRate(task, startTime, period); }
+                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Duration period) { return delegateScheduler.scheduleAtFixedRate(task, period); }
+                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, startTime, delay); }
+                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, delay); }
+            };
+
+            CancelSource cancel = new CancelSource();
+            ExecSupervisor sup = new ExecSupervisor(
+                exec,
+                frame -> {
+                    firstOutput.countDown();
+                    return new SinkResult.Accepted();
+                },
+                new ExecutionControl(cancel, () -> { }),
+                leaseHandle.lease(),
+                new TimelineRecorder(Clock.systemUTC()),
+                gatingScheduler,
+                trackingExecutor,
+                Clock.systemUTC(),
+                new ChannelSignals(),
+                AdapterFixture.defaultSettings(),
+                new ExecOutcomes());
+
+            CompletableFuture<ExecutionOutcome> running = CompletableFuture.supplyAsync(sup::run, virtualExec);
+            assertThat(firstOutput.await(10, TimeUnit.SECONDS)).as("initial output arrived").isTrue();
+            assertThat(ioTasksSubmitted.await(10, TimeUnit.SECONDS)).as("main I/O tasks submitted").isTrue();
+            assertThat(preCancelTimers.await(10, TimeUnit.SECONDS)).as("pre-cancel timers scheduled").isTrue();
+
+            cancelRequested.set(true);
+            cancel.cancel();
+
+            ExecutionOutcome outcome = running.get(15, TimeUnit.SECONDS);
+            assertThat(forceCloseHeldPastGrace.get()).as("forceClose was deterministically held past stopGrace").isTrue();
+            assertThat(outcome.reason()).isEqualTo(ExecutionReason.CANCEL);
+            assertThat(outcome.cleanup()).isEqualTo(CleanupState.COMPLETE);
+            assertThat(sup.isProcessTreeCleanupConfirmed()).isTrue();
+            assertThat(server.startedCommands().snapshot()).contains("hang-ignore-signals", "taskkill-tree");
+        } finally {
+            delegateScheduler.shutdown();
+            virtualExec.shutdownNow();
+            virtualExec.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("ProcessTreeKill cancellation waits for active cleanup confirmation even after the main channel closes and output drains")
+    void processTreeKillCancelWaitsForCleanupAfterMainChannelCloses() throws Exception {
+        CountDownLatch cleanupStarted = new CountDownLatch(1);
+        CountDownLatch releaseCleanup = new CountDownLatch(1);
+        var virtualExec = Executors.newVirtualThreadPerTaskExecutor();
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setDaemon(true);
+        scheduler.initialize();
+        try (EmbeddedSshServer server = EmbeddedSshServer.builder()
+                .password("u", "p")
+                .script("work-int", ScriptedCommand.endsOnSignal(Signal.INT, 130))
+                .customize(sshd -> {
+                    CommandFactory original = sshd.getCommandFactory();
+                    sshd.setCommandFactory((channel, command) -> {
+                        if ("cleanup-tree".equals(command)) {
+                            return new Command() {
+                                private ExitCallback callback;
+
+                                @Override public void setInputStream(InputStream in) { }
+                                @Override public void setOutputStream(OutputStream out) { }
+                                @Override public void setErrorStream(OutputStream err) { }
+                                @Override public void setExitCallback(ExitCallback cb) { this.callback = cb; }
+
+                                @Override
+                                public void start(ChannelSession ch, Environment env) {
+                                    cleanupStarted.countDown();
+                                    virtualExec.execute(() -> {
+                                        try {
+                                            releaseCleanup.await(15, TimeUnit.SECONDS);
+                                        } catch (InterruptedException e) {
+                                            Thread.currentThread().interrupt();
+                                        } finally {
+                                            callback.onExit(0);
+                                        }
+                                    });
+                                }
+
+                                @Override public void destroy(ChannelSession ch) { }
+                            };
+                        }
+                        return original.createCommand(channel, command);
+                    });
+                })
+                .start();
+             SshTestClient client = SshTestClient.startAcceptingAnyHostKey();
+             ClientSession session = client.open(server, "u", "p")) {
+            TestChannelLeases.Handle leaseHandle = TestChannelLeases.create(session, false, 8, 3, Clock.systemUTC());
+            RemoteExecution exec = new RemoteExecution(
+                TARGET,
+                new PreparedCommand("work-int", StdinBytes.none(), CommandKind.COMMAND),
+                new ExecutionLimits(Duration.ofSeconds(15), Duration.ofSeconds(5), DataSize.ofKilobytes(64)),
+                ExecReply.NOT_AWAITED,
+                new RemoteStopPolicy.ProcessTreeKill(new PreparedCommand("cleanup-tree", StdinBytes.none(), CommandKind.COMMAND)));
+
+            AtomicInteger submittedTasks = new AtomicInteger();
+            CountDownLatch ioDrained = new CountDownLatch(3);
+            TaskExecutor trackingExecutor = task -> {
+                int id = submittedTasks.incrementAndGet();
+                virtualExec.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        if (id <= 3) {
+                            ioDrained.countDown();
+                        }
+                    }
+                });
+            };
+            CancelSource cancel = new CancelSource();
+            ExecSupervisor sup = new ExecSupervisor(
+                exec,
+                f -> new SinkResult.Accepted(),
+                new ExecutionControl(cancel, () -> { }),
+                leaseHandle.lease(),
+                new TimelineRecorder(Clock.systemUTC()),
+                scheduler,
+                trackingExecutor,
+                Clock.systemUTC(),
+                new ChannelSignals(),
+                AdapterFixture.defaultSettings(),
+                new ExecOutcomes());
+
+            CompletableFuture<ExecutionOutcome> running = CompletableFuture.supplyAsync(sup::run, virtualExec);
+            server.startedCommands().await(1, Duration.ofSeconds(10));
+
+            CountDownLatch channelClosed = new CountDownLatch(1);
+            sup.supervisedChannel().addChannelListener(new ChannelListener() {
+                @Override
+                public void channelClosed(Channel ch, Throwable reason) {
+                    channelClosed.countDown();
+                }
+            });
+
+            cancel.cancel();
+
+            assertThat(cleanupStarted.await(10, TimeUnit.SECONDS)).as("cleanup command started").isTrue();
+            assertThat(ioDrained.await(10, TimeUnit.SECONDS)).as("stdin and output pumps drained").isTrue();
+            assertThat(channelClosed.await(10, TimeUnit.SECONDS)).as("main channel closed").isTrue();
+            assertThat(running.isDone()).as("supervisor waits for active process-tree cleanup before settling").isFalse();
+
+            releaseCleanup.countDown();
+            ExecutionOutcome outcome = running.get(10, TimeUnit.SECONDS);
+
+            assertThat(outcome.reason()).isEqualTo(ExecutionReason.CANCEL);
+            assertThat(outcome.exit()).isEqualTo(new ExitStatus.Exited(130));
+            assertThat(outcome.cleanup()).isEqualTo(CleanupState.COMPLETE);
+            assertThat(sup.isProcessTreeCleanupConfirmed()).isTrue();
+        } finally {
+            releaseCleanup.countDown();
+            scheduler.shutdown();
+            virtualExec.shutdownNow();
+            virtualExec.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private static final class RecordingFuture implements ScheduledFuture<Object> {
+        private final Runnable onCancel;
+        private boolean cancelled;
+
+        RecordingFuture(Runnable onCancel) {
+            this.onCancel = onCancel;
+        }
+
+        @Override public boolean cancel(boolean mayInterruptIfRunning) { cancelled = true; onCancel.run(); return true; }
+        @Override public boolean isCancelled() { return cancelled; }
+        @Override public boolean isDone() { return cancelled; }
+        @Override public Object get() { return null; }
+        @Override public Object get(long timeout, TimeUnit unit) { return null; }
+        @Override public long getDelay(TimeUnit unit) { return 0; }
+        @Override public int compareTo(java.util.concurrent.Delayed o) { return 0; }
     }
 }

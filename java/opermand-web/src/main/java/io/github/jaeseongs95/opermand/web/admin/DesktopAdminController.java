@@ -1,7 +1,6 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
 import java.util.Objects;
-import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -12,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopAdminAction;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
@@ -26,7 +26,6 @@ import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 public class DesktopAdminController {
 
     private static final int MAX_DESKTOP_BODY_BYTES = 65_536;
-    private static final Set<String> STEP_UP_ACTIONS = Set.of("open", "input", "authenticate");
 
     private final DesktopAdminPort desktopPort;
     private final Digester digester;
@@ -44,13 +43,15 @@ public class DesktopAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
+        DesktopAdminAction resolvedAction = DesktopAdminAction.fromWire(action)
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name()));
         helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
         JsonNode body = helper.readJsonObject(request, MAX_DESKTOP_BODY_BYTES, "DESKTOP_BODY_TOO_LARGE", DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
         if (body.has("ownerId")) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
         }
         AdminPrincipal principal = helper.requirePrincipal(authentication);
-        if (STEP_UP_ACTIONS.contains(action)) {
+        if (resolvedAction.requiresStepUp()) {
             helper.requireStepUp(request, authentication);
         }
         String subject = switch (principal) {
@@ -61,6 +62,6 @@ public class DesktopAdminController {
             case AdminPrincipal.Device device -> "device:" + device.tokenId().value();
         };
         String derivedOwnerId = "admin:" + digester.digestUtf8(subject).hex();
-        return desktopPort.handle(action, body, derivedOwnerId);
+        return desktopPort.handle(resolvedAction.wireName(), body, derivedOwnerId);
     }
 }

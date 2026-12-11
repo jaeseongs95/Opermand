@@ -33,6 +33,8 @@ import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.json.JsonFactory;
 
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
 
@@ -53,9 +55,11 @@ public class SessionProbeController {
     private final AdminPersistentSessionService persistentSessionService;
     private final LoginThrottle loginThrottle;
     private final LoginRefusalRecorder refusalRecorder;
+    private final ConfiguredTargets configuredTargets;
+    private final OAuthConsentService oauthConsentService;
 
     public SessionProbeController(WebSecuritySettings settings, BrowserSessionAdapter sessionAdapter) {
-        this(settings, sessionAdapter, null, null, null);
+        this(settings, sessionAdapter, null, null, null, null, null);
     }
 
     public SessionProbeController(
@@ -63,7 +67,28 @@ public class SessionProbeController {
         BrowserSessionAdapter sessionAdapter,
         ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
     ) {
-        this(settings, sessionAdapter, persistentSessionServiceProvider, null, null);
+        this(settings, sessionAdapter, persistentSessionServiceProvider, null, null, null, null);
+    }
+
+    public SessionProbeController(
+        WebSecuritySettings settings,
+        BrowserSessionAdapter sessionAdapter,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider,
+        ObjectProvider<LoginThrottle> loginThrottleProvider,
+        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider
+    ) {
+        this(settings, sessionAdapter, persistentSessionServiceProvider, loginThrottleProvider, refusalRecorderProvider, null, null);
+    }
+
+    public SessionProbeController(
+        WebSecuritySettings settings,
+        BrowserSessionAdapter sessionAdapter,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider,
+        ObjectProvider<LoginThrottle> loginThrottleProvider,
+        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider,
+        ObjectProvider<ConfiguredTargets> configuredTargetsProvider
+    ) {
+        this(settings, sessionAdapter, persistentSessionServiceProvider, loginThrottleProvider, refusalRecorderProvider, configuredTargetsProvider, null);
     }
 
     @Autowired
@@ -72,13 +97,17 @@ public class SessionProbeController {
         BrowserSessionAdapter sessionAdapter,
         ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider,
         ObjectProvider<LoginThrottle> loginThrottleProvider,
-        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider
+        ObjectProvider<LoginRefusalRecorder> refusalRecorderProvider,
+        ObjectProvider<ConfiguredTargets> configuredTargetsProvider,
+        ObjectProvider<OAuthConsentService> oauthConsentServiceProvider
     ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
         this.persistentSessionService = persistentSessionServiceProvider != null ? persistentSessionServiceProvider.getIfAvailable() : null;
         this.loginThrottle = loginThrottleProvider != null ? loginThrottleProvider.getIfAvailable() : null;
         this.refusalRecorder = refusalRecorderProvider != null ? refusalRecorderProvider.getIfAvailable() : null;
+        this.configuredTargets = configuredTargetsProvider != null ? configuredTargetsProvider.getIfAvailable() : null;
+        this.oauthConsentService = oauthConsentServiceProvider != null ? oauthConsentServiceProvider.getIfAvailable() : null;
     }
 
     @GetMapping("/api/session")
@@ -129,12 +158,19 @@ public class SessionProbeController {
             sessionExpiresAt = expires != null ? expires.toString() : null;
             effectiveExpiresAt = sessionExpiresAt;
         }
+        boolean dynamicMultiTarget = configuredTargets != null
+            ? configuredTargets.entries().size() > 1
+            : settings.multiTarget();
+        Boolean hasPendingOAuthConsent = (oauthConsentService != null
+            && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request)))
+            ? Boolean.TRUE
+            : null;
         return new SessionProbeResponse(
             settings.authMode().wire(),
             true,
             settings.bridgeDisplayName(),
             settings.targetDisplayName(),
-            settings.multiTarget(),
+            dynamicMultiTarget,
             csrfTokenValue,
             stepUpFresh,
             windowSeconds,
@@ -143,7 +179,8 @@ public class SessionProbeController {
             sessionCreatedAt,
             sessionExpiresAt,
             policy.ttlMinutes(),
-            effectiveExpiresAt
+            effectiveExpiresAt,
+            hasPendingOAuthConsent
         );
     }
 
@@ -170,6 +207,9 @@ public class SessionProbeController {
         }
         if (hasQueryString(request)) {
             return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        if (!isJsonContentType(request)) {
+            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
         }
         if (settings.authMode() == AdminAuthMode.OIDC) {
             boolean fresh = family != null
@@ -320,7 +360,7 @@ public class SessionProbeController {
                 session.invalidate();
             }
             if (response != null) {
-                persistentSessionService.clearSessionCookie(response);
+                persistentSessionService.clearAllSessionCookies(response);
             }
         }
         AdminPersistentSessionService.SessionsOverview overview = persistentSessionService.overview(revokedCurrent ? null : currentFamilyId);
@@ -670,7 +710,8 @@ public class SessionProbeController {
         String sessionCreatedAt,
         String sessionExpiresAt,
         Integer ttlMinutes,
-        String effectiveExpiresAt
+        String effectiveExpiresAt,
+        Boolean hasPendingOAuthConsent
     ) {
         public SessionProbeResponse(
             String mode,
@@ -680,7 +721,7 @@ public class SessionProbeController {
             Boolean multiTarget,
             String csrfToken
         ) {
-            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, null, null, null, null, null, null, null, null);
+            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, null, null, null, null, null, null, null, null, null);
         }
 
         public SessionProbeResponse(
@@ -693,7 +734,7 @@ public class SessionProbeController {
             Boolean stepUpFresh,
             Long stepUpWindowSeconds
         ) {
-            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds, null, null, null, null, null, null);
+            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds, null, null, null, null, null, null, null);
         }
 
         public SessionProbeResponse(
@@ -711,7 +752,27 @@ public class SessionProbeController {
             String sessionExpiresAt
         ) {
             this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds,
-                idleTimeoutSeconds, maxLifetimeSeconds, sessionCreatedAt, sessionExpiresAt, null, null);
+                idleTimeoutSeconds, maxLifetimeSeconds, sessionCreatedAt, sessionExpiresAt, null, null, null);
+        }
+
+        public SessionProbeResponse(
+            String mode,
+            boolean authenticated,
+            String bridgeDisplayName,
+            String targetDisplayName,
+            Boolean multiTarget,
+            String csrfToken,
+            Boolean stepUpFresh,
+            Long stepUpWindowSeconds,
+            Long idleTimeoutSeconds,
+            Long maxLifetimeSeconds,
+            String sessionCreatedAt,
+            String sessionExpiresAt,
+            Integer ttlMinutes,
+            String effectiveExpiresAt
+        ) {
+            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds,
+                idleTimeoutSeconds, maxLifetimeSeconds, sessionCreatedAt, sessionExpiresAt, ttlMinutes, effectiveExpiresAt, null);
         }
     }
 

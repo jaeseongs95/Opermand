@@ -1,6 +1,6 @@
 # Using Standard MCP Clients
 
-[한국어](agent-clients.ko.md) · [README](../README.md)
+**English** | [한국어](agent-clients.ko.md) · [README](../README.md)
 
 The 2.0 public contract uses AI-provider-independent JSON inputs and responses. Commands, raw Python source, file operations, and GUI actions are handled over remote MCP. When automatically selecting and transferring PC files, the distributed client uploader reads the file directly, sends it over HTTP, and returns only a UUID. The model never re-emits file bytes as base64. If a host connected only via remote MCP does not provide PC file reading, the server cannot synthesize that capability. Check `targets` for actual supported targets and limits.
 
@@ -40,7 +40,7 @@ Missing output, expired output, or an unclear outcome is not grounds for re-exec
 
 ## PC files: local uploader and existing remote MCP
 
-When you run [the distributed portal-files client](client-files.md) on the PC, the local process reads allowed file paths and sends bytes directly over owner-authenticated HTTPS. The model never writes file bodies or base64, and only receives the success UUID to call `files` on the existing remote MCP connection. No second local MCP server is needed. Because MCP connection authentication does not grant PC file access, if the host does not provide local execution or file reading, the user must run the client or use that host's supported file UI.
+When you run [the distributed `opermand-client.jar` client](client-files.md) on the PC, the local process reads allowed file paths and sends bytes directly over owner-authenticated HTTPS. The model never writes file bodies or base64, and only receives the success UUID to call `files` on the existing remote MCP connection. No second local MCP server is needed. Because MCP connection authentication does not grant PC file access, if the host does not provide local execution or file reading, the user must run the client or use that host's supported file UI.
 
 In `files`, `stat` reads temporary metadata, while `copy` and `move` request placement using a stable `operationKey`, actual `target`, `expectedTargetRevision`, and `remotePath`. If `data.request` is present, `observe` that ID; if it is null or admission is unclear, check `file.operations` for the same UUID. `copy` preserves the staged source, whereas `move` consumes it after publication is confirmed. `remove` deletes only the temporary UUID source. Internal server staging paths are never disclosed, and a UUID does not substitute for approval or OS permissions. Follow the [public contract](mcp-tools.md#out-of-context-file-transfer-and-the-uuid-files-contract).
 
@@ -68,7 +68,7 @@ Downloads use the same public submission tool.
 {"kind":"download","operationKey":"example-download-0001","target":"default","remotePath":"/tmp/example.bin","elevate":false}
 ```
 
-The following is the contract for MCP client code reading a server download snapshot. Currently, standalone `portal-files` `doctor`, `upload`, and `status` have no download or save command. Saving to the PC must be performed and verified separately by authorized out-of-model code or a supported host's save UI; do not re-emit large base64 payloads in model replies.
+The following is the contract for MCP client code reading a server download snapshot. Currently, standalone `opermand-client.jar` (`doctor`, `upload`, `status`, `watch`, `daemon`, `relay`, `ack`, `autostart`) has no download or save command. Saving to the PC must be performed and verified separately by authorized out-of-model code or a supported host's save UI; do not re-emit large base64 payloads in model replies.
 
 Once the operation reaches `completed`, call `artifact-read` with the **same operation ID**. No owner download ticket or URL is needed.
 
@@ -92,12 +92,10 @@ Local CLIs and stdio file forwarders may be used optionally in environments wher
 
 ## Verifying CLI connections
 
-The same MCP contract on the remote server is used by Codex, Claude Code, and agy. Each host requires different connection settings. For example, agy 1.4.12 in TEST used the following structure in `.agents/mcp_config.json` inside the workspace folder. Replace the URL with the actual MCP URL to connect to, and handle authentication through the host's supported procedure. Do not copy tokens or passwords into this file.
+The same MCP contract on the remote server is used by Codex, Claude Code, and Antigravity (`agy`). Each host requires different connection settings. For example, Antigravity can configure a workspace-local `.agents/mcp_config.json` with the following structure. Replace the URL with the actual MCP URL to connect to, and handle authentication through the host's supported procedure. Do not copy tokens or passwords into this file.
 
 ```json
 {"mcpServers":{"ssh":{"serverUrl":"https://mcp.example.test/mcp"}}}
 ```
 
-In this version of agy, passing `mcpServers` inside general `--settings` caused a configuration error. Also, while the workspace-folder configuration connected during actual model execution, it did not appear in `agy mcp list`. Do not judge support from list output alone; verify an actual `targets` call.
-
-On the 2026-11-04 TEST isolated instance at commit `ea3d75ffebbf7b5c9d127150ad98a4cd9b982fec`, real command execution and UUID file copy were verified with Codex 0.166.0, Claude Code 2.1.314, and agy 1.4.12. Size and SHA-256 of all three destination files matched. Because this test used pre-staged UUIDs on the server, it does not constitute completion evidence for PC file upload, public portal authentication, or Windows GUI. For PC file transfers, use the uploader in [the client guide](client-files.md), and separately verify the installed server version and connection state.
+Do not judge connectivity from CLI server listing output alone; verify an actual `targets` call in a live session. When validating end-to-end MCP client integration, verify real command execution and UUID file copy (matching size and SHA-256 on the destination) separately from PC file uploads ([the client guide](client-files.md)), portal authentication, and desktop GUI paths.

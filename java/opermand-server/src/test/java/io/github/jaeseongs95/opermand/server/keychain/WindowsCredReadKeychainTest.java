@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server.keychain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -146,10 +147,26 @@ class WindowsCredReadKeychainTest {
     }
 
     @Test
-    @DisplayName("decodeCredentialBlob handles both UTF-16LE (Windows UI/cmdkey) and UTF-8 payloads")
+    @DisplayName("decodeCredentialBlob handles UTF-16LE (including non-ASCII Hangul without 0x00 bytes), BOM, and UTF-8 payloads")
     void decodesUtf16LeAndUtf8() {
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-16\0".getBytes(StandardCharsets.UTF_16LE))).isEqualTo("hello-16");
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("hello-8".getBytes(StandardCharsets.UTF_8))).isEqualTo("hello-8");
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob("한글비밀번호".getBytes(StandardCharsets.UTF_16LE)))
+            .isEqualTo("한글비밀번호");
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob("한글비밀UTF8".getBytes(StandardCharsets.UTF_8)))
+            .isEqualTo("한글비밀UTF8");
+    }
+
+    @Test
+    @DisplayName("rejects NUL/control characters in service/account and allocateWideString")
+    void rejectsControlCharsAndNul() {
+        WindowsCredReadKeychain kc = new WindowsCredReadKeychain(null, null);
+        assertThat(kc.lookup("svc\0bad", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+        assertThat(kc.lookup("svc", "acct\nbad")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+        try (Arena arena = Arena.ofConfined()) {
+            assertThatThrownBy(() -> WindowsCredReadKeychain.allocateWideString(arena, "a\0b"))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

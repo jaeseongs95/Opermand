@@ -1,11 +1,15 @@
 package io.github.jaeseongs95.opermand.migrate.run;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,7 +56,13 @@ public final class ImportRunner implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments arguments) {
         MigrationReport report = input.report();
-        Set<Path> attachmentsBefore = snapshotAttachmentFiles();
+        Set<Path> attachmentsBefore;
+        try {
+            attachmentsBefore = snapshotAttachmentFiles();
+        } catch (RuntimeException e) {
+            report.error("the migration could not inspect existing attachments safely: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            return;
+        }
         try {
             schema.ensureCurrent();
             Set<String> alreadyMoved = new TargetCheck(existing, report).check(input);
@@ -94,30 +104,65 @@ public final class ImportRunner implements ApplicationRunner {
 
     private Set<Path> snapshotAttachmentFiles() {
         Path attachments = roots.attachments();
-        if (!Files.isDirectory(attachments)) {
+        if (!Files.exists(attachments, LinkOption.NOFOLLOW_LINKS)) {
             return Set.of();
         }
         Set<Path> files = new HashSet<>();
-        try (Stream<Path> walk = Files.walk(attachments)) {
-            walk.filter(Files::isRegularFile).forEach(files::add);
+        try {
+            io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(attachments);
+            Files.walkFileTree(attachments, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                    if (attrs.isSymbolicLink() || attrs.isOther()) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther()) {
+                        files.add(file);
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) throws IOException {
+                    throw exc;
+                }
+            });
         } catch (IOException ex) {
-            LOG.debug("Unable to snapshot attachment files under {}", attachments, ex);
+            throw new UncheckedIOException("Failed to snapshot attachment files under " + attachments, ex);
         }
         return files;
     }
 
     private void cleanupNewAttachments(Set<Path> before) {
         Path attachments = roots.attachments();
-        if (!Files.isDirectory(attachments)) {
+        if (!Files.exists(attachments, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        try (Stream<Path> walk = Files.walk(attachments)) {
-            for (Path candidate : walk.filter(Files::isRegularFile).toList()) {
-                if (!before.contains(candidate)) {
-                    Files.deleteIfExists(candidate);
+        try {
+            io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(attachments);
+            Files.walkFileTree(attachments, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (attrs.isSymbolicLink() || attrs.isOther()) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
                 }
-            }
-        } catch (IOException ex) {
+
+                @Override
+                public FileVisitResult visitFile(Path candidate, BasicFileAttributes attrs) throws IOException {
+                    if (attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther() && !before.contains(candidate)) {
+                        Files.deleteIfExists(candidate);
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException | RuntimeException ex) {
             LOG.warn("Best-effort rollback attachment cleanup failed under {}", attachments, ex);
         }
     }

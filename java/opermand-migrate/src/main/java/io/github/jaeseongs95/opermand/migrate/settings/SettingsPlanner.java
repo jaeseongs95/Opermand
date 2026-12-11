@@ -3,12 +3,15 @@ package io.github.jaeseongs95.opermand.migrate.settings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 
 import io.github.jaeseongs95.opermand.migrate.settings.EnvText.Entry;
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsPlan.Problem;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Turns a 2.x environment file into the 3.0 settings file. 3.0 reads the same {@code KEY=value} file with the same keys, except for the twelve it dropped
@@ -63,9 +66,14 @@ public final class SettingsPlanner {
             }
         }
         parsed.duplicates().forEach(key -> notes.add("written more than once in the 2.x file, the last one is carried over (as 2.x read it): " + key));
-        notes.add(0, "carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
+        notes.addFirst("carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
         if (dataDir != null) {
-            lines.add(SettingsContract.DATA_DIR + "=" + dataDir.toAbsolutePath().toString().replace('\\', '/'));
+            String normalizedDir = dataDir.toAbsolutePath().toString().replace('\\', '/');
+            if (normalizedDir.indexOf('\r') >= 0 || normalizedDir.indexOf('\n') >= 0 || normalizedDir.indexOf('\0') >= 0) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control character"));
+                return new SettingsPlan(out, null, List.of(), List.of(), problems);
+            }
+            lines.add(SettingsContract.DATA_DIR + "=" + normalizedDir);
             notes.add("added: " + SettingsContract.DATA_DIR + " is the --target folder");
         } else {
             actions.add("set " + SettingsContract.DATA_DIR + " to the data folder of the 3.0 server (it holds the artifacts, the outputs and known_hosts); no --target was given");
@@ -99,15 +107,16 @@ public final class SettingsPlanner {
         } catch (InvalidPathException e) {
             return "the SSH profile file: BRIDGE_CONFIG_PATH is not a path this system can use; 3.0 will not find the file";
         }
-        if (!Files.isRegularFile(file)) {
-            return "the SSH profile file: BRIDGE_CONFIG_PATH names no regular file here; 3.0 refuses to start without it (copy the file, or correct the path)";
-        }
         try {
-            if (Files.size(file) == 0) {
+            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
+                return "the SSH profile file: BRIDGE_CONFIG_PATH names no regular file here; 3.0 refuses to start without it (copy the file, or correct the path)";
+            }
+            if (attrs.size() == 0) {
                 return "the SSH profile file: it is empty, which 3.0 refuses";
             }
         } catch (IOException e) {
-            return "the SSH profile file: it cannot be read here (" + e.getClass().getSimpleName() + ")";
+            return "the SSH profile file: BRIDGE_CONFIG_PATH names no regular file here; 3.0 refuses to start without it (copy the file, or correct the path)";
         }
         return "the SSH profile file: 3.0 reads the same TOML format from the path BRIDGE_CONFIG_PATH names, so the file is used where it is; it is not copied or read here"
             + " (the 3.0 server checks the profile names and keys when it starts)";
@@ -115,16 +124,16 @@ public final class SettingsPlanner {
 
     private byte[] read(Path file, List<Problem> problems) {
         try {
-            if (!Files.isRegularFile(file)) {
+            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                 problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is not a regular file (or it does not exist)"));
                 return null;
             }
-            if (Files.size(file) > EnvText.MAX_BYTES) {
+            return PrivateFileVault.defaultVault().readBoundedRegularFileIo(file, EnvText.MAX_BYTES);
+        } catch (IOException e) {
+            if (e.getMessage() != null && e.getMessage().contains("exceeds maximum")) {
                 problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is larger than " + EnvText.MAX_BYTES + " bytes, which 2.x refused too"));
                 return null;
             }
-            return Files.readAllBytes(file);
-        } catch (IOException e) {
             problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file cannot be read: " + e.getClass().getSimpleName()));
             return null;
         }

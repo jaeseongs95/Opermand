@@ -22,7 +22,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -626,54 +625,73 @@ class WatchRouteConfigTest {
     }
 
     @Test
-    @DisplayName("Rejects symbolic links for watch config, token files, and cloudflared binaries when filesystem permits symlink creation")
+    @DisplayName("Rejects symbolic links (POSIX) and NTFS junctions (Windows) for watch config, token files, and cloudflared binaries with zero skips")
     void rejectsSymbolicLinksForConfigTokenAndCloudflared(@TempDir Path tempDir) throws Exception {
-        Path realCfg = tempDir.resolve("real-watch.json");
-        Path realTok = tempDir.resolve("real.tok");
-        Path realCf = tempDir.resolve("real-cf");
+        Path realDir = Files.createDirectories(tempDir.resolve("real-dir"));
+        Path realCfg = realDir.resolve("real-watch.json");
+        Path realTok = realDir.resolve("real.tok");
+        Path realCf = realDir.resolve("real-cf");
         Files.writeString(realTok, "secret-tok", StandardCharsets.UTF_8);
         Files.writeString(realCf, "cf-bin", StandardCharsets.UTF_8);
         Files.writeString(realCfg, "{\"version\":1,\"routes\":[{\"name\":\"r\",\"origin\":\"https://a.example.test\"}]}", StandardCharsets.UTF_8);
 
-        Path linkCfg = tempDir.resolve("link-watch.json");
-        Path linkTok = tempDir.resolve("link.tok");
-        Path linkCf = tempDir.resolve("link-cf");
-        try {
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        Path linkCfg;
+        Path linkTok;
+        Path linkCf;
+        Path cleanupLink = null;
+        if (isWindows) {
+            Path junctionDir = tempDir.resolve("junction-dir");
+            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realDir.toString())
+                .redirectErrorStream(true)
+                .start();
+            assertThat(proc.waitFor()).as("Windows NTFS junction creation via mklink /J must succeed without admin").isZero();
+            cleanupLink = junctionDir;
+            linkCfg = junctionDir.resolve("real-watch.json");
+            linkTok = junctionDir.resolve("real.tok");
+            linkCf = junctionDir.resolve("real-cf");
+        } else {
+            linkCfg = tempDir.resolve("link-watch.json");
+            linkTok = tempDir.resolve("link.tok");
+            linkCf = tempDir.resolve("link-cf");
             Files.createSymbolicLink(linkCfg, realCfg);
             Files.createSymbolicLink(linkTok, realTok);
             Files.createSymbolicLink(linkCf, realCf);
-        } catch (UnsupportedOperationException | java.nio.file.FileSystemException ex) {
-            Assumptions.assumeTrue(false, "OS account cannot create symbolic links in this environment: " + ex.getMessage());
-            return;
         }
 
-        assertThatThrownBy(() -> WatchRouteConfig.load(linkCfg, JSON))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Symbolic link");
-        assertThatThrownBy(() -> CloudflareAccessHeaderProvider.validateCloudflaredBinary(linkCf))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Symbolic link");
+        try {
+            assertThatThrownBy(() -> WatchRouteConfig.load(linkCfg, JSON))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link");
+            assertThatThrownBy(() -> CloudflareAccessHeaderProvider.validateCloudflaredBinary(linkCf))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link");
 
-        ByteArrayOutputStream tokErr = new ByteArrayOutputStream();
-        assertThat(new ClientCommand(isolatedEnv(Map.of()), JSON, FIXED_CLOCK,
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-            new PrintStream(tokErr, true, StandardCharsets.UTF_8),
-            InputStream.nullInputStream()
-        ).run(new String[] {
-            "--inbox", tempDir.resolve("inbox.jsonl").toString(),
-            "--token-file", linkTok.toString(),
-            "doctor"
-        })).isEqualTo(1);
-        assertThat(tokErr.toString(StandardCharsets.UTF_8)).contains("Symbolic link");
+            ByteArrayOutputStream tokErr = new ByteArrayOutputStream();
+            assertThat(new ClientCommand(isolatedEnv(Map.of()), JSON, FIXED_CLOCK,
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                new PrintStream(tokErr, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream()
+            ).run(new String[] {
+                "--inbox", tempDir.resolve("inbox.jsonl").toString(),
+                "--token-file", linkTok.toString(),
+                "doctor"
+            })).isEqualTo(1);
+            assertThat(tokErr.toString(StandardCharsets.UTF_8)).contains("Symbolic link");
 
-        // Watch config referencing a symlink tokenFile must be rejected on load
-        Path cfgWithLinkTok = tempDir.resolve("cfg-link-tok.json");
-        Files.writeString(cfgWithLinkTok, """
-            {"version":1,"routes":[{"name":"r","origin":"https://a.example.test","tokenFile":"%s"}]}
-            """.formatted(linkTok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
-        assertThatThrownBy(() -> WatchRouteConfig.load(cfgWithLinkTok, JSON))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Symbolic link");
+            // Watch config referencing a symlink/junction tokenFile must be rejected on load
+            Path cfgWithLinkTok = tempDir.resolve("cfg-link-tok.json");
+            Files.writeString(cfgWithLinkTok, """
+                {"version":1,"routes":[{"name":"r","origin":"https://a.example.test","tokenFile":"%s"}]}
+                """.formatted(linkTok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> WatchRouteConfig.load(cfgWithLinkTok, JSON))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link");
+        } finally {
+            if (cleanupLink != null) {
+                Files.deleteIfExists(cleanupLink);
+            }
+        }
     }
 
     @Test

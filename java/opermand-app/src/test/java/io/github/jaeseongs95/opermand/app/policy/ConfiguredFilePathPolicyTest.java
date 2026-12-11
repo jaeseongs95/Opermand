@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.app.policy;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
@@ -173,14 +174,8 @@ class ConfiguredFilePathPolicyTest {
         assertThat(policy.decide(LINUX_ID, new PosixRemotePath("/etc/hosts")))
             .isEqualTo(new PathPolicyDecision.NotApplicable());
 
-        Target slashRootTarget = new Target(new TargetId("linux-slash-root"), new TargetDisplayName("Slash Root"), new ProfileAlias("ro"), new ProfileAlias("rw"),
-            new ProfileAlias("r1"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(), Setting.unset(),
-            new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop(),
-            Setting.given(new PosixRemotePath("///")));
-        ResolvedTarget slashRootResolved = ResolvedTarget.of(slashRootTarget, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
-        ConfiguredFilePathPolicy slashPolicy = new ConfiguredFilePathPolicy(new ResolvedTargets(List.of(slashRootResolved))::lookup, emptyPolicies);
-        assertThat(slashPolicy.decide(slashRootTarget.id(), new PosixRemotePath("/etc/hosts")))
-            .isEqualTo(new PathPolicyDecision.NotApplicable());
+        assertThatThrownBy(() -> new PosixRemotePath("///"))
+            .isInstanceOf(IllegalArgumentException.class);
 
         Target winDriveRootTarget = new Target(new TargetId("win-drive-root"), new TargetDisplayName("Win Drive Root"), new ProfileAlias("ro"), new ProfileAlias("rw"),
             new ProfileAlias("r1"), Toggle.ON, TargetOs.WINDOWS, new WindowsRuntime(Setting.given(new WindowsDirectory("C:\\")), Setting.unset()),

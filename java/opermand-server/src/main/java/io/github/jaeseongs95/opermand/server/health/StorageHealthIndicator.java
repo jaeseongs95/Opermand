@@ -3,8 +3,6 @@ package io.github.jaeseongs95.opermand.server.health;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.util.Objects;
 
 import javax.sql.DataSource;
@@ -52,10 +50,8 @@ public class StorageHealthIndicator implements HealthIndicator {
     }
 
     private boolean isDatabaseReachable() {
-        try (Connection connection = dataSource.getConnection();
-             PreparedStatement statement = connection.prepareStatement("SELECT 1");
-             ResultSet rs = statement.executeQuery()) {
-            return rs.next();
+        try (Connection connection = dataSource.getConnection()) {
+            return connection.isValid(5);
         } catch (Exception ex) {
             LOG.debug("Storage health database connectivity check failed ({})", ex.getClass().getSimpleName());
             return false;

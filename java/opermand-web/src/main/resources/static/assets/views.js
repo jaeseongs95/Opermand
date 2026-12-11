@@ -1,4 +1,4 @@
-import { apiRequest, submitTokenLogin } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -9,6 +9,7 @@ import {
   makeCopyButton,
   makePageHeader,
   makeStatusPill,
+  mountLiveStepUp,
   runLocked,
   showToast,
 } from './dom.js';
@@ -24,6 +25,7 @@ import {
 } from './i18n.js';
 
 export { detectBrowserLang, getLang, getLangPreference, setLangPreference, t };
+export { renderOAuthView } from './oauth-view.js';
 
 export function renderLoginView(root, session, { hasError, onAuthenticated }) {
   const card = el('section', { className: 'card auth-card' },
@@ -130,10 +132,12 @@ export async function renderHistoryView(root, options = {}) {
   return renderHistoryViewModule(root, options);
 }
 
-export async function renderDevicesView(root, { isStale = () => false } = {}) {
+export async function renderDevicesView(root, { isStale = () => false, signal = undefined, session = null, onSessionUpdated = null } = {}) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const issuedSlot = el('div');
   const tableSlot = el('div', {}, createLoadingState());
+  let loadSeq = 0;
+  let loadAbort = null;
   const nameInput = el('input', {
     type: 'text',
     id: 'device-name-input',
@@ -143,6 +147,44 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
   const issueBtn = el('button', { type: 'submit', className: 'btn', id: 'issue-device-btn', textContent: t('issueDevice') });
 
   attachImeSafeEnter(nameInput);
+
+  function showDeviceError(message) {
+    feedbackSlot.replaceChildren(alertBox('error', message));
+    feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    showToast(message, 'error', 4500);
+  }
+
+  async function issueDevice(trimmed) {
+    try {
+      const created = await apiRequest('/api/devices', { method: 'POST', body: { name: trimmed } });
+      if (isStale()) return;
+      nameInput.value = '';
+      feedbackSlot.replaceChildren();
+      const revealBox = el('div', { className: 'token-reveal', id: 'issued-device-token', role: 'status' },
+        el('div', { className: 'token-reveal-header' },
+          el('strong', { textContent: t('copyDeviceTokenOnce') }),
+          makeCopyButton(() => created.token, { label: t('copyToken'), ariaLabel: `${t('copyToken')}: ${created.name || trimmed}` })
+        ),
+        el('code', { textContent: created.token })
+      );
+      issuedSlot.replaceChildren(revealBox);
+      await loadDevices();
+    } catch (err) {
+      if (isStale()) return;
+      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+        await mountLiveStepUp(feedbackSlot, {
+          session,
+          onSessionUpdated,
+          probeSession,
+          reauth: reauthWithToken,
+          retryFn: () => issueDevice(trimmed),
+          isStale,
+        });
+      } else {
+        showDeviceError(err.message);
+      }
+    }
+  }
 
   const form = el('form', {
     onSubmit: async ev => {
@@ -154,26 +196,7 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
         nameInput.focus();
         return;
       }
-      await runLocked(issueBtn, async () => {
-        try {
-          const created = await apiRequest('/api/devices', { method: 'POST', body: { name: trimmed } });
-          if (isStale()) return;
-          nameInput.value = '';
-          const revealBox = el('div', { className: 'token-reveal', id: 'issued-device-token', role: 'status' },
-            el('div', { className: 'token-reveal-header' },
-              el('strong', { textContent: t('copyDeviceTokenOnce') }),
-              makeCopyButton(() => created.token, { label: t('copyToken'), ariaLabel: `${t('copyToken')}: ${created.name || trimmed}` })
-            ),
-            el('code', { textContent: created.token })
-          );
-          issuedSlot.replaceChildren(revealBox);
-          await loadDevices();
-        } catch (err) {
-          if (!isStale()) {
-            feedbackSlot.replaceChildren(alertBox('error', err.message));
-          }
-        }
-      });
+      await runLocked(issueBtn, () => issueDevice(trimmed));
     },
   },
   el('label', { className: 'field', for: 'device-name-input' }, t('deviceName'), nameInput),
@@ -204,9 +227,13 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
   );
 
   async function loadDevices() {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const data = await apiRequest('/api/devices');
-      if (isStale()) return;
+      const data = await apiRequest('/api/devices', { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
       const devices = data?.devices ?? [];
       if (!devices.length) {
         tableSlot.replaceChildren(createEmptyState({
@@ -231,7 +258,7 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
             'aria-label': `${t('revoke')} ${dev.name}`,
           });
           if (revokeBtn) {
-            revokeBtn.addEventListener('click', () => void runLocked(revokeBtn, async () => {
+            async function revokeDevice() {
               feedbackSlot.replaceChildren();
               try {
                 await apiRequest(`/api/devices/${dev.id}/revoke`, { method: 'POST' });
@@ -239,13 +266,22 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
                 showToast(t('deviceRevokedSuccess', { name: dev.name }), 'success');
                 await loadDevices();
               } catch (err) {
-                if (!isStale()) {
-                  feedbackSlot.replaceChildren(alertBox('error', err.message));
-                  feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-                  showToast(err.message, 'error', 4500);
+                if (isStale()) return;
+                if (err.code === 'OWNER_REAUTH_REQUIRED') {
+                  await mountLiveStepUp(feedbackSlot, {
+                    session,
+                    onSessionUpdated,
+                    probeSession,
+                    reauth: reauthWithToken,
+                    retryFn: revokeDevice,
+                    isStale,
+                  });
+                } else {
+                  showDeviceError(err.message);
                 }
               }
-            }));
+            }
+            revokeBtn.addEventListener('click', () => void runLocked(revokeBtn, revokeDevice));
           }
           return el('tr', {},
             el('td', { 'data-label': t('colName'), textContent: dev.name }),
@@ -259,19 +295,23 @@ export async function renderDevicesView(root, { isStale = () => false } = {}) {
         }))
       )));
     } catch (err) {
-      if (!isStale()) {
+      if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         tableSlot.replaceChildren(alertBox('error', err.message));
       }
+    } finally {
+      linked.dispose();
     }
   }
 
   await loadDevices();
 }
 
-export async function renderReconciliationView(root, { onRefreshBanner, isStale = () => false } = {}) {
+export async function renderReconciliationView(root, { onRefreshBanner, isStale = () => false, signal = undefined } = {}) {
   const statusSlot = el('div', { 'aria-live': 'polite' });
   const summarySlot = el('div');
   const listSlot = el('div', {}, createLoadingState());
+  let loadSeq = 0;
+  let loadAbort = null;
   const refreshBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('refresh') });
   refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, load));
 
@@ -288,35 +328,78 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
     el('section', { className: 'card' }, listSlot)
   );
 
-  async function reconcile(id, outcome, btn) {
-    const outcomeLabel = formatOpState(outcome);
-    if (!globalThis.confirm(t('reconcileConfirmDetail', { id: id.slice(0, 12), outcome: outcomeLabel }))) {
-      return;
-    }
+  async function submitReconcile(id, outcome, outcomeLabel, rowButtons, triggerBtn) {
     statusSlot.replaceChildren();
-    await runLocked(btn, async () => {
-      try {
-        await apiRequest(`/api/operations/${id}/reconcile`, { method: 'POST', body: { outcome } });
-        if (isStale()) return;
-        const msg = t('reconcileSuccess', { id: id.slice(0, 12), outcome: outcomeLabel });
-        statusSlot.replaceChildren(alertBox('success', msg));
-        showToast(msg, 'success');
-        await load();
-        await onRefreshBanner?.();
-      } catch (err) {
-        if (!isStale()) {
-          statusSlot.replaceChildren(alertBox('error', err.message));
-          statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-          showToast(err.message, 'error', 4500);
+    const siblingButtons = (rowButtons || []).filter(b => b && b !== triggerBtn);
+    for (const b of siblingButtons) b.disabled = true;
+    try {
+      await runLocked(triggerBtn, async () => {
+        try {
+          await apiRequest(`/api/operations/${id}/reconcile`, { method: 'POST', body: { outcome } });
+          if (isStale()) return;
+          const msg = t('reconcileSuccess', { id: id.slice(0, 12), outcome: outcomeLabel });
+          statusSlot.replaceChildren(alertBox('success', msg));
+          showToast(msg, 'success');
+          await load();
+          await onRefreshBanner?.();
+        } catch (err) {
+          if (!isStale()) {
+            statusSlot.replaceChildren(alertBox('error', err.message));
+            statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+            showToast(err.message, 'error', 4500);
+          }
         }
+      });
+    } finally {
+      for (const b of siblingButtons) {
+        if (b.isConnected) b.disabled = false;
       }
+    }
+  }
+
+  function promptReconcileConfirm(opId, outcome, rowButtons, triggerBtn, confirmSlot) {
+    const shortId = opId.slice(0, 12);
+    const outcomeLabel = formatOpState(outcome);
+    for (const b of rowButtons) b.disabled = true;
+    const confirmBtn = el('button', {
+      type: 'button',
+      className: outcome === 'failed' ? 'btn danger small' : 'btn small',
+      textContent: t('reconcileConfirmAction'),
     });
+    const cancelBtn = el('button', {
+      type: 'button',
+      className: 'btn secondary small',
+      textContent: t('cancelAction'),
+      onClick: () => {
+        confirmSlot.replaceChildren();
+        confirmSlot.hidden = true;
+        for (const b of rowButtons) {
+          if (b.isConnected) b.disabled = false;
+        }
+        triggerBtn?.focus?.();
+      },
+    });
+    confirmBtn.addEventListener('click', () => {
+      void submitReconcile(opId, outcome, outcomeLabel, [...rowButtons, confirmBtn, cancelBtn], confirmBtn);
+    });
+    confirmSlot.hidden = false;
+    confirmSlot.replaceChildren(
+      el('div', { className: 'inline-confirm-row', role: 'group', 'aria-label': t('reconcileConfirmDetail', { id: shortId, outcome: outcomeLabel }) },
+        el('p', { className: 'small-meta', textContent: t('reconcileConfirmDetail', { id: shortId, outcome: outcomeLabel }) }),
+        el('div', { className: 'actions inline-controls' }, confirmBtn, cancelBtn)
+      )
+    );
+    confirmBtn.focus?.();
   }
 
   async function load() {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const data = await apiRequest('/api/operations/reconciliation');
-      if (isStale()) return;
+      const data = await apiRequest('/api/operations/reconciliation', { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
       summarySlot.replaceChildren(el('p', {
         textContent: t('reconciliationSummary', {
           count: data.unknownCount,
@@ -339,6 +422,7 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
         )),
         el('tbody', {}, ...ops.map(op => {
           const shortId = op.id.slice(0, 12);
+          const confirmSlot = el('div', { className: 'inline-confirm-box', hidden: true });
           const btnCompleted = el('button', {
             type: 'button',
             className: 'btn small',
@@ -357,22 +441,28 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
             textContent: t('reconcileNeverRan'),
             'aria-label': `${t('reconcileNeverRan')} (${shortId})`,
           });
-          btnCompleted.addEventListener('click', () => void reconcile(op.id, 'completed', btnCompleted));
-          btnFailed.addEventListener('click', () => void reconcile(op.id, 'failed', btnFailed));
-          btnNever.addEventListener('click', () => void reconcile(op.id, 'never_ran', btnNever));
+          const rowButtons = [btnCompleted, btnFailed, btnNever];
+          btnCompleted.addEventListener('click', () => promptReconcileConfirm(op.id, 'completed', rowButtons, btnCompleted, confirmSlot));
+          btnFailed.addEventListener('click', () => promptReconcileConfirm(op.id, 'failed', rowButtons, btnFailed, confirmSlot));
+          btnNever.addEventListener('click', () => promptReconcileConfirm(op.id, 'never_ran', rowButtons, btnNever, confirmSlot));
           return el('tr', {},
             el('td', { 'data-label': t('colOperationId') }, el('code', { title: op.id, textContent: op.id })),
             el('td', { 'data-label': t('colKind'), textContent: formatOpKind(op.kind) }),
             el('td', { 'data-label': t('colTarget'), textContent: op.target }),
             el('td', { 'data-label': t('colFinished'), textContent: formatTime(op.finishedAt) }),
-            el('td', { 'data-label': t('colActions'), className: 'cell-action cell-action-multi' }, el('div', { className: 'actions inline-controls' }, btnCompleted, btnFailed, btnNever))
+            el('td', { 'data-label': t('colActions'), className: 'cell-action cell-action-multi' },
+              el('div', { className: 'actions inline-controls' }, btnCompleted, btnFailed, btnNever),
+              confirmSlot
+            )
           );
         }))
       )));
     } catch (err) {
-      if (!isStale()) {
+      if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         listSlot.replaceChildren(alertBox('error', err.message));
       }
+    } finally {
+      linked.dispose();
     }
   }
 

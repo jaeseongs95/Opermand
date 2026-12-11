@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.store.output;
 
+import java.util.Collection;
 import java.util.List;
 
 import org.springframework.data.jdbc.repository.query.Modifying;
@@ -11,6 +12,8 @@ import org.springframework.data.repository.query.Param;
 interface CommandOutputFormatRowRepository extends CrudRepository<CommandOutputFormatRow, String> {
 
     List<CommandOutputFormatRow> findByOutputId(String outputId);
+
+    List<CommandOutputFormatRow> findByOutputIdIn(Collection<String> outputIds);
 
     @Modifying
     @Query("DELETE FROM command_output_format WHERE output_id = :outputId")

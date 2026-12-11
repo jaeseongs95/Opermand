@@ -6,11 +6,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -135,6 +138,74 @@ class MigrationRunnerEdgeTest {
     }
 
     @Test
+    @DisplayName("Resumes existing indexes and duplicate seed inserts after a prior failure while failing on non-duplicate insert errors")
+    void resumesExistingIndexesAndDuplicateSeedInsertsWhileFailingOnNonDuplicateInsertError() throws Exception {
+        try (HikariDataSource real = freshH2()) {
+            // Attempt 1: creates table, index, seed row (committed by the subsequent CREATE TABLE DDL in H2), then fails with broken compensation
+            MigrationScript firstAttempt = MigrationScript.of(1L, "V1__seed_resume.sql",
+                    ("CREATE TABLE seed_tbl (id INT PRIMARY KEY, label VARCHAR(32) NOT NULL);"
+                            + "CREATE INDEX idx_seed_label ON seed_tbl (label);"
+                            + "INSERT INTO seed_tbl (id, label) VALUES (1, 'seed');"
+                            + "CREATE TABLE seed_aux (id INT PRIMARY KEY);"
+                            + "BROKEN SQL SYNTAX;").getBytes(StandardCharsets.UTF_8));
+            DataSource brokenCleanupDs = interceptExecute(real, sql -> {
+                if (sql.startsWith("DROP INDEX ") || sql.startsWith("DROP TABLE ")) {
+                    throw new SQLException("Simulated drop failure for " + sql);
+                }
+            });
+            assertThatThrownBy(() -> new MigrationRunner(CLOCK, brokenCleanupDs).run(Phase.EXPAND, List.of(firstAttempt)))
+                    .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+
+            // Attempt 2: skips existing table + existing index, creates new index, skips duplicate seed insert, but fails on NOT NULL violation
+            MigrationScript badInsertResume = MigrationScript.of(1L, "V1__seed_resume.sql",
+                    ("CREATE TABLE seed_tbl (id INT PRIMARY KEY, label VARCHAR(32) NOT NULL);"
+                            + "CREATE INDEX idx_seed_label ON seed_tbl (label);"
+                            + "CREATE INDEX idx_seed_new ON seed_tbl (id, label);"
+                            + "INSERT INTO seed_tbl (id, label) VALUES (1, 'seed');"
+                            + "INSERT INTO seed_tbl (id, label) VALUES (2, NULL);").getBytes(StandardCharsets.UTF_8));
+            MigrationRunner runner = new MigrationRunner(CLOCK, real);
+            assertThatThrownBy(() -> runner.run(Phase.EXPAND, List.of(badInsertResume)))
+                    .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+
+            // Attempt 3: succeeds end-to-end, preserving existing seed row and inserting the remaining row
+            MigrationScript validResume = MigrationScript.of(1L, "V1__seed_resume.sql",
+                    ("CREATE TABLE seed_tbl (id INT PRIMARY KEY, label VARCHAR(32) NOT NULL);"
+                            + "CREATE INDEX idx_seed_label ON seed_tbl (label);"
+                            + "CREATE INDEX idx_seed_new ON seed_tbl (id, label);"
+                            + "INSERT INTO seed_tbl (id, label) VALUES (1, 'seed');"
+                            + "INSERT INTO seed_tbl (id, label) VALUES (2, 'second');").getBytes(StandardCharsets.UTF_8));
+            assertThat(runner.run(Phase.EXPAND, List.of(validResume))).isEqualTo(1);
+
+            try (Connection c = real.getConnection(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT COUNT(*) FROM seed_tbl")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(2);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Transactional-DDL dialect skips non-transactional object tracking, resume skips, and compensating DROP statements")
+    void transactionalDdlDialectSkipsNonTransactionalTrackingAndCompensation() throws Exception {
+        try (HikariDataSource real = freshH2()) {
+            List<String> executedSql = new ArrayList<>();
+            DataSource postgresEmulatedDs = asProductName(real, "PostgreSQL", executedSql::add);
+            MigrationRunner runner = new MigrationRunner(CLOCK, postgresEmulatedDs);
+
+            MigrationScript v1 = MigrationScript.of(1L, "V1__pg_ok.sql",
+                    "CREATE TABLE pg_tx_tbl (id INT PRIMARY KEY);".getBytes(StandardCharsets.UTF_8));
+            assertThat(runner.run(Phase.EXPAND, List.of(v1))).isEqualTo(1);
+
+            executedSql.clear();
+            MigrationScript v2Fail = MigrationScript.of(2L, "V2__pg_fail.sql",
+                    "CREATE TABLE pg_tx_fail (id INT PRIMARY KEY); INSERT INTO pg_tx_fail (id) VALUES (1); BROKEN SQL;".getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> runner.run(Phase.EXPAND, List.of(v1, v2Fail)))
+                    .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+
+            assertThat(executedSql).noneMatch(sql -> sql.startsWith("DROP TABLE ") || sql.startsWith("DROP INDEX "));
+        }
+    }
+
+    @Test
     @DisplayName("Refuses with MIGRATION_CHANGED when a peer succeeds on the same version with a different script digest, and propagates non-duplicate record errors")
     void refusesPeerDigestMismatchAndNonDuplicateRecordErrors() throws Exception {
         try (HikariDataSource real = freshH2()) {
@@ -215,6 +286,35 @@ class MigrationRunnerEdgeTest {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
                 return wrapConnection(conn, null, beforePrepare, () -> false);
+            }
+            return res;
+        });
+    }
+
+    private DataSource asProductName(DataSource delegate, String productName, SqlHook onExecute) {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+            Object res = invoke(delegate, m, args);
+            if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
+                return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (cp, cm, cargs) -> {
+                    Object cres = invoke(conn, cm, cargs);
+                    if ("getMetaData".equals(cm.getName()) && cres instanceof DatabaseMetaData meta) {
+                        return Proxy.newProxyInstance(DatabaseMetaData.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class}, (mp, mm, margs) -> {
+                            if ("getDatabaseProductName".equals(mm.getName())) {
+                                return productName;
+                            }
+                            return invoke(meta, mm, margs);
+                        });
+                    }
+                    if ("createStatement".equals(cm.getName()) && cres instanceof Statement stmt) {
+                        return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (sp, sm, sargs) -> {
+                            if ("execute".equals(sm.getName()) && sargs != null && sargs.length >= 1 && sargs[0] instanceof String sql) {
+                                onExecute.before(sql);
+                            }
+                            return invoke(stmt, sm, sargs);
+                        });
+                    }
+                    return cres;
+                });
             }
             return res;
         });

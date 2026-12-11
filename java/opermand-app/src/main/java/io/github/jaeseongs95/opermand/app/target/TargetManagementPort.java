@@ -6,6 +6,7 @@ import java.util.Objects;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
+import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 
 /**
@@ -52,8 +53,51 @@ public interface TargetManagementPort {
         String windowsWorkdir,
         String windowsPython,
         Integer queueCapacity,
-        Integer maxConcurrency
+        Integer maxConcurrency,
+        DesktopSettings desktop
     ) {
+        public AttachTargetCommand {
+            desktop = desktop != null ? desktop : new DesktopSettings.NoDesktop();
+        }
+
+        public AttachTargetCommand(
+            long expectedVersion,
+            String targetId,
+            String displayName,
+            TargetOs os,
+            boolean enabled,
+            ProfileMode profileMode,
+            String host,
+            int port,
+            String user,
+            String trustedHostKey,
+            String via,
+            AuthMethod auth,
+            String keyRef,
+            String workdir,
+            boolean cert,
+            String keychainEntry,
+            boolean tty,
+            SecretValue privateKey,
+            SecretValue password,
+            SecretValue passphrase,
+            String readProfile,
+            String writeProfile,
+            String allowedRoot,
+            String posixPython,
+            String windowsWorkdir,
+            String windowsPython,
+            Integer queueCapacity,
+            Integer maxConcurrency
+        ) {
+            this(
+                expectedVersion, targetId, displayName, os, enabled, profileMode,
+                host, port, user, trustedHostKey, via, auth, keyRef, workdir, cert, keychainEntry, tty,
+                privateKey, password, passphrase, readProfile, writeProfile,
+                allowedRoot, posixPython, windowsWorkdir, windowsPython, queueCapacity, maxConcurrency,
+                new DesktopSettings.NoDesktop()
+            );
+        }
     }
 
     record UpdateTargetCommand(

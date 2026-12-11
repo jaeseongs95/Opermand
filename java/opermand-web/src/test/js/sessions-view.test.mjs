@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+const rawSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...args) => {
+  const handle = rawSetTimeout(fn, ms, ...args);
+  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
+  return handle;
+};
+
 class FakeElement {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
@@ -17,6 +24,11 @@ class FakeElement {
     this.href = '';
     this.type = '';
     this.focused = false;
+    this.scrollCalls = [];
+  }
+
+  scrollIntoView(opts) {
+    this.scrollCalls.push(opts ?? {});
   }
 
   setAttribute(k, v) {
@@ -43,6 +55,10 @@ class FakeElement {
 
   focus() {
     this.focused = true;
+  }
+
+  remove() {
+    this.isConnected = false;
   }
 
   async click() {
@@ -99,10 +115,11 @@ globalThis.localStorage = {
   setItem: () => {},
   removeItem: () => {},
 };
+const toastRegion = new FakeElement('div');
 globalThis.document = {
   createElement: tag => new FakeElement(tag),
   createTextNode: text => ({ textContent: String(text) }),
-  getElementById: () => null,
+  getElementById: id => (id === 'toast-region' ? toastRegion : null),
 };
 
 const {
@@ -332,4 +349,69 @@ test('renderSessionsView retries policy save after step-up reauth on OWNER_REAUT
     { url: '/api/session/policy', body: { ttlMinutes: 10080 } },
   ]);
   assert.match(root.findById('session-feedback').fullText(), /7 days/);
+});
+
+test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+toast on errors', async () => {
+  currentLang = 'en';
+  toastRegion.replaceChildren();
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/session/policy' && method === 'GET') {
+      return jsonResponse({
+        ttlMinutes: 1440,
+        activeSessions: [{
+          familyId: '33333333-3333-4333-8333-333333333333',
+          shortId: '33333333',
+          authMode: 'oidc',
+          clientFamily: 'Safari / iOS',
+          createdAt: '2026-12-06T00:00:00Z',
+          lastSeenAt: '2026-12-06T00:00:00Z',
+          effectiveExpiresAt: '2026-12-07T00:00:00Z',
+          current: false,
+        }],
+      });
+    }
+    if (url === '/api/session' && method === 'GET') {
+      return jsonResponse({ mode: 'oidc', authenticated: true, csrfToken: 'live-oidc-csrf' });
+    }
+    if (url === '/api/session/policy' && method === 'POST') {
+      return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+    }
+    if (url === '/api/session/revoke' && method === 'POST') {
+      return jsonResponse({ code: 'REVOKE_ERROR', detail: 'cannot revoke' }, 500);
+    }
+    if (url === '/api/session/revoke-all' && method === 'POST') {
+      return jsonResponse({ code: 'REVOKE_ALL_ERROR', detail: 'failed' }, 500);
+    }
+    return jsonResponse({}, 404);
+  };
+
+  // Pass stale token mode prop; live /api/session reports oidc -> must render OIDC step-up link!
+  const root = new FakeElement('div');
+  await renderSessionsView(root, { session: { mode: 'token', ttlMinutes: 1440 } });
+  const feedback = root.findById('session-feedback');
+
+  await root.queryAll(n => n.tagName === 'FORM')[0].dispatch('submit');
+  await flush();
+  const oidcLink = feedback.queryAll(n => n.tagName === 'A' && n.href === '/oauth2/authorization/oidc?stepUp=1')[0];
+  assert.ok(oidcLink, 'Step-up must resolve live OIDC mode via /api/session rather than stale session prop');
+
+  // Row revoke error -> scrollIntoView + error toast
+  toastRegion.replaceChildren();
+  const scrollBefore = feedback.scrollCalls.length;
+  const revokeRowBtn = root.findById('active-sessions-table').queryAll(n => n.tagName === 'BUTTON')[0];
+  await revokeRowBtn.click();
+  await flush();
+  assert.ok(feedback.scrollCalls.length > scrollBefore, 'Revoke error must scroll feedback into view');
+  assert.ok(toastRegion.children.some(n => n.className.includes('error')), 'Revoke error must emit error toast');
+
+  // Revoke-all error -> scrollIntoView + error toast
+  toastRegion.replaceChildren();
+  const scrollBeforeAll = feedback.scrollCalls.length;
+  const revokeAllBtn = root.findById('session-revoke-all');
+  await revokeAllBtn.click();
+  await revokeAllBtn.click();
+  await flush();
+  assert.ok(feedback.scrollCalls.length > scrollBeforeAll, 'Revoke-all error must scroll feedback into view');
+  assert.ok(toastRegion.children.some(n => n.className.includes('error')), 'Revoke-all error must emit error toast');
 });

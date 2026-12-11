@@ -2,13 +2,13 @@ package io.github.jaeseongs95.opermand.client.autostart;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
  * Registers and removes per-user OS autostart definitions for the PC client:
@@ -21,9 +21,16 @@ public final class ClientAutostartManager {
     public static final String WINDOWS_RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
     private final CommandRunner runner;
+    private final SafeFilesystem fs = new SafeFilesystem();
+    private final String systemRoot;
 
     public ClientAutostartManager(CommandRunner runner) {
+        this(runner, null);
+    }
+
+    public ClientAutostartManager(CommandRunner runner, String systemRoot) {
         this.runner = Objects.requireNonNull(runner, "runner");
+        this.systemRoot = systemRoot;
     }
 
     /** Formats a quoted command line for HKCU {@code Run} and enforces the 260-character cap. */
@@ -94,27 +101,46 @@ public final class ClientAutostartManager {
         Objects.requireNonNull(platform, "platform");
         Objects.requireNonNull(config, "config");
         switch (platform) {
-            case WINDOWS -> runChecked(List.of("reg.exe", "delete", WINDOWS_RUN_KEY, "/v", config.entryName(), "/f"));
+            case WINDOWS -> runChecked(List.of(resolveWindowsRegExe(), "delete", WINDOWS_RUN_KEY, "/v", config.entryName(), "/f"));
             case LINUX -> unregisterLinux(config);
         }
     }
 
     private Registration registerWindows(AutostartConfig config) {
         String command = buildWindowsRunCommand(config);
-        runChecked(List.of("reg.exe", "add", WINDOWS_RUN_KEY, "/v", config.entryName(), "/t", "REG_SZ", "/d", command, "/f"));
+        runChecked(List.of(resolveWindowsRegExe(), "add", WINDOWS_RUN_KEY, "/v", config.entryName(), "/t", "REG_SZ", "/d", command, "/f"));
         return new Registration(ClientPlatform.WINDOWS, WINDOWS_RUN_KEY + "\\" + config.entryName(), command);
+    }
+
+    String resolveWindowsRegExe() {
+        String root = systemRoot != null && !systemRoot.isBlank() ? systemRoot.trim() : "C:\\Windows";
+        if (root.indexOf('\0') >= 0 || root.indexOf('\r') >= 0 || root.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException("SystemRoot contains control characters");
+        }
+        String normalized = root.replace('/', '\\');
+        while (normalized.endsWith("\\") && normalized.length() > 3) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.startsWith("\\\\") || normalized.contains("..\\") || normalized.contains("\\..") || normalized.equals("..")) {
+            throw new IllegalArgumentException("SystemRoot must not be a UNC or relative traversal path");
+        }
+        if (normalized.length() < 3 || !Character.isLetter(normalized.charAt(0)) || normalized.charAt(1) != ':' || normalized.charAt(2) != '\\') {
+            throw new IllegalArgumentException("SystemRoot must be a rooted Windows path");
+        }
+        if (normalized.length() == 3) {
+            return normalized + "System32\\reg.exe";
+        }
+        return normalized + "\\System32\\reg.exe";
     }
 
     private Registration registerLinux(AutostartConfig config) {
         Path unitPath = systemdUserUnitPath(config);
         String unitContent = renderSystemdUserUnit(config);
         try {
-            Files.createDirectories(unitPath.getParent());
-            Path temp = unitPath.resolveSibling(unitPath.getFileName() + ".tmp");
-            Files.writeString(temp, unitContent, StandardCharsets.UTF_8);
-            Files.move(temp, unitPath, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed writing systemd --user unit: " + unitPath, ex);
+            fs.writeAtomicFsync(unitPath, unitContent);
+        } catch (UncheckedIOException ex) {
+            IOException cause = ex.getCause() != null ? ex.getCause() : new IOException(ex);
+            throw new UncheckedIOException("Failed writing systemd --user unit: " + unitPath, cause);
         }
         runChecked(List.of("systemctl", "--user", "daemon-reload"));
         runChecked(List.of("systemctl", "--user", "enable", "--now", config.entryName() + ".service"));
@@ -140,17 +166,56 @@ public final class ClientAutostartManager {
     }
 
     private static String quoteToken(String value) {
-        if (value.contains("\"")) {
-            throw new IllegalArgumentException("Autostart token must not contain embedded double quotes");
+        if (value.contains("\"") || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Autostart token must not contain embedded double quotes or control characters");
         }
-        return value.indexOf(' ') >= 0 ? "\"" + value + "\"" : value;
+        if (value.indexOf(' ') >= 0 || value.indexOf('\t') >= 0) {
+            int trailingBackslashes = 0;
+            for (int i = value.length() - 1; i >= 0 && value.charAt(i) == '\\'; i--) {
+                trailingBackslashes++;
+            }
+            return "\"" + value + "\\".repeat(trailingBackslashes) + "\"";
+        }
+        return value;
     }
 
     private static String quoteSystemdToken(String value) {
-        if (value.contains("\"")) {
-            throw new IllegalArgumentException("Systemd unit token must not contain embedded double quotes");
+        if (value.contains("\"") || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Systemd unit token must not contain embedded double quotes or control characters");
         }
-        return value.indexOf(' ') >= 0 || value.indexOf('%') >= 0 ? "\"" + value.replace("%", "%%") + "\"" : value;
+        StringBuilder escaped = new StringBuilder(value.length());
+        boolean needsQuotes = false;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            switch (ch) {
+                case '\\' -> {
+                    escaped.append("\\\\");
+                    needsQuotes = true;
+                }
+                case '$' -> {
+                    escaped.append("$$");
+                    needsQuotes = true;
+                }
+                case '\'' -> {
+                    escaped.append("\\'");
+                    needsQuotes = true;
+                }
+                case ';' -> {
+                    escaped.append("\\;");
+                    needsQuotes = true;
+                }
+                case '%' -> {
+                    escaped.append("%%");
+                    needsQuotes = true;
+                }
+                case ' ', '\t' -> {
+                    escaped.append(ch);
+                    needsQuotes = true;
+                }
+                default -> escaped.append(ch);
+            }
+        }
+        return needsQuotes ? "\"" + escaped + "\"" : escaped.toString();
     }
 
     public record Registration(ClientPlatform platform, String location, String definition) {

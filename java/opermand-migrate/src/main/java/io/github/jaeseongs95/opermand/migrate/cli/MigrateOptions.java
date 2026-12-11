@@ -22,6 +22,15 @@ public record MigrateOptions(Path source, Path target, boolean dryRun, int unkno
     /** The name of the embedded store in the data folder: the server opens {@code jdbc:h2:file:<BRIDGE_DATA_DIR>/portal}, which H2 keeps in {@code portal.mv.db}. */
     private static final String STORE_NAME = "portal";
 
+    public MigrateOptions {
+        if (target != null) {
+            String raw = target.toString();
+            if (raw.indexOf(';') >= 0 || raw.indexOf('\r') >= 0 || raw.indexOf('\n') >= 0 || raw.indexOf('\0') >= 0) {
+                throw new IllegalArgumentException("target path contains prohibited delimiter or control character");
+            }
+        }
+    }
+
     /** True when the embedded store already exists; a data source named on the command line is taken to exist. */
     boolean storeExists() {
         return customDatabase || Files.exists(target.resolve(STORE_NAME + ".mv.db"));

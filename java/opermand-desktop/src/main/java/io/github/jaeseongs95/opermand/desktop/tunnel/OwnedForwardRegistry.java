@@ -2,7 +2,9 @@ package io.github.jaeseongs95.opermand.desktop.tunnel;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,10 +37,12 @@ import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 public final class OwnedForwardRegistry {
 
     private static final Logger LOG = LoggerFactory.getLogger(OwnedForwardRegistry.class);
+    static final int MAX_RETAINED_CLOSED_RECEIPTS = 1024;
 
     private final DesktopFailureClassifier classifier;
     private final Clock clock;
     private final Map<String, SessionForwards> sessions = new ConcurrentHashMap<>();
+    private final Deque<String> closedOrder = new ArrayDeque<>();
 
     private static final class SessionForwards {
         private final Object lock = new Object();
@@ -167,7 +171,28 @@ public final class OwnedForwardRegistry {
         synchronized (ownership.lock) {
             ownership.receipt = receipt;
         }
+        retainOrEvictClosedReceipt(sessionId);
         return receipt;
+    }
+
+    private void retainOrEvictClosedReceipt(String sessionId) {
+        synchronized (closedOrder) {
+            closedOrder.remove(sessionId);
+            closedOrder.addLast(sessionId);
+            while (closedOrder.size() > MAX_RETAINED_CLOSED_RECEIPTS) {
+                String oldest = closedOrder.pollFirst();
+                if (oldest != null && !oldest.equals(sessionId)) {
+                    SessionForwards oldOwnership = sessions.get(oldest);
+                    if (oldOwnership != null) {
+                        synchronized (oldOwnership.lock) {
+                            if (oldOwnership.closed && oldOwnership.handles.isEmpty()) {
+                                sessions.remove(oldest, oldOwnership);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** Tears down every tracked session and returns their receipts. */
@@ -199,9 +224,15 @@ public final class OwnedForwardRegistry {
         if (ownership == null) {
             return;
         }
+        boolean removed = false;
         synchronized (ownership.lock) {
             if (ownership.closed && ownership.handles.isEmpty()) {
-                sessions.remove(sessionId, ownership);
+                removed = sessions.remove(sessionId, ownership);
+            }
+        }
+        if (removed) {
+            synchronized (closedOrder) {
+                closedOrder.remove(sessionId);
             }
         }
     }

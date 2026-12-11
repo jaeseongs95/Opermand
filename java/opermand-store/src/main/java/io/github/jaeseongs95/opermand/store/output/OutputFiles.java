@@ -5,6 +5,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -125,12 +126,14 @@ public class OutputFiles {
         }
     }
 
-    /** Refuses a file that is not a regular file (a folder, a device, a link whose target is missing). A link to a regular file is followed; who may use the file is not asked. */
+    /** Refuses a file that is not a regular non-link file (a folder, a device, a symbolic link, a dangling link, or an NTFS junction). */
     public void requireRegular(Path file) {
         try {
-            vault.requireRegularFile(file);
+            vault.requireRegularNonLink(file);
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
+        } catch (IOException e) {
+            throw failure(e);
         }
     }
 
@@ -155,21 +158,23 @@ public class OutputFiles {
             Set.of(StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING));
     }
 
-    /** Opens a regular file for reading. */
+    /** Opens a regular non-link file for reading without following symbolic links. */
     public FileChannel openRead(Path file) {
         requireRegular(file);
         try {
-            return FileChannel.open(file, StandardOpenOption.READ);
+            return FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException e) {
             throw failure(e);
         }
     }
 
-    /** The size of a regular file. */
+    /** The size of a regular non-link file without following symbolic links. */
     public long sizeOf(Path file) {
         requireRegular(file);
         try {
-            return Files.size(file);
+            return PrivateFileVault.requireNotLinkOrReparse(file).size();
+        } catch (UnsafeStorageException e) {
+            throw unsafe(file, e);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -201,6 +206,8 @@ public class OutputFiles {
     public void delete(Path file) {
         try {
             vault.deleteIfExists(file);
+        } catch (UnsafeStorageException e) {
+            throw unsafe(file, e);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -218,16 +225,19 @@ public class OutputFiles {
         }
     }
 
-    /** The ids of the outputs that have at least one payload file in the folder. */
+    /** The ids of the outputs that have at least one regular non-link payload file in the folder. */
     public Set<OutputId> storedIds() {
         Set<OutputId> ids = new HashSet<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory())) {
             for (Path entry : entries) {
                 Matcher name = STORED_NAME.matcher(entry.getFileName().toString());
                 if (name.matches()) {
+                    vault.requireRegularNonLink(entry);
                     ids.add(new OutputId(name.group(1)));
                 }
             }
+        } catch (UnsafeStorageException e) {
+            throw unsafe(root, e);
         } catch (IOException e) {
             throw failure(e);
         }

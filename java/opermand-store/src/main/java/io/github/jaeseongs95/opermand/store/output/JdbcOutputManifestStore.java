@@ -2,9 +2,15 @@ package io.github.jaeseongs95.opermand.store.output;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.stereotype.Repository;
@@ -38,6 +44,7 @@ import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
 public class JdbcOutputManifestStore implements OutputManifestStore {
 
     private static final String SCOPE = StorageBudgetRowRepository.OUTPUT_SCOPE;
+    private static final int BATCH_CHUNK_SIZE = 500;
 
     private final CommandOutputRowRepository outputs;
     private final CommandOutputFormatRowRepository formats;
@@ -174,7 +181,7 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
 
     @Override
     public List<OutputManifest> expired(Instant now) {
-        return outputs.findByStateNotAndExpiresAtLessThanEqual(OutputState.PENDING, now).stream().map(this::manifest).toList();
+        return manifests(outputs.findByStateNotAndExpiresAtLessThanEqual(OutputState.PENDING, now));
     }
 
     @Override
@@ -192,8 +199,51 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
     }
 
     @Override
+    public Set<OutputId> knownIds(Collection<OutputId> candidates, Instant now) {
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        List<String> keys = candidates.stream().map(OutputId::value).distinct().toList();
+        Set<OutputId> known = new HashSet<>(keys.size() * 2);
+        for (int start = 0; start < keys.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> slice = keys.subList(start, Math.min(start + BATCH_CHUNK_SIZE, keys.size()));
+            for (String existing : outputs.findExistingIds(slice)) {
+                known.add(new OutputId(existing));
+            }
+        }
+        return Set.copyOf(known);
+    }
+
+    @Override
     public List<OutputManifest> inState(OutputState state) {
-        return outputs.findByState(state).stream().map(this::manifest).toList();
+        return manifests(outputs.findByState(state));
+    }
+
+    private List<OutputManifest> manifests(List<CommandOutputRow> rows) {
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        List<String> idsPart = rows.stream().map(CommandOutputRow::id).distinct().toList();
+        Map<String, List<CommandOutputFormatRow>> formatsByOutput = new HashMap<>(rows.size() * 2);
+        Map<String, List<CommandOutputPageRow>> pagesByOutput = new HashMap<>(rows.size() * 2);
+        for (int start = 0; start < idsPart.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> slice = idsPart.subList(start, Math.min(start + BATCH_CHUNK_SIZE, idsPart.size()));
+            for (CommandOutputFormatRow fmt : formats.findByOutputIdIn(slice)) {
+                formatsByOutput.computeIfAbsent(fmt.outputId(), k -> new ArrayList<>()).add(fmt);
+            }
+            for (CommandOutputPageRow page : pages.findByOutputIdInOrderByOutputIdAscFormatAscPageNoAsc(slice)) {
+                pagesByOutput.computeIfAbsent(page.outputId(), k -> new ArrayList<>()).add(page);
+            }
+        }
+        List<OutputManifest> result = new ArrayList<>(rows.size());
+        for (CommandOutputRow row : rows) {
+            result.add(mapper.toManifest(
+                row,
+                formatsByOutput.getOrDefault(row.id(), List.of()),
+                pagesByOutput.getOrDefault(row.id(), List.of())
+            ));
+        }
+        return result;
     }
 
     @Override

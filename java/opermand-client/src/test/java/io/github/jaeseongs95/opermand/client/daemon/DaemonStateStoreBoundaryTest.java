@@ -1,0 +1,387 @@
+package io.github.jaeseongs95.opermand.client.daemon;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.WritableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.CRC32C;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
+import tools.jackson.databind.json.JsonMapper;
+
+class DaemonStateStoreBoundaryTest {
+
+    private static final String OP_ID_A = "a".repeat(48);
+    private static final String OP_ID_B = "b".repeat(48);
+    private static final String OP_KEY_A = "store_boundary_op_key_0001";
+    private static final String SESSION_A = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final SafeFilesystem fs = new SafeFilesystem();
+    private final Clock fixedClock = Clock.fixed(Instant.parse("2026-12-06T08:00:00Z"), ZoneOffset.UTC);
+
+    @Test
+    @DisplayName("closeQuietly attaches cleanup exception as suppressed and ignores null resources")
+    void closeQuietlyHandlesNullAndAttachesSuppressedException() {
+        IOException primary = new IOException("primary-failure");
+        DaemonStateStore.closeQuietly(null, primary);
+        assertThat(primary.getSuppressed()).isEmpty();
+
+        AutoCloseable failingResource = () -> {
+            throw new IOException("cleanup-failure");
+        };
+        DaemonStateStore.closeQuietly(failingResource, primary);
+        assertThat(primary.getSuppressed()).hasSize(1);
+        assertThat(primary.getSuppressed()[0])
+            .isInstanceOf(IOException.class)
+            .extracting(Throwable::getMessage)
+            .isEqualTo("cleanup-failure");
+    }
+
+    @Test
+    @DisplayName("DaemonStateStore validates null/blank/invalid host, session, requestId, operationKey, target, and terminal outcome")
+    void inputValidationBoundaries(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("validation-state");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, fixedClock, fs).orElseThrow()) {
+            assertThatThrownBy(() -> store.registerWatch("prod", null, SESSION_A, OP_ID_A, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported host");
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", null, OP_ID_A, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid sessionId");
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, "bad target!"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid target");
+            assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, null, null, "srv", "COMPLETED", 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid 48-hex requestId");
+            assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID_A, null, "srv", null, 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Terminal outcome is required");
+            assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID_A, null, "srv", "   ", 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Terminal outcome is required");
+            assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID_A, null, "srv", "RUNNING", 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported terminal outcome");
+
+            // Blank optional requestId, operationKey, and target normalize cleanly to null.
+            DaemonStateStore.WatchEntry byKey = store.registerWatch("prod", "codex", SESSION_A, "   ", OP_KEY_A, "   ");
+            assertThat(byKey.requestId()).isNull();
+            assertThat(byKey.operationKey()).isEqualTo(OP_KEY_A);
+            assertThat(byKey.target()).isNull();
+
+            DaemonStateStore.WatchEntry byId = store.registerWatch("prod", "claude-code", SESSION_A, OP_ID_B, "   ", null);
+            assertThat(byId.requestId()).isEqualTo(OP_ID_B);
+            assertThat(byId.operationKey()).isNull();
+            assertThat(byId.target()).isNull();
+
+            // Lowercase terminal outcome normalizes to uppercase.
+            DaemonStateStore.RecordOutcome cancelled = store.recordTerminalNotice(
+                "prod", "codex", SESSION_A, OP_ID_A, null, "srv-1", "cancelled", -1
+            );
+            assertThat(cancelled.inserted()).isTrue();
+            assertThat(cancelled.notice().outcome()).isEqualTo("CANCELLED");
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonStateStore coalesces missing targets, preserves fields on partial updates, and scopes active-watch checks by host")
+    void watchCoalescingPartialUpdateAndPostCloseBoundaries(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("coalesce-state");
+        DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, fixedClock, fs).orElseThrow();
+        try {
+            DaemonStateStore.WatchEntry initial = store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, null);
+            assertThat(initial.target()).isNull();
+
+            // Re-registering with a non-null target populates the missing target on the existing watch.
+            DaemonStateStore.WatchEntry enriched = store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, "srv-enriched");
+            assertThat(enriched.watchId()).isEqualTo(initial.watchId());
+            assertThat(enriched.target()).isEqualTo("srv-enriched");
+
+            // Re-registering with a different target keeps the existing target unchanged.
+            DaemonStateStore.WatchEntry unchanged = store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, "srv-other");
+            assertThat(unchanged).isEqualTo(enriched);
+
+            // updateWatchProgress with null target and null nextStatus preserves existing values.
+            DaemonStateStore.WatchEntry progress = store.updateWatchProgress(initial.watchId(), null, null, null, 4L, (WatchState) null);
+            assertThat(progress).isNotNull();
+            assertThat(progress.target()).isEqualTo("srv-enriched");
+            assertThat(progress.status()).isEqualTo("ACTIVE");
+            assertThat(progress.lastSeenVersion()).isEqualTo(4L);
+            assertThat(store.updateWatchProgress(initial.watchId(), null, null, null, 4L, (String) null).status())
+                .isEqualTo("ACTIVE");
+
+            // Active watch belongs to codex, not claude-code; marking terminal clears active status.
+            assertThat(store.hasActiveWatchesForSession("claude-code", SESSION_A)).isFalse();
+            assertThat(store.hasActiveWatchesForSession("codex", SESSION_A)).isTrue();
+            assertThatThrownBy(() -> store.updateWatchProgress(initial.watchId(), OP_ID_A, null, "srv-enriched", 5L, "INVALID_STATUS"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported watch status");
+            assertThatThrownBy(() -> store.reportWakeResult("any-rcpt", (WakeState) null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported wakeState");
+            assertThatThrownBy(() -> store.reportWakeResult("any-rcpt", WakeState.PENDING, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported wakeState");
+            store.updateWatchProgress(initial.watchId(), OP_ID_A, null, "srv-enriched", 5L, WatchState.TERMINAL_RECORDED);
+            assertThat(store.hasActiveWatchesForSession("codex", SESSION_A)).isFalse();
+        } finally {
+            store.close();
+        }
+
+        // Post-close updateWatchProgress returns null cleanly.
+        assertThat(store.updateWatchProgress("any-id", OP_ID_A, null, "srv", 1L, "ACTIVE")).isNull();
+    }
+
+    @Test
+    @DisplayName("DaemonStateStore selects highest snapshot generation, ignores missing arrays/directory snapshots, handles unknown WAL ops, and preserves corrupt retention timestamps")
+    void snapshotGenerationWalUnknownOpAndCorruptRetentionRecovery(@TempDir Path dir) throws Exception {
+        // 1. Multi-generation snapshot selection (1, 3, 2) + missing watches/notices arrays
+        Path multiGenDir = dir.resolve("multi-gen");
+        fs.ensureOwnerDirectory(multiGenDir);
+        fs.writeAtomicFsync(multiGenDir.resolve("state.1.snap"), "{\"schemaVersion\":1,\"generation\":1,\"nextSeq\":2}\n");
+        fs.writeAtomicFsync(multiGenDir.resolve("state.3.snap"), "{\"schemaVersion\":1,\"generation\":3,\"nextSeq\":12}\n");
+        fs.writeAtomicFsync(multiGenDir.resolve("state.2.snap"), "{\"schemaVersion\":1,\"generation\":2,\"nextSeq\":7}\n");
+        fs.writeAtomicFsync(multiGenDir.resolve("unrelated.txt"), "ignore\n");
+
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(multiGenDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(store.currentSeq()).isEqualTo(12L);
+            assertThat(store.activeWatches()).isEmpty();
+        }
+
+        // 2. Directory occupying latest state.4.snap is skipped by isSafeRegularFile check
+        Path dirSnapState = dir.resolve("dir-snap");
+        fs.ensureOwnerDirectory(dirSnapState);
+        Files.createDirectories(dirSnapState.resolve("state.4.snap"));
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(dirSnapState, json, fixedClock, fs).orElseThrow()) {
+            assertThat(store.currentSeq()).isZero();
+        }
+
+        // 3. WAL with unknown op (valid CRC32C) + valid watch record + oversized length header (>256 KiB)
+        Path unknownOpDir = dir.resolve("wal-unknown-op");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(unknownOpDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(store.currentSeq()).isZero();
+        }
+        Path wal1 = unknownOpDir.resolve("state.1.wal");
+        byte[] unknownRecord = "{\"op\":\"FUTURE_OP\",\"payload\":{\"ignored\":true}}".getBytes(StandardCharsets.UTF_8);
+        byte[] watchRecord = ("""
+            {"op":"UPSERT_WATCH","payload":{"watchId":"w-1","routeName":"prod","host":"codex","sessionId":"%s","requestId":"%s","operationKey":null,"target":"srv-1","lastSeenVersion":1,"status":"ACTIVE","createdAt":"2026-12-06T08:00:00Z","updatedAt":"2026-12-06T08:00:00Z","expiresAt":"2026-12-07T08:00:00Z"}}
+            """.formatted(SESSION_A, OP_ID_A).trim()).getBytes(StandardCharsets.UTF_8);
+        try (FileChannel ch = FileChannel.open(wal1, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            writeWalFrame(ch, unknownRecord);
+            writeWalFrame(ch, watchRecord);
+            ByteBuffer oversizedHeader = ByteBuffer.allocate(8).putInt(262_145).putInt(0).flip();
+            while (oversizedHeader.hasRemaining()) {
+                ch.write(oversizedHeader);
+            }
+            ch.force(true);
+        }
+        try (DaemonStateStore recovered = DaemonStateStore.tryOpen(unknownOpDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(recovered.activeWatches()).hasSize(1);
+            assertThat(recovered.activeWatches().getFirst().requestId()).isEqualTo(OP_ID_A);
+        }
+
+        // 4. Snapshot with blank wakeLeaseUntil, exhausted DISPATCHING attempts (4), and corrupt ackedAt/updatedAt
+        Path corruptRetentionDir = dir.resolve("corrupt-retention");
+        fs.ensureOwnerDirectory(corruptRetentionDir);
+        fs.writeAtomicFsync(corruptRetentionDir.resolve("state.1.snap"), """
+            {
+              "schemaVersion": 1,
+              "generation": 1,
+              "nextSeq": 3,
+              "watches": [
+                {
+                  "watchId": "w-term-bad-ts", "routeName": "prod", "host": "codex", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv-1", "lastSeenVersion": 2,
+                  "status": "TERMINAL_RECORDED", "createdAt": "2026-12-01T00:00:00Z",
+                  "updatedAt": "not-an-instant", "expiresAt": "2026-12-07T00:00:00Z"
+                }
+              ],
+              "notices": [
+                {
+                  "seq": 1, "receipt": "11111111-1111-4111-8111-111111111111", "claim": "c1",
+                  "routeName": "prod", "host": "antigravity", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv-1",
+                  "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
+                  "createdAt": "2026-12-01T00:00:00Z", "wakeState": "REQUESTED",
+                  "wakeLeaseUntil": null, "wakeAttempts": 1, "wakeReason": "OK", "ackedAt": "not-an-instant"
+                },
+                {
+                  "seq": 2, "receipt": "22222222-2222-4222-8222-222222222222", "claim": "c2",
+                  "routeName": "prod", "host": "antigravity", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv-1",
+                  "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
+                  "createdAt": "2026-12-06T07:00:00Z", "wakeState": "DISPATCHING",
+                  "wakeLeaseUntil": "   ", "wakeAttempts": 1, "wakeReason": null, "ackedAt": null
+                },
+                {
+                  "seq": 3, "receipt": "33333333-3333-4333-8333-333333333333", "claim": "c3",
+                  "routeName": "prod", "host": "codex", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv-1",
+                  "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
+                  "createdAt": "2026-12-06T07:00:00Z", "wakeState": "DISPATCHING",
+                  "wakeLeaseUntil": "2026-12-06T09:00:00Z", "wakeAttempts": 4, "wakeReason": null, "ackedAt": null
+                }
+              ]
+            }
+            """.formatted(SESSION_A, OP_ID_A, SESSION_A, OP_ID_A, SESSION_A, OP_ID_B, SESSION_A, "c".repeat(48)));
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(corruptRetentionDir, json, fixedClock, fs).orElseThrow()) {
+            // Blank wakeLeaseUntil is treated as expired and reclaimed immediately.
+            assertThat(store.claimNextWake("antigravity", 5_000L, 0L))
+                .isPresent()
+                .get()
+                .extracting(DaemonStateStore.NoticeEntry::receipt)
+                .isEqualTo("22222222-2222-4222-8222-222222222222");
+
+            // Exhausted codex notice (wakeAttempts=4) is never claimed even with short waitMs.
+            assertThat(store.claimNextWake("codex", 5_000L, 30L)).isEmpty();
+
+            // Compaction handles unparseable ackedAt/updatedAt safely via fallback without throwing.
+            store.compactNow();
+            assertThat(Files.isRegularFile(corruptRetentionDir.resolve("state.2.snap"))).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("DaemonStateStore attaches truncate rollback failure as suppressed, guards null walChannel, and releases daemon.lock when walChannel.close() fails")
+    void walChannelWriteRollbackRotationAndCloseFailures(@TempDir Path dir) throws Exception {
+        // 1. Simultaneous write() + truncate() failure attaches rollback IOException as suppressed, and null walChannel throws IllegalStateException
+        Path rollbackDir = dir.resolve("wal-rollback-suppressed");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(rollbackDir, json, fixedClock, fs).orElseThrow()) {
+            AtomicReference<FileChannel> realWalRef = new AtomicReference<>();
+            store.wrapWalChannelForTest(ch -> {
+                realWalRef.set(ch);
+                return new FaultInjectingFileChannel(ch, true, true, false);
+            });
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, "srv-1"))
+                .isInstanceOf(UncheckedIOException.class)
+                .satisfies(ex -> {
+                    assertThat(ex.getCause()).isInstanceOf(IOException.class);
+                    assertThat(ex.getCause().getSuppressed()).hasSize(1);
+                    assertThat(ex.getCause().getSuppressed()[0])
+                        .extracting(Throwable::getMessage)
+                        .isEqualTo("simulated-truncate-error");
+                });
+
+            // Null walChannel is rejected with IllegalStateException instead of NPE
+            store.wrapWalChannelForTest(ch -> null);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, "srv-1"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("closed");
+
+            // Restore real WAL channel so try-with-resources close succeeds cleanly
+            store.wrapWalChannelForTest(ch -> realWalRef.get());
+        }
+
+        // 2. walChannel.close() failure during compactNow() wraps in UncheckedIOException
+        Path rotateFailDir = dir.resolve("wal-rotate-fail");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(rotateFailDir, json, fixedClock, fs).orElseThrow()) {
+            store.wrapWalChannelForTest(ch -> new FaultInjectingFileChannel(ch, false, false, true));
+            assertThatThrownBy(store::compactNow)
+                .isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("Failed rotating daemon WAL generation");
+        }
+
+        // 3. walChannel.close() failure during close() propagates IOException AND still releases daemon.lock
+        Path closeFailDir = dir.resolve("wal-close-fail");
+        DaemonStateStore store = DaemonStateStore.tryOpen(closeFailDir, json, fixedClock, fs).orElseThrow();
+        store.wrapWalChannelForTest(ch -> new FaultInjectingFileChannel(ch, false, false, true));
+        assertThatThrownBy(store::close)
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("simulated-close-error");
+
+        // Lock must have been released despite WAL close error -> reopening in same JVM succeeds immediately
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(closeFailDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(reopened.currentSeq()).isZero();
+        }
+    }
+
+    private static void writeWalFrame(FileChannel ch, byte[] body) throws IOException {
+        CRC32C crc = new CRC32C();
+        crc.update(body);
+        ByteBuffer buf = ByteBuffer.allocate(8 + body.length)
+            .putInt(body.length)
+            .putInt((int) crc.getValue())
+            .put(body)
+            .flip();
+        while (buf.hasRemaining()) {
+            ch.write(buf);
+        }
+    }
+
+    private static final class FaultInjectingFileChannel extends FileChannel {
+        private final FileChannel delegate;
+        private final boolean failWrite;
+        private final boolean failTruncate;
+        private final boolean failClose;
+
+        FaultInjectingFileChannel(FileChannel delegate, boolean failWrite, boolean failTruncate, boolean failClose) {
+            this.delegate = delegate;
+            this.failWrite = failWrite;
+            this.failTruncate = failTruncate;
+            this.failClose = failClose;
+        }
+
+        @Override public int read(ByteBuffer dst) throws IOException { return delegate.read(dst); }
+        @Override public long read(ByteBuffer[] dsts, int offset, int length) throws IOException { return delegate.read(dsts, offset, length); }
+        @Override public int read(ByteBuffer dst, long position) throws IOException { return delegate.read(dst, position); }
+
+        @Override
+        public int write(ByteBuffer src) throws IOException {
+            if (failWrite) {
+                throw new IOException("simulated-write-error");
+            }
+            return delegate.write(src);
+        }
+
+        @Override public long write(ByteBuffer[] srcs, int offset, int length) throws IOException { return delegate.write(srcs, offset, length); }
+        @Override public int write(ByteBuffer src, long position) throws IOException { return delegate.write(src, position); }
+        @Override public long position() throws IOException { return delegate.position(); }
+        @Override public FileChannel position(long newPosition) throws IOException { delegate.position(newPosition); return this; }
+        @Override public long size() throws IOException { return delegate.size(); }
+
+        @Override
+        public FileChannel truncate(long size) throws IOException {
+            if (failTruncate) {
+                throw new IOException("simulated-truncate-error");
+            }
+            delegate.truncate(size);
+            return this;
+        }
+
+        @Override public void force(boolean metaData) throws IOException { delegate.force(metaData); }
+        @Override public long transferTo(long position, long count, WritableByteChannel target) throws IOException { return delegate.transferTo(position, count, target); }
+        @Override public long transferFrom(ReadableByteChannel src, long position, long count) throws IOException { return delegate.transferFrom(src, position, count); }
+        @Override public MappedByteBuffer map(MapMode mode, long position, long size) throws IOException { return delegate.map(mode, position, size); }
+        @Override public FileLock lock(long position, long size, boolean shared) throws IOException { return delegate.lock(position, size, shared); }
+        @Override public FileLock tryLock(long position, long size, boolean shared) throws IOException { return delegate.tryLock(position, size, shared); }
+
+        @Override
+        protected void implCloseChannel() throws IOException {
+            delegate.close();
+            if (failClose) {
+                throw new IOException("simulated-close-error");
+            }
+        }
+    }
+}

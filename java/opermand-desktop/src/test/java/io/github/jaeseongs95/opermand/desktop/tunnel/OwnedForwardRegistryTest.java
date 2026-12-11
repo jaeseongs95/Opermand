@@ -239,6 +239,38 @@ class OwnedForwardRegistryTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
     }
 
+    @Test
+    @DisplayName("evicts oldest closed teardown receipts beyond retention bound while preserving newest closed tombstones")
+    void evictsOldestClosedReceiptsBeyondRetentionLimitAndHandlesOpenForget() {
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
+        int total = OwnedForwardRegistry.MAX_RETAINED_CLOSED_RECEIPTS + 5;
+        for (int i = 0; i < total; i++) {
+            TeardownReceipt receipt = registry.teardownSession("evict-" + i, true);
+            assertThat(receipt.status()).isEqualTo(TeardownStatus.CLEAN);
+            assertThat(receipt.releaseSent()).isTrue();
+        }
+
+        // Most recently closed session still retains its idempotent receipt and rejects late forwards.
+        String newest = "evict-" + (total - 1);
+        TeardownReceipt retained = registry.teardownSession(newest, false);
+        assertThat(retained.releaseSent()).isTrue();
+        AtomicInteger lateReleases = new AtomicInteger();
+        assertThatThrownBy(() -> registry.register(newest, handle(43001, CleanupState.COMPLETE, lateReleases)))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertThat(lateReleases.get()).isEqualTo(1);
+
+        // Oldest closed session was evicted to keep memory bounded, so tearing it down again produces a fresh receipt.
+        TeardownReceipt evictedRecreated = registry.teardownSession("evict-0", false);
+        assertThat(evictedRecreated.status()).isEqualTo(TeardownStatus.CLEAN);
+        assertThat(evictedRecreated.releaseSent()).isFalse();
+
+        // Explicitly forgetting a closed session removes its tombstone; forgetting again is a no-op.
+        registry.forgetSession(newest);
+        registry.forgetSession(newest);
+        assertThat(registry.teardownSession(newest, false).releaseSent()).isFalse();
+    }
+
     private static ForwardRequest forwardRequest() {
         RemoteTarget target = new RemoteTarget(new TargetId("linux"), REV, new ProfileAlias("write"), AccessMode.READ_WRITE);
         return new ForwardRequest(target, "127.0.0.1", 5900, new ExecutionLimits(Duration.ofSeconds(5), Duration.ofSeconds(2), ExecutionLimits.DEFAULT_OUTPUT_PER_STREAM));

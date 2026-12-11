@@ -79,6 +79,20 @@ class UseCaseWiring {
     }
 
     @Bean
+    io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource concurrencyLimitsSource(
+        ConcurrencyLimits limits,
+        org.springframework.beans.factory.ObjectProvider<io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets> configuredTargetsProvider
+    ) {
+        io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets configuredTargets = configuredTargetsProvider.getIfAvailable();
+        if (configuredTargets == null) {
+            return () -> limits;
+        }
+        return () -> io.github.jaeseongs95.opermand.app.capacity.CapacityService.mergeTargetOverrides(
+            limits, configuredTargets.entries()
+        );
+    }
+
+    @Bean
     AdmissionLimits admissionLimits() {
         return AdmissionLimits.defaults();
     }

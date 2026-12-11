@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.app.artifact;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
@@ -10,6 +11,8 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactState;
 
 /**
  * The metadata and the budget of the artifacts (2.x {@code artifacts.mjs}, manifest files {@code <id>.json}). The bytes are {@link ArtifactPayloadStore}'s: the
@@ -54,11 +57,20 @@ public interface ArtifactRegistry {
 
     Optional<ArtifactRecord> findStaged(ArtifactUuid publicUuid);
 
+    /** Synthetic non-null scope owner stored in {@code artifact.owner_id} when a keyed direct transfer has no caller owner. */
+    OwnerId ANONYMOUS_TRANSFER_KEY_OWNER = new OwnerId(":transfer-anonymous:");
+
     /**
      * The staged file of an owner and operation key: the retry of a begin that must answer with the same public UUID. {@code Optional} here has the one
      * meaning "no staged file for this owner and key".
      */
     Optional<ArtifactRecord> findStagedByKey(OwnerId owner, String operationKey);
+
+    /** Finds a direct transfer or keyed artifact by owner and idempotency key, supporting anonymous keyed transfers. */
+    default Optional<ArtifactRecord> findTransferByKey(OwnerId owner, RequestKey operationKey) {
+        Objects.requireNonNull(operationKey, "operationKey");
+        return findStagedByKey(owner != null ? owner : ANONYMOUS_TRANSFER_KEY_OWNER, operationKey.value());
+    }
 
     /** Every artifact that can hold bytes: all states except {@code CONSUMED} (a consumed row keeps its metadata only). The start-up check compares them with the files. */
     List<ArtifactRecord> holding();
@@ -67,6 +79,11 @@ public interface ArtifactRegistry {
     List<ChunkDigest> chunks(ArtifactId id);
 
     ArtifactBudget budget();
+
+    /** Returns {@code true} while any staged upload or download transfer is actively staging or consuming. */
+    default boolean hasActiveTransfers() {
+        return holding().stream().anyMatch(r -> r.state() == ArtifactState.STAGING || r.state() == ArtifactState.CONSUMING);
+    }
 
     /** Releasable artifacts whose expiry is not after {@code now}; pinned ones are never listed, and neither are rows in {@code DELETING} (see {@link #deleting()}). */
     List<ArtifactRecord> expired(Instant now);

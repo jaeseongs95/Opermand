@@ -41,6 +41,6 @@ final class ConnectAttempt {
             }
         }
         // Every hop logged in and the connection still failed: the last step (the session of the target) did not finish.
-        return new ConnectFailure(ConnectFailureCause.UNREACHABLE, hops.get(hops.size() - 1).alias());
+        return new ConnectFailure(ConnectFailureCause.UNREACHABLE, hops.getLast().alias());
     }
 }

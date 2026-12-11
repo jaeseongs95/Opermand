@@ -159,4 +159,27 @@ class VendorRedactorRulesTest {
 
         assertThat(redactor.redact(BEGIN + body + END).value()).isEqualTo("[REDACTED:pem-private-key:" + (27 + 6 + 25) + "]");
     }
+
+    @Test
+    @DisplayName("EntropyRule computes Shannon entropy over non-ASCII BMP, mixed ASCII-Unicode, and supplementary plane code points")
+    void shannonEntropyHandlesNonAsciiBmpMixedAndSupplementaryUnicode() {
+        EntropyRule rule = new EntropyRule(VendorOutputRedactor.DEFAULT_ENTROPY_THRESHOLD);
+
+        // Two distinct BMP non-ASCII characters repeated equally -> 1.0 bit per character.
+        assertThat(rule.shannonEntropy("\u00E9\u00F6".repeat(10))).isCloseTo(1.0, within(1e-12));
+
+        // Twenty distinct BMP non-ASCII Greek lowercase letters -> log2(20).
+        StringBuilder twentyGreek = new StringBuilder(20);
+        for (int i = 0; i < 20; i++) {
+            twentyGreek.append((char) ('\u03B1' + i));
+        }
+        assertThat(rule.shannonEntropy(twentyGreek.toString())).isCloseTo(Math.log(20) / Math.log(2), within(1e-12));
+
+        // Mixed ASCII prefix followed by non-ASCII character triggers Unicode fallback and preserves full-string counts.
+        String mixed = "abcdefghij" + "klmnopqrs\u00E9";
+        assertThat(rule.shannonEntropy(mixed)).isCloseTo(Math.log(20) / Math.log(2), within(1e-12));
+
+        // Ten supplementary-plane emoji (20 UTF-16 code units, 1 unique code point with count 10 -> p = 10/20 = 0.5 -> 0.5 bits).
+        assertThat(rule.shannonEntropy("\uD83D\uDE00".repeat(10))).isCloseTo(0.5, within(1e-12));
+    }
 }

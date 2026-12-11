@@ -58,7 +58,7 @@ class AttachmentKeyringTest {
         String shortKeyB64 = Base64.getEncoder().encodeToString(new byte[16]);
 
         Path withComments = dir.resolve("comments.keys");
-        Files.writeString(withComments, "\n# PAT1-KEYRING v1\n# comment line\n\nk-1 ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n", StandardCharsets.UTF_8);
+        writePrivateString(storages, withComments, "\n# PAT1-KEYRING v1\n# comment line\n\nk-1 ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n");
         AttachmentKeyring ok = new AttachmentKeyring(withComments, storages, new SecureRandom(), CLOCK);
         assertThat(ok.activeKey().keyId()).isEqualTo("k-1");
 
@@ -73,9 +73,15 @@ class AttachmentKeyringTest {
         };
         for (int i = 0; i < badContents.length; i++) {
             Path bad = dir.resolve("bad-" + i + ".keys");
-            Files.writeString(bad, badContents[i], StandardCharsets.UTF_8);
+            writePrivateString(storages, bad, badContents[i]);
             AttachmentKeyring ring = new AttachmentKeyring(bad, storages, new SecureRandom(), CLOCK);
             assertThatThrownBy(ring::activeKey).as("case %d", i).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    private static void writePrivateString(PrivateStorages storages, Path path, String content) throws IOException {
+        try (var ch = storages.open(path, java.util.Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
+            ch.write(java.nio.ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8)));
         }
     }
 }

@@ -2,6 +2,9 @@ import { getLang } from './i18n.js';
 
 const state = {
   csrfToken: null,
+  sessionSeq: 0,
+  inFlightProbe: null,
+  inFlightProbeSeq: -1,
 };
 
 export function setCsrfToken(token) {
@@ -12,7 +15,39 @@ export function getCsrfToken() {
   return state.csrfToken;
 }
 
-export async function apiRequest(path, { method = 'GET', body = undefined, headers = {}, _retriedCsrf = false } = {}) {
+export function getSessionSeq() {
+  return state.sessionSeq;
+}
+
+export function invalidateSessionState() {
+  state.sessionSeq += 1;
+  state.csrfToken = null;
+  state.inFlightProbe = null;
+  state.inFlightProbeSeq = -1;
+  return state.sessionSeq;
+}
+
+export function isAbortError(err) {
+  return Boolean(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+}
+
+export function createLinkedAbortController(parentSignal) {
+  const controller = new AbortController();
+  if (!parentSignal) {
+    return { controller, signal: controller.signal, dispose: () => {} };
+  }
+  if (parentSignal.aborted) {
+    controller.abort(parentSignal.reason);
+    return { controller, signal: controller.signal, dispose: () => {} };
+  }
+  const onParentAbort = () => controller.abort(parentSignal.reason);
+  parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  const dispose = () => parentSignal.removeEventListener('abort', onParentAbort);
+  controller.signal.addEventListener('abort', dispose, { once: true });
+  return { controller, signal: controller.signal, dispose };
+}
+
+export async function apiRequest(path, { method = 'GET', body = undefined, headers = {}, signal = undefined, keepalive = false, _retriedCsrf = false } = {}) {
   const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };
   if (!reqHeaders['Accept-Language']) {
@@ -38,6 +73,8 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
     credentials: 'same-origin',
     headers: reqHeaders,
     body: payload,
+    signal,
+    ...(keepalive ? { keepalive: true } : {}),
   });
 
   const contentType = response.headers.get('content-type') || '';
@@ -46,11 +83,16 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
 
   if (!response.ok) {
     const code = parsed?.code || parsed?.title || `HTTP_${response.status}`;
-    if (isMutation && !_retriedCsrf && response.status === 403 && code === 'CSRF_REJECTED') {
-      const refreshed = await probeSession().catch(() => null);
+    if (isMutation && !_retriedCsrf && !signal?.aborted && response.status === 403 && code === 'CSRF_REJECTED') {
+      const refreshed = await probeSession({ force: true }).catch(() => null);
+      if (signal?.aborted) {
+        const abortErr = new Error('The operation was aborted.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       if (refreshed?.authenticated && refreshed?.csrfToken && refreshed.csrfToken !== sentCsrf) {
         const retryHeaders = { ...headers, 'X-CSRF-TOKEN': refreshed.csrfToken };
-        return apiRequest(path, { method: upperMethod, body, headers: retryHeaders, _retriedCsrf: true });
+        return apiRequest(path, { method: upperMethod, body, headers: retryHeaders, signal, _retriedCsrf: true });
       }
       if (refreshed && refreshed.authenticated === false) {
         const unauthErr = new Error('UNAUTHENTICATED');
@@ -78,10 +120,38 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
   return parsed;
 }
 
-export async function probeSession() {
-  const session = await apiRequest('/api/session');
-  setCsrfToken(session?.csrfToken ?? null);
-  return session;
+export function probeSession({ force = false } = {}) {
+  if (!force && state.inFlightProbe && state.inFlightProbeSeq === state.sessionSeq) {
+    return state.inFlightProbe;
+  }
+  const mySeq = state.sessionSeq;
+  const req = apiRequest('/api/session')
+    .then(session => {
+      if (mySeq === state.sessionSeq) {
+        setCsrfToken(session?.csrfToken ?? null);
+      }
+      return session;
+    })
+    .finally(() => {
+      if (state.inFlightProbe === req) {
+        state.inFlightProbe = null;
+        state.inFlightProbeSeq = -1;
+      }
+    });
+  state.inFlightProbe = req;
+  state.inFlightProbeSeq = mySeq;
+  return req;
+}
+
+export async function reauthWithToken(token) {
+  const res = await apiRequest('/api/session/reauth', { method: 'POST', body: { token } });
+  if (res?.csrfToken) {
+    state.sessionSeq += 1;
+    state.inFlightProbe = null;
+    state.inFlightProbeSeq = -1;
+    setCsrfToken(res.csrfToken);
+  }
+  return res;
 }
 
 export async function submitTokenLogin(token) {
@@ -94,6 +164,9 @@ export async function submitTokenLogin(token) {
     redirect: 'manual',
   });
   if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400) || response.ok) {
+    state.sessionSeq += 1;
+    state.inFlightProbe = null;
+    state.inFlightProbeSeq = -1;
     return { ok: true };
   }
   const problem = await response.json().catch(() => null);
@@ -109,12 +182,13 @@ export async function signOut() {
   if (state.csrfToken) {
     headers['X-CSRF-TOKEN'] = state.csrfToken;
   }
+  invalidateSessionState();
   const response = await fetch('/logout', {
     method: 'POST',
     credentials: 'same-origin',
     headers,
     redirect: 'manual',
   });
-  setCsrfToken(null);
+  state.csrfToken = null;
   return response;
 }

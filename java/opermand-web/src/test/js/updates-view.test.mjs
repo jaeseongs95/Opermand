@@ -182,3 +182,137 @@ test('renderUpdatesView explains unsupported self-update environments, blocks un
   assert.equal(errNotified, true);
   assert.equal(root.queryAll(n => (n.textContent || '').includes('Version unavailable')).length > 0, true);
 });
+
+test('renderUpdatesView ignores stale out-of-order version responses and errors after manual refresh', async () => {
+  let resolveSlowInitial;
+  const updates = [];
+  globalThis.fetch = async url => {
+    if (url === '/api/version') {
+      return new Promise(resolve => {
+        resolveSlowInitial = resolve;
+      });
+    }
+    if (url === '/api/version?refresh=1') {
+      return jsonResponse({
+        currentVersion: '4.3.4',
+        latestVersion: '4.5.0',
+        updateAvailable: true,
+        status: 'update_available',
+        releaseUrl: 'https://github.com/jaeseongs95/Opermand/releases/tag/v4.5.0',
+        checkedAt: '2026-12-07T12:00:00Z',
+        selfUpdateSupported: true,
+        selfUpdateReason: null,
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  const initialRender = renderUpdatesView(root, { onVersionUpdated: v => updates.push(v) });
+  await new Promise(r => setTimeout(r, 5));
+
+  // Trigger manual refresh before the slow initial cached fetch settles
+  const checkBtn = root.queryAll(n => n.id === 'updates-check-btn')[0];
+  assert.ok(checkBtn);
+  await checkBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(updates.at(-1)?.latestVersion, '4.5.0');
+  assert.equal(root.queryAll(n => n.id === 'updates-apply-btn').length, 1);
+
+  // Now the stale initial response resolves with older "up_to_date" data -> must be ignored
+  resolveSlowInitial(jsonResponse({
+    currentVersion: '4.3.4',
+    latestVersion: '4.3.4',
+    updateAvailable: false,
+    status: 'up_to_date',
+    checkedAt: '2026-12-07T11:00:00Z',
+    selfUpdateSupported: true,
+  }));
+  await initialRender;
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(updates.at(-1)?.latestVersion, '4.5.0', 'Stale initial response must not overwrite newer onVersionUpdated');
+  assert.equal(root.queryAll(n => n.id === 'updates-apply-btn').length, 1, 'Stale initial response must not remove apply button');
+});
+
+test('renderUpdatesView detects version rollback after restart downtime and surfaces rollback error instead of success', async () => {
+  let versionCalls = 0;
+  let sessionCalls = 0;
+  let cleanupFn = null;
+  const origSetInterval = globalThis.setInterval;
+  const scheduled = [];
+  globalThis.setInterval = fn => {
+    scheduled.push(fn);
+    return scheduled.length;
+  };
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url.startsWith('/api/version') && (opts.method || 'GET') === 'GET') {
+        versionCalls += 1;
+        return jsonResponse({
+          currentVersion: '4.3.4',
+          latestVersion: '4.4.0',
+          updateAvailable: true,
+          status: 'update_available',
+          checkedAt: '2026-12-07T12:00:00Z',
+          selfUpdateSupported: true,
+        });
+      }
+      if (url === '/api/version/update') {
+        return jsonResponse({ status: 'RESTARTING', fromVersion: '4.3.4', toVersion: '4.4.0', restartScheduled: true });
+      }
+      if (url === '/api/session') {
+        sessionCalls += 1;
+        if (sessionCalls === 1) throw new Error('Connection refused while restarting');
+        return jsonResponse({ mode: 'token', authenticated: true });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const root = new FakeElement('div');
+    await renderUpdatesView(root, { registerCleanup: fn => { cleanupFn = fn; }, isStale: () => false });
+    const applyBtn = root.queryAll(n => n.id === 'updates-apply-btn')[0];
+    await applyBtn.click();
+    await applyBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+
+    assert.equal(scheduled.length, 1);
+    await scheduled[0](); // Poll 1: downtime error
+    await scheduled[0](); // Poll 2: comes back up still on 4.3.4 -> rollback error
+
+    const alerts = root.queryAll(n => n.getAttribute('role') === 'alert').map(n => n.textContent);
+    assert.ok(alerts.some(t => t.includes('4.3.4') && t.includes('4.4.0')));
+    assert.equal(alerts.some(t => t.includes('restarted cleanly')), false);
+    assert.ok(versionCalls >= 2);
+  } finally {
+    cleanupFn?.();
+    globalThis.setInterval = origSetInterval;
+  }
+});
+
+test('renderUpdatesView propagates route AbortSignal and cancels in-flight version fetch on route leave', async () => {
+  let capturedSignal = null;
+  const routeController = new AbortController();
+  globalThis.fetch = async (url, opts = {}) => {
+    capturedSignal = opts.signal;
+    return new Promise((_, reject) => {
+      opts.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  const root = new FakeElement('div');
+  const pending = renderUpdatesView(root, {
+    registerCleanup: () => {},
+    isStale: () => routeController.signal.aborted,
+    signal: routeController.signal,
+  });
+  await new Promise(r => setTimeout(r, 5));
+  assert.ok(capturedSignal && !capturedSignal.aborted);
+  routeController.abort();
+  await pending;
+  assert.equal(capturedSignal.aborted, true);
+  assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+});

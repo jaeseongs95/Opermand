@@ -1,0 +1,730 @@
+package io.github.jaeseongs95.opermand.store.oauth;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import org.springframework.jdbc.core.PreparedStatementCallback;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRepository;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthAuthCodeId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
+import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Portable 7-DBMS JDBC implementation of {@link OAuthRepository}.
+ * Owns no transaction or savepoint boundaries ({@code A-TX-BOUNDARY}).
+ */
+@Repository
+public class JdbcOAuthRepository implements OAuthRepository {
+
+    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
+    };
+
+    private static final String FIND_VERIFY_ONLY_KEYS_READY_TO_RETIRE_SQL = """
+        SELECT key_id
+        FROM oauth_signing_key
+        WHERE key_state = 'VERIFY_ONLY'
+          AND retire_requested_at IS NOT NULL
+          AND retire_requested_at <= :before
+        ORDER BY key_id ASC
+        """;
+
+    private static final String FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL = """
+        SELECT r.token_hash
+        FROM oauth_refresh_token r
+        JOIN oauth_token_family f ON f.family_id = r.family_id
+        WHERE (f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff)
+           OR (f.expires_at <= :cutoff)
+           OR (r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff)
+        ORDER BY r.token_hash ASC
+        """;
+
+    private static final String FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL = """
+        SELECT f.family_id
+        FROM oauth_token_family f
+        WHERE ((f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff) OR f.expires_at <= :cutoff)
+          AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
+        ORDER BY f.family_id ASC
+        """;
+
+    private static final String FIND_PRUNABLE_AUTH_CODE_IDS_SQL = """
+        SELECT id
+        FROM oauth_auth_code
+        WHERE (expires_at IS NOT NULL AND expires_at <= :cutoff)
+           OR (expires_at IS NULL AND handoff_expires_at <= :cutoff)
+        ORDER BY id ASC
+        """;
+
+    private static final String FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL = """
+        SELECT c.client_id
+        FROM oauth_client c
+        WHERE c.reg_kind = 'DCR'
+          AND c.created_at <= :before
+          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id)
+          AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id)
+        ORDER BY c.client_id ASC
+        """;
+
+    private final NamedParameterJdbcTemplate jdbc;
+    private final UtcTimestamps timestamps;
+    private final JsonMapper jsonMapper;
+
+    public JdbcOAuthRepository(
+        NamedParameterJdbcTemplate jdbc,
+        UtcTimestamps timestamps,
+        JsonMapper jsonMapper
+    ) {
+        this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
+        this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
+        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+    }
+
+    // ---- Signing keys ----
+
+    @Override
+    public List<SigningKeyRow> listSigningKeys() {
+        return jdbc.query(
+            "SELECT key_id, public_key, key_state, created_at, retire_requested_at, retired_at "
+                + "FROM oauth_signing_key ORDER BY created_at DESC, key_id ASC",
+            this::mapSigningKey
+        );
+    }
+
+    @Override
+    public Optional<SigningKeyRow> findSigningKey(OAuthKeyId keyId) {
+        List<SigningKeyRow> rows = jdbc.query(
+            "SELECT key_id, public_key, key_state, created_at, retire_requested_at, retired_at "
+                + "FROM oauth_signing_key WHERE key_id = :keyId",
+            new MapSqlParameterSource("keyId", keyId.value()),
+            this::mapSigningKey
+        );
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public void insertSigningKey(SigningKeyRow row) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+            .addValue("keyId", row.keyId().value())
+            .addValue("publicKey", row.publicKeyBase64Url())
+            .addValue("keyState", row.state().name())
+            .addValue("activeFlag", row.state() == OAuthKeyState.ACTIVE ? 1 : null)
+            .addValue("createdAt", timestamps.write(row.createdAt()))
+            .addValue("retireRequestedAt", writeNullable(row.retireRequestedAt()))
+            .addValue("retiredAt", writeNullable(row.retiredAt()));
+        jdbc.update(
+            "INSERT INTO oauth_signing_key (key_id, public_key, key_state, active_flag, created_at, retire_requested_at, retired_at) "
+                + "VALUES (:keyId, :publicKey, :keyState, :activeFlag, :createdAt, :retireRequestedAt, :retiredAt)",
+            params
+        );
+    }
+
+    @Override
+    public int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) {
+        return jdbc.update(
+            "UPDATE oauth_signing_key SET key_state = 'VERIFY_ONLY', active_flag = NULL, retire_requested_at = :now "
+                + "WHERE key_id = :keyId AND key_state = 'ACTIVE'",
+            new MapSqlParameterSource()
+                .addValue("keyId", keyId.value())
+                .addValue("now", timestamps.write(retireRequestedAt))
+        );
+    }
+
+    @Override
+    public int markSigningKeyRetired(OAuthKeyId keyId, Instant retiredAt) {
+        return jdbc.update(
+            "UPDATE oauth_signing_key SET key_state = 'RETIRED', active_flag = NULL, retired_at = :now "
+                + "WHERE key_id = :keyId AND key_state = 'VERIFY_ONLY'",
+            new MapSqlParameterSource()
+                .addValue("keyId", keyId.value())
+                .addValue("now", timestamps.write(retiredAt))
+        );
+    }
+
+    @Override
+    public int markSigningKeyForceRetired(OAuthKeyId keyId, Instant retiredAt) {
+        return jdbc.update(
+            "UPDATE oauth_signing_key SET key_state = 'RETIRED', active_flag = NULL, "
+                + "retire_requested_at = COALESCE(retire_requested_at, :now), retired_at = :now "
+                + "WHERE key_id = :keyId AND key_state <> 'RETIRED'",
+            new MapSqlParameterSource()
+                .addValue("keyId", keyId.value())
+                .addValue("now", timestamps.write(retiredAt))
+        );
+    }
+
+    @Override
+    public List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant retireRequestedBefore, int limit) {
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_VERIFY_ONLY_KEYS_READY_TO_RETIRE_SQL,
+            new MapSqlParameterSource("before", timestamps.write(retireRequestedBefore)),
+            readLimited(limit, (rs, i) -> new OAuthKeyId(rs.getString("key_id")))
+        ));
+    }
+
+    // ---- Clients ----
+
+    @Override
+    public List<ClientRow> listClients() {
+        return jdbc.query(
+            "SELECT client_id, secret_hash, client_name, redirect_uris_json, reg_kind, auth_method, "
+                + "created_at, created_by, revoked_at, revoked_by "
+                + "FROM oauth_client ORDER BY created_at DESC, client_id ASC",
+            this::mapClient
+        );
+    }
+
+    @Override
+    public Optional<ClientRow> findClient(OAuthClientId clientId) {
+        List<ClientRow> rows = jdbc.query(
+            "SELECT client_id, secret_hash, client_name, redirect_uris_json, reg_kind, auth_method, "
+                + "created_at, created_by, revoked_at, revoked_by "
+                + "FROM oauth_client WHERE client_id = :clientId",
+            new MapSqlParameterSource("clientId", clientId.value()),
+            this::mapClient
+        );
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public long countActiveDcrClients() {
+        Long count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM oauth_client WHERE reg_kind = 'DCR' AND revoked_at IS NULL",
+            new MapSqlParameterSource(),
+            Long.class
+        );
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public void insertClient(ClientRow row) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+            .addValue("clientId", row.clientId().value())
+            .addValue("secretHash", row.secretHash())
+            .addValue("clientName", row.clientName())
+            .addValue("redirectUrisJson", jsonMapper.writeValueAsString(row.redirectUris()))
+            .addValue("regKind", row.registrationKind().name())
+            .addValue("authMethod", row.authMethod().name())
+            .addValue("createdAt", timestamps.write(row.createdAt()))
+            .addValue("createdBy", row.createdBy())
+            .addValue("revokedAt", writeNullable(row.revokedAt()))
+            .addValue("revokedBy", row.revokedBy());
+        jdbc.update(
+            "INSERT INTO oauth_client (client_id, secret_hash, client_name, redirect_uris_json, reg_kind, auth_method, "
+                + "created_at, created_by, revoked_at, revoked_by) "
+                + "VALUES (:clientId, :secretHash, :clientName, :redirectUrisJson, :regKind, :authMethod, "
+                + ":createdAt, :createdBy, :revokedAt, :revokedBy)",
+            params
+        );
+    }
+
+    @Override
+    public int updateManualClient(OAuthClientId clientId, String clientName, List<String> redirectUris) {
+        return jdbc.update(
+            "UPDATE oauth_client SET client_name = :clientName, redirect_uris_json = :redirectUrisJson "
+                + "WHERE client_id = :clientId AND reg_kind = 'MANUAL' AND revoked_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
+                .addValue("clientName", clientName)
+                .addValue("redirectUrisJson", jsonMapper.writeValueAsString(redirectUris))
+        );
+    }
+
+    @Override
+    public int revokeClient(OAuthClientId clientId, Instant revokedAt, String revokedBy) {
+        return jdbc.update(
+            "UPDATE oauth_client SET revoked_at = :now, revoked_by = :by "
+                + "WHERE client_id = :clientId AND revoked_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
+                .addValue("now", timestamps.write(revokedAt))
+                .addValue("by", revokedBy)
+        );
+    }
+
+    // ---- Authorization codes / handoffs ----
+
+    @Override
+    public long countPendingHandoffs(Instant now) {
+        Long count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM oauth_auth_code WHERE handed_off_at IS NULL AND handoff_expires_at > :now",
+            new MapSqlParameterSource("now", timestamps.write(now)),
+            Long.class
+        );
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public void insertHandoff(AuthCodeRow row) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+            .addValue("id", row.id().value())
+            .addValue("handoffHash", row.handoffHash())
+            .addValue("codeHash", row.codeHash())
+            .addValue("clientId", row.clientId().value())
+            .addValue("ownerId", row.ownerId())
+            .addValue("approvedBy", row.approvedBy())
+            .addValue("redirectUri", row.redirectUri())
+            .addValue("clientState", row.clientState())
+            .addValue("codeChallenge", row.codeChallenge())
+            .addValue("resourceUri", row.resourceUri())
+            .addValue("grantedScopes", row.grantedScopes())
+            .addValue("issuedAt", timestamps.write(row.issuedAt()))
+            .addValue("handoffExpiresAt", timestamps.write(row.handoffExpiresAt()))
+            .addValue("handedOffAt", writeNullable(row.handedOffAt()))
+            .addValue("expiresAt", writeNullable(row.expiresAt()))
+            .addValue("consumedAt", writeNullable(row.consumedAt()))
+            .addValue("familyId", row.familyId());
+        jdbc.update(
+            "INSERT INTO oauth_auth_code (id, handoff_hash, code_hash, client_id, owner_id, approved_by, "
+                + "redirect_uri, client_state, code_challenge, resource_uri, granted_scopes, issued_at, "
+                + "handoff_expires_at, handed_off_at, expires_at, consumed_at, family_id) "
+                + "VALUES (:id, :handoffHash, :codeHash, :clientId, :ownerId, :approvedBy, "
+                + ":redirectUri, :clientState, :codeChallenge, :resourceUri, :grantedScopes, :issuedAt, "
+                + ":handoffExpiresAt, :handedOffAt, :expiresAt, :consumedAt, :familyId)",
+            params
+        );
+    }
+
+    @Override
+    public Optional<AuthCodeRow> findAuthCodeByHandoffHash(String handoffHash) {
+        List<AuthCodeRow> rows = jdbc.query(
+            "SELECT id, handoff_hash, code_hash, client_id, owner_id, approved_by, redirect_uri, client_state, "
+                + "code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at, handed_off_at, "
+                + "expires_at, consumed_at, family_id FROM oauth_auth_code WHERE handoff_hash = :hash",
+            new MapSqlParameterSource("hash", handoffHash),
+            this::mapAuthCode
+        );
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public boolean existsUnconsumedHandoff(String handoffHash, Instant now) {
+        Long count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM oauth_auth_code "
+                + "WHERE handoff_hash = :hash AND handed_off_at IS NULL AND handoff_expires_at > :now",
+            new MapSqlParameterSource()
+                .addValue("hash", handoffHash)
+                .addValue("now", timestamps.write(now)),
+            Long.class
+        );
+        return count != null && count > 0L;
+    }
+
+    @Override
+    public Optional<AuthCodeRow> findAuthCodeByCodeHash(String codeHash) {
+        List<AuthCodeRow> rows = jdbc.query(
+            "SELECT id, handoff_hash, code_hash, client_id, owner_id, approved_by, redirect_uri, client_state, "
+                + "code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at, handed_off_at, "
+                + "expires_at, consumed_at, family_id FROM oauth_auth_code WHERE code_hash = :hash",
+            new MapSqlParameterSource("hash", codeHash),
+            this::mapAuthCode
+        );
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public Optional<AuthCodeRow> findAuthCodeById(OAuthAuthCodeId id) {
+        List<AuthCodeRow> rows = jdbc.query(
+            "SELECT id, handoff_hash, code_hash, client_id, owner_id, approved_by, redirect_uri, client_state, "
+                + "code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at, handed_off_at, "
+                + "expires_at, consumed_at, family_id FROM oauth_auth_code WHERE id = :id",
+            new MapSqlParameterSource("id", id.value()),
+            this::mapAuthCode
+        );
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public int consumeHandoffAndIssueCode(
+        String handoffHash,
+        Instant now,
+        String codeHash,
+        String ownerId,
+        String approvedBy,
+        Instant codeExpiresAt
+    ) {
+        return jdbc.update(
+            "UPDATE oauth_auth_code SET handed_off_at = :now, code_hash = :codeHash, owner_id = :ownerId, "
+                + "approved_by = :approvedBy, expires_at = :codeExp "
+                + "WHERE handoff_hash = :hash AND handed_off_at IS NULL AND handoff_expires_at > :now",
+            new MapSqlParameterSource()
+                .addValue("hash", handoffHash)
+                .addValue("now", timestamps.write(now))
+                .addValue("codeHash", codeHash)
+                .addValue("ownerId", ownerId)
+                .addValue("approvedBy", approvedBy)
+                .addValue("codeExp", timestamps.write(codeExpiresAt))
+        );
+    }
+
+    @Override
+    public int consumeHandoffDenied(String handoffHash, Instant now, String deniedBy) {
+        return jdbc.update(
+            "UPDATE oauth_auth_code SET handed_off_at = :now, approved_by = :deniedBy "
+                + "WHERE handoff_hash = :hash AND handed_off_at IS NULL AND handoff_expires_at > :now",
+            new MapSqlParameterSource()
+                .addValue("hash", handoffHash)
+                .addValue("now", timestamps.write(now))
+                .addValue("deniedBy", deniedBy)
+        );
+    }
+
+    @Override
+    public int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId familyId) {
+        return jdbc.update(
+            "UPDATE oauth_auth_code SET consumed_at = :now, family_id = :familyId "
+                + "WHERE id = :id AND consumed_at IS NULL AND expires_at > :now",
+            new MapSqlParameterSource()
+                .addValue("id", id.value())
+                .addValue("now", timestamps.write(now))
+                .addValue("familyId", familyId.value())
+        );
+    }
+
+    // ---- Token families & refresh tokens ----
+
+    @Override
+    public void insertTokenFamily(TokenFamilyRow row) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+            .addValue("familyId", row.familyId().value())
+            .addValue("clientId", row.clientId().value())
+            .addValue("ownerId", row.ownerId())
+            .addValue("resourceUri", row.resourceUri())
+            .addValue("grantedScopes", row.grantedScopes())
+            .addValue("approvedBy", row.approvedBy())
+            .addValue("createdAt", timestamps.write(row.createdAt()))
+            .addValue("refreshedAt", writeNullable(row.refreshedAt()))
+            .addValue("expiresAt", timestamps.write(row.expiresAt()))
+            .addValue("revokedAt", writeNullable(row.revokedAt()))
+            .addValue("revokedBy", row.revokedBy())
+            .addValue("revocationReason", row.revocationReason() == null ? null : row.revocationReason().name());
+        jdbc.update(
+            "INSERT INTO oauth_token_family (family_id, client_id, owner_id, resource_uri, granted_scopes, "
+                + "approved_by, created_at, refreshed_at, expires_at, revoked_at, revoked_by, revocation_reason) "
+                + "VALUES (:familyId, :clientId, :ownerId, :resourceUri, :grantedScopes, "
+                + ":approvedBy, :createdAt, :refreshedAt, :expiresAt, :revokedAt, :revokedBy, :revocationReason)",
+            params
+        );
+    }
+
+    @Override
+    public Optional<TokenFamilyRow> findTokenFamily(OAuthFamilyId familyId) {
+        List<TokenFamilyRow> rows = jdbc.query(
+            "SELECT family_id, client_id, owner_id, resource_uri, granted_scopes, approved_by, "
+                + "created_at, refreshed_at, expires_at, revoked_at, revoked_by, revocation_reason "
+                + "FROM oauth_token_family WHERE family_id = :familyId",
+            new MapSqlParameterSource("familyId", familyId.value()),
+            this::mapTokenFamily
+        );
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public boolean isTokenFamilyActive(OAuthFamilyId familyId, Instant now) {
+        Long count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM oauth_token_family "
+                + "WHERE family_id = :familyId AND revoked_at IS NULL AND expires_at > :now",
+            new MapSqlParameterSource()
+                .addValue("familyId", familyId.value())
+                .addValue("now", timestamps.write(now)),
+            Long.class
+        );
+        return count != null && count > 0L;
+    }
+
+    @Override
+    public List<TokenFamilyRow> listActiveTokenFamilies(Instant now) {
+        return jdbc.query(
+            "SELECT family_id, client_id, owner_id, resource_uri, granted_scopes, approved_by, "
+                + "created_at, refreshed_at, expires_at, revoked_at, revoked_by, revocation_reason "
+                + "FROM oauth_token_family WHERE revoked_at IS NULL AND expires_at > :now "
+                + "ORDER BY created_at DESC, family_id ASC",
+            new MapSqlParameterSource("now", timestamps.write(now)),
+            this::mapTokenFamily
+        );
+    }
+
+    @Override
+    public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant newExpiresAt) {
+        return jdbc.update(
+            "UPDATE oauth_token_family SET refreshed_at = :refreshedAt, expires_at = :newExpiresAt "
+                + "WHERE family_id = :familyId AND revoked_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("familyId", familyId.value())
+                .addValue("refreshedAt", timestamps.write(refreshedAt))
+                .addValue("newExpiresAt", timestamps.write(newExpiresAt))
+        );
+    }
+
+    @Override
+    public int revokeTokenFamily(OAuthFamilyId familyId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+        return jdbc.update(
+            "UPDATE oauth_token_family SET revoked_at = :now, revoked_by = :by, revocation_reason = :reason "
+                + "WHERE family_id = :familyId AND revoked_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("familyId", familyId.value())
+                .addValue("now", timestamps.write(revokedAt))
+                .addValue("by", revokedBy)
+                .addValue("reason", reason.name())
+        );
+    }
+
+    @Override
+    public int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+        return jdbc.update(
+            "UPDATE oauth_token_family SET revoked_at = :now, revoked_by = :by, revocation_reason = :reason "
+                + "WHERE client_id = :clientId AND revoked_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
+                .addValue("now", timestamps.write(revokedAt))
+                .addValue("by", revokedBy)
+                .addValue("reason", reason.name())
+        );
+    }
+
+    @Override
+    public void insertRefreshToken(RefreshTokenRow row) {
+        jdbc.update(
+            "INSERT INTO oauth_refresh_token (token_hash, family_id, issued_at, rotated_at) "
+                + "VALUES (:tokenHash, :familyId, :issuedAt, :rotatedAt)",
+            new MapSqlParameterSource()
+                .addValue("tokenHash", row.tokenHash())
+                .addValue("familyId", row.familyId().value())
+                .addValue("issuedAt", timestamps.write(row.issuedAt()))
+                .addValue("rotatedAt", writeNullable(row.rotatedAt()))
+        );
+    }
+
+    @Override
+    public Optional<RefreshTokenRow> findRefreshToken(String tokenHash) {
+        List<RefreshTokenRow> rows = jdbc.query(
+            "SELECT token_hash, family_id, issued_at, rotated_at FROM oauth_refresh_token WHERE token_hash = :hash",
+            new MapSqlParameterSource("hash", tokenHash),
+            this::mapRefreshToken
+        );
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public int rotateRefreshTokenIfActive(String tokenHash, Instant now) {
+        return jdbc.update(
+            "UPDATE oauth_refresh_token SET rotated_at = :now "
+                + "WHERE token_hash = :hash AND rotated_at IS NULL "
+                + "AND EXISTS (SELECT 1 FROM oauth_token_family f "
+                + "WHERE f.family_id = oauth_refresh_token.family_id AND f.revoked_at IS NULL AND f.expires_at > :now)",
+            new MapSqlParameterSource()
+                .addValue("hash", tokenHash)
+                .addValue("now", timestamps.write(now))
+        );
+    }
+
+    // ---- Pruner batch selectors & deleters ----
+
+    @Override
+    public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) {
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL,
+            new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
+    }
+
+    @Override
+    public int deleteRefreshTokensByHashes(List<String> hashes) {
+        if (hashes.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update(
+            "DELETE FROM oauth_refresh_token WHERE token_hash IN (:hashes)",
+            new MapSqlParameterSource("hashes", hashes)
+        );
+    }
+
+    @Override
+    public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) {
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL,
+            new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
+    }
+
+    @Override
+    public int deleteTokenFamiliesByIds(List<String> familyIds) {
+        if (familyIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update(
+            "DELETE FROM oauth_token_family WHERE family_id IN (:ids)",
+            new MapSqlParameterSource("ids", familyIds)
+        );
+    }
+
+    @Override
+    public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) {
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_AUTH_CODE_IDS_SQL,
+            new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
+    }
+
+    @Override
+    public int deleteAuthCodesByIds(List<String> ids) {
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update(
+            "DELETE FROM oauth_auth_code WHERE id IN (:ids)",
+            new MapSqlParameterSource("ids", ids)
+        );
+    }
+
+    @Override
+    public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) {
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL,
+            new MapSqlParameterSource("before", timestamps.write(createdBefore)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
+    }
+
+    @Override
+    public int deleteClientById(String clientId) {
+        return jdbc.update(
+            "DELETE FROM oauth_client WHERE client_id = :clientId",
+            new MapSqlParameterSource("clientId", clientId)
+        );
+    }
+
+    // ---- Row mappers & helpers ----
+
+    private static <T> PreparedStatementCallback<List<T>> readLimited(int limit, RowMapper<T> mapper) {
+        return ps -> {
+            if (limit <= 0) {
+                return List.of();
+            }
+            ps.setMaxRows(limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<T> rows = new ArrayList<>(Math.min(limit, 64));
+                int index = 0;
+                while (rs.next() && rows.size() < limit) {
+                    rows.add(mapper.mapRow(rs, index++));
+                }
+                return List.copyOf(rows);
+            }
+        };
+    }
+
+    private SigningKeyRow mapSigningKey(ResultSet rs, int rowNum) throws SQLException {
+        return new SigningKeyRow(
+            new OAuthKeyId(rs.getString("key_id")),
+            rs.getString("public_key"),
+            OAuthKeyState.valueOf(rs.getString("key_state")),
+            readRequired(rs, "created_at"),
+            readNullable(rs, "retire_requested_at"),
+            readNullable(rs, "retired_at")
+        );
+    }
+
+    private ClientRow mapClient(ResultSet rs, int rowNum) throws SQLException {
+        List<String> uris = jsonMapper.readValue(rs.getString("redirect_uris_json"), STRING_LIST);
+        return new ClientRow(
+            new OAuthClientId(rs.getString("client_id")),
+            rs.getString("secret_hash"),
+            rs.getString("client_name"),
+            List.copyOf(uris),
+            OAuthRegistrationKind.valueOf(rs.getString("reg_kind")),
+            OAuthClientAuthMethod.valueOf(rs.getString("auth_method")),
+            readRequired(rs, "created_at"),
+            rs.getString("created_by"),
+            readNullable(rs, "revoked_at"),
+            rs.getString("revoked_by")
+        );
+    }
+
+    private AuthCodeRow mapAuthCode(ResultSet rs, int rowNum) throws SQLException {
+        return new AuthCodeRow(
+            new OAuthAuthCodeId(rs.getString("id")),
+            rs.getString("handoff_hash"),
+            rs.getString("code_hash"),
+            new OAuthClientId(rs.getString("client_id")),
+            rs.getString("owner_id"),
+            rs.getString("approved_by"),
+            rs.getString("redirect_uri"),
+            rs.getString("client_state"),
+            rs.getString("code_challenge"),
+            rs.getString("resource_uri"),
+            rs.getString("granted_scopes"),
+            readRequired(rs, "issued_at"),
+            readRequired(rs, "handoff_expires_at"),
+            readNullable(rs, "handed_off_at"),
+            readNullable(rs, "expires_at"),
+            readNullable(rs, "consumed_at"),
+            rs.getString("family_id")
+        );
+    }
+
+    private TokenFamilyRow mapTokenFamily(ResultSet rs, int rowNum) throws SQLException {
+        String reasonRaw = rs.getString("revocation_reason");
+        return new TokenFamilyRow(
+            new OAuthFamilyId(rs.getString("family_id")),
+            new OAuthClientId(rs.getString("client_id")),
+            rs.getString("owner_id"),
+            rs.getString("resource_uri"),
+            rs.getString("granted_scopes"),
+            rs.getString("approved_by"),
+            readRequired(rs, "created_at"),
+            readNullable(rs, "refreshed_at"),
+            readRequired(rs, "expires_at"),
+            readNullable(rs, "revoked_at"),
+            rs.getString("revoked_by"),
+            reasonRaw == null ? null : OAuthRevocationReason.valueOf(reasonRaw)
+        );
+    }
+
+    private RefreshTokenRow mapRefreshToken(ResultSet rs, int rowNum) throws SQLException {
+        return new RefreshTokenRow(
+            rs.getString("token_hash"),
+            new OAuthFamilyId(rs.getString("family_id")),
+            readRequired(rs, "issued_at"),
+            readNullable(rs, "rotated_at")
+        );
+    }
+
+    private LocalDateTime writeNullable(Instant instant) {
+        return instant == null ? null : timestamps.write(instant);
+    }
+
+    private Instant readRequired(ResultSet rs, String column) throws SQLException {
+        LocalDateTime ldt = rs.getObject(column, LocalDateTime.class);
+        return timestamps.read(Objects.requireNonNull(ldt, column));
+    }
+
+    private Instant readNullable(ResultSet rs, String column) throws SQLException {
+        LocalDateTime ldt = rs.getObject(column, LocalDateTime.class);
+        return ldt == null ? null : timestamps.read(ldt);
+    }
+}

@@ -17,6 +17,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
@@ -204,6 +206,127 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(status.busy()).isTrue();
         assertThat(status.activeOperations()).isEqualTo(1L);
         assertThat(status.openDesktopLeases()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("initializeSeed with batch JdbcOperations persists all optional profile/target fields and defaults null RFB desktop port to 5900")
+    void initializeSeedBatchUpdateCoversAllOptionalColumnsAndRfbDefaultPort() {
+        JdbcManagedTargetStore store = new JdbcManagedTargetStore(jdbcClient, jdbc, timestamps);
+
+        ManagedProfileRecord sharedJump = new ManagedProfileRecord(
+            new ProfileAlias("jump_shared"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("10.0.0.254", 22, "bastion", Setting.unset(), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord linRo = new ManagedProfileRecord(
+            new ProfileAlias("def_ro"), new TargetId("default"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.1.1", 22, "ops", Setting.given(PIN), Setting.given(new ProfileAlias("jump_shared")),
+                AuthMethod.KEY, Setting.given("~/.ssh/id_ed25519"), Setting.given("/srv/app"), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            true, Setting.unset(), "a".repeat(48), null, null, NOW
+        );
+        ManagedProfileRecord linRw = new ManagedProfileRecord(
+            new ProfileAlias("def_rw"), new TargetId("default"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.1.1", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id_ed25519"), Setting.unset(), AccessMode.READ_WRITE, TtyMode.TTY),
+            false, Setting.unset(), "b".repeat(48), null, null, NOW
+        );
+        ManagedProfileRecord winRo = new ManagedProfileRecord(
+            new ProfileAlias("win_b_ro"), new TargetId("win_box"), TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("10.0.1.2", 22, "admin", Setting.unset(), Setting.unset(),
+                AuthMethod.KEYCHAIN, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.given("ssh-mcp/win-box"), null, null, null, NOW
+        );
+        ManagedProfileRecord winRw = new ManagedProfileRecord(
+            new ProfileAlias("win_b_rw"), new TargetId("win_box"), TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("10.0.1.2", 22, "admin", Setting.unset(), Setting.unset(),
+                AuthMethod.KEYCHAIN, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.given("ssh-mcp/win-box"), null, null, null, NOW
+        );
+
+        Target defaultLinux = new Target(
+            new TargetId("default"), TargetDisplayName.of("Default Linux"),
+            new ProfileAlias("def_ro"), new ProfileAlias("def_rw"), new ProfileAlias("rev1"),
+            Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+            Setting.given(new PosixPythonExecutable("/usr/bin/python3")),
+            new CapacityOverride.Explicit(new Capacity(8)),
+            new CapacityOverride.Explicit(new Capacity(2)),
+            new DesktopSettings.NoDesktop(),
+            Setting.given(new PosixRemotePath("/srv/app"))
+        );
+        Target winBox = new Target(
+            new TargetId("win_box"), TargetDisplayName.of("Windows Box"),
+            new ProfileAlias("win_b_ro"), new ProfileAlias("win_b_rw"), new ProfileAlias("rev1"),
+            Toggle.OFF, TargetOs.WINDOWS,
+            new WindowsRuntime(Setting.given(new WindowsDirectory("C:\\Ops")), Setting.given(new WindowsPythonExecutable("C:\\Py\\python.exe"))),
+            Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+            new DesktopSettings.Rdp(Toggle.OFF, SecretReference.parse("secret://file/rdp_box"), DesktopGeometry.standard()),
+            Setting.unset()
+        );
+
+        store.initializeSeed(new ManagedTargetSnapshot(
+            1L, NOW, List.of(sharedJump, linRo, linRw, winRo, winRw),
+            List.of(new ManagedTargetRecord(winBox, TargetOrigin.BOOTSTRAP, NOW), new ManagedTargetRecord(defaultLinux, TargetOrigin.MANAGED, NOW))
+        ));
+
+        ManagedTargetSnapshot loaded = store.loadAll();
+        assertThat(loaded.profiles()).hasSize(5);
+        assertThat(loaded.targets()).hasSize(2);
+        // "default" target is always sorted ahead of other targets
+        assertThat(loaded.targets().get(0).target()).isEqualTo(defaultLinux);
+        assertThat(loaded.targets().get(1).target()).isEqualTo(winBox);
+
+        // RFB row with null port/width/height defaults port to 5900 and geometry to standard
+        jdbc.update(
+            "UPDATE managed_target SET desktop_backend = 'RFB', desktop_enabled = 1, desktop_port = NULL, desktop_width = NULL, desktop_height = NULL WHERE id = 'default'"
+        );
+        ManagedTargetSnapshot reloaded = store.loadAll();
+        assertThat(reloaded.targets().getFirst().target().desktop())
+            .isEqualTo(new DesktopSettings.AttachedRfb(Toggle.ON, 5900, DesktopGeometry.standard()));
+    }
+
+    @Test
+    @DisplayName("loadAll fails closed with IllegalStateException when stored desktop_backend is unrecognized")
+    void loadAllFailsClosedOnUnsupportedStoredDesktopBackend() {
+        DriverManagerDataSource isolated = new DriverManagerDataSource(
+            "jdbc:h2:mem:bad_desk_" + UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1",
+            "sa",
+            ""
+        );
+        JdbcTemplate raw = new JdbcTemplate(isolated);
+        raw.execute("CREATE TABLE managed_target_state (id SMALLINT PRIMARY KEY, version BIGINT NOT NULL, updated_at TIMESTAMP(6) NOT NULL)");
+        raw.execute("""
+            CREATE TABLE managed_profile (
+                alias VARCHAR(80) PRIMARY KEY, owner_target_id VARCHAR(32), origin VARCHAR(10) NOT NULL,
+                host VARCHAR(253) NOT NULL, port INTEGER NOT NULL, username VARCHAR(256) NOT NULL,
+                trusted_host_key VARCHAR(256), via_alias VARCHAR(80), auth_method VARCHAR(10) NOT NULL,
+                key_ref VARCHAR(1024), keychain_entry VARCHAR(256), workdir VARCHAR(1024),
+                access_mode VARCHAR(10) NOT NULL, tty_mode VARCHAR(6) NOT NULL, cert_flag SMALLINT NOT NULL,
+                key_secret_id CHAR(48), password_secret_id CHAR(48), passphrase_secret_id CHAR(48), updated_at TIMESTAMP(6) NOT NULL
+            )
+            """);
+        raw.execute("""
+            CREATE TABLE managed_target (
+                id VARCHAR(32) PRIMARY KEY, display_name VARCHAR(80) NOT NULL, origin VARCHAR(10) NOT NULL,
+                read_profile VARCHAR(80) NOT NULL, write_profile VARCHAR(80) NOT NULL, credential_revision VARCHAR(32) NOT NULL,
+                enabled_flag SMALLINT NOT NULL, os VARCHAR(8) NOT NULL, posix_python VARCHAR(1024), allowed_root VARCHAR(1024),
+                windows_workdir VARCHAR(1024), windows_python VARCHAR(1024), queue_capacity INTEGER, max_concurrency INTEGER,
+                desktop_backend VARCHAR(16) NOT NULL, desktop_enabled SMALLINT NOT NULL, desktop_port INTEGER,
+                desktop_width INTEGER, desktop_height INTEGER, desktop_credential_ref VARCHAR(256), updated_at TIMESTAMP(6) NOT NULL
+            )
+            """);
+        raw.update("INSERT INTO managed_target_state (id, version, updated_at) VALUES (1, 1, ?)", timestamps.write(NOW));
+        raw.update(
+            "INSERT INTO managed_target (id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag, os, desktop_backend, desktop_enabled, updated_at) "
+                + "VALUES ('bad', 'Bad Target', 'MANAGED', 'bad_ro', 'bad_rw', 'v1', 1, 'LINUX', 'SPICE', 1, ?)",
+            timestamps.write(NOW)
+        );
+
+        JdbcManagedTargetStore isolatedStore = new JdbcManagedTargetStore(JdbcClient.create(isolated), timestamps);
+        assertThatThrownBy(isolatedStore::loadAll)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Unsupported stored desktop backend: SPICE")
+            .hasCauseInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -110,11 +110,12 @@ final class MigrationRunner {
     }
 
     private static final Pattern CREATE_TABLE = Pattern.compile("^\\s*CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
-    private static final Pattern CREATE_INDEX = Pattern.compile("^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CREATE_INDEX = Pattern.compile("^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)\\s+ON\\s+([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INSERT_INTO = Pattern.compile("^\\s*INSERT\\s+INTO\\s+", Pattern.CASE_INSENSITIVE);
 
     private enum ObjectKind { TABLE, INDEX }
 
-    private record CreatedObject(ObjectKind kind, String name) {
+    private record CreatedObject(ObjectKind kind, String name, String tableName) {
     }
 
     private record HistoryRow(long version, int attempt, String script, String digest, Outcome outcome) {
@@ -253,12 +254,20 @@ final class MigrationRunner {
     }
 
     private static boolean currentSchemaTableExists(Connection connection, SqlBuilder.Database database, String tableName) throws SQLException {
-        String bare = tableName.replace("\"", "");
+        return queryLong(connection, SqlBuilder.generateCurrentSchemaTableExistsQuery(database), bareIdentifier(tableName)) > 0;
+    }
+
+    private static boolean currentSchemaIndexExists(Connection connection, SqlBuilder.Database database, String tableName, String indexName) throws SQLException {
+        return queryLong(connection, SqlBuilder.generateIndexExistsQuery(database), bareIdentifier(tableName), bareIdentifier(indexName)) > 0;
+    }
+
+    private static String bareIdentifier(String raw) {
+        String bare = raw.replace("\"", "").replace("`", "").replace("[", "").replace("]", "");
         int dot = bare.lastIndexOf('.');
         if (dot >= 0) {
             bare = bare.substring(dot + 1);
         }
-        return queryLong(connection, SqlBuilder.generateCurrentSchemaTableExistsQuery(database), bare.toLowerCase(Locale.ROOT)) > 0;
+        return bare.toLowerCase(Locale.ROOT);
     }
 
     private static final String READ_EXPAND_HISTORY_SQL =
@@ -386,19 +395,34 @@ final class MigrationRunner {
                 if (trimmed.isEmpty()) {
                     continue;
                 }
-                String translated = SqlBuilder.translateMigrationDdl(database, trimmed);
-                CreatedObject declared = parseCreatedObject(translated);
-                if (!transactionalDdl && hadPriorFailure && declared != null && declared.kind() == ObjectKind.TABLE
-                        && currentSchemaTableExists(connection, database, declared.name())) {
-                    LOG.warn("Resuming migration {} attempt {}: table {} already exists from a prior failed attempt; skipping statement.",
-                        script.file(), attempt, declared.name());
-                    continue;
-                }
-                try (Statement sql = connection.createStatement()) {
-                    sql.execute(translated);
-                }
-                if (!transactionalDdl && declared != null) {
-                    createdObjects.add(declared);
+                for (String translated : SqlBuilder.translateMigrationStatements(database, trimmed)) {
+                    CreatedObject declared = parseCreatedObject(translated);
+                    if (!transactionalDdl && hadPriorFailure && declared != null) {
+                        if (declared.kind() == ObjectKind.TABLE && currentSchemaTableExists(connection, database, declared.name())) {
+                            LOG.warn("Resuming migration {} attempt {}: table {} already exists from a prior failed attempt; skipping statement.",
+                                script.file(), attempt, declared.name());
+                            continue;
+                        }
+                        if (declared.kind() == ObjectKind.INDEX && currentSchemaIndexExists(connection, database, declared.tableName(), declared.name())) {
+                            LOG.warn("Resuming migration {} attempt {}: index {} already exists from a prior failed attempt; skipping statement.",
+                                script.file(), attempt, declared.name());
+                            continue;
+                        }
+                    }
+                    try (Statement sql = connection.createStatement()) {
+                        sql.execute(translated);
+                    } catch (SQLException ex) {
+                        if (!transactionalDdl && hadPriorFailure && INSERT_INTO.matcher(translated).find()
+                                && translator.translate("resume seed insert", translated, ex) instanceof DuplicateKeyException) {
+                            LOG.warn("Resuming migration {} attempt {}: seed row already present; skipping duplicate insert.",
+                                script.file(), attempt);
+                            continue;
+                        }
+                        throw ex;
+                    }
+                    if (!transactionalDdl && declared != null) {
+                        createdObjects.add(declared);
+                    }
                 }
             }
             update(connection, "UPDATE " + phase.table() + " SET outcome = ?, applied_at = applied_at WHERE version = ? AND attempt = ?",
@@ -410,7 +434,7 @@ final class MigrationRunner {
             LOG.debug("Another runner has taken the migration {} ({}), attempt {}.", script.file(), phase, attempt, taken);
             return settleAfterPeer(connection, phase, script);
         } catch (SQLException failure) {
-            failAndRecord(connection, translator, phase, script, attempt, createdObjects, failure);
+            failAndRecord(connection, database, translator, phase, script, attempt, createdObjects, failure);
             throw new MigrationException(Reason.MIGRATION_FAILED, "The migration " + script.file() + " did not apply (" + phase.location() + ").", failure);
         }
     }
@@ -503,22 +527,23 @@ final class MigrationRunner {
     }
 
     private static CreatedObject parseCreatedObject(String statement) {
-        Matcher table = CREATE_TABLE.matcher(statement);
+        String stripped = statement.stripLeading();
+        Matcher table = CREATE_TABLE.matcher(stripped);
         if (table.find()) {
-            return new CreatedObject(ObjectKind.TABLE, table.group(1));
+            return new CreatedObject(ObjectKind.TABLE, table.group(1), table.group(1));
         }
-        Matcher index = CREATE_INDEX.matcher(statement);
+        Matcher index = CREATE_INDEX.matcher(stripped);
         if (index.find()) {
-            return new CreatedObject(ObjectKind.INDEX, index.group(1));
+            return new CreatedObject(ObjectKind.INDEX, index.group(1), index.group(2));
         }
         return null;
     }
 
-    private void failAndRecord(Connection connection, SQLExceptionTranslator translator, Phase phase, MigrationScript script, int attempt,
+    private void failAndRecord(Connection connection, SqlBuilder.Database database, SQLExceptionTranslator translator, Phase phase, MigrationScript script, int attempt,
                                List<CreatedObject> createdObjects, Exception cause) {
         try {
             connection.rollback();
-            compensateNonTransactionalDdl(connection, script, createdObjects, cause);
+            compensateNonTransactionalDdl(connection, database, script, createdObjects, cause);
             recordFailure(connection, translator, phase, script, attempt, cause);
         } catch (SQLException recording) {
             cause.addSuppressed(recording);
@@ -526,10 +551,15 @@ final class MigrationRunner {
     }
 
     /** Drops objects committed by non-transactional DDL earlier in the same failed attempt, in reverse creation order. */
-    private static void compensateNonTransactionalDdl(Connection connection, MigrationScript script, List<CreatedObject> createdObjects, Exception cause) {
+    private static void compensateNonTransactionalDdl(Connection connection, SqlBuilder.Database database, MigrationScript script, List<CreatedObject> createdObjects, Exception cause) {
         for (int index = createdObjects.size() - 1; index >= 0; index--) {
             CreatedObject created = createdObjects.get(index);
-            String dropSql = created.kind() == ObjectKind.INDEX ? "DROP INDEX " + created.name() : "DROP TABLE " + created.name();
+            String dropSql;
+            if (created.kind() == ObjectKind.INDEX) {
+                dropSql = SqlBuilder.generateDropIndexStatement(database, created.tableName(), created.name());
+            } else {
+                dropSql = "DROP TABLE " + created.name();
+            }
             try (Statement statement = connection.createStatement()) {
                 statement.execute(dropSql);
                 connection.commit();

@@ -12,7 +12,7 @@
     "files": [
       {
         "path": "native/freerdp-input/agni.c",
-        "digest": "sha256:dbf0706243fc7bcdd70834785fc83e5db850ec29e22be28b17ccc77e4d75faab",
+        "digest": "sha256:ee976fc85892fc444a586cf1a9530b4148aae6d54dc7faa48cb23187aa2f6fef",
         "size": 19704,
         "lineCount": 672
       },
@@ -29,11 +29,11 @@
         "lineCount": 455
       }
     ],
-    "digest": "sha256:6c145a9ec7ba9553e7d6a0ec24df83887fd855a92233831f2779672e8b305218"
+    "digest": "sha256:df3cdd0b095791e0ef4adb99ee24a5751a4ad88d7b225f29828eb04875a41fba"
   },
-  "afterDigest": "sha256:6c145a9ec7ba9553e7d6a0ec24df83887fd855a92233831f2779672e8b305218",
-  "startedAt": "2026-11-04T06:04:30.062Z",
-  "finishedAt": "2026-11-04T06:04:30.272Z",
+  "afterDigest": "sha256:df3cdd0b095791e0ef4adb99ee24a5751a4ad88d7b225f29828eb04875a41fba",
+  "startedAt": "2026-12-08T14:43:24.716Z",
+  "finishedAt": "2026-12-08T14:43:24.774Z",
   "status": "PASS",
   "exitCode": 0,
   "signal": null,
@@ -46,5 +46,5 @@
   "nodeVersion": "native-C11-GCC13",
   "platform": "linux",
   "environmentNote": "TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB",
-  "digest": "sha256:49a8a3e06ba37c93b6ae72b35d193684a1dedd160ebfab4300ce95b03c3de2b6"
+  "digest": "sha256:3cfd5469b909a14c9a0cf0b2b968676e6a09ceacc53411eba5396a3c7aee6403"
 }

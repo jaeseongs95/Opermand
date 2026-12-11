@@ -81,6 +81,18 @@ class CompletionInboxTest {
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> CompletionInbox.validateSafePath("\\/server/share/inbox.jsonl"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("C:drive-relative.jsonl"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("C:drive-relative.jsonl")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("d:sub\\inbox.jsonl"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
+        assertThatThrownBy(() -> CompletionInbox.validateSafePath("C:"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("drive-relative");
     }
 
     @Test
@@ -238,5 +250,16 @@ class CompletionInboxTest {
         assertThatThrownBy(() -> CompletionInbox.validateSafePath("/\\server/share/inbox.jsonl")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("dir/NUL.txt"))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> CompletionInbox.validateSafePath(Path.of("dir/COM1/inbox.jsonl"))).isInstanceOf(IllegalArgumentException.class);
+
+        // Monotonic nanoClock governs waitForPending deadline regardless of wall clock
+        java.util.concurrent.atomic.AtomicLong fakeNanos = new java.util.concurrent.atomic.AtomicLong(1_000_000_000L);
+        CompletionInbox monoInbox = new CompletionInbox(
+            tempDir.resolve("mono-inbox.jsonl"),
+            new JsonMapper(),
+            FIXED_CLOCK,
+            new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem(),
+            () -> fakeNanos.getAndAdd(TimeUnit.MILLISECONDS.toNanos(50L))
+        );
+        assertThat(monoInbox.waitForPending("codex", "sess-mono", 25L)).isEmpty();
     }
 }

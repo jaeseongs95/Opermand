@@ -12,7 +12,7 @@
     "files": [
       {
         "path": "native/freerdp-input/agni.c",
-        "digest": "sha256:2dad1c0ceddd991080f6f1e64f7e3136132a2ab7744bdb6556275c8efda8fab0",
+        "digest": "sha256:6500be4d09c6a64b656452b7ea6e490f20d1a3c89c85d72fc4201e1c9faee519",
         "size": 19704,
         "lineCount": 672
       },
@@ -29,22 +29,22 @@
         "lineCount": 455
       }
     ],
-    "digest": "sha256:d0195663fb4b5c63825337b03ffc48fdca7574259e013bcad1475ce08483e8d8"
+    "digest": "sha256:808212ec5eb9ff2085abe70af9f9da489c66261737002348f3722cf82a38c5c1"
   },
-  "afterDigest": "sha256:d0195663fb4b5c63825337b03ffc48fdca7574259e013bcad1475ce08483e8d8",
-  "startedAt": "2026-11-04T06:04:27.944Z",
-  "finishedAt": "2026-11-04T06:04:28.221Z",
+  "afterDigest": "sha256:808212ec5eb9ff2085abe70af9f9da489c66261737002348f3722cf82a38c5c1",
+  "startedAt": "2026-12-08T14:43:24.093Z",
+  "finishedAt": "2026-12-08T14:43:24.101Z",
   "status": "FAIL",
   "exitCode": 134,
   "signal": null,
   "stdout": "",
-  "stderr": "protocol-test: native/freerdp-input/test_agni.c:146: setup: Assertion `r32(hello + 8) == 88' failed.\nAborted (core dumped)\n",
+  "stderr": "protocol-test: native/freerdp-input/test_agni.c:146: setup: Assertion `r32(hello + 8) == 88' failed.\nAborted\n",
   "stdoutDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "stderrDigest": "sha256:9eec50ac450d282ef7703443f5d62d13b6e9d3af1fd451de561092e351626dfa",
+  "stderrDigest": "sha256:df314c5e1804b5bacbd17dd0b9c1179930e49083fd9e293cd860306db8ac2436",
   "timeoutMs": 30000,
   "executable": "sh",
   "nodeVersion": "native-C11-GCC13",
   "platform": "linux",
   "environmentNote": "TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB",
-  "digest": "sha256:0ea538f9f515da5dc8b920cfc82dc6964c90dfc083d9142b7747f2cc547ee83a"
+  "digest": "sha256:5d60fa84f3672097eabaa9c381b42ffc4d976a13d5b36e87fe5a68702ee50e10"
 }

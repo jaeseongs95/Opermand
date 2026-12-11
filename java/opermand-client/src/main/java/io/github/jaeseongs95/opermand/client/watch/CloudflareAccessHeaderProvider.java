@@ -3,8 +3,6 @@ package io.github.jaeseongs95.opermand.client.watch;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -17,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
-import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
  * Resolves optional Cloudflare Access request headers ({@code cf-access-token} via a pinned {@code cloudflared}
@@ -121,12 +119,10 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
         return safe;
     }
 
+    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+
     public static Path validateCloudflaredBinary(Path path) {
-        Path safe = CompletionInbox.validateSafePath(Objects.requireNonNull(path, "cloudflaredPath"));
-        if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException("cloudflared executable not found: " + safe);
-        }
-        return safe;
+        return SAFE_FS.validateExecutableFile(Objects.requireNonNull(path, "cloudflaredPath"));
     }
 
     private static String normalizeOriginKey(URI origin) {

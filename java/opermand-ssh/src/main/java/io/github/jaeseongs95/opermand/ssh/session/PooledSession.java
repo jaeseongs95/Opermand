@@ -23,11 +23,12 @@ final class PooledSession {
     private final int rejectionLimit;
     private final Clock clock;
     private final Consumer<PooledSession> onUnfit;
-    private final AtomicInteger leases = new AtomicInteger();
+    private final Object stateLock = new Object();
     private final AtomicInteger rejections = new AtomicInteger();
-    private final AtomicBoolean retired = new AtomicBoolean();
     private final AtomicBoolean stopStarted = new AtomicBoolean();
-    private volatile Instant lastUsed;
+    private int leases;
+    private boolean retired;
+    private Instant lastUsed;
 
     /**
      * @param onUnfit what the pool does when the session must leave it (closed with no channel in use, or lost); called at most once per reason, from any thread
@@ -54,22 +55,43 @@ final class PooledSession {
 
     /** True while the session is not retired and MINA says it is open. */
     boolean isOpen() {
-        return !retired.get() && session.isOpen();
+        synchronized (stateLock) {
+            return !retired && session.isOpen();
+        }
     }
 
-    /** Takes a channel permit without waiting; false when the session already has its permitted number of channels. */
+    /** Takes a channel permit without waiting; false when retired, closed, or channel permits are exhausted. */
     boolean tryAcquirePermit() {
-        if (!permits.tryAcquire()) {
-            return false;
+        synchronized (stateLock) {
+            if (retired || !session.isOpen() || !permits.tryAcquire()) {
+                return false;
+            }
+            leases++;
+            lastUsed = clock.instant();
+            return true;
         }
-        leases.incrementAndGet();
-        lastUsed = clock.instant();
-        return true;
     }
 
     /** True when no channel uses the session and it has rested for at least {@code idle}. */
     boolean restedFor(Duration idle) {
-        return leases.get() == 0 && !lastUsed.plus(idle).isAfter(clock.instant());
+        synchronized (stateLock) {
+            return !retired && leases == 0 && !lastUsed.plus(idle).isAfter(clock.instant());
+        }
+    }
+
+    /** Atomically retires the session only when idle with zero active leases. */
+    boolean tryRetireIfIdle(Duration idle) {
+        boolean retireNow = false;
+        synchronized (stateLock) {
+            if (!retired && leases == 0 && !lastUsed.plus(idle).isAfter(clock.instant())) {
+                retired = true;
+                retireNow = true;
+            }
+        }
+        if (retireNow) {
+            onUnfit.accept(this);
+        }
+        return retireNow;
     }
 
     void openAccepted() {
@@ -82,11 +104,18 @@ final class PooledSession {
 
     /** Gives a permit back; a session that has refused channels {@code rejectionLimit} times in a row and has no channel in use is closed. */
     void release() {
-        permits.release();
-        int inUse = leases.decrementAndGet();
-        lastUsed = clock.instant();
-        if (inUse == 0 && rejections.get() >= rejectionLimit) {
-            unfit();
+        boolean becomeUnfit = false;
+        synchronized (stateLock) {
+            permits.release();
+            leases = Math.max(0, leases - 1);
+            lastUsed = clock.instant();
+            if (!retired && leases == 0 && rejections.get() >= rejectionLimit) {
+                retired = true;
+                becomeUnfit = true;
+            }
+        }
+        if (becomeUnfit) {
+            onUnfit.accept(this);
         }
     }
 
@@ -97,19 +126,28 @@ final class PooledSession {
 
     /** Marks the session as no longer usable (first call only) and tells the pool. */
     void unfit() {
-        if (retired.compareAndSet(false, true)) {
+        boolean first;
+        synchronized (stateLock) {
+            first = !retired;
+            retired = true;
+        }
+        if (first) {
             onUnfit.accept(this);
         }
     }
 
     /** True once the session left the pool; a retired session is never leased again. */
     boolean retired() {
-        return retired.get();
+        synchronized (stateLock) {
+            return retired;
+        }
     }
 
     /** Closes the session by stopping its client; blocks up to MINA's stop wait, so it is never called from a MINA thread. */
     void stop() {
-        retired.set(true);
+        synchronized (stateLock) {
+            retired = true;
+        }
         if (stopStarted.compareAndSet(false, true)) {
             client.stop();
         }

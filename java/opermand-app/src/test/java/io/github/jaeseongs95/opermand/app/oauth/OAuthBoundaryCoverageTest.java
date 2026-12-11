@@ -1,0 +1,1162 @@
+package io.github.jaeseongs95.opermand.app.oauth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow;
+import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.ReapGate;
+import io.github.jaeseongs95.opermand.app.storage.ReapPermission;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthAuthCodeId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
+
+class OAuthBoundaryCoverageTest {
+
+    private static final Instant T0 = Instant.parse("2026-12-09T10:00:00Z");
+    private static final Clock FIXED_CLOCK = Clock.fixed(T0, ZoneOffset.UTC);
+
+    @Test
+    void uriPolicyValidatesAndMatchesAllEdgeCases() {
+        OAuthUriPolicy policy = new OAuthUriPolicy();
+
+        // Registration rejection cases
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration(null, OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("   ", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/" + "x".repeat(2000), OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/app/*", OAuthRegistrationKind.DCR))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("http://127.0.0.1/app/*", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("http://example.com/cb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("myapp://cb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://user@a.example/cb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/cb#frag", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/../cb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/./cb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/a//b", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/a%2Fb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/a%5Cb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/a%2Eb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/*", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/app?q=1/*", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("mailto:test@example.com", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("/relative/path", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://bad host/cb", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https:///no-host", OAuthRegistrationKind.MANUAL))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // Valid registrations
+        policy.validateRedirectUriForRegistration("https://a.example/app/*", OAuthRegistrationKind.MANUAL);
+        policy.validateRedirectUriForRegistration("http://127.0.0.1:8080/cb", OAuthRegistrationKind.DCR);
+        policy.validateRedirectUriForRegistration("http://[::1]:8080/cb", OAuthRegistrationKind.DCR);
+        policy.validateRedirectUriForRegistration("http://localhost/cb", OAuthRegistrationKind.DCR);
+
+        // Matching edge cases
+        assertThat(policy.matchesRegisteredRedirectUri(null, List.of("https://a.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/cb", List.of(), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/cb", List.of("https://a.example/cb"), null)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("not a uri", List.of("https://a.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/cb#f", List.of("https://a.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://u@a.example/cb", List.of("https://a.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/../cb", List.of("https://a.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
+
+        // Wildcard matching
+        List<String> wildcardList = List.of("https://a.example/app/*");
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/session1", wildcardList, OAuthRegistrationKind.MANUAL)).isTrue();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example:443/app/session1", wildcardList, OAuthRegistrationKind.MANUAL)).isTrue();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/session1", wildcardList, OAuthRegistrationKind.DCR)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("http://a.example/app/session1", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/session1?x=1", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://b.example/app/session1", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example:8443/app/session1", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a/b", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a;b", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/other/x", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/x", List.of("http://a.example/app/*"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/x", List.of("https://a.example/*"), OAuthRegistrationKind.MANUAL)).isFalse();
+
+        // Loopback dynamic port matching
+        List<String> loopbackList = List.of("http://127.0.0.1/cb?mode=1", "not-a-uri");
+        assertThat(policy.matchesRegisteredRedirectUri("http://127.0.0.1:54321/cb?mode=1", loopbackList, OAuthRegistrationKind.DCR)).isTrue();
+        assertThat(policy.matchesRegisteredRedirectUri("http://127.0.0.1:54321/cb?mode=2", loopbackList, OAuthRegistrationKind.DCR)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("http://localhost:54321/cb?mode=1", loopbackList, OAuthRegistrationKind.DCR)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://127.0.0.1:54321/cb?mode=1", loopbackList, OAuthRegistrationKind.DCR)).isFalse();
+
+        // Resource URL, originOf, hostOf, isLoopbackHost
+        assertThat(policy.normalizeResourceUrl("https://MCP.Example:443/mcp/")).isEqualTo("https://mcp.example/mcp");
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("https://MCP.Example:443/mcp///")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(policy.normalizeResourceUrl("https://mcp.example:8443/")).isEqualTo("https://mcp.example:8443");
+        assertThat(policy.normalizeResourceUrl("http://[::1]:80/mcp")).isEqualTo("http://[::1]/mcp");
+        assertThatThrownBy(() -> policy.normalizeResourceUrl(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("http://remote.example/mcp")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("https://mcp.example/mcp?q=1")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("https://mcp.example/mcp#frag")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("https://u@mcp.example/mcp")).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(policy.originOf("https://mcp.example:443/a")).isEqualTo("https://mcp.example");
+        assertThat(policy.originOf("http://[::1]:8080/a")).isEqualTo("http://[::1]:8080");
+        assertThatThrownBy(() -> policy.originOf("  ")).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(policy.hostOf("http://[::1]:8080/a")).isEqualTo("::1");
+        assertThat(policy.hostOf("https://mcp.example/a")).isEqualTo("mcp.example");
+        assertThatThrownBy(() -> policy.hostOf(null)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(policy.isLoopbackHost(null)).isFalse();
+        assertThat(policy.isLoopbackHost("::1")).isTrue();
+        assertThat(policy.isLoopbackHost("[::1]")).isTrue();
+        assertThat(policy.isLoopbackHost("LOCALHOST")).isTrue();
+        assertThat(policy.isLoopbackHost("example.com")).isFalse();
+
+        // Additional URI policy & PKCE helper boundaries
+        assertThat(policy.matchesRegisteredRedirectUri("   ", List.of("https://a.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/cb", null, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri(
+            "https://a.example/cb", java.util.Arrays.asList(null, "https://a.example/cb"), OAuthRegistrationKind.MANUAL
+        )).isTrue();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/.", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/..", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a%2fb", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a%5cb", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a%2eb", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("http://127.0.0.1:9000", List.of("http://127.0.0.1"), OAuthRegistrationKind.DCR)).isTrue();
+        assertThat(policy.matchesRegisteredRedirectUri("http://remote.example:9000/cb", List.of("http://remote.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.normalizeResourceUrl("https://mcp.example")).isEqualTo("https://mcp.example");
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("   ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> policy.normalizeResourceUrl("https://mcp.example/a\\b")).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(OAuthTokens.sha256Hex(null)).isNull();
+        assertThat(OAuthTokens.verifyPkceS256(null, "challenge")).isFalse();
+        assertThat(OAuthTokens.verifyPkceS256("a".repeat(43), null)).isFalse();
+        assertThat(OAuthTokens.verifyPkceS256("a".repeat(43), "invalid!challenge")).isFalse();
+    }
+
+    @Test
+    void oauthPrunerRespectsSettingsAndReapGateAndLogsNonEmptySummary() {
+        OAuthServerSettings disabledSettings = new OAuthServerSettings(
+            false, false, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
+            "https://mcp.example/mcp", Path.of("/tmp/unused")
+        );
+        OAuthServerSettings enabledSettings = new OAuthServerSettings(
+            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
+            "https://mcp.example/mcp", Path.of("/tmp/unused")
+        );
+        OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
+        OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
+        AtomicInteger pruneCalls = new AtomicInteger();
+
+        OAuthRepository stubRepo = new StubOAuthRepo() {
+            @Override
+            public List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant threshold, int limit) {
+                pruneCalls.incrementAndGet();
+                return List.of();
+            }
+
+            @Override
+            public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) {
+                return pruneCalls.get() == 1 ? List.of() : List.of("h1");
+            }
+
+            @Override
+            public int deleteRefreshTokensByHashes(List<String> hashes) {
+                return hashes.size();
+            }
+        };
+        OAuthSigningKeyStore noopKeyStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) { return Map.of(); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) { throw new UnsupportedOperationException(); }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {}
+        };
+        OAuthKeyBootstrapService bootstrapService = new OAuthKeyBootstrapService(
+            enabledSettings, noopKeyStore, stubRepo, keyRingHolder, noopTxManager(), FIXED_CLOCK, new SecureRandom()
+        );
+        OAuthPruneService pruneService = new OAuthPruneService(
+            stubRepo, enabledSettings, noopKeyStore, bootstrapService, noopTxManager(), FIXED_CLOCK
+        );
+        ReapGate allowedGate = new ReapGate(null, null) {
+            @Override public ReapPermission permission() { return new ReapPermission.Allowed(); }
+        };
+        ReapGate deniedGate = new ReapGate(null, null) {
+            @Override public ReapPermission permission() { return new ReapPermission.Suspended(ReapPermission.SuspendReason.MAINTENANCE); }
+        };
+
+        // 1. Disabled -> skipped
+        new OAuthPruner(disabledSettings, policyHolder, pruneService, allowedGate).runScheduled();
+        assertThat(pruneCalls.get()).isZero();
+
+        // 2. ReapGate suspended -> skipped
+        new OAuthPruner(enabledSettings, policyHolder, pruneService, deniedGate).runScheduled();
+        assertThat(pruneCalls.get()).isZero();
+
+        // 3. Enabled + allowed -> empty prune (no log branch)
+        OAuthPruner pruner = new OAuthPruner(enabledSettings, policyHolder, pruneService, allowedGate);
+        pruner.runScheduled();
+        assertThat(pruneCalls.get()).isEqualTo(1);
+
+        // 4. Enabled + allowed -> non-empty prune (logs summary)
+        pruner.runScheduled();
+        assertThat(pruneCalls.get()).isEqualTo(2);
+    }
+
+    @Test
+    void oauthAdminServiceCoversValidationErrorAndPersistenceBranches() {
+        StubOAuthRepo repo = new StubOAuthRepo();
+        OAuthServerSettings settings = new OAuthServerSettings(
+            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
+            "https://mcp.example/mcp", Path.of("/tmp/unused")
+        );
+        OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
+        OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime runtime = new OAuthServerRuntime(settings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
+        AuditLog audit = event -> {};
+
+        // Null provider -> persistedToEnv = false
+        OAuthAdminService serviceNoPersist = new OAuthAdminService(runtime, repo, null, audit, noopTxManager());
+        OAuthRuntimePolicy updated = new OAuthRuntimePolicy(
+            Duration.ofSeconds(600), Duration.ofSeconds(3600), Duration.ofSeconds(90),
+            Duration.ofSeconds(180), true, 10, Duration.ofSeconds(7200)
+        );
+        assertThat(serviceNoPersist.updateRuntimePolicy(updated, "owner")).isFalse();
+        assertThat(policyHolder.current()).isEqualTo(updated);
+
+        // Provider returning true -> persistedToEnv = true
+        ObjectProvider<OAuthPolicyPersistencePort> provider = new SimpleProvider<>(p -> true);
+        OAuthAdminService service = new OAuthAdminService(runtime, repo, provider, audit, noopTxManager());
+        assertThat(service.updateRuntimePolicy(updated, "owner")).isTrue();
+
+        // Validation errors
+        assertThatThrownBy(() -> service.registerManualClient(" ", List.of("https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.registerManualClient("a".repeat(201), List.of("https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.registerManualClient("Valid", List.of(), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.registerManualClient("Valid", null, OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // Public + confidential registration, list, update, revoke, not-found errors
+        OAuthAdminService.RegisteredClient pub = service.registerManualClient("Pub", List.of("https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner");
+        assertThat(pub.oneTimeClientSecret()).isNull();
+        OAuthAdminService.RegisteredClient conf = service.registerManualClient("Conf", List.of("https://b.example/cb"), OAuthClientAuthMethod.CLIENT_SECRET_POST, "owner");
+        assertThat(conf.oneTimeClientSecret()).startsWith("ocs_");
+        assertThat(service.listClients()).hasSize(2);
+
+        ClientRow edited = service.updateManualClient(pub.client().clientId(), "Pub Edited", List.of("https://a.example/cb2"), "owner");
+        assertThat(edited.clientName()).isEqualTo("Pub Edited");
+        assertThatThrownBy(() -> service.updateManualClient(new OAuthClientId("oc_missing_1"), "X", List.of("https://a.example/cb"), "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(service.revokeClient(pub.client().clientId(), "owner")).isZero();
+        assertThatThrownBy(() -> service.revokeClient(new OAuthClientId("oc_missing_1"), "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(service.listActiveConnections()).isEmpty();
+        assertThatThrownBy(() -> service.revokeConnection(OAuthFamilyId.random(), "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void posixPrivateStorageValidatesOwnerOnlyModesUidMismatchAndFallback(@TempDir Path tempDir) throws Exception {
+        Path dir = Files.createDirectory(tempDir.resolve("privdir"));
+        Path file = Files.writeString(dir.resolve("key.ed25519"), "secret");
+
+        var mode = new java.util.concurrent.atomic.AtomicReference<>(PosixFilePermissions.fromString("rwx------"));
+        PosixPrivateStorage simulatedPosix = new PosixPrivateStorage(path -> mode.get(), path -> 1000, path -> 1000);
+        simulatedPosix.verifyOwnerOnlyDirectory(dir);
+        assertThatThrownBy(() -> simulatedPosix.verifyOwnerOnlyDirectory(file)).isInstanceOf(UnsafeStorageException.class);
+
+        mode.set(PosixFilePermissions.fromString("rwxr-x---"));
+        assertThatThrownBy(() -> simulatedPosix.verifyOwnerOnlyDirectory(dir)).isInstanceOf(UnsafeStorageException.class);
+
+        mode.set(PosixFilePermissions.fromString("rw-------"));
+        simulatedPosix.verifyOwnerOnly(file);
+
+        mode.set(PosixFilePermissions.fromString("rw-r-----"));
+        assertThatThrownBy(() -> simulatedPosix.verifyOwnerOnly(file)).isInstanceOf(UnsafeStorageException.class);
+
+        // UID mismatch via UidReader must fail across both POSIX and Windows hosts
+        PosixPrivateStorage mismatchedUidStorage = new PosixPrivateStorage(
+            path -> PosixFilePermissions.fromString("rw-------"),
+            path -> -99999,
+            path -> 1000
+        );
+        assertThatThrownBy(() -> mismatchedUidStorage.verifyOwnerOnly(file)).isInstanceOf(UnsafeStorageException.class);
+
+        // UnsupportedOperationException from UidReader falls back to owner-name match (succeeds for own file on any OS)
+        PosixPrivateStorage fallbackStorage = new PosixPrivateStorage(
+            path -> PosixFilePermissions.fromString("rw-------"),
+            path -> { throw new UnsupportedOperationException("no unix:uid"); }
+        );
+        fallbackStorage.verifyOwnerOnly(file);
+
+        // Native store rule verification on the current host filesystem (POSIX or Windows NTFS ACL)
+        var store = Files.getFileStore(tempDir);
+        PosixPrivateStorage nativePosix = new PosixPrivateStorage();
+        if (nativePosix.supports(store)) {
+            Path nativeDir = tempDir.resolve("native-posix");
+            nativePosix.createFolder(nativeDir);
+            nativePosix.verifyOwnerOnlyDirectory(nativeDir);
+            Path nativeFile = Files.writeString(nativeDir.resolve("native.ed25519"), "secret");
+            Files.setPosixFilePermissions(nativeFile, PosixFilePermissions.fromString("rw-------"));
+            nativePosix.verifyOwnerOnly(nativeFile);
+        } else {
+            var nativeAcl = new io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage();
+            if (nativeAcl.supports(store)) {
+                Path nativeDir = tempDir.resolve("native-acl");
+                nativeAcl.createFolder(nativeDir);
+                nativeAcl.verifyOwnerOnlyDirectory(nativeDir);
+            }
+        }
+    }
+
+    @Test
+    void accessTokenCodecValidatesMalformedHeadersSignaturesTimestampsAndSubjectClaims() throws Exception {
+        var mapper = tools.jackson.databind.json.JsonMapper.shared();
+        OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(mapper);
+        KeyPair kp1 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        KeyPair kp2 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        OAuthKeyId kid1 = new OAuthKeyId("k_codec_1");
+        LoadedSigningKey key1 = toLoadedKey(kid1, kp1);
+        OAuthKeyRingSnapshot ring = new OAuthKeyRingSnapshot(key1, Map.of(kid1.value(), key1));
+        String iss = "https://mcp.example";
+        String aud = "https://mcp.example/mcp";
+
+        // Malformed JWT inputs
+        for (String bad : java.util.Arrays.asList(null, "   ", "x".repeat(8200), "only.two", ".b.c", "a..c", "a.b.", "%%%bad%%%.%%%bad%%%.%%%bad%%%")) {
+            var res = codec.verify(bad, ring, iss, aud, T0, true);
+            assertThat(res).isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("malformed_jwt"));
+        }
+
+        // Helper to craft signed custom header/payload JWTs
+        java.util.function.BiFunction<Map<String, Object>, Map<String, Object>, String> signCustom = (hdr, pay) -> {
+            try {
+                var enc = Base64.getUrlEncoder().withoutPadding();
+                String in = enc.encodeToString(mapper.writeValueAsBytes(hdr)) + "." + enc.encodeToString(mapper.writeValueAsBytes(pay));
+                var sig = java.security.Signature.getInstance("Ed25519");
+                sig.initSign(kp1.getPrivate());
+                sig.update(in.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                return in + "." + enc.encodeToString(sig.sign());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+
+        Map<String, Object> basePay = Map.of(
+            "iss", iss, "aud", aud, "sub", "oauth:u1", "fam", OAuthFamilyId.random().value(),
+            "client_id", "oc_client_1234", "jti", "j1", "scope", "mcp:tools",
+            "iat", T0.getEpochSecond(), "nbf", T0.getEpochSecond(), "exp", T0.plusSeconds(300).getEpochSecond()
+        );
+
+        // Header & signature rejections
+        assertThat(codec.verify(signCustom.apply(Map.of("alg", "HS256", "typ", "at+jwt", "kid", kid1.value()), basePay), ring, iss, aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("invalid_header"));
+        assertThat(codec.verify(signCustom.apply(Map.of("alg", "EdDSA", "typ", "JWT", "kid", kid1.value()), basePay), ring, iss, aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("invalid_header"));
+        assertThat(codec.verify(signCustom.apply(Map.of("alg", "EdDSA", "typ", "at+jwt"), basePay), ring, iss, aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("missing_kid"));
+        assertThat(codec.verify(signCustom.apply(Map.of("alg", "EdDSA", "typ", "at+jwt", "kid", "k_unknown"), basePay), ring, iss, aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("unknown_kid"));
+
+        // Signature mismatch using kp2 public key in ring
+        LoadedSigningKey wrongPub = toLoadedKey(kid1, kp2);
+        OAuthKeyRingSnapshot wrongRing = new OAuthKeyRingSnapshot(wrongPub, Map.of(kid1.value(), wrongPub));
+        String validSigned = signCustom.apply(Map.of("alg", "EdDSA", "typ", "at+jwt", "kid", kid1.value()), basePay);
+        assertThat(codec.verify(validSigned, wrongRing, iss, aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("invalid_signature"));
+
+        // Payload claim rejections: iss/aud, missing time claims, future nbf, expired, missing subject claims, invalid claim shape, scope check
+        Map<String, Object> validHdr = Map.of("alg", "EdDSA", "typ", "at+jwt", "kid", kid1.value());
+        assertThat(codec.verify(validSigned, ring, "https://other.example", aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("invalid_iss_or_aud"));
+        assertThat(codec.verify(validSigned, ring, iss, "https://other.example/mcp", T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("invalid_iss_or_aud"));
+
+        for (String timeKey : List.of("exp", "nbf", "iat")) {
+            var missingTime = new java.util.LinkedHashMap<>(basePay);
+            missingTime.remove(timeKey);
+            assertThat(codec.verify(signCustom.apply(validHdr, missingTime), ring, iss, aud, T0, true))
+                .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("missing_time_claims"));
+        }
+
+        var futureNbf = new java.util.LinkedHashMap<>(basePay);
+        futureNbf.put("nbf", T0.plusSeconds(60).getEpochSecond());
+        assertThat(codec.verify(signCustom.apply(validHdr, futureNbf), ring, iss, aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("not_yet_valid"));
+
+        assertThat(codec.verify(validSigned, ring, iss, aud, T0.plusSeconds(600), true))
+            .isInstanceOf(OAuthAccessTokenCodec.VerifyResult.ExpiredValidSignature.class);
+
+        for (String subKey : List.of("sub", "fam", "client_id", "jti")) {
+            var missingSub = new java.util.LinkedHashMap<>(basePay);
+            missingSub.put(subKey, "   ");
+            assertThat(codec.verify(signCustom.apply(validHdr, missingSub), ring, iss, aud, T0, true))
+                .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("missing_claims"));
+        }
+
+        var badOwner = new java.util.LinkedHashMap<>(basePay);
+        badOwner.put("sub", "not-oauth-prefixed");
+        assertThat(codec.verify(signCustom.apply(validHdr, badOwner), ring, iss, aud, T0, true))
+            .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("invalid_claim_shape"));
+
+        var noMcpScope = new java.util.LinkedHashMap<>(basePay);
+        noMcpScope.put("scope", "offline_access");
+        assertThat(codec.verify(signCustom.apply(validHdr, noMcpScope), ring, iss, aud, T0, true))
+            .isInstanceOf(OAuthAccessTokenCodec.VerifyResult.InsufficientScope.class);
+        assertThat(codec.verify(signCustom.apply(validHdr, noMcpScope), ring, iss, aud, T0, false))
+            .isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Valid.class);
+    }
+
+    @Test
+    void tokenConsentBootstrapKeyAdminAndPruneServicesCoverFailureReplayReuseAndBatchBoundaries(@TempDir Path tempDir) throws Exception {
+        var mapper = tools.jackson.databind.json.JsonMapper.shared();
+        OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(mapper);
+        OAuthUriPolicy uriPolicy = new OAuthUriPolicy();
+        OAuthRuntimePolicy policy = new OAuthRuntimePolicy(
+            Duration.ofSeconds(300), Duration.ofSeconds(3600), Duration.ofSeconds(60),
+            Duration.ofSeconds(300), true, 2, Duration.ofSeconds(3600)
+        );
+        OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(policy);
+        OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
+
+        // 1. Disabled OAuth settings short-circuit token, DCR, revoke, consent, and bootstrap
+        OAuthServerSettings disabledSettings = OAuthServerSettings.disabled();
+        OAuthServerRuntime disabledRuntime = new OAuthServerRuntime(disabledSettings, policyHolder, keyRingHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
+        StubOAuthRepo stubRepo = new StubOAuthRepo();
+        OAuthTokenService disabledTokenSvc = new OAuthTokenService(disabledRuntime, stubRepo, codec, e -> {}, noopTxManager());
+        assertThat(disabledTokenSvc.registerDcrClient("C", List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
+        assertThat(disabledTokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "u", "v", null, null, "oc_1", null, OAuthClientAuthMethod.NONE)))
+            .isInstanceOf(OAuthTokenService.TokenExchangeResult.Rejected.class);
+        assertThat(disabledTokenSvc.revokeToken("tok", "oc_1", null, OAuthClientAuthMethod.NONE)).isFalse();
+
+        OAuthConsentService disabledConsent = new OAuthConsentService(disabledRuntime, stubRepo, noopTxManager());
+        assertThat(disabledConsent.createHandoff(new OAuthConsentService.AuthorizeRequest("oc_1", "http://127.0.0.1/cb", "code", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "S256", "https://mcp.example/mcp", "mcp:tools", "s")))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+        assertThat(disabledConsent.hasPendingHandoff("cookie")).isFalse();
+        assertThat(disabledConsent.currentConsent("cookie")).isEmpty();
+        assertThat(disabledConsent.decideConsent("cookie", true, null, "owner"))
+            .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+
+        // 2. Enabled OAuth runtime with full in-memory repository for replay, reuse, revocation, and validation boundaries
+        OAuthServerSettings enabledSettings = new OAuthServerSettings(
+            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp", tempDir.resolve("keys")
+        );
+        OAuthServerRuntime runtime = new OAuthServerRuntime(enabledSettings, policyHolder, keyRingHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
+        OAuthServicesFlowTestRepo fullRepo = new OAuthServicesFlowTestRepo();
+        AuditLog throwingAudit = event -> { throw new RuntimeException("audit sink down"); };
+        OAuthTokenService tokenSvc = new OAuthTokenService(runtime, fullRepo, codec, throwingAudit, noopTxManager());
+        OAuthConsentService consentSvc = new OAuthConsentService(runtime, fullRepo, noopTxManager());
+
+        // Empty keyRing -> TEMPORARILY_UNAVAILABLE on token exchange preconditions
+        var reg1 = (OAuthTokenService.DcrResult.Registered) tokenSvc.registerDcrClient("   ", List.of("http://127.0.0.1/cb?mode=dev"), null);
+        assertThat(reg1.clientId()).startsWith("oc_");
+        var noKeyRes = (OAuthTokenService.TokenExchangeResult.Rejected) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", "code1", "http://127.0.0.1/cb?mode=dev", "verifier123456789012345678901234567890123456",
+            null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(noKeyRes.error()).isEqualTo(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+
+        // Publish active key
+        KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        OAuthKeyId kid = new OAuthKeyId("k_bound_1");
+        LoadedSigningKey activeKey = toLoadedKey(kid, kp);
+        keyRingHolder.publish(new OAuthKeyRingSnapshot(activeKey, Map.of(kid.value(), activeKey)));
+
+        // DCR rejections: confidential auth method, >10 URIs, >200-char name, max DCR clients reached
+        assertThat(tokenSvc.registerDcrClient("C", List.of("http://127.0.0.1/cb"), "client_secret_post"))
+            .isEqualTo(new OAuthTokenService.DcrResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT_METADATA));
+        assertThat(tokenSvc.registerDcrClient("C", java.util.Collections.nCopies(11, "http://127.0.0.1/cb"), "none"))
+            .isEqualTo(new OAuthTokenService.DcrResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_REDIRECT_URI));
+        assertThat(tokenSvc.registerDcrClient("n".repeat(205), List.of("http://127.0.0.1/cb"), "none"))
+            .isEqualTo(new OAuthTokenService.DcrResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT_METADATA));
+        tokenSvc.registerDcrClient("SecondDcr", List.of("http://127.0.0.1/cb2"), "none");
+        assertThat(tokenSvc.registerDcrClient("ThirdExceedsCap2", List.of("http://127.0.0.1/cb3"), "none"))
+            .isEqualTo(new OAuthTokenService.DcrResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.TEMPORARILY_UNAVAILABLE));
+
+        // Consent validation rejections
+        String verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+        );
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "token", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", "s")))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "plain", "https://mcp.example/mcp", "mcp:tools", "s")))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", "s".repeat(1001))))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest("bad id", "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", "s")))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "not a url", "mcp:tools", "s")))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "offline_access", "s")))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "unknown:scope", "s")))
+            .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+
+        // Consent deny flow with existing query parameter in redirect_uri uses '&' separator
+        var denyHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", null, "st-deny"
+        ));
+        var deniedRedirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(denyHandoff.rawHandoffToken(), false, null, "owner");
+        assertThat(deniedRedirect.redirectUrl()).contains("?mode=dev&error=access_denied&state=st-deny");
+
+        // Consent approve without offline_access -> issues JWT without refresh token; replaying code revokes family!
+        var okHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", null
+        ));
+        var approvedRedirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(okHandoff.rawHandoffToken(), true, null, "owner");
+        String codeNoOffline = approvedRedirect.redirectUrl().split("code=")[1];
+
+        var issuedNoOffline = (OAuthTokenService.TokenExchangeResult.Issued) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", codeNoOffline, "http://127.0.0.1/cb?mode=dev", verifier, null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(issuedNoOffline.refreshToken()).isNull();
+
+        // Replay the same authorization code -> rejected with INVALID_GRANT and revokes the issued token family (CODE_REPLAY)
+        var replayRes = (OAuthTokenService.TokenExchangeResult.Rejected) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", codeNoOffline, "http://127.0.0.1/cb?mode=dev", verifier, null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(replayRes.error()).isEqualTo(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_GRANT);
+        assertThat(fullRepo.families.values()).allMatch(f -> f.revocationReason() == OAuthRevocationReason.CODE_REPLAY);
+
+        // Full offline_access flow -> refresh rotation -> refresh token REUSE_DETECTED + RFC 7009 JWT access-token revocation
+        var offHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools offline_access", "s"
+        ));
+        String codeOff = ((OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(offHandoff.rawHandoffToken(), true, "oauth:bob", "owner"))
+            .redirectUrl().split("code=")[1].split("&")[0];
+        var issuedOff = (OAuthTokenService.TokenExchangeResult.Issued) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", codeOff, "http://127.0.0.1/cb?mode=dev", verifier, null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(issuedOff.refreshToken()).startsWith("ort_");
+
+        // Rotate refresh token once -> succeeds; presenting old refresh token again -> revokes family with REUSE_DETECTED
+        var rotated = (OAuthTokenService.TokenExchangeResult.Issued) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "refresh_token", null, null, null, issuedOff.refreshToken(), "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(rotated.refreshToken()).isNotEqualTo(issuedOff.refreshToken());
+
+        var reused = (OAuthTokenService.TokenExchangeResult.Rejected) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "refresh_token", null, null, null, issuedOff.refreshToken(), "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(reused.error()).isEqualTo(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_GRANT);
+
+        // Token exchange validation errors (blank fields, bad resource, malformed client_id, public client presenting secret)
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "", "u", "v", null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_REQUEST));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "  ", "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_REQUEST));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "ort_x", "  ", reg1.clientId(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_TARGET));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "ort_x", "not a url", reg1.clientId(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_TARGET));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "ort_x", "https://mcp.example/mcp", "bad client id", null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "ort_x", "https://mcp.example/mcp", reg1.clientId(), "unexpected-secret", OAuthClientAuthMethod.CLIENT_SECRET_POST)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT));
+
+        // RFC 7009 revokeToken: blank client_id, blank token, and JWT access-token revocation
+        assertThat(tokenSvc.revokeToken("tok", "  ", null, OAuthClientAuthMethod.NONE)).isFalse();
+        assertThat(tokenSvc.revokeToken("   ", reg1.clientId(), null, OAuthClientAuthMethod.NONE)).isTrue();
+
+        var jwtHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", "s"
+        ));
+        String jwtCode = ((OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(jwtHandoff.rawHandoffToken(), true, "oauth:carol", "owner"))
+            .redirectUrl().split("code=")[1].split("&")[0];
+        var jwtIssued = (OAuthTokenService.TokenExchangeResult.Issued) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", jwtCode, "http://127.0.0.1/cb?mode=dev", verifier, null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(tokenSvc.revokeToken(jwtIssued.accessToken(), reg1.clientId(), null, OAuthClientAuthMethod.NONE)).isTrue();
+        assertThat(tokenSvc.revokeToken("malformed.jwt.token", reg1.clientId(), null, OAuthClientAuthMethod.NONE)).isTrue();
+
+        // 3. OAuthKeyBootstrapService & OAuthKeyAdminService & OAuthPruneService boundary cases
+        Map<String, LoadedSigningKey> diskKeys = new ConcurrentHashMap<>();
+        OAuthSigningKeyStore memKeyStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) { return Map.copyOf(diskKeys); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId id) {
+                try {
+                    LoadedSigningKey k = toLoadedKey(id, KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
+                    diskKeys.put(id.value(), k);
+                    return k;
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId id) {
+                diskKeys.remove(id.value());
+                throw new RuntimeException("simulated delete warning");
+            }
+        };
+
+        // Active key in DB but missing on disk -> fail closed with IllegalStateException
+        fullRepo.keys.put(kid, new SigningKeyRow(kid, activeKey.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, T0, null, null));
+        OAuthKeyBootstrapService bootstrap = new OAuthKeyBootstrapService(enabledSettings, memKeyStore, fullRepo, keyRingHolder, noopTxManager(), FIXED_CLOCK, new SecureRandom());
+        assertThatThrownBy(bootstrap::run).isInstanceOf(IllegalStateException.class);
+
+        // Public key mismatch between DB and disk -> fail closed with IllegalStateException
+        diskKeys.put(kid.value(), activeKey);
+        fullRepo.keys.put(kid, new SigningKeyRow(kid, "different_public_key_b64url_value_1234567890", OAuthKeyState.ACTIVE, T0, null, null));
+        assertThatThrownBy(bootstrap::run).isInstanceOf(IllegalStateException.class);
+
+        // Fix DB row -> bootstrap succeeds; OAuthKeyAdminService force-retires ACTIVE key (generating replacement & catching delete/audit exceptions)
+        fullRepo.keys.put(kid, new SigningKeyRow(kid, activeKey.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, T0, null, null));
+        bootstrap.run();
+        OAuthKeyAdminService keyAdmin = new OAuthKeyAdminService(enabledSettings, memKeyStore, fullRepo, bootstrap, throwingAudit, noopTxManager(), FIXED_CLOCK);
+        SigningKeyRow forceRetired = keyAdmin.forceRetireKey(kid, "owner");
+        assertThat(forceRetired.state()).isEqualTo(OAuthKeyState.RETIRED);
+
+        // Null keyDirectory on OAuthKeyAdminService -> throws IllegalStateException
+        OAuthServerSettings noDirSettings = new OAuthServerSettings(true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp", null);
+        OAuthKeyAdminService noDirAdmin = new OAuthKeyAdminService(noDirSettings, memKeyStore, fullRepo, bootstrap, e -> {}, noopTxManager(), FIXED_CLOCK);
+        assertThatThrownBy(() -> noDirAdmin.retireKey(kid, "owner")).isInstanceOf(IllegalStateException.class);
+
+        // OAuthPruneService: retires VERIFY_ONLY keys, handles delete failure warning, loops >500 batch, and skips concurrent DCR FK conflict
+        OAuthKeyId verifyKid = bootstrap.generateKeyId();
+        LoadedSigningKey verifyLoaded = memKeyStore.generateAndSaveKey(tempDir, verifyKid);
+        fullRepo.keys.put(verifyKid, new SigningKeyRow(verifyLoaded.keyId(), verifyLoaded.rawPublicKeyBase64Url(), OAuthKeyState.VERIFY_ONLY, T0.minusSeconds(7200), T0.minusSeconds(7200), null));
+
+        AtomicInteger dcrRounds = new AtomicInteger();
+        OAuthRepository batchPruneRepo = new StubOAuthRepo() {
+            @Override public List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant threshold, int limit) { return List.of(verifyKid); }
+            @Override public int markSigningKeyRetired(OAuthKeyId id, Instant retiredAt) { return 1; }
+            @Override public List<SigningKeyRow> listSigningKeys() { return List.copyOf(fullRepo.keys.values()); }
+            @Override public List<String> findPrunableUnusedDcrClientIds(Instant before, int limit) {
+                return dcrRounds.getAndIncrement() == 0 ? List.of("oc_fk_conflict", "oc_clean_del") : List.of();
+            }
+            @Override public int deleteClientById(String id) {
+                if ("oc_fk_conflict".equals(id)) {
+                    throw new org.springframework.dao.DataIntegrityViolationException("concurrent FK reference");
+                }
+                return 1;
+            }
+        };
+        OAuthPruneService pruneSvc = new OAuthPruneService(batchPruneRepo, enabledSettings, memKeyStore, bootstrap, noopTxManager(), FIXED_CLOCK);
+        OAuthPruneService.PruneSummary summary = pruneSvc.pruneOnce(policy);
+        assertThat(summary.retiredKeys()).isEqualTo(1);
+        assertThat(summary.deletedUnusedDcrClients()).isEqualTo(1);
+    }
+
+    @Test
+    void tokenConsentKeyAdminAndPruneEdgeInvariantsCoverMismatchesRacesAndMultiBatchLoops(@TempDir Path tempDir) throws Exception {
+        var mapper = tools.jackson.databind.json.JsonMapper.shared();
+        OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(mapper);
+        OAuthUriPolicy uriPolicy = new OAuthUriPolicy();
+        OAuthRuntimePolicy policy = OAuthRuntimePolicy.defaults();
+        OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(policy);
+        OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
+        KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        OAuthKeyId kid = new OAuthKeyId("k_edge_1");
+        LoadedSigningKey activeKey = toLoadedKey(kid, kp);
+        keyRingHolder.publish(new OAuthKeyRingSnapshot(activeKey, Map.of(kid.value(), activeKey)));
+
+        OAuthServerSettings settings = new OAuthServerSettings(
+            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp", tempDir.resolve("edge-keys")
+        );
+        OAuthServerRuntime runtime = new OAuthServerRuntime(settings, policyHolder, keyRingHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
+        OAuthServicesFlowTestRepo repo = new OAuthServicesFlowTestRepo();
+        OAuthTokenService tokenSvc = new OAuthTokenService(runtime, repo, codec, e -> {}, noopTxManager());
+        OAuthConsentService consentSvc = new OAuthConsentService(runtime, repo, noopTxManager());
+
+        // 1. Register two clients (one public, one confidential, plus one revoked)
+        OAuthClientId clientA = new OAuthClientId("oc_-dash_client_a_" + "x".repeat(28));
+        OAuthClientId clientB = new OAuthClientId("oc_confidential_b1");
+        OAuthClientId clientRev = new OAuthClientId("oc_revoked_client1");
+        repo.insertClient(new ClientRow(clientA, null, "Client A", List.of("http://127.0.0.1/a"), OAuthRegistrationKind.MANUAL, OAuthClientAuthMethod.NONE, T0, "owner", null, null));
+        repo.insertClient(new ClientRow(clientB, OAuthTokens.sha256Hex("secret-b"), "Client B", List.of("http://127.0.0.1/b"), OAuthRegistrationKind.MANUAL, OAuthClientAuthMethod.CLIENT_SECRET_POST, T0, "owner", null, null));
+        repo.insertClient(new ClientRow(clientRev, null, "Revoked", List.of("http://127.0.0.1/r"), OAuthRegistrationKind.MANUAL, OAuthClientAuthMethod.NONE, T0, "owner", T0, "owner"));
+
+        // DCR null/empty URIs and null element in redirectUris
+        assertThat(tokenSvc.registerDcrClient("X", null, "none")).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
+        assertThat(tokenSvc.registerDcrClient("X", java.util.Collections.singletonList(null), "none")).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
+
+        // Missing individual auth_code fields & confidential client auth mismatches
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "", "v", null, "https://mcp.example/mcp", clientA.value(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_REQUEST));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "u", "", null, "https://mcp.example/mcp", clientA.value(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_REQUEST));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "u", "v", null, "https://mcp.example/mcp", "", null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_REQUEST));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "ort_1", "https://mcp.example/mcp", "", null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_REQUEST));
+
+        // Revoked / missing / wrong-method client authentication
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "http://127.0.0.1/r", "v", null, "https://mcp.example/mcp", clientRev.value(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "http://127.0.0.1/r", "v", null, "https://mcp.example/mcp", "oc_unknown_client1", null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "http://127.0.0.1/b", "v", null, "https://mcp.example/mcp", clientB.value(), "secret-b", OAuthClientAuthMethod.CLIENT_SECRET_BASIC)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c", "http://127.0.0.1/b", "v", null, "https://mcp.example/mcp", clientB.value(), "  ", OAuthClientAuthMethod.CLIENT_SECRET_POST)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT));
+
+        // 2. matchesAuthCodeBinding individual failure branches
+        String verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+        );
+        // Unknown code
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "unknown-code", "http://127.0.0.1/a", verifier, null, "https://mcp.example/mcp", clientA.value(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_GRANT));
+
+        // Insert custom AuthCodeRows to test clientId, redirectUri, resourceUri, PKCE, ownerId, approvedBy mismatches
+        java.util.function.BiConsumer<String, AuthCodeRow> putCode = (raw, row) -> repo.codes.put(row.id(), row);
+        putCode.accept("c_wrong_client", new AuthCodeRow(OAuthAuthCodeId.random(), "h1", OAuthTokens.sha256Hex("c_wrong_client"), clientB, "oauth:u", "owner", "http://127.0.0.1/a", null, challenge, "https://mcp.example/mcp", "mcp:tools", T0, T0.plusSeconds(60), T0, T0.plusSeconds(60), null, null));
+        putCode.accept("c_wrong_redir", new AuthCodeRow(OAuthAuthCodeId.random(), "h2", OAuthTokens.sha256Hex("c_wrong_redir"), clientA, "oauth:u", "owner", "http://127.0.0.1/other", null, challenge, "https://mcp.example/mcp", "mcp:tools", T0, T0.plusSeconds(60), T0, T0.plusSeconds(60), null, null));
+        putCode.accept("c_wrong_res", new AuthCodeRow(OAuthAuthCodeId.random(), "h3", OAuthTokens.sha256Hex("c_wrong_res"), clientA, "oauth:u", "owner", "http://127.0.0.1/a", null, challenge, "https://other.example/mcp", "mcp:tools", T0, T0.plusSeconds(60), T0, T0.plusSeconds(60), null, null));
+        putCode.accept("c_no_owner", new AuthCodeRow(OAuthAuthCodeId.random(), "h4", OAuthTokens.sha256Hex("c_no_owner"), clientA, null, "owner", "http://127.0.0.1/a", null, challenge, "https://mcp.example/mcp", "mcp:tools", T0, T0.plusSeconds(60), T0, T0.plusSeconds(60), null, null));
+        putCode.accept("c_no_approver", new AuthCodeRow(OAuthAuthCodeId.random(), "h5", OAuthTokens.sha256Hex("c_no_approver"), clientA, "oauth:u", null, "http://127.0.0.1/a", null, challenge, "https://mcp.example/mcp", "mcp:tools", T0, T0.plusSeconds(60), T0, T0.plusSeconds(60), null, null));
+
+        for (String c : List.of("c_wrong_client", "c_wrong_redir", "c_wrong_res", "c_no_owner", "c_no_approver")) {
+            assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", c, "http://127.0.0.1/a", verifier, null, "https://mcp.example/mcp", clientA.value(), null, OAuthClientAuthMethod.NONE)))
+                .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_GRANT));
+        }
+        // Wrong PKCE verifier
+        putCode.accept("c_bad_pkce", new AuthCodeRow(OAuthAuthCodeId.random(), "h6", OAuthTokens.sha256Hex("c_bad_pkce"), clientA, "oauth:u", "owner", "http://127.0.0.1/a", null, challenge, "https://mcp.example/mcp", "mcp:tools", T0, T0.plusSeconds(60), T0, T0.plusSeconds(60), null, null));
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("authorization_code", "c_bad_pkce", "http://127.0.0.1/a", "wrong-verifier-123456789012345678901234567890123", null, "https://mcp.example/mcp", clientA.value(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_GRANT));
+
+        // 3. Refresh token rotation & reuse edge branches (unknown refresh token, wrong-client refresh token, wrong-resource family, cross-client revoke)
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "ort_nonexistent", "https://mcp.example/mcp", clientA.value(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_GRANT));
+
+        OAuthFamilyId famWrongClient = OAuthFamilyId.random();
+        repo.insertTokenFamily(new TokenFamilyRow(famWrongClient, clientB, "oauth:u", "https://mcp.example/mcp", "mcp:tools offline_access", "owner", T0, null, T0.plusSeconds(3600), null, null, null));
+        repo.insertRefreshToken(new RefreshTokenRow(OAuthTokens.sha256Hex("ort_belong_b"), famWrongClient, T0, null));
+        // Client A attempts to rotate Client B's active refresh token -> rejected & rolled back
+        assertThat(tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest("refresh_token", null, null, null, "ort_belong_b", "https://mcp.example/mcp", clientA.value(), null, OAuthClientAuthMethod.NONE)))
+            .isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_GRANT));
+
+        // Client A attempts to revoke Client B's refresh token and JWT -> returns true per RFC 7009 without revoking Client B's family!
+        assertThat(tokenSvc.revokeToken("ort_belong_b", clientA.value(), null, OAuthClientAuthMethod.NONE)).isTrue();
+        String jwtB = codec.sign(new OAuthAccessTokenCodec.AccessTokenIssueRequest(
+            activeKey, "https://mcp.example", "https://mcp.example/mcp",
+            new OAuthAccessTokenCodec.AccessTokenSubject(new io.github.jaeseongs95.opermand.domain.id.OwnerId("oauth:u"), clientB, famWrongClient, java.util.Set.of(io.github.jaeseongs95.opermand.domain.oauth.OAuthScope.MCP_TOOLS)),
+            T0, T0.plusSeconds(300)
+        ));
+        assertThat(tokenSvc.revokeToken(jwtB, clientA.value(), null, OAuthClientAuthMethod.NONE)).isTrue();
+        assertThat(repo.findTokenFamily(famWrongClient).orElseThrow().revokedAt()).isNull();
+
+        // 4. Consent edge branches: suggestOwnerId leading dash, revoked client during createHandoff/currentConsent/decideConsent, and MAX_PENDING_HANDOFFS cap
+        var handoffA = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            clientA.value(), "http://127.0.0.1/a", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", ""
+        ));
+        var summaryA = consentSvc.currentConsent(handoffA.rawHandoffToken()).orElseThrow();
+        assertThat(summaryA.suggestedOwnerId()).startsWith("oauth:c-dash");
+
+        assertThat(consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            clientRev.value(), "http://127.0.0.1/r", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", "s"
+        ))).isEqualTo(new OAuthConsentService.HandoffResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT, "Unknown or revoked client"));
+
+        // Revoke clientA while handoffA is pending -> currentConsent returns empty and decideConsent returns INVALID_CLIENT
+        repo.insertClient(new ClientRow(clientA, null, "Client A", List.of("http://127.0.0.1/a"), OAuthRegistrationKind.MANUAL, OAuthClientAuthMethod.NONE, T0, "owner", T0, "owner"));
+        assertThat(consentSvc.currentConsent(handoffA.rawHandoffToken())).isEmpty();
+        assertThat(consentSvc.decideConsent(handoffA.rawHandoffToken(), true, null, "owner"))
+            .isEqualTo(new OAuthConsentService.ConsentDecisionResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT, "Client is revoked"));
+
+        // Saturated pending handoffs >= 256 -> TEMPORARILY_UNAVAILABLE
+        OAuthConsentService saturatedConsent = new OAuthConsentService(runtime, new StubOAuthRepo() {
+            @Override public long countPendingHandoffs(Instant now) { return OAuthConsentService.MAX_PENDING_HANDOFFS; }
+        }, noopTxManager());
+        assertThat(saturatedConsent.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            clientB.value(), "http://127.0.0.1/b", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", "s"
+        ))).isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
+
+        // 5. OAuthKeyAdminService DB failure cleanup & VERIFY_ONLY force-retire + OAuthPruneService multi-batch (>=500) loops & null keyDir
+        Map<String, LoadedSigningKey> disk = new ConcurrentHashMap<>();
+        disk.put(kid.value(), activeKey);
+        OAuthSigningKeyStore trackingStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) { return Map.copyOf(disk); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId id) {
+                try {
+                    LoadedSigningKey k = toLoadedKey(id, KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
+                    disk.put(id.value(), k);
+                    return k;
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId id) { disk.remove(id.value()); }
+        };
+        OAuthKeyId verifyOnlyId = new OAuthKeyId("k_verify_only_1");
+        LoadedSigningKey verifyKey = trackingStore.generateAndSaveKey(tempDir, verifyOnlyId);
+        repo.keys.put(verifyOnlyId, new SigningKeyRow(verifyOnlyId, verifyKey.rawPublicKeyBase64Url(), OAuthKeyState.VERIFY_ONLY, T0, T0, null));
+        repo.keys.put(kid, new SigningKeyRow(kid, activeKey.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, T0, null, null));
+
+        OAuthKeyBootstrapService bs = new OAuthKeyBootstrapService(settings, trackingStore, repo, keyRingHolder, noopTxManager(), FIXED_CLOCK, new SecureRandom());
+        OAuthKeyAdminService keyAdmin = new OAuthKeyAdminService(settings, trackingStore, repo, bs, e -> {}, noopTxManager(), FIXED_CLOCK);
+        // Force-retire VERIFY_ONLY key -> no replacement generated, key file deleted
+        assertThat(keyAdmin.forceRetireKey(verifyOnlyId, "owner").state()).isEqualTo(OAuthKeyState.RETIRED);
+        assertThat(disk).doesNotContainKey(verifyOnlyId.value());
+
+        // Force-retire ACTIVE key when DB transaction fails -> generated replacement key file is cleaned up from disk
+        OAuthRepository failingForceRepo = new StubOAuthRepo() {
+            @Override public Optional<SigningKeyRow> findSigningKey(OAuthKeyId id) {
+                return Optional.of(new SigningKeyRow(kid, activeKey.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, T0, null, null));
+            }
+            @Override public int markSigningKeyForceRetired(OAuthKeyId id, Instant retiredAt) { return 0; }
+        };
+        OAuthKeyAdminService failingKeyAdmin = new OAuthKeyAdminService(settings, trackingStore, failingForceRepo, bs, e -> {}, noopTxManager(), FIXED_CLOCK);
+        int diskBefore = disk.size();
+        assertThatThrownBy(() -> failingKeyAdmin.forceRetireKey(kid, "owner")).isInstanceOf(IllegalStateException.class);
+        assertThat(disk).hasSize(diskBefore);
+
+        // Multi-batch (>=500) loop across all 4 batch deleters + null keyDirectory retirement
+        OAuthServerSettings nullDirSettings = new OAuthServerSettings(true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp", null);
+        AtomicInteger rtBatch = new AtomicInteger();
+        AtomicInteger famBatch = new AtomicInteger();
+        AtomicInteger codeBatch = new AtomicInteger();
+        AtomicInteger dcrBatch = new AtomicInteger();
+        List<String> fiveHundred = java.util.stream.IntStream.range(0, 500).mapToObj(i -> "item_" + i).toList();
+        OAuthRepository multiBatchRepo = new StubOAuthRepo() {
+            @Override public List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant before, int limit) { return List.of(kid); }
+            @Override public int markSigningKeyRetired(OAuthKeyId id, Instant now) { return 1; }
+            @Override public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) { return rtBatch.getAndIncrement() == 0 ? fiveHundred : List.of("last"); }
+            @Override public int deleteRefreshTokensByHashes(List<String> hashes) { return hashes.size(); }
+            @Override public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) { return famBatch.getAndIncrement() == 0 ? fiveHundred : List.of(); }
+            @Override public int deleteTokenFamiliesByIds(List<String> ids) { return ids.size(); }
+            @Override public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) { return codeBatch.getAndIncrement() == 0 ? fiveHundred : List.of(); }
+            @Override public int deleteAuthCodesByIds(List<String> ids) { return ids.size(); }
+            @Override public List<String> findPrunableUnusedDcrClientIds(Instant before, int limit) { return dcrBatch.getAndIncrement() == 0 ? fiveHundred : List.of(); }
+            @Override public int deleteClientById(String id) { return 1; }
+        };
+        OAuthPruneService multiPrune = new OAuthPruneService(multiBatchRepo, nullDirSettings, trackingStore, bs, noopTxManager(), FIXED_CLOCK);
+        OAuthPruneService.PruneSummary multiSummary = multiPrune.pruneOnce(policy);
+        assertThat(multiSummary.retiredKeys()).isEqualTo(1);
+        assertThat(multiSummary.deletedRefreshTokens()).isEqualTo(501);
+        assertThat(multiSummary.deletedTokenFamilies()).isEqualTo(500);
+        assertThat(multiSummary.deletedAuthCodes()).isEqualTo(500);
+        assertThat(multiSummary.deletedUnusedDcrClients()).isEqualTo(500);
+    }
+
+    private static LoadedSigningKey toLoadedKey(OAuthKeyId id, KeyPair kp) {
+        byte[] x509 = kp.getPublic().getEncoded();
+        byte[] raw = new byte[32];
+        System.arraycopy(x509, x509.length - 32, raw, 0, 32);
+        return new LoadedSigningKey(id, kp.getPrivate(), kp.getPublic(), Base64.getUrlEncoder().withoutPadding().encodeToString(raw));
+    }
+
+    private static final class OAuthServicesFlowTestRepo extends StubOAuthRepo {
+        final Map<OAuthKeyId, SigningKeyRow> keys = new ConcurrentHashMap<>();
+        final Map<OAuthClientId, ClientRow> dcrClients = new ConcurrentHashMap<>();
+        final Map<OAuthAuthCodeId, AuthCodeRow> codes = new ConcurrentHashMap<>();
+        final Map<OAuthFamilyId, TokenFamilyRow> families = new ConcurrentHashMap<>();
+        final Map<String, RefreshTokenRow> tokens = new ConcurrentHashMap<>();
+
+        @Override public List<SigningKeyRow> listSigningKeys() { return List.copyOf(keys.values()); }
+        @Override public Optional<SigningKeyRow> findSigningKey(OAuthKeyId keyId) { return Optional.ofNullable(keys.get(keyId)); }
+        @Override public void insertSigningKey(SigningKeyRow row) { keys.put(row.keyId(), row); }
+        @Override public int markSigningKeyForceRetired(OAuthKeyId keyId, Instant retiredAt) {
+            SigningKeyRow r = keys.get(keyId);
+            if (r == null || r.state() == OAuthKeyState.RETIRED) return 0;
+            keys.put(keyId, new SigningKeyRow(r.keyId(), r.publicKeyBase64Url(), OAuthKeyState.RETIRED, r.createdAt(), retiredAt, retiredAt));
+            return 1;
+        }
+        @Override public void insertClient(ClientRow row) { dcrClients.put(row.clientId(), row); }
+        @Override public Optional<ClientRow> findClient(OAuthClientId clientId) { return Optional.ofNullable(dcrClients.get(clientId)); }
+        @Override public long countActiveDcrClients() { return dcrClients.values().stream().filter(c -> !c.isRevoked()).count(); }
+        @Override public void insertHandoff(AuthCodeRow row) { codes.put(row.id(), row); }
+        @Override public Optional<AuthCodeRow> findAuthCodeByHandoffHash(String hash) { return codes.values().stream().filter(r -> hash.equals(r.handoffHash())).findFirst(); }
+        @Override public Optional<AuthCodeRow> findAuthCodeByCodeHash(String hash) { return codes.values().stream().filter(r -> hash.equals(r.codeHash())).findFirst(); }
+        @Override public int consumeHandoffDenied(String hash, Instant now, String by) {
+            AuthCodeRow r = findAuthCodeByHandoffHash(hash).orElse(null);
+            if (r == null || r.handedOffAt() != null) return 0;
+            codes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, by, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+            return 1;
+        }
+        @Override public int consumeHandoffAndIssueCode(String hash, Instant now, String codeHash, String owner, String by, Instant exp) {
+            AuthCodeRow r = findAuthCodeByHandoffHash(hash).orElse(null);
+            if (r == null || r.handedOffAt() != null) return 0;
+            codes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), codeHash, r.clientId(), owner, by, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, exp, null, null));
+            return 1;
+        }
+        @Override public int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId famId) {
+            AuthCodeRow r = codes.get(id);
+            if (r == null || r.consumedAt() != null) return 0;
+            codes.put(id, new AuthCodeRow(r.id(), r.handoffHash(), r.codeHash(), r.clientId(), r.ownerId(), r.approvedBy(), r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), r.handedOffAt(), r.expiresAt(), now, famId.value()));
+            return 1;
+        }
+        @Override public void insertTokenFamily(TokenFamilyRow row) { families.put(row.familyId(), row); }
+        @Override public Optional<TokenFamilyRow> findTokenFamily(OAuthFamilyId id) { return Optional.ofNullable(families.get(id)); }
+        @Override public int updateTokenFamilyRefreshed(OAuthFamilyId id, Instant refAt, Instant expAt) {
+            TokenFamilyRow f = families.get(id);
+            if (f == null) return 0;
+            families.put(id, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), refAt, expAt, f.revokedAt(), f.revokedBy(), f.revocationReason()));
+            return 1;
+        }
+        @Override public int revokeTokenFamily(OAuthFamilyId id, Instant revAt, String by, OAuthRevocationReason reason) {
+            TokenFamilyRow f = families.get(id);
+            if (f == null || f.revokedAt() != null) return 0;
+            families.put(id, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), f.refreshedAt(), f.expiresAt(), revAt, by, reason));
+            return 1;
+        }
+        @Override public void insertRefreshToken(RefreshTokenRow row) { tokens.put(row.tokenHash(), row); }
+        @Override public Optional<RefreshTokenRow> findRefreshToken(String hash) { return Optional.ofNullable(tokens.get(hash)); }
+        @Override public int rotateRefreshTokenIfActive(String hash, Instant now) {
+            RefreshTokenRow r = tokens.get(hash);
+            if (r == null || r.rotatedAt() != null) return 0;
+            TokenFamilyRow f = families.get(r.familyId());
+            if (f == null || !f.isActiveAt(now)) return 0;
+            tokens.put(hash, new RefreshTokenRow(r.tokenHash(), r.familyId(), r.issuedAt(), now));
+            return 1;
+        }
+    }
+
+    private static PlatformTransactionManager noopTxManager() {
+        return new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(TransactionStatus status) {}
+            @Override public void rollback(TransactionStatus status) {}
+        };
+    }
+
+    private record SimpleProvider<T>(T value) implements ObjectProvider<T> {
+        @Override public T getObject(Object... args) { return value; }
+        @Override public T getIfAvailable() { return value; }
+        @Override public T getIfUnique() { return value; }
+        @Override public T getObject() { return value; }
+    }
+
+    @Test
+    void adminConsentAndTokenServicesCoverRemainingValidationAndConcurrencyBoundaries() throws Exception {
+        OAuthServerSettings enabledSettings = new OAuthServerSettings(
+            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
+            "https://mcp.example/mcp", Path.of("/tmp/unused-keys")
+        );
+        OAuthServerSettings disabledAdminSettings = new OAuthServerSettings(
+            true, false, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
+            "https://mcp.example/mcp", Path.of("/tmp/unused-keys")
+        );
+        OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
+        OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime runtime = new OAuthServerRuntime(enabledSettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
+        OAuthServerRuntime disabledAdminRuntime = new OAuthServerRuntime(disabledAdminSettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
+        PlatformTransactionManager tx = noopTxManager();
+
+        // 1. OAuthAdminService input validation + null/false policyPersistence
+        StubOAuthRepo stubRepo = new StubOAuthRepo();
+        OAuthAdminService adminNoPersist = new OAuthAdminService(runtime, stubRepo, null, e -> {}, tx);
+        assertThat(adminNoPersist.updateRuntimePolicy(OAuthRuntimePolicy.defaults(), "owner")).isFalse();
+
+        ObjectProvider<OAuthPolicyPersistencePort> falsePersistProvider = new ObjectProvider<>() {
+            @Override public OAuthPolicyPersistencePort getObject(Object... args) { return p -> false; }
+            @Override public OAuthPolicyPersistencePort getIfAvailable() { return p -> false; }
+            @Override public OAuthPolicyPersistencePort getIfUnique() { return p -> false; }
+            @Override public OAuthPolicyPersistencePort getObject() { return p -> false; }
+        };
+        OAuthAdminService adminFalsePersist = new OAuthAdminService(runtime, stubRepo, falsePersistProvider, e -> {}, tx);
+        assertThat(adminFalsePersist.updateRuntimePolicy(OAuthRuntimePolicy.defaults(), "owner")).isFalse();
+
+        assertThatThrownBy(() -> adminNoPersist.registerManualClient(null, List.of("https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminNoPersist.registerManualClient("   ", List.of("https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminNoPersist.registerManualClient("x".repeat(201), List.of("https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminNoPersist.registerManualClient("Ok", null, OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminNoPersist.registerManualClient("Ok", List.of(), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminNoPersist.registerManualClient("Ok", java.util.Collections.nCopies(11, "https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminNoPersist.registerManualClient("Ok", java.util.Arrays.asList((String) null), OAuthClientAuthMethod.NONE, "owner"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // 2. OAuthConsentService: long client name truncation (>62 suffix), empty scope/state/ownerId, disabled admin mode, and concurrent race (0 updated)
+        OAuthClientId longCid = new OAuthClientId("oc_" + "-".repeat(45));
+        stubRepo.insertClient(new ClientRow(
+            longCid, null, "LongIdClient", List.of("https://a.example/cb"),
+            OAuthRegistrationKind.MANUAL, OAuthClientAuthMethod.NONE, T0, "owner", null, null
+        ));
+
+        OAuthConsentService disabledConsent = new OAuthConsentService(disabledAdminRuntime, stubRepo, tx);
+        assertThat(disabledConsent.currentConsent("any-cookie")).isEmpty();
+        assertThat(disabledConsent.decideConsent("any-cookie", true, null, "owner"))
+            .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+
+        Map<String, AuthCodeRow> byHandoff = new ConcurrentHashMap<>();
+        AtomicInteger denyUpdates = new AtomicInteger(0);
+        AtomicInteger approveUpdates = new AtomicInteger(0);
+        StubOAuthRepo raceRepo = new StubOAuthRepo() {
+            @Override public Optional<ClientRow> findClient(OAuthClientId id) { return stubRepo.findClient(id); }
+            @Override public void insertHandoff(AuthCodeRow row) { byHandoff.put(row.handoffHash(), row); }
+            @Override public Optional<AuthCodeRow> findAuthCodeByHandoffHash(String h) { return Optional.ofNullable(byHandoff.get(h)); }
+            @Override public int consumeHandoffDenied(String h, Instant t, String by) { return denyUpdates.get(); }
+            @Override public int consumeHandoffAndIssueCode(String h, Instant t, String ch, String o, String by, Instant exp) { return approveUpdates.get(); }
+        };
+        OAuthConsentService raceConsent = new OAuthConsentService(runtime, raceRepo, tx);
+        assertThat(raceConsent.currentConsent(null)).isEmpty();
+        assertThat(raceConsent.currentConsent("   ")).isEmpty();
+        assertThat(raceConsent.decideConsent(null, true, null, "owner")).isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+        assertThat(raceConsent.decideConsent("   ", true, null, "owner")).isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+
+        String verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+        );
+        var startedEmptyState = (OAuthConsentService.HandoffResult.Created) raceConsent.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            longCid.value(), "https://a.example/cb", "code",
+            challenge, "S256", "https://mcp.example/mcp", "", ""
+        ));
+        var pendingLong = raceConsent.currentConsent(startedEmptyState.rawHandoffToken()).orElseThrow();
+        assertThat(pendingLong.suggestedOwnerId()).isEqualTo("oauth:c" + "-".repeat(45));
+
+        // Concurrent consume race returning 0 on both deny and approve -> Rejected(INVALID_GRANT)
+        assertThat(raceConsent.decideConsent(startedEmptyState.rawHandoffToken(), false, null, "owner"))
+            .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+        assertThat(raceConsent.decideConsent(startedEmptyState.rawHandoffToken(), true, "   ", "owner"))
+            .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+
+        // Now allow approve with blank requestedOwnerId and empty state "" -> omits &state= param cleanly
+        approveUpdates.set(1);
+        var approvedEmptyState = (OAuthConsentService.ConsentDecisionResult.Redirect) raceConsent.decideConsent(
+            startedEmptyState.rawHandoffToken(), true, "   ", "owner"
+        );
+        assertThat(approvedEmptyState.redirectUrl()).doesNotContain("state=");
+
+        // 3. OAuthTokenService: revoke null clientId, cross-client JWT access token isolation, and concurrent 0-row JWT revoke
+        OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(tools.jackson.databind.json.JsonMapper.shared());
+        KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        OAuthKeyId kid = new OAuthKeyId("ok_jwt_rev_1");
+        LoadedSigningKey activeKey = toLoadedKey(kid, kp);
+        keyRingHolder.publish(new OAuthKeyRingSnapshot(activeKey, Map.of(kid.value(), activeKey)));
+
+        var clientA = adminNoPersist.registerManualClient("ClientA", List.of("https://a.example/cb"), OAuthClientAuthMethod.NONE, "owner").client();
+        var clientB = adminNoPersist.registerManualClient("ClientB", List.of("https://b.example/cb"), OAuthClientAuthMethod.NONE, "owner").client();
+
+        OAuthServicesFlowTestRepo flowRepo = new OAuthServicesFlowTestRepo();
+        flowRepo.insertClient(clientA);
+        flowRepo.insertClient(clientB);
+        OAuthConsentService flowConsent = new OAuthConsentService(runtime, flowRepo, tx);
+        OAuthTokenService flowTokenSvc = new OAuthTokenService(runtime, flowRepo, codec, e -> {}, tx);
+
+        var handoffA = (OAuthConsentService.HandoffResult.Created) flowConsent.createHandoff(new OAuthConsentService.AuthorizeRequest(
+            clientA.clientId().value(), "https://a.example/cb", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", null
+        ));
+        String codeA = ((OAuthConsentService.ConsentDecisionResult.Redirect) flowConsent.decideConsent(handoffA.rawHandoffToken(), true, "oauth:alice", "owner"))
+            .redirectUrl().split("code=")[1];
+        var issuedA = (OAuthTokenService.TokenExchangeResult.Issued) flowTokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", codeA, "https://a.example/cb", verifier, null, "https://mcp.example/mcp", clientA.clientId().value(), null, OAuthClientAuthMethod.NONE
+        ));
+
+        assertThat(flowTokenSvc.revokeToken("tok", null, null, OAuthClientAuthMethod.NONE)).isFalse();
+        // ClientB attempting to revoke ClientA's JWT access token -> RFC 7009 cross-client isolation returns true without revoking ClientA's family
+        assertThat(flowTokenSvc.revokeToken(issuedA.accessToken(), clientB.clientId().value(), null, OAuthClientAuthMethod.NONE)).isTrue();
+        // ClientA revoking its own JWT twice -> first revokes (1), second sees already-revoked family (0) and still returns true
+        assertThat(flowTokenSvc.revokeToken(issuedA.accessToken(), clientA.clientId().value(), null, OAuthClientAuthMethod.NONE)).isTrue();
+        assertThat(flowTokenSvc.revokeToken(issuedA.accessToken(), clientA.clientId().value(), null, OAuthClientAuthMethod.NONE)).isTrue();
+    }
+
+    private static class StubOAuthRepo implements OAuthRepository {
+        private final Map<OAuthClientId, ClientRow> clients = new ConcurrentHashMap<>();
+
+        @Override public List<SigningKeyRow> listSigningKeys() { return List.of(); }
+        @Override public Optional<SigningKeyRow> findSigningKey(OAuthKeyId keyId) { return Optional.empty(); }
+        @Override public void insertSigningKey(SigningKeyRow row) {}
+        @Override public int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) { return 0; }
+        @Override public int markSigningKeyForceRetired(OAuthKeyId keyId, Instant retiredAt) { return 0; }
+        @Override public int markSigningKeyRetired(OAuthKeyId keyId, Instant retiredAt) { return 0; }
+        @Override public List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant threshold, int limit) { return List.of(); }
+        @Override public List<ClientRow> listClients() { return List.copyOf(clients.values()); }
+        @Override public Optional<ClientRow> findClient(OAuthClientId clientId) { return Optional.ofNullable(clients.get(clientId)); }
+        @Override public long countActiveDcrClients() { return 0; }
+        @Override public void insertClient(ClientRow row) { clients.put(row.clientId(), row); }
+        @Override public int updateManualClient(OAuthClientId clientId, String clientName, List<String> redirectUris) {
+            ClientRow existing = clients.get(clientId);
+            if (existing == null || existing.revokedAt() != null) return 0;
+            clients.put(clientId, new ClientRow(clientId, existing.secretHash(), clientName, redirectUris, existing.registrationKind(), existing.authMethod(), existing.createdAt(), existing.createdBy(), null, null));
+            return 1;
+        }
+        @Override public int revokeClient(OAuthClientId clientId, Instant revokedAt, String revokedBy) {
+            ClientRow existing = clients.get(clientId);
+            if (existing == null || existing.revokedAt() != null) return 0;
+            clients.put(clientId, new ClientRow(clientId, existing.secretHash(), existing.clientName(), existing.redirectUris(), existing.registrationKind(), existing.authMethod(), existing.createdAt(), existing.createdBy(), revokedAt, revokedBy));
+            return 1;
+        }
+        @Override public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) { return List.of(); }
+        @Override public int deleteClientById(String clientId) { return 0; }
+        @Override public void insertHandoff(AuthCodeRow row) {}
+        @Override public long countPendingHandoffs(Instant now) { return 0; }
+        @Override public boolean existsUnconsumedHandoff(String handoffHash, Instant now) { return false; }
+        @Override public Optional<AuthCodeRow> findAuthCodeById(OAuthAuthCodeId id) { return Optional.empty(); }
+        @Override public Optional<AuthCodeRow> findAuthCodeByHandoffHash(String handoffHash) { return Optional.empty(); }
+        @Override public int consumeHandoffDenied(String handoffHash, Instant handedOffAt, String deniedBy) { return 0; }
+        @Override public int consumeHandoffAndIssueCode(String handoffHash, Instant handedOffAt, String codeHash, String ownerId, String approvedBy, Instant codeExpiresAt) { return 0; }
+        @Override public Optional<AuthCodeRow> findAuthCodeByCodeHash(String codeHash) { return Optional.empty(); }
+        @Override public int consumeAuthCode(OAuthAuthCodeId id, Instant consumedAt, OAuthFamilyId familyId) { return 0; }
+        @Override public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) { return List.of(); }
+        @Override public int deleteAuthCodesByIds(List<String> ids) { return 0; }
+        @Override public void insertTokenFamily(TokenFamilyRow row) {}
+        @Override public Optional<TokenFamilyRow> findTokenFamily(OAuthFamilyId familyId) { return Optional.empty(); }
+        @Override public boolean isTokenFamilyActive(OAuthFamilyId familyId, Instant now) { return false; }
+        @Override public List<TokenFamilyRow> listActiveTokenFamilies(Instant now) { return List.of(); }
+        @Override public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant expiresAt) { return 0; }
+        @Override public int revokeTokenFamily(OAuthFamilyId familyId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
+        @Override public int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
+        @Override public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) { return List.of(); }
+        @Override public int deleteTokenFamiliesByIds(List<String> familyIds) { return 0; }
+        @Override public void insertRefreshToken(RefreshTokenRow row) {}
+        @Override public Optional<RefreshTokenRow> findRefreshToken(String tokenHash) { return Optional.empty(); }
+        @Override public int rotateRefreshTokenIfActive(String tokenHash, Instant rotatedAt) { return 0; }
+        @Override public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) { return List.of(); }
+        @Override public int deleteRefreshTokensByHashes(List<String> tokenHashes) { return 0; }
+    }
+}

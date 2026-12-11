@@ -78,7 +78,21 @@ class LegacyKeyGuardTest {
         ));
         guard.postProcessEnvironment(explicit, null);
         assertThat(explicit.getProperty("spring.datasource.url")).isEqualTo("jdbc:h2:mem:custom");
-        assertThat(guard.getOrder()).isGreaterThan(SecretEnvFileLoader.ORDER);
+        assertThat(SecretEnvFileLoader.ORDER).isLessThan(RuntimeEnvOverrideLoader.ORDER);
+        assertThat(RuntimeEnvOverrideLoader.ORDER).isLessThan(LegacyKeyGuard.ORDER);
+        assertThat(guard.getOrder()).isEqualTo(LegacyKeyGuard.ORDER);
+
+        for (String badDir : new String[] {
+            dir.toString() + ";INIT=RUNSCRIPT FROM 'evil.sql'",
+            dir.toString() + "\n;INIT=evil",
+            dir.toString() + "\r;INIT=evil",
+            dir.toString() + "\0bad"
+        }) {
+            StandardEnvironment badEnv = cleanEnvironment(Map.of("BRIDGE_DATA_DIR", badDir));
+            assertThatThrownBy(() -> guard.applyDefaultDataSource(badEnv))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("delimiter or control character");
+        }
     }
 
     private static StandardEnvironment cleanEnvironment(Map<String, Object> properties) {

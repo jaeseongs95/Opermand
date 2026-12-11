@@ -85,7 +85,7 @@ public final class X11PreflightCheck {
 
     /** Verifies {@code tmpDir} and {@code tmpDir/.X11-unix} before launching Xvnc. */
     public void verify() {
-        if (!Files.exists(tmpDir) || !Files.isDirectory(tmpDir)) {
+        if (!Files.exists(tmpDir, LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(tmpDir, LinkOption.NOFOLLOW_LINKS)) {
             throw new DesktopFailureException(
                 classifier.x11PreflightFailed("Directory " + TMP_DIR_LABEL + " does not exist or is not a directory.")
             );

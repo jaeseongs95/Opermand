@@ -19,6 +19,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code show-approval}. */
@@ -71,7 +72,7 @@ public final class ShowApprovalMcpTool implements McpTool {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
             }
             boolean enabled = jobPresenter.isUiInteractiveEnabled();
-            String scope = enabled ? jobPresenter.ticketScopeForApproval(op) : null;
+            CardTicketScope scope = enabled ? jobPresenter.ticketScopeForApproval(op) : null;
             String ticket = scope != null ? ticketSigner.signCardTicket(scope, op.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL) : null;
             Map<String, Object> cardMeta = jobPresenter.baseCardMeta(op.id().value(), ticket, enabled);
             if (ticket != null) {

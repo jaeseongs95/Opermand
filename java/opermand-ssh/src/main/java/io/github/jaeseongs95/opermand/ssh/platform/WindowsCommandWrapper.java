@@ -49,8 +49,9 @@ public final class WindowsCommandWrapper {
     /** The longest command line, in characters, the Windows shell takes (2.x windows-command.mjs:22). */
     private static final int MAX_COMMAND_LINE_CHARS = 8000;
     private static final String COMMAND_LINE_PREFIX = "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -InputFormat Text -OutputFormat Text -EncodedCommand ";
-    private static final Pattern EXECUTION_TAG_PATTERN = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
-    private static final Pattern BASE64_TOKEN_PATTERN = Pattern.compile("[A-Za-z0-9_+./=-]{8,256}");
+    private static final Pattern EXECUTION_TAG_PATTERN = Pattern.compile("[A-Za-z0-9_.-]{8,128}");
+    /** Max length matches UTF-16LE Base64 of the 3-char-aligned 128-char tag assignment (147 chars -> 294 bytes -> 392 Base64 chars). */
+    private static final Pattern BASE64_TOKEN_PATTERN = Pattern.compile("[A-Za-z0-9_+./=-]{8,392}");
     private static final String UTILITY_MODULE = "Microsoft.PowerShell.Utility";
     private static final String MANAGEMENT_MODULE = "Microsoft.PowerShell.Management";
     private static final String GET_DATE = UTILITY_MODULE + "\\Get-Date";

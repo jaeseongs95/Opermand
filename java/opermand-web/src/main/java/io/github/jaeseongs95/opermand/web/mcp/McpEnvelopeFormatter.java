@@ -68,7 +68,7 @@ public class McpEnvelopeFormatter {
     public <T> CallToolResult executePublic(EnvelopeSupplier<T> supplier) {
         try {
             return format(Envelope.success(supplier.get()));
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             return formatFailure(ex);
         }
     }
@@ -97,7 +97,7 @@ public class McpEnvelopeFormatter {
                 builder.meta(result.meta());
             }
             return builder.build();
-        } catch (Throwable ex) {
+        } catch (Exception ex) {
             RefusalResult refusal = toRefusal(ex);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("ok", false);

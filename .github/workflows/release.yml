@@ -13,8 +13,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify tests and dependency licenses
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: 'gradle'
+          cache-dependency-path: |
+            java/**/*.gradle*
+            java/gradle.properties
+            java/gradle/wrapper/gradle-wrapper.properties
+      - name: Run Admin UI JavaScript unit tests
+        run: |
+          node -v
+          node --test java/opermand-web/src/test/js/*.mjs
+      - name: Verify Gradle test suite and dependency licenses
+        working-directory: java
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --console=plain check checkDependencyLicenses -Pportal.test.require=posix,links
+
   build:
     name: Build artifacts and attest provenance
+    needs: verify
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -22,9 +56,10 @@ jobs:
       attestations: write
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Verify tag matches project version
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -56,7 +91,7 @@ jobs:
           cp java/opermand-client/build/libs/opermand-client.jar dist/
           cp java/opermand-migrate/build/libs/opermand-migrate.jar dist/
           sh packaging/debian/build-deb.sh dist
-          docker run --rm -v "$PWD:/work" -w /work fedora:41@sha256:f1a3fab47bcb3c3ddf3135d5ee7ba8b7b25f2e809a47440936212a3a50957f3d sh -eu -c '
+          docker run --rm -v "$PWD:/work" -w /work fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e sh -eu -c '
             dnf install -y -q rpm-build systemd-rpm-macros >/dev/null
             sh packaging/rpm/build-rpm.sh dist
           '
@@ -73,7 +108,7 @@ jobs:
             dist/opermand-*.rpm
             dist/SHA256SUMS.txt
       - name: Upload release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
           path: dist/

@@ -15,9 +15,18 @@ import io.github.jaeseongs95.opermand.store.journal.OperationMetadataLookup;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
@@ -118,5 +127,167 @@ class ImportRunnerUnitTest {
         });
         dryRunner.run(new DefaultApplicationArguments());
         assertThat(dryReport.errorMessage()).contains("could not be read for the dry run").contains("store corrupt");
+
+        // Regular file at attachments path prevents snapshot -> aborts before writing or deleting any data
+        Path badAttachmentsRoot = tempDir.resolve("bad-att-root");
+        StorageRoots badRoots = new StorageRoots(badAttachmentsRoot.resolve("artifacts"), badAttachmentsRoot.resolve("outputs"));
+        Files.createDirectories(badRoots.attachments().getParent());
+        Files.writeString(badRoots.attachments(), "not-a-directory", StandardCharsets.UTF_8);
+        MigrationReport snapFailReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput snapInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, snapFailReport);
+        new ImportRunner(snapInput, () -> { }, new EmptyHistory(), null, null, badRoots).run(new DefaultApplicationArguments());
+        assertThat(snapFailReport.errorMessage()).contains("inspect existing attachments");
+        assertThat(Files.readString(badRoots.attachments())).isEqualTo("not-a-directory");
+    }
+
+    @Test
+    @DisplayName("ImportRunner skips linked directories during snapshot and rollback cleanup without traversing or deleting external files")
+    void skipsLinkedDirectoriesDuringSnapshotAndRollbackCleanup(@TempDir Path tempDir) throws Exception {
+        Path legacyDir = Files.createDirectories(tempDir.resolve("legacy"));
+        Path outsideDir = Files.createDirectories(tempDir.resolve("outside-secret-dir"));
+        Path outsideExisting = Files.writeString(outsideDir.resolve("outside-existing.bin"), "keep-outside", StandardCharsets.UTF_8);
+
+        Path dataRoot = tempDir.resolve("data");
+        StorageRoots roots = new StorageRoots(dataRoot.resolve("artifacts"), dataRoot.resolve("outputs"));
+        Files.createDirectories(roots.attachments().resolve("sub"));
+        Path preExisting = Files.writeString(roots.attachments().resolve("existing.bin"), "keep", StandardCharsets.UTF_8);
+        Path nestedExisting = Files.writeString(roots.attachments().resolve("sub").resolve("nested-existing.bin"), "keep-nested", StandardCharsets.UTF_8);
+        Path linkedDir = createDirectoryLink(roots.attachments().resolve("linked"), outsideDir);
+
+        try {
+            MigrationReport report = new MigrationReport(MigrationReport.Mode.IMPORT);
+            LegacyDirectory directory = new LegacyDirectory(legacyDir);
+            LegacyTranslator translator = new LegacyTranslator(JsonParserFactory.getJsonParser(), new Sha256Digester());
+            MigrationInput input = new MigrationInput(directory, List.of(), translator, List.of(), Map.of("operations.sqlite", "stale"), 10, report);
+
+            Path nestedOrphan = roots.attachments().resolve("sub").resolve("nested-orphan.bin");
+            Path topOrphan = roots.attachments().resolve("orphan.bin");
+            Path outsideNew = outsideDir.resolve("outside-new.bin");
+
+            PlatformTransactionManager txManager = new PlatformTransactionManager() {
+                @Override
+                public TransactionStatus getTransaction(TransactionDefinition definition) {
+                    try {
+                        Files.writeString(topOrphan, "tmp", StandardCharsets.UTF_8);
+                        Files.writeString(nestedOrphan, "tmp-nested", StandardCharsets.UTF_8);
+                        Files.writeString(outsideNew, "must-not-be-deleted", StandardCharsets.UTF_8);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                    return new SimpleTransactionStatus();
+                }
+
+                @Override
+                public void commit(TransactionStatus status) {
+                    // Not reached on failure.
+                }
+
+                @Override
+                public void rollback(TransactionStatus status) {
+                    // Simulated rollback.
+                }
+            };
+
+            new ImportRunner(input, () -> { }, new EmptyHistory(), null, txManager, roots)
+                .run(new DefaultApplicationArguments());
+
+            assertThat(report.errorMessage()).contains("rolled back");
+            assertThat(preExisting).exists();
+            assertThat(nestedExisting).exists();
+            assertThat(topOrphan).doesNotExist();
+            assertThat(nestedOrphan).doesNotExist();
+            assertThat(outsideExisting).exists();
+            assertThat(outsideNew).exists();
+            assertThat(Files.exists(linkedDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)).isTrue();
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+    }
+
+    @Test
+    @DisplayName("ImportRunner tolerates unsafe attachments root during rollback cleanup and surfaces unreadable subdirectory failures during snapshot")
+    void rollbackCleanupToleratesUnsafeRootAndSnapshotSurfacesUnreadableSubdir(@TempDir Path tempDir) throws Exception {
+        Path legacyDir = Files.createDirectories(tempDir.resolve("legacy"));
+        LegacyDirectory directory = new LegacyDirectory(legacyDir);
+        LegacyTranslator translator = new LegacyTranslator(JsonParserFactory.getJsonParser(), new Sha256Digester());
+
+        // 1. attachments absent at snapshot time, then replaced by a regular file before failure -> cleanup catches UnsafeStorageException and still reports rollback
+        Path root1 = tempDir.resolve("data-cleanup-error");
+        StorageRoots roots1 = new StorageRoots(root1.resolve("artifacts"), root1.resolve("outputs"));
+        MigrationReport cleanupErrReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput cleanupErrInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, cleanupErrReport);
+        ImportRunner cleanupErrRunner = new ImportRunner(cleanupErrInput, () -> {
+            try {
+                Files.createDirectories(roots1.attachments().getParent());
+                Files.writeString(roots1.attachments(), "replaced-with-file", StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            throw new IllegalStateException("schema failed mid-run");
+        }, new EmptyHistory(), null, null, roots1);
+        cleanupErrRunner.run(new DefaultApplicationArguments());
+        assertThat(cleanupErrReport.errorMessage()).contains("rolled back").contains("schema failed mid-run");
+        assertThat(Files.readString(roots1.attachments(), StandardCharsets.UTF_8)).isEqualTo("replaced-with-file");
+
+        // 2. Unreadable subdirectory under attachments triggers visitFileFailed -> UncheckedIOException -> safe abort before writes
+        Path root2 = tempDir.resolve("data-unreadable");
+        StorageRoots roots2 = new StorageRoots(root2.resolve("artifacts"), root2.resolve("outputs"));
+        Path unreadable = Files.createDirectories(roots2.attachments().resolve("unreadable"));
+        MigrationReport unreadableReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput unreadableInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, unreadableReport);
+        ImportRunner unreadableRunner = new ImportRunner(unreadableInput, () -> { }, new EmptyHistory(), null, null, roots2);
+
+        FileStore store = Files.getFileStore(unreadable);
+        if (store.supportsFileAttributeView("posix")) {
+            Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("---------"));
+            try {
+                unreadableRunner.run(new DefaultApplicationArguments());
+                assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+            } finally {
+                Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("rwx------"));
+            }
+        } else {
+            assertThat(store.supportsFileAttributeView("acl")).isTrue();
+            AclFileAttributeView aclView = Files.getFileAttributeView(unreadable, AclFileAttributeView.class);
+            List<AclEntry> original = aclView.getAcl();
+            UserPrincipal owner = aclView.getOwner();
+            List<AclEntry> restricted = new ArrayList<>(original.size() + 1);
+            restricted.add(AclEntry.newBuilder()
+                .setType(AclEntryType.DENY)
+                .setPrincipal(owner)
+                .setPermissions(AclEntryPermission.LIST_DIRECTORY, AclEntryPermission.READ_DATA)
+                .build());
+            restricted.addAll(original);
+            aclView.setAcl(restricted);
+            try {
+                boolean accessDeniedEnforced = false;
+                try (var probe = Files.newDirectoryStream(unreadable)) {
+                    probe.iterator().hasNext();
+                } catch (IOException expected) {
+                    accessDeniedEnforced = true;
+                }
+                if (accessDeniedEnforced) {
+                    unreadableRunner.run(new DefaultApplicationArguments());
+                    assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+                } else {
+                    assertThat(aclView.getAcl()).isNotEmpty();
+                }
+            } finally {
+                aclView.setAcl(original);
+            }
+        }
+    }
+
+    private static Path createDirectoryLink(Path link, Path target) throws Exception {
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(p.waitFor()).as("mklink /J output: %s", out).isZero();
+        } else {
+            Files.createSymbolicLink(link, target);
+        }
+        return link;
     }
 }

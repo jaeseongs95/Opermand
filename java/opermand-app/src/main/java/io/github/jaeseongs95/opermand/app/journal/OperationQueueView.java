@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.app.journal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
@@ -33,4 +34,12 @@ public interface OperationQueueView {
 
     /** Operations in the given states, oldest first, at most {@code limit}. */
     List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit);
+
+    /**
+     * Fetches database rows only inside the caller's read-only transaction and returns a supplier that hydrates attachment payloads outside the transaction.
+     */
+    default Supplier<List<Operation>> fetchInStates(Set<OperationState> states, TargetFilter filter, int limit) {
+        List<Operation> resolved = inStates(states, filter, limit);
+        return () -> resolved;
+    }
 }

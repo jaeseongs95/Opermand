@@ -1,6 +1,6 @@
 # Importing Pre-Approved Command Names from a Command Line
 
-[한국어](command-line-import.ko.md) · [README](../README.md)
+**English** | [한국어](command-line-import.ko.md) · [README](../README.md)
 
 Under command management in administrator settings, click **Paste command line** and enter a single-line command. After clicking **Extract command names**, select the names you need and click **Add selected names to draft**. Changes take effect only after saving through the existing risk review and OK confirmation flow. Extracted names start unselected.
 

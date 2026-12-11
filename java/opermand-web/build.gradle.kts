@@ -33,3 +33,65 @@ tasks.register<JavaExec>("inspectMcpToolDescription") {
         args("--tool=$toolName")
     }
 }
+
+val jsLcovFile = rootProject.layout.buildDirectory.file("reports/js/lcov.info").get().asFile
+val webProjectDir = projectDir
+
+extensions.configure<org.sonarqube.gradle.SonarExtension> {
+    properties {
+        property("sonar.javascript.lcov.reportPaths", jsLcovFile.absolutePath)
+    }
+}
+
+val jsTest = tasks.register<Exec>("jsTest") {
+    group = "verification"
+    description = "Runs Admin UI JavaScript unit tests (including oauth-view.test.mjs) via node --test and emits LCOV on Node 20+."
+    workingDir = webProjectDir
+    inputs.files(fileTree("src/main/resources/static/assets") { include("*.js") })
+    inputs.files(fileTree("src/test/js") { include("*.mjs") })
+    outputs.upToDateWhen { false }
+    val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }
+    doFirst {
+        val nodeCheck = ProcessBuilder("node", "-v").redirectErrorStream(true).start()
+        val versionOut = nodeCheck.inputStream.bufferedReader().readText().trim()
+        nodeCheck.waitFor()
+        val major = Regex("^v(\\d+)").find(versionOut)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        if (major >= 20) {
+            jsLcovFile.parentFile.mkdirs()
+            commandLine(
+                listOf(
+                    "node",
+                    "--test",
+                    "--experimental-test-coverage",
+                    "--test-reporter=spec",
+                    "--test-reporter-destination=stdout",
+                    "--test-reporter=lcov",
+                    "--test-reporter-destination=${jsLcovFile.absolutePath}"
+                ) + testFiles.map { it.absolutePath }
+            )
+        } else {
+            // card-html.test.mjs uses import.meta.dirname (Node 20.11+); run all other ESM tests including oauth-view.test.mjs.
+            val selected = testFiles.filter { it.name != "card-html.test.mjs" }
+            commandLine(listOf("node", "--test") + selected.map { it.absolutePath })
+        }
+    }
+    doLast {
+        if (jsLcovFile.isFile) {
+            val normalized = jsLcovFile.readLines(Charsets.UTF_8).joinToString("\n", postfix = "\n") { line ->
+                if (line.startsWith("SF:")) {
+                    val raw = line.removePrefix("SF:").trim()
+                    val f = File(raw)
+                    val resolved = (if (f.isAbsolute) f else webProjectDir.resolve(raw)).canonicalFile.absolutePath
+                    "SF:$resolved"
+                } else {
+                    line
+                }
+            }
+            jsLcovFile.writeText(normalized, Charsets.UTF_8)
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn(jsTest)
+}

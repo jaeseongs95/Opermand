@@ -47,7 +47,7 @@ public final class OperationScheduler {
             .forEach(entry -> byTarget.computeIfAbsent(entry.targetId(), target -> new ArrayList<>()).add(entry));
         Comparator<TargetId> fairness = Comparator.<TargetId, Boolean>comparing(target -> view.lastStartedAt().containsKey(target))
             .thenComparing(target -> view.lastStartedAt().getOrDefault(target, Instant.MIN))
-            .thenComparingLong(target -> byTarget.get(target).get(0).readySequence());
+            .thenComparingLong(target -> byTarget.get(target).getFirst().readySequence());
         List<TargetId> order = new ArrayList<>(byTarget.keySet());
         order.sort(fairness);
         List<SaturationReason> blockedBy = new ArrayList<>();
@@ -65,7 +65,7 @@ public final class OperationScheduler {
                 return new SchedulingDecision.Claim(candidate.id(), candidate.version());
             }
         }
-        return new SchedulingDecision.Saturated(blockedBy.get(0));
+        return new SchedulingDecision.Saturated(blockedBy.getFirst());
     }
 
     /**

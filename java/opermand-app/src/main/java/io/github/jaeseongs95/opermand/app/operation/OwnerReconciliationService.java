@@ -16,6 +16,7 @@ import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
+import io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
@@ -37,7 +38,7 @@ public class OwnerReconciliationService implements OwnerReconciliation {
 
     private final OperationJournal journal;
     private final OperationQueueView queueView;
-    private final ConcurrencyLimits limits;
+    private final ConcurrencyLimitsSource limitsSource;
     private final OperationWrites writes;
     private final AuditLog auditLog;
     private final Clock clock;
@@ -45,21 +46,22 @@ public class OwnerReconciliationService implements OwnerReconciliation {
     private final TransactionOperations writeTx;
 
     @Autowired
-    public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, AuditLog auditLog,
-                                      Clock clock, PlatformTransactionManager transactionManager) {
-        this(journal, queueView, limits, writes, auditLog, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
+    public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimitsSource limitsSource, OperationWrites writes,
+                                      AuditLog auditLog, Clock clock, PlatformTransactionManager transactionManager) {
+        this(journal, queueView, limitsSource, writes, auditLog, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
     public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, AuditLog auditLog,
                                       Clock clock) {
-        this(journal, queueView, limits, writes, auditLog, clock, TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
+        this(journal, queueView, () -> Objects.requireNonNull(limits, "limits"), writes, auditLog, clock,
+            TransactionOperations.withoutTransaction(), TransactionOperations.withoutTransaction());
     }
 
-    private OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimits limits, OperationWrites writes, AuditLog auditLog,
-                                       Clock clock, TransactionOperations readTx, TransactionOperations writeTx) {
+    private OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimitsSource limitsSource, OperationWrites writes,
+                                       AuditLog auditLog, Clock clock, TransactionOperations readTx, TransactionOperations writeTx) {
         this.journal = journal;
         this.queueView = queueView;
-        this.limits = limits;
+        this.limitsSource = Objects.requireNonNull(limitsSource, "limitsSource");
         this.writes = writes;
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.clock = clock;
@@ -75,21 +77,22 @@ public class OwnerReconciliationService implements OwnerReconciliation {
 
     @Override
     public ReconciliationBacklog backlog() {
-        return Objects.requireNonNull(readTx.execute(status -> new ReconciliationBacklog(queueView.counts().of(OperationState.UNKNOWN), limits.unknownBudgetLimit().value())),
+        return Objects.requireNonNull(readTx.execute(status -> new ReconciliationBacklog(queueView.counts().of(OperationState.UNKNOWN),
+            limitsSource.currentLimits().unknownBudgetLimit().value())),
             "backlog");
     }
 
     @Override
     public List<Operation> awaiting(TargetFilter target, int limit) {
         Objects.requireNonNull(target, "target");
-        return Objects.requireNonNull(readTx.execute(status -> queueView.inStates(Set.of(OperationState.UNKNOWN), target, limit)), "awaiting");
+        return Objects.requireNonNull(readTx.execute(status -> queueView.fetchInStates(Set.of(OperationState.UNKNOWN), target, limit)), "awaiting").get();
     }
 
     @Override
     public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(evidence, "evidence");
-        Operation current = readTx.execute(status -> journal.find(id).orElse(null));
+        Operation current = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "operation").get().orElse(null);
         if (current == null) {
             return new ReconcileOutcome.NotFound(id);
         }
@@ -109,7 +112,7 @@ public class OwnerReconciliationService implements OwnerReconciliation {
             if (e.code() != OperationErrorCode.OPERATION_VERSION_CONFLICT) {
                 throw e;
             }
-            Operation latest = Objects.requireNonNull(readTx.execute(status -> journal.find(id).orElseThrow()), "latest");
+            Operation latest = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "latest").get().orElseThrow();
             return new ReconcileOutcome.Conflicted(latest);
         }
         writes.announce(stored);

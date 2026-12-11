@@ -1,8 +1,13 @@
 package io.github.jaeseongs95.opermand.migrate.target;
 
+import java.time.Instant;
+import java.util.Optional;
+
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.domain.operation.Admission;
+import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
-import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.migrate.plan.ImportPlan;
 import io.github.jaeseongs95.opermand.migrate.plan.Step;
@@ -23,26 +28,47 @@ public final class HistoryWriter {
     private static final ConcurrencyLimits UNLIMITED = ConcurrencyLimits.defaults().withGlobalConcurrency(new Capacity(Integer.MAX_VALUE))
         .withTargetConcurrency(new Capacity(Integer.MAX_VALUE)).withUnknownBudget(new Capacity(Integer.MAX_VALUE));
 
-    private final JdbcOperationJournal journal;
-    private final JdbcClaimStore claims;
+    interface StoreAdapter {
+        Operation accept(NewOperation spec, Admission admission, OperationId id, Instant at);
+
+        Optional<Operation> claim(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at);
+
+        Operation save(Operation next, long expectedVersion);
+    }
+
+    private final StoreAdapter store;
 
     HistoryWriter(JdbcOperationJournal journal, JdbcClaimStore claims) {
-        this.journal = journal;
-        this.claims = claims;
+        this(new StoreAdapter() {
+            @Override
+            public Operation accept(NewOperation spec, Admission admission, OperationId id, Instant at) {
+                return journal.acceptForImport(spec, admission, id, at);
+            }
+
+            @Override
+            public Optional<Operation> claim(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
+                return claims.claimForImport(id, expectedVersion, limits, at);
+            }
+
+            @Override
+            public Operation save(Operation next, long expectedVersion) {
+                return journal.save(next, expectedVersion);
+            }
+        });
+    }
+
+    HistoryWriter(StoreAdapter store) {
+        this.store = store;
     }
 
     public void write(ImportPlan plan) {
-        journal.accept(plan.spec(), plan.admission(), plan.id(), plan.createdAt(), () -> { });
+        Operation current = store.accept(plan.spec(), plan.admission(), plan.id(), plan.createdAt());
         for (Step step : plan.steps()) {
-            Operation current = journal.find(plan.id()).orElseThrow(() -> new IllegalStateException("Operation " + plan.id().value() + " is not in the store after its intake"));
             if (step instanceof Step.Claim claim) {
-                claims.claim(plan.id(), current.version(), UNLIMITED, claim.at());
-                Operation claimed = journal.find(plan.id()).orElseThrow(() -> new IllegalStateException("Operation " + plan.id().value() + " vanished during its claim"));
-                if (claimed.state() != OperationState.STARTING) {
-                    throw new IllegalStateException("The store did not claim operation " + plan.id().value() + " (it is " + claimed.state() + ")");
-                }
+                current = store.claim(plan.id(), current.version(), UNLIMITED, claim.at())
+                    .orElseThrow(() -> new IllegalStateException("The store did not claim operation " + plan.id().value()));
             } else {
-                journal.save(step.advance(current), current.version());
+                current = store.save(step.advance(current), current.version());
             }
         }
     }

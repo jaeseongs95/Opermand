@@ -14,10 +14,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -43,7 +46,6 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
-import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
@@ -51,7 +53,6 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.Admission;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
-import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
 import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
@@ -126,21 +127,21 @@ class ExecutionDispatcherTest {
         assertThat(dispatcher.step()).isFalse();
 
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, 1L));
-        when(claims.claim(eq(OP_1), eq(1L), any(), any())).thenThrow(new DuplicateKeyException("dup"));
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any())).thenThrow(new DuplicateKeyException("dup"));
         assertThat(dispatcher.step()).isTrue();
 
-        when(claims.claim(eq(OP_1), eq(1L), any(), any()))
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any()))
             .thenThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT));
         assertThat(dispatcher.step()).isTrue();
 
-        when(claims.claim(eq(OP_1), eq(1L), any(), any()))
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any()))
             .thenThrow(new RequestRefusedException(RequestErrorCode.OPERATIONS_UNAVAILABLE));
         assertThatThrownBy(dispatcher::step)
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(RequestErrorCode.OPERATIONS_UNAVAILABLE);
 
-        when(claims.claim(eq(OP_1), eq(1L), any(), any())).thenReturn(new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any())).thenReturn(() -> new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
         assertThat(dispatcher.step()).isFalse();
     }
 
@@ -155,7 +156,7 @@ class ExecutionDispatcherTest {
             }
             return new SchedulingDecision.Idle();
         });
-        when(claims.claim(eq(OP_1), eq(1L), any(), any())).thenReturn(new ClaimResult.NotQueued());
+        when(claims.claimDeferred(eq(OP_1), eq(1L), any(), any())).thenReturn(ClaimResult.NotQueued::new);
 
         ExecutionDispatcher dispatcher = createDispatcher(Runnable::run, List.of());
         dispatcher.open();
@@ -195,7 +196,7 @@ class ExecutionDispatcherTest {
 
         // TERMINATING -> settles as CANCELLED
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
-        when(claims.claim(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(new ClaimResult.Claimed(starting));
+        when(claims.claimDeferred(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(() -> new ClaimResult.Claimed(starting));
         when(journal.find(OP_1)).thenReturn(Optional.of(terminating));
         when(writes.store(any(), eq(terminating.version()))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -245,7 +246,7 @@ class ExecutionDispatcherTest {
 
         // Missing operation during settle
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
-        when(claims.claim(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(new ClaimResult.Claimed(starting));
+        when(claims.claimDeferred(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(() -> new ClaimResult.Claimed(starting));
         when(journal.find(OP_1)).thenReturn(Optional.empty());
         createDispatcher(Runnable::run, List.of(runner)).open();
         verify(writes, never()).store(any(), anyLong());
@@ -270,6 +271,154 @@ class ExecutionDispatcherTest {
         doThrow(new IllegalStateException("timeline table down")).when(timelines).record(eq(OP_1), any());
         createDispatcher(Runnable::run, List.of(runner)).open();
         verify(outcomes, times(1)).recordOutcome(completedOp);
+    }
+
+    @Test
+    @DisplayName("supports ConcurrencyLimitsSource constructor, aborts mid-drain claims on close, and handles closeAndDrain interruption and zero-timeout busy runs")
+    void coversLimitsSourceMidDrainCloseAndShutdownDrainInterruptions() throws Exception {
+        // 1. ConcurrencyLimitsSource overload + mid-drain close prevents claim from executing
+        AtomicReference<ExecutionDispatcher> midDrainRef = new AtomicReference<>();
+        when(scheduler.select(any())).thenAnswer(inv -> {
+            midDrainRef.get().closeAndDrain(Duration.ZERO);
+            return new SchedulingDecision.Claim(OP_1, 1L);
+        });
+        ExecutionDispatcher dynamicLimitsDispatcher = new ExecutionDispatcher(
+            journal, queueView, claims, scheduler, ConcurrencyLimits::defaults,
+            expiry, writes, outcomes, events, running, checks, timelines, Runnable::run, CLOCK, List.of()
+        );
+        midDrainRef.set(dynamicLimitsDispatcher);
+        dynamicLimitsDispatcher.open();
+        assertThat(dynamicLimitsDispatcher.isOpen()).isFalse();
+        verify(claims, never()).claimDeferred(any(), anyLong(), any(), any());
+
+        // 2. closeAndDrain with Duration.ZERO returns false immediately when active operations exist
+        running.register(OP_1);
+        try {
+            assertThat(dynamicLimitsDispatcher.closeAndDrain(Duration.ZERO)).isFalse();
+        } finally {
+            running.release(OP_1);
+        }
+        assertThat(dynamicLimitsDispatcher.closeAndDrain(Duration.ZERO)).isTrue();
+
+        // 3. closeAndDrain interrupted while waiting for an active drain round restores interrupt status and returns false
+        CountDownLatch enteredDrain = new CountDownLatch(1);
+        CountDownLatch releaseDrain = new CountDownLatch(1);
+        when(scheduler.select(any())).thenAnswer(inv -> {
+            enteredDrain.countDown();
+            releaseDrain.await(5, TimeUnit.SECONDS);
+            return new SchedulingDecision.Idle();
+        });
+        AtomicReference<Thread> workerThread = new AtomicReference<>();
+        ExecutionDispatcher threadedDispatcher = createDispatcher(task -> {
+            Thread t = new Thread(task, "dispatcher-drain-interrupt-test");
+            workerThread.set(t);
+            t.start();
+        }, List.of());
+        threadedDispatcher.open();
+        assertThat(enteredDrain.await(5, TimeUnit.SECONDS)).isTrue();
+        try {
+            Thread.currentThread().interrupt();
+            assertThat(threadedDispatcher.closeAndDrain(Duration.ofSeconds(5))).isFalse();
+            assertThat(Thread.interrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+            releaseDrain.countDown();
+            if (workerThread.get() != null) {
+                workerThread.get().join(5_000);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("retries optimistic CAS conflicts during refuseOrCancel and settle, stops on terminal reloads, and wraps unrecoverable persistence conflicts")
+    void coversRefuseOrCancelAndSettleCasRetryPaths() {
+        Operation starting = startingOperation(OP_1);
+        Operation runningOp = starting.markRunning(NOW);
+        Operation terminatingFromStarting = starting.requestCancel(NOW);
+        Operation terminatingFromRunning = runningOp.requestCancel(NOW);
+        Operation completedOp = runningOp.settle(ExecutionOutcome.exited(0, List.of()), NOW);
+
+        // --- refuseOrCancel CAS paths (triggered by missing OperationRunner for COMMAND) ---
+        // 1. Version conflict -> reload newer active TERMINATING -> retries and records CANCELLED outcome
+        AtomicReference<Operation> storedRefusal = new AtomicReference<>();
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(claims.claimDeferred(eq(OP_1), eq(starting.version()), any(), any())).thenReturn(() -> new ClaimResult.Claimed(starting));
+        when(journal.find(OP_1)).thenReturn(Optional.of(starting)).thenReturn(Optional.of(terminatingFromStarting));
+        when(writes.store(any(), eq(starting.version()))).thenThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT));
+        when(writes.store(any(), eq(terminatingFromStarting.version()))).thenAnswer(inv -> {
+            Operation op = inv.getArgument(0);
+            storedRefusal.set(op);
+            return op;
+        });
+        createDispatcher(Runnable::run, List.of()).open();
+        verify(writes).store(any(), eq(terminatingFromStarting.version()));
+        verify(outcomes, times(1)).recordOutcome(any());
+        assertThat(storedRefusal.get()).isNotNull();
+        assertThat(storedRefusal.get().state()).isEqualTo(OperationState.CANCELLED);
+
+        // 2. Version conflict -> reload already terminal COMPLETED -> exits cleanly without throwing or auditing again
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(starting)).thenReturn(Optional.of(completedOp));
+        when(writes.store(any(), eq(starting.version()))).thenThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT));
+        createDispatcher(Runnable::run, List.of()).open();
+        verify(outcomes, times(1)).recordOutcome(any());
+
+        // 3. Version conflict -> reload empty OR same version -> throws OPERATION_DISPATCH_PERSISTENCE_FAILED (caught by execute)
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(starting)).thenReturn(Optional.empty());
+        createDispatcher(Runnable::run, List.of()).open();
+
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(starting)).thenReturn(Optional.of(starting));
+        createDispatcher(Runnable::run, List.of()).open();
+        verify(outcomes, times(1)).recordOutcome(any());
+
+        // --- settle CAS paths (triggered with a real COMMAND OperationRunner) ---
+        OperationRunner runner = new OperationRunner() {
+            @Override
+            public OperationKind kind() {
+                return OperationKind.COMMAND;
+            }
+
+            @Override
+            public ExecutionReport run(Operation operation, ExecutionControl control) {
+                return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
+            }
+        };
+
+        // 4. Version conflict -> reload newer active TERMINATING -> retries, records timeline & outcome
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(runningOp)).thenReturn(Optional.of(terminatingFromRunning));
+        when(writes.store(any(), eq(runningOp.version()))).thenThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT));
+        when(writes.store(any(), eq(terminatingFromRunning.version()))).thenReturn(completedOp);
+        createDispatcher(Runnable::run, List.of(runner)).open();
+        verify(timelines, times(1)).record(eq(OP_1), any());
+        verify(outcomes, times(2)).recordOutcome(any());
+
+        // 5. Version conflict -> reload already terminal COMPLETED -> exits cleanly without re-recording timeline or outcome
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(runningOp)).thenReturn(Optional.of(completedOp));
+        when(writes.store(any(), eq(runningOp.version()))).thenThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT));
+        createDispatcher(Runnable::run, List.of(runner)).open();
+        verify(timelines, times(1)).record(eq(OP_1), any());
+        verify(outcomes, times(2)).recordOutcome(any());
+
+        // 6. Version conflict -> reload missing OR same version -> wraps as OPERATION_OUTCOME_PERSISTENCE_FAILED
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(runningOp)).thenReturn(Optional.empty());
+        createDispatcher(Runnable::run, List.of(runner)).open();
+
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(runningOp)).thenReturn(Optional.of(runningOp));
+        createDispatcher(Runnable::run, List.of(runner)).open();
+
+        // 7. Non-version-conflict RequestRefusedException during settle -> immediately wraps without retrying
+        when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
+        when(journal.find(OP_1)).thenReturn(Optional.of(runningOp));
+        when(writes.store(any(), eq(runningOp.version()))).thenThrow(new RequestRefusedException(RequestErrorCode.OPERATIONS_UNAVAILABLE));
+        createDispatcher(Runnable::run, List.of(runner)).open();
+        verify(timelines, times(1)).record(eq(OP_1), any());
+        verify(outcomes, times(2)).recordOutcome(any());
     }
 
     private ExecutionDispatcher createDispatcher(TaskExecutor executor, List<OperationRunner> runners) {

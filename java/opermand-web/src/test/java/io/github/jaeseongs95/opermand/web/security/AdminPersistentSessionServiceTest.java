@@ -224,7 +224,7 @@ class AdminPersistentSessionServiceTest {
         assertThat(service.authenticate(blankCookie, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
 
-        // Active HttpSession path: valid touch (<60s skipped, >=60s touches), then client mismatch kills family
+        // Active HttpSession without cookie is rejected; valid cookie + touch (<60s skipped, >=60s touches), then client mismatch kills family
         MockHttpSession httpSession = new MockHttpSession();
         MockHttpServletRequest loginReq = reqWithUa(CHROME_WIN);
         loginReq.setSession(httpSession);
@@ -233,8 +233,14 @@ class AdminPersistentSessionServiceTest {
         String rawToken = extractCookieValue(loginRes);
 
         clock.advance(Duration.ofSeconds(10));
+        MockHttpServletRequest activeNoCookie = reqWithUa(CHROME_WIN);
+        activeNoCookie.setSession(httpSession);
+        assertThat(service.authenticate(activeNoCookie, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+
         MockHttpServletRequest activeHit = reqWithUa(CHROME_WIN);
         activeHit.setSession(httpSession);
+        activeHit.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, rawToken));
         var activeOut = (AdminPersistentSessionService.AuthOutcome.Authenticated) service.authenticate(activeHit, new MockHttpServletResponse());
         assertThat(activeOut.cookieRotated()).isFalse();
         assertThat(activeOut.family().lastSeenAt()).isEqualTo(T0);
@@ -242,8 +248,11 @@ class AdminPersistentSessionServiceTest {
         clock.advance(Duration.ofSeconds(70));
         MockHttpServletRequest staleHit = reqWithUa(CHROME_WIN);
         staleHit.setSession(httpSession);
-        var touchedOut = (AdminPersistentSessionService.AuthOutcome.Authenticated) service.authenticate(staleHit, new MockHttpServletResponse());
+        staleHit.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, rawToken));
+        MockHttpServletResponse staleRes = new MockHttpServletResponse();
+        var touchedOut = (AdminPersistentSessionService.AuthOutcome.Authenticated) service.authenticate(staleHit, staleRes);
         assertThat(touchedOut.family().lastSeenAt()).isEqualTo(clock.instant());
+        String currentRawToken = staleRes.getHeaders("Set-Cookie").isEmpty() ? rawToken : extractCookieValue(staleRes);
 
         assertThat(service.isStepUpFresh(touchedOut.family(), Duration.ZERO)).isTrue();
         assertThat(service.isStepUpFresh(touchedOut.family(), Duration.ofMinutes(15))).isTrue();
@@ -259,6 +268,7 @@ class AdminPersistentSessionServiceTest {
         // Active HttpSession client mismatch triggers COMPROMISED kill switch
         MockHttpServletRequest mismatchActive = reqWithUa(FIREFOX_LINUX);
         mismatchActive.setSession(httpSession);
+        mismatchActive.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, currentRawToken));
         assertThat(service.authenticate(mismatchActive, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.COMPROMISED);
         MockHttpServletRequest refreshRevoked = reqWithUa(CHROME_WIN);
@@ -444,24 +454,63 @@ class AdminPersistentSessionServiceTest {
         InMemoryAdminSessionStore activeStore = new InMemoryAdminSessionStore();
         AdminPersistentSessionService activeSvc = new AdminPersistentSessionService(settings(), activeStore, activeClock);
         assertThat(activeSvc.isFamilyStillActive(null)).isFalse();
-        AdminSessionFamily issued = activeSvc.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, T0);
+        MockHttpServletResponse liveResp = new MockHttpServletResponse();
+        AdminSessionFamily issued = activeSvc.issueSession(reqWithUa(CHROME_WIN), liveResp, "token-owner", AdminAuthMode.TOKEN, T0);
+        String issuedCookie = extractCookieValue(liveResp);
         assertThat(activeSvc.isFamilyStillActive(issued)).isTrue();
         activeClock.advance(Duration.ofDays(2));
         assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
         activeClock.advance(Duration.ofDays(-2));
+
+        // Active HttpSession with matching valid unrotated cookie authenticates without double rotation
         MockHttpServletRequest liveSessionReq = reqWithUa(CHROME_WIN);
         MockHttpSession liveHttpSession = new MockHttpSession();
         liveHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, issued.familyId());
         liveSessionReq.setSession(liveHttpSession);
+        liveSessionReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, issuedCookie));
         assertThat(activeSvc.authenticate(liveSessionReq, new MockHttpServletResponse()))
-            .isInstanceOf(AdminPersistentSessionService.AuthOutcome.Authenticated.class);
+            .isInstanceOfSatisfying(AdminPersistentSessionService.AuthOutcome.Authenticated.class,
+                a -> assertThat(a.cookieRotated()).isFalse());
 
-        activeSvc.revokeFamily(issued.familyId(), null);
-        assertThat(activeSvc.isFamilyStillActive(issued)).isFalse();
+        // Active HttpSession WITHOUT persistent cookie is rejected (no standalone HttpSession auth)
+        MockHttpServletRequest missingCookieSessionReq = reqWithUa(CHROME_WIN);
+        missingCookieSessionReq.setSession(liveHttpSession);
+        assertThat(activeSvc.authenticate(missingCookieSessionReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+
+        // Active HttpSession with cookie from another family is rejected
+        MockHttpServletResponse otherResp = new MockHttpServletResponse();
+        activeSvc.issueSession(reqWithUa(CHROME_WIN), otherResp, "token-owner", AdminAuthMode.TOKEN, T0);
+        String otherCookie = extractCookieValue(otherResp);
+        MockHttpServletRequest mismatchReq = reqWithUa(CHROME_WIN);
+        mismatchReq.setSession(liveHttpSession);
+        mismatchReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, otherCookie));
+        assertThat(activeSvc.authenticate(mismatchReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
+
+        // Attacker rotates issuedCookie while victim holds active HttpSession -> victim replay past grace triggers REUSE_DETECTED kill switch
+        MockHttpServletRequest rotateFromAttacker = reqWithUa(CHROME_WIN);
+        rotateFromAttacker.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, issuedCookie));
+        assertThat(activeSvc.authenticate(rotateFromAttacker, new MockHttpServletResponse()))
+            .isInstanceOf(AdminPersistentSessionService.AuthOutcome.Authenticated.class);
+        activeClock.advance(Duration.ofSeconds(10));
+        MockHttpServletRequest victimLateReq = reqWithUa(CHROME_WIN);
+        victimLateReq.setSession(liveHttpSession);
+        victimLateReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, issuedCookie));
+        assertThat(activeSvc.authenticate(victimLateReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.COMPROMISED);
+        assertThat(activeStore.findFamily(issued.familyId()).orElseThrow().revocationReason()).isEqualTo("REUSE_DETECTED");
+
+        MockHttpServletResponse revLiveResp = new MockHttpServletResponse();
+        AdminSessionFamily toRevoke = activeSvc.issueSession(reqWithUa(CHROME_WIN), revLiveResp, "token-owner", AdminAuthMode.TOKEN, T0);
+        String toRevokeCookie = extractCookieValue(revLiveResp);
+        activeSvc.revokeFamily(toRevoke.familyId(), null);
+        assertThat(activeSvc.isFamilyStillActive(toRevoke)).isFalse();
         MockHttpServletRequest revokedSessionReq = reqWithUa(CHROME_WIN);
         MockHttpSession revokedHttpSession = new MockHttpSession();
-        revokedHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, issued.familyId());
+        revokedHttpSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, toRevoke.familyId());
         revokedSessionReq.setSession(revokedHttpSession);
+        revokedSessionReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, toRevokeCookie));
         assertThat(activeSvc.authenticate(revokedSessionReq, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
 
@@ -554,20 +603,30 @@ class AdminPersistentSessionServiceTest {
         assertThat(racingSvc.authenticate(reqB2, outResB2)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
         assertThat(outResB2.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
 
-        // (d) Active HttpSession + stale lastSeenAt + touchFamily fails -> INVALID + clear cookie
+        // (d) Active HttpSession + valid unrotated cookie + stale lastSeenAt + touchFamily fails -> INVALID + clear cookie
         failTouch.set(false);
         MockHttpServletResponse resD = new MockHttpServletResponse();
         MockHttpSession httpD = new MockHttpSession();
         MockHttpServletRequest loginD = reqWithUa(CHROME_WIN);
         loginD.setSession(httpD);
         racingSvc.issueSession(loginD, resD, "token-owner", AdminAuthMode.TOKEN, touchClock.instant());
+        String tokD = extractCookieValue(resD);
         touchClock.advance(Duration.ofSeconds(120));
         failTouch.set(true);
         MockHttpServletRequest reqD = reqWithUa(CHROME_WIN);
         reqD.setSession(httpD);
+        reqD.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, tokD));
         MockHttpServletResponse outResD = new MockHttpServletResponse();
         assertThat(racingSvc.authenticate(reqD, outResD)).isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
         assertThat(outResD.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+
+        // (e) Blank HttpSession FAMILY_ID_ATTR is ignored as unset (returns ABSENT when cookie is absent)
+        MockHttpSession blankFamSession = new MockHttpSession();
+        blankFamSession.setAttribute(AdminPersistentSessionService.FAMILY_ID_ATTR, "   ");
+        MockHttpServletRequest blankFamReq = reqWithUa(CHROME_WIN);
+        blankFamReq.setSession(blankFamSession);
+        assertThat(racingSvc.authenticate(blankFamReq, new MockHttpServletResponse()))
+            .isEqualTo(AdminPersistentSessionService.AuthOutcome.ABSENT);
     }
 
     private static final class MutableClock extends Clock {

@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.web.client.RestClient;
 
 import com.sun.net.httpserver.HttpServer;
 
@@ -270,6 +271,87 @@ class VaultSecretStoreTest {
                 .hasMessageContaining("no secret data");
         } finally {
             nestedServer.stop(0);
+        }
+
+        // Rejects 3xx HTTP redirects (X-Vault-Token SSRF guard) and >MAX_RESPONSE_BYTES payloads
+        HttpServer securityServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        securityServer.createContext("/v1/secret/data/redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "http://127.0.0.1:9/leak");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        securityServer.createContext("/v1/secret/data/oversized", exchange -> {
+            byte[] huge = ("{\"data\":{\"data\":{\"value\":\"" + "A".repeat(VaultSecretStore.MAX_RESPONSE_BYTES + 128) + "\"}}}")
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, huge.length);
+            exchange.getResponseBody().write(huge);
+            exchange.close();
+        });
+        securityServer.createContext("/v1/secret/data/trailing-json", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{\"value\":\"ok\"}}} {\"extra\":1}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        securityServer.createContext("/v1/secret/data/truncated-root", exchange -> {
+            byte[] body = "{".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        securityServer.createContext("/v1/secret/data/truncated-outer", exchange -> {
+            byte[] body = "{\"data\":{".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        securityServer.createContext("/v1/secret/data/truncated-inner", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        securityServer.createContext("/v1/secret/data/duplicate-key", exchange -> {
+            byte[] body = "{\"data\":{\"data\":{\"value\":\"first\",\"value\":\"second\"}}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        securityServer.start();
+        try (VaultSecretStore secVault = VaultSecretStore.forLoopbackHttpTest(
+            "http://127.0.0.1:" + securityServer.getAddress().getPort(), "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/redirect")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("redirect");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/oversized")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("maximum allowed size");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/trailing-json")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid JSON");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/truncated-root")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid JSON");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/truncated-outer")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid JSON");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/truncated-inner")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid JSON");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/duplicate-key")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid JSON");
+        } finally {
+            securityServer.stop(0);
+        }
+
+        // Caller-supplied RestClient.Builder and JsonMapper constructors work cleanly; external RestClient has no owned HttpClient.
+        try (VaultSecretStore externalClientVault = new VaultSecretStore(
+            "https://vault.example", "secret", "secret://file/vault-token", tokenStore, RestClient.builder());
+             VaultSecretStore injectedMapperVault = new VaultSecretStore(
+                 "https://vault.example", "secret", "secret://file/vault-token", tokenStore, tools.jackson.databind.json.JsonMapper.builder().build())) {
+            assertThat(externalClientVault.provider()).isEqualTo("vault");
+            assertThat(injectedMapperVault.provider()).isEqualTo("vault");
         }
     }
 }

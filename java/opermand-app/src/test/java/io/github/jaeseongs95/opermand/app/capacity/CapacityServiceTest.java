@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -71,5 +72,76 @@ class CapacityServiceTest {
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(CapacityErrorCode.CAPACITY_REVISION_CONFLICT);
+    }
+
+    @Test
+    @DisplayName("currentLimits merges live dynamic target capacities and updated runtime overrides")
+    void currentLimitsReflectsRuntimeUpdatesAndDynamicTargetCapacities() {
+        io.github.jaeseongs95.opermand.domain.id.TargetId dynId = new io.github.jaeseongs95.opermand.domain.id.TargetId("dyn01");
+        io.github.jaeseongs95.opermand.domain.target.Target dynTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            dynId,
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Dynamic"),
+            new io.github.jaeseongs95.opermand.domain.target.ProfileAlias("dyn_ro"),
+            new io.github.jaeseongs95.opermand.domain.target.ProfileAlias("dyn_rw"),
+            new io.github.jaeseongs95.opermand.domain.target.ProfileAlias("v1"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON,
+            io.github.jaeseongs95.opermand.domain.target.TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Explicit(new Capacity(9)),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Explicit(new Capacity(3)),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.NoDesktop()
+        );
+        when(targets.entries()).thenReturn(List.of(dynTarget));
+        when(store.read()).thenReturn(Optional.empty());
+        assertThat(service.currentLimits().concurrencyOf(dynId)).isEqualTo(new Capacity(3));
+        assertThat(service.currentLimits().queueCapacityOf(dynId)).isEqualTo(new Capacity(9));
+
+        CapacityState next = new CapacityState(2L, new Capacity(120), new Capacity(12), List.of(
+            new CapacityState.TargetCapacity(
+                dynId,
+                new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Explicit(new Capacity(40)),
+                new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited()
+            )
+        ));
+        CapacityState current = new CapacityState(1L, new Capacity(40), new Capacity(4), List.of());
+        when(store.read()).thenReturn(Optional.of(current));
+        when(store.compareAndSet(eq(1L), eq(next))).thenReturn(next);
+        service.update(1L, next);
+
+        assertThat(service.currentLimits().globalConcurrency()).isEqualTo(new Capacity(12));
+        assertThat(service.currentLimits().queueCapacity()).isEqualTo(new Capacity(120));
+        assertThat(service.currentLimits().queueCapacityOf(dynId)).isEqualTo(new Capacity(40));
+        assertThat(service.currentLimits().concurrencyOf(dynId)).isEqualTo(new Capacity(1));
+    }
+
+    @Test
+    @DisplayName("currentLimits caches uninitialized empty runtime state so repeated lookups query the store at most once")
+    void currentLimitsCachesAbsentRuntimeStateWithoutRepeatedReads() {
+        when(store.read()).thenReturn(Optional.empty());
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(service.currentLimits().globalConcurrency()).isNotNull();
+        }
+        verify(store, times(1)).read();
+
+        // Startup run() on an empty table also populates the absent-state cache so subsequent currentLimits() never re-query
+        RuntimeCapacityStore startupStore = mock(RuntimeCapacityStore.class);
+        when(startupStore.read()).thenReturn(Optional.empty());
+        CapacityService startupService = new CapacityService(startupStore, maintenance, targets, () -> 4);
+        startupService.run();
+        for (int i = 0; i < 5; i++) {
+            assertThat(startupService.currentLimits().globalConcurrency()).isNotNull();
+        }
+        verify(startupStore, times(1)).read();
+
+        // Initializing via current() refreshes the cached state coherently for subsequent currentLimits() calls
+        CapacityState created = new CapacityState(1L, new Capacity(150), new Capacity(6), List.of());
+        when(startupStore.initialize(any())).thenReturn(created);
+        assertThat(startupService.current()).isSameAs(created);
+        verify(startupStore, times(2)).read();
+
+        assertThat(startupService.currentLimits().queueCapacity()).isEqualTo(new Capacity(150));
+        assertThat(startupService.currentLimits().globalConcurrency()).isEqualTo(new Capacity(6));
+        verify(startupStore, times(2)).read();
     }
 }

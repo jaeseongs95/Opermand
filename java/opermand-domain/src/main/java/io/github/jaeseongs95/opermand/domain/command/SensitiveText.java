@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.domain.command;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -32,7 +34,10 @@ public record SensitiveText(String value) {
 
     private static final String TOKEN_DELIMITERS = ";&|()<>,`";
     private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
+    private static final char ANSI_C_QUOTE = 1;
     private static final int SHORT_OPTION_WINDOW = 32;
+    private static final int MAX_EQUALS_SUFFIX_CHECKS = 8;
+    private static final int MAX_AT_SUFFIX_CHECKS = 8;
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env",
         "master.passwd", "crypttab", "krb5.keytab");
@@ -83,10 +88,7 @@ public record SensitiveText(String value) {
         if (new SensitiveText(rawValue).containsCredential()) {
             return true;
         }
-        if (isSensitiveCandidate(stripQuotesAndNormalizeSeparators(rawValue))) {
-            return true;
-        }
-        return rawValue.indexOf('\\') >= 0 && isSensitiveCandidate(unescapePosixWord(rawValue));
+        return isSensitiveTokenForms(rawValue);
     }
 
     /** A match of exactly {@code secret:} that starts a name-free position and continues as a well-formed reference is the reference scheme, not an assignment. */
@@ -132,47 +134,153 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isTokenSeparator(char c) {
-        return Character.isWhitespace(c) || c == '\u00a0' || c == '\ufeff' || TOKEN_DELIMITERS.indexOf(c) >= 0;
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\ufeff' || TOKEN_DELIMITERS.indexOf(c) >= 0;
     }
 
     private static boolean isSensitiveRawToken(String raw) {
         if (hasUnquotedGlobWildcard(raw)) {
             return true;
         }
+        return isSensitiveTokenForms(raw);
+    }
+
+    private static boolean isSensitiveTokenForms(String raw) {
         if (isSensitiveCandidate(stripQuotesAndNormalizeSeparators(raw))) {
             return true;
         }
-        return raw.indexOf('\\') >= 0 && isSensitiveCandidate(unescapePosixWord(raw));
+        if (raw.indexOf('\\') < 0 && !hasDollarQuote(raw)) {
+            return false;
+        }
+        return isSensitiveUnescaped(unescapePosixWord(raw));
+    }
+
+    private static boolean hasDollarQuote(String raw) {
+        int idx = raw.indexOf('$');
+        while (idx >= 0 && idx + 1 < raw.length()) {
+            char next = raw.charAt(idx + 1);
+            if (next == '\'' || next == '"') {
+                return true;
+            }
+            idx = raw.indexOf('$', idx + 1);
+        }
+        return false;
+    }
+
+    private static boolean isSensitiveUnescaped(String unescaped) {
+        if (isSensitiveCandidate(unescaped)) {
+            return true;
+        }
+        if (unescaped.indexOf('\\') >= 0 && isSensitiveCandidate(unescaped.replace('\\', '/'))) {
+            return true;
+        }
+        return containsSensitiveSubToken(unescaped);
+    }
+
+    private static boolean containsSensitiveSubToken(String text) {
+        int len = text.length();
+        int i = 0;
+        boolean sawSeparator = false;
+        while (i < len) {
+            int sepStart = i;
+            i = skipSeparators(text, i);
+            if (i > sepStart) {
+                sawSeparator = true;
+            }
+            int start = i;
+            i = scanTokenEnd(text, i);
+            if (i > start && (sawSeparator || i < len) && isSensitiveSubTokenPart(text.substring(start, i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSensitiveSubTokenPart(String part) {
+        return isSensitiveCandidate(part)
+            || (part.indexOf('\\') >= 0 && isSensitiveCandidate(part.replace('\\', '/')));
     }
 
     private static boolean hasUnquotedGlobWildcard(String raw) {
-        char quote = 0;
-        boolean sawGlobInQuote = false;
         for (int i = 0; i < raw.length(); i++) {
+            int quotedEnd = scanQuotedSegmentEnd(raw, i);
+            if (quotedEnd < 0) {
+                return true;
+            }
+            if (quotedEnd > i) {
+                i = quotedEnd;
+                continue;
+            }
             char c = raw.charAt(i);
-            char toggled = nextQuoteState(quote, c);
-            if (toggled != quote) {
-                quote = toggled;
-                if (quote == 0) {
-                    sawGlobInQuote = false;
-                }
-                continue;
-            }
-            if (c == '\\' && quote != '\'' && i + 1 < raw.length()) {
-                char next = raw.charAt(++i);
-                if (quote == '"' && DOUBLE_QUOTE_ESCAPABLES.indexOf(next) < 0 && isGlobMeta(next)) {
-                    sawGlobInQuote = true;
-                }
-                continue;
-            }
-            if (isGlobMeta(c)) {
-                if (quote == 0) {
-                    return true;
-                }
-                sawGlobInQuote = true;
+            if (c == '\\' && i + 1 < raw.length()) {
+                i++;
+            } else if (isGlobMeta(c)) {
+                return true;
             }
         }
-        return quote != 0 && sawGlobInQuote;
+        return false;
+    }
+
+    private static int scanQuotedSegmentEnd(String raw, int i) {
+        char c = raw.charAt(i);
+        if (c == '\'') {
+            return scanSingleQuoteEnd(raw, i + 1);
+        }
+        if (c == '"') {
+            return scanDoubleQuoteEnd(raw, i + 1);
+        }
+        char dollarQuote = startDollarQuote(raw, i);
+        if (dollarQuote == ANSI_C_QUOTE) {
+            return scanAnsiCQuoteEnd(raw, i + 2);
+        }
+        if (dollarQuote == '"') {
+            return scanDoubleQuoteEnd(raw, i + 2);
+        }
+        return i;
+    }
+
+    private static int scanSingleQuoteEnd(String raw, int startIndex) {
+        boolean sawGlob = false;
+        for (int i = startIndex; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\'') {
+                return i;
+            }
+            sawGlob |= isGlobMeta(c);
+        }
+        return sawGlob ? -1 : raw.length();
+    }
+
+    private static int scanDoubleQuoteEnd(String raw, int startIndex) {
+        boolean sawGlob = false;
+        for (int i = startIndex; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '"') {
+                return i;
+            }
+            if (c == '\\' && i + 1 < raw.length()) {
+                char next = raw.charAt(++i);
+                sawGlob |= DOUBLE_QUOTE_ESCAPABLES.indexOf(next) < 0 && isGlobMeta(next);
+            } else {
+                sawGlob |= isGlobMeta(c);
+            }
+        }
+        return sawGlob ? -1 : raw.length();
+    }
+
+    private static int scanAnsiCQuoteEnd(String raw, int startIndex) {
+        boolean sawGlob = false;
+        for (int i = startIndex; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\'') {
+                return i;
+            }
+            if (c == '\\' && i + 1 < raw.length()) {
+                sawGlob |= isGlobMeta(raw.charAt(++i));
+            } else {
+                sawGlob |= isGlobMeta(c);
+            }
+        }
+        return sawGlob ? -1 : raw.length();
     }
 
     private static boolean isGlobMeta(char c) {
@@ -183,14 +291,76 @@ public record SensitiveText(String value) {
         if (token.isEmpty()) {
             return false;
         }
-        if (isSensitivePathOrList(token)) {
+        if (isSensitivePathOrAtFile(token)) {
             return true;
         }
-        int eq = token.indexOf('=');
-        if (eq >= 0 && eq + 1 < token.length() && isSensitivePathOrList(token.substring(eq + 1))) {
+        if (hasSensitiveEqualsValue(token)) {
             return true;
         }
         return isSensitiveAttachedShortOption(token);
+    }
+
+    private static boolean hasSensitiveEqualsValue(String token) {
+        int eq = token.indexOf('=');
+        if (eq < 0) {
+            return false;
+        }
+        int checkedSuffixes = 0;
+        while (eq >= 0) {
+            int valueStart = eq + 1;
+            int nextEq = token.indexOf('=', valueStart);
+            if (valueStart < token.length()) {
+                String segment = nextEq < 0 ? token.substring(valueStart) : token.substring(valueStart, nextEq);
+                if (isSensitivePathOrAtFile(segment)) {
+                    return true;
+                }
+                if (nextEq > valueStart && checkedSuffixes < MAX_EQUALS_SUFFIX_CHECKS) {
+                    checkedSuffixes++;
+                    if (isSensitivePathOrAtFile(token.substring(valueStart))) {
+                        return true;
+                    }
+                }
+            }
+            eq = nextEq;
+        }
+        return false;
+    }
+
+    private static boolean isSensitivePathOrAtFile(String candidate) {
+        if (isSensitivePathOrList(candidate)) {
+            return true;
+        }
+        if (candidate.startsWith("<") && candidate.length() > 1 && isSensitivePathOrList(candidate.substring(1))) {
+            return true;
+        }
+        return hasSensitiveAtValue(candidate);
+    }
+
+    private static boolean hasSensitiveAtValue(String candidate) {
+        int at = candidate.indexOf('@');
+        if (at < 0) {
+            return false;
+        }
+        int checkedSuffixes = 0;
+        while (at >= 0) {
+            int valueStart = at + 1;
+            if (valueStart >= candidate.length()) {
+                break;
+            }
+            int nextAt = candidate.indexOf('@', valueStart);
+            String segment = nextAt < 0 ? candidate.substring(valueStart) : candidate.substring(valueStart, nextAt);
+            if (isSensitivePathOrList(segment)) {
+                return true;
+            }
+            if (nextAt > valueStart && checkedSuffixes < MAX_AT_SUFFIX_CHECKS) {
+                checkedSuffixes++;
+                if (isSensitivePathOrList(candidate.substring(valueStart))) {
+                    return true;
+                }
+            }
+            at = nextAt;
+        }
+        return false;
     }
 
     /**
@@ -210,12 +380,12 @@ public record SensitiveText(String value) {
             }
         }
         if (firstSep >= 0) {
-            if (isSensitivePathOrList(token.substring(firstSep))) {
+            if (isSensitivePathOrAtFile(token.substring(firstSep))) {
                 return true;
             }
             int winStart = Math.max(1, firstSep - SHORT_OPTION_WINDOW);
             for (int k = winStart; k < firstSep; k++) {
-                if (isSensitivePathOrList(token.substring(k))) {
+                if (isSensitivePathOrAtFile(token.substring(k))) {
                     return true;
                 }
             }
@@ -223,13 +393,13 @@ public record SensitiveText(String value) {
         }
         int prefixEnd = Math.min(len - 1, SHORT_OPTION_WINDOW);
         for (int k = 1; k < prefixEnd; k++) {
-            if (isSensitivePathOrList(token.substring(k + 1))) {
+            if (isSensitivePathOrAtFile(token.substring(k + 1))) {
                 return true;
             }
         }
         int tailStart = Math.max(prefixEnd, len - SHORT_OPTION_WINDOW);
         for (int k = tailStart; k < len; k++) {
-            if (isSensitivePathOrList(token.substring(k))) {
+            if (isSensitivePathOrAtFile(token.substring(k))) {
                 return true;
             }
         }
@@ -244,12 +414,37 @@ public record SensitiveText(String value) {
         if (candidate.isEmpty()) {
             return false;
         }
+        if (isSensitiveSingleOrUri(candidate)) {
+            return true;
+        }
+        if (candidate.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(candidate).replace('\\', '/');
+            if (!decoded.equals(candidate) && isSensitivePathOrColonList(decoded)) {
+                return true;
+            }
+        }
+        return isSensitiveColonList(candidate);
+    }
+
+    private static boolean isSensitivePathOrColonList(String candidate) {
+        return isSensitiveSingleOrUri(candidate) || isSensitiveColonList(candidate);
+    }
+
+    private static boolean isSensitiveSingleOrUri(String candidate) {
         if (isSensitiveNormalizedPath(collapsePosixPath(candidate), candidate.indexOf('/') >= 0)) {
             return true;
         }
-        if (candidate.indexOf(':') < 0 || candidate.contains("://")) {
+        return hasSensitiveUriPath(candidate);
+    }
+
+    private static boolean isSensitiveColonList(String candidate) {
+        if (candidate.indexOf(':') < 0) {
             return false;
         }
+        return hasSensitiveRawColonPart(candidate) || hasSensitiveUriAwareColonPart(candidate);
+    }
+
+    private static boolean hasSensitiveRawColonPart(String candidate) {
         int start = 0;
         while (start < candidate.length()) {
             int colon = candidate.indexOf(':', start);
@@ -268,11 +463,135 @@ public record SensitiveText(String value) {
         return false;
     }
 
-    /** Strips single and double quotes while turning backslashes into forward slashes so Windows paths stay segmented. */
+    private static boolean hasSensitiveUriAwareColonPart(String candidate) {
+        if (!candidate.contains("://")) {
+            return false;
+        }
+        int start = 0;
+        int len = candidate.length();
+        while (start < len) {
+            int colon = candidate.indexOf(':', start);
+            if (colon > start && candidate.startsWith("://", colon) && isUriScheme(candidate, start, colon)) {
+                int pathSlash = candidate.indexOf('/', colon + 3);
+                colon = pathSlash >= 0 ? candidate.indexOf(':', pathSlash) : -1;
+            }
+            int end = colon < 0 ? len : colon;
+            if (end > start && hasSensitiveUriPath(candidate.substring(start, end))) {
+                return true;
+            }
+            if (colon < 0) {
+                break;
+            }
+            start = colon + 1;
+        }
+        return false;
+    }
+
+    private static boolean hasSensitiveUriPath(String candidate) {
+        int schemeSep = candidate.indexOf("://");
+        if (schemeSep > 0 && isUriScheme(candidate, 0, schemeSep)) {
+            String rest = candidate.substring(schemeSep + 3);
+            if (rest.startsWith("/")) {
+                return isSensitiveUriExtractedPath(rest);
+            }
+            int pathSlash = rest.indexOf('/');
+            return pathSlash >= 0 && isSensitiveUriExtractedPath(rest.substring(pathSlash));
+        }
+        if (candidate.length() > 5 && candidate.regionMatches(true, 0, "file:", 0, 5) && candidate.charAt(5) == '/') {
+            return isSensitiveUriExtractedPath(candidate.substring(5));
+        }
+        return false;
+    }
+
+    private static boolean isUriScheme(String text, int schemeStart, int schemeEnd) {
+        char first = text.charAt(schemeStart);
+        if (!Character.isLetter(first)) {
+            return false;
+        }
+        for (int i = schemeStart + 1; i < schemeEnd; i++) {
+            char c = text.charAt(i);
+            if (!Character.isLetterOrDigit(c) && c != '+' && c != '.' && c != '-') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isSensitiveUriExtractedPath(String rawPath) {
+        if (isSensitiveNormalizedPath(collapsePosixPath(rawPath), true)) {
+            return true;
+        }
+        int hash = rawPath.indexOf('#');
+        String stripped = hash >= 0 ? rawPath.substring(0, hash) : rawPath;
+        if (hash >= 0 && isSensitiveNormalizedPath(collapsePosixPath(stripped), true)) {
+            return true;
+        }
+        if (stripped.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(stripped).replace('\\', '/');
+            if (isSensitiveNormalizedPath(collapsePosixPath(decoded), true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String percentDecodeBounded(String input) {
+        String current = input;
+        for (int pass = 0; pass < 2; pass++) {
+            String next = percentDecodeOnce(current);
+            if (next.equals(current)) {
+                return current;
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    private static String percentDecodeOnce(String input) {
+        if (input.indexOf('%') < 0) {
+            return input;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(input.length());
+        int i = 0;
+        int len = input.length();
+        while (i < len) {
+            char c = input.charAt(i);
+            if (c == '%' && i + 2 < len) {
+                int hi = Character.digit(input.charAt(i + 1), 16);
+                int lo = Character.digit(input.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+            }
+            if (c < 0x80) {
+                out.write(c);
+            } else {
+                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                out.write(utf8, 0, utf8.length);
+            }
+            i++;
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    /** Strips single, double, and shell {@code $'...'} / {@code $"..."} quotes while turning backslashes into forward slashes so Windows paths stay segmented. */
     private static String stripQuotesAndNormalizeSeparators(String raw) {
         StringBuilder out = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
+            char dollarQuote = startDollarQuote(raw, i);
+            if (dollarQuote == ANSI_C_QUOTE) {
+                ByteArrayOutputStream segment = new ByteArrayOutputStream(raw.length() - i);
+                i = consumeAnsiCQuote(raw, i + 2, segment);
+                out.append(segment.toString(StandardCharsets.UTF_8).replace('\\', '/'));
+                continue;
+            }
+            if (dollarQuote != 0) {
+                i++;
+                continue;
+            }
             if (c != '\'' && c != '"') {
                 out.append(c == '\\' ? '/' : c);
             }
@@ -280,41 +599,216 @@ public record SensitiveText(String value) {
         return out.toString();
     }
 
-    /** Resolves POSIX shell quoting and backslash-escaped literal characters (e.g. {@code \s\h\a\d\o\w}, {@code .\e\n\v}). */
+    /** Resolves POSIX and Bash/Zsh ANSI-C shell quoting and backslash escapes (e.g. {@code \s\h\a\d\o\w}, {@code $'\x2fetc\x2fshadow'}). */
     private static String unescapePosixWord(String raw) {
-        StringBuilder out = new StringBuilder(raw.length());
-        char quote = 0;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(raw.length());
         for (int i = 0; i < raw.length(); i++) {
+            int consumedEnd = consumeQuotedSegment(raw, i, out);
+            if (consumedEnd > i) {
+                i = consumedEnd;
+                continue;
+            }
             char c = raw.charAt(i);
-            char toggled = nextQuoteState(quote, c);
-            if (toggled != quote) {
-                quote = toggled;
+            if (c == '\\' && i + 1 < raw.length()) {
+                appendUtf8Char(out, raw.charAt(++i));
                 continue;
             }
-            if (c == '\\' && quote != '\'' && i + 1 < raw.length()) {
-                appendEscapedChar(out, quote, raw.charAt(++i));
-                continue;
+            appendUtf8Char(out, c);
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    private static int consumeQuotedSegment(String raw, int i, ByteArrayOutputStream out) {
+        char c = raw.charAt(i);
+        if (c == '\'') {
+            return consumeSingleQuote(raw, i + 1, out);
+        }
+        if (c == '"') {
+            return consumeDoubleQuote(raw, i + 1, out);
+        }
+        char dollarQuote = startDollarQuote(raw, i);
+        if (dollarQuote == ANSI_C_QUOTE) {
+            return consumeAnsiCQuote(raw, i + 2, out);
+        }
+        if (dollarQuote == '"') {
+            return consumeDoubleQuote(raw, i + 2, out);
+        }
+        return i;
+    }
+
+    private static int consumeSingleQuote(String raw, int startIndex, ByteArrayOutputStream out) {
+        for (int i = startIndex; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\'') {
+                return i;
             }
-            out.append(c);
+            appendUtf8Char(out, c);
         }
-        return out.toString();
+        return raw.length();
     }
 
-    private static char nextQuoteState(char quote, char c) {
-        if (c == '\'' && quote != '"') {
-            return quote == '\'' ? 0 : '\'';
+    private static int consumeDoubleQuote(String raw, int startIndex, ByteArrayOutputStream out) {
+        for (int i = startIndex; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '"') {
+                return i;
+            }
+            if (c == '\\' && i + 1 < raw.length()) {
+                char next = raw.charAt(++i);
+                if (DOUBLE_QUOTE_ESCAPABLES.indexOf(next) < 0) {
+                    out.write('\\');
+                }
+                appendUtf8Char(out, next);
+            } else {
+                appendUtf8Char(out, c);
+            }
         }
-        if (c == '"' && quote != '\'') {
-            return quote == '"' ? 0 : '"';
-        }
-        return quote;
+        return raw.length();
     }
 
-    private static void appendEscapedChar(StringBuilder out, char quote, char next) {
-        if (quote == '"' && DOUBLE_QUOTE_ESCAPABLES.indexOf(next) < 0) {
-            out.append('\\');
+    private static int consumeAnsiCQuote(String raw, int startIndex, ByteArrayOutputStream out) {
+        for (int i = startIndex; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\'') {
+                return i;
+            }
+            if (c == '\\' && i + 1 < raw.length()) {
+                i = decodeAnsiCEscape(raw, i + 1, out);
+            } else {
+                appendUtf8Char(out, c);
+            }
         }
-        out.append(next);
+        return raw.length();
+    }
+
+    private static char startDollarQuote(String raw, int index) {
+        if (raw.charAt(index) != '$' || index + 1 >= raw.length()) {
+            return 0;
+        }
+        char next = raw.charAt(index + 1);
+        if (next == '\'') {
+            return ANSI_C_QUOTE;
+        }
+        return next == '"' ? '"' : 0;
+    }
+
+    private static int decodeAnsiCEscape(String raw, int escPos, ByteArrayOutputStream out) {
+        char esc = raw.charAt(escPos);
+        return switch (esc) {
+            case 'a' -> writeSingleByte(out, 0x07, escPos);
+            case 'b' -> writeSingleByte(out, '\b', escPos);
+            case 'e', 'E' -> writeSingleByte(out, 0x1B, escPos);
+            case 'f' -> writeSingleByte(out, '\f', escPos);
+            case 'n' -> writeSingleByte(out, '\n', escPos);
+            case 'r' -> writeSingleByte(out, '\r', escPos);
+            case 't' -> writeSingleByte(out, '\t', escPos);
+            case 'v' -> writeSingleByte(out, 0x0B, escPos);
+            case '\\', '\'', '"', '?', '/' -> writeSingleByte(out, esc, escPos);
+            case 'x' -> decodeHexByteEscape(raw, escPos, out);
+            case 'u' -> decodeUnicodeEscape(raw, escPos, 4, out);
+            case 'U' -> decodeUnicodeEscape(raw, escPos, 8, out);
+            case 'c' -> decodeControlEscape(raw, escPos, out);
+            default -> decodeOctalOrLiteralEscape(raw, escPos, esc, out);
+        };
+    }
+
+    private static int writeSingleByte(ByteArrayOutputStream out, int value, int pos) {
+        out.write(value);
+        return pos;
+    }
+
+    private static int decodeHexByteEscape(String raw, int escPos, ByteArrayOutputStream out) {
+        int val = 0;
+        int digits = 0;
+        int i = escPos + 1;
+        while (i < raw.length() && digits < 2) {
+            int digit = Character.digit(raw.charAt(i), 16);
+            if (digit < 0) {
+                break;
+            }
+            val = (val << 4) | digit;
+            digits++;
+            i++;
+        }
+        if (digits == 0) {
+            out.write('\\');
+            out.write('x');
+            return escPos;
+        }
+        out.write(val);
+        return i - 1;
+    }
+
+    private static int decodeUnicodeEscape(String raw, int escPos, int maxDigits, ByteArrayOutputStream out) {
+        int val = 0;
+        int digits = 0;
+        int i = escPos + 1;
+        while (i < raw.length() && digits < maxDigits) {
+            int digit = Character.digit(raw.charAt(i), 16);
+            if (digit < 0) {
+                break;
+            }
+            val = (val << 4) | digit;
+            digits++;
+            i++;
+        }
+        if (digits == 0 || !Character.isValidCodePoint(val)) {
+            out.write('\\');
+            out.write(raw.charAt(escPos));
+            return escPos;
+        }
+        appendUtf8CodePoint(out, val);
+        return i - 1;
+    }
+
+    private static int decodeControlEscape(String raw, int escPos, ByteArrayOutputStream out) {
+        if (escPos + 1 < raw.length()) {
+            char ctrl = raw.charAt(escPos + 1);
+            out.write(ctrl == '?' ? 0x7F : (ctrl & 0x1F));
+            return escPos + 1;
+        }
+        out.write('\\');
+        out.write('c');
+        return escPos;
+    }
+
+    private static int decodeOctalOrLiteralEscape(String raw, int escPos, char esc, ByteArrayOutputStream out) {
+        if (esc < '0' || esc > '7') {
+            out.write('\\');
+            appendUtf8Char(out, esc);
+            return escPos;
+        }
+        int val = esc - '0';
+        int i = escPos + 1;
+        int limit = Math.min(raw.length(), escPos + 3);
+        while (i < limit) {
+            char c = raw.charAt(i);
+            if (c < '0' || c > '7') {
+                break;
+            }
+            val = (val << 3) | (c - '0');
+            i++;
+        }
+        out.write(val & 0xFF);
+        return i - 1;
+    }
+
+    private static void appendUtf8Char(ByteArrayOutputStream out, char c) {
+        if (c < 0x80) {
+            out.write(c);
+        } else {
+            byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            out.write(utf8, 0, utf8.length);
+        }
+    }
+
+    private static void appendUtf8CodePoint(ByteArrayOutputStream out, int codePoint) {
+        if (codePoint < 0x80) {
+            out.write(codePoint);
+        } else {
+            byte[] utf8 = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
+            out.write(utf8, 0, utf8.length);
+        }
     }
 
     /** Collapses repeated {@code /}, {@code /./}, and simple {@code dir/../} segments in linear time. */
@@ -349,8 +843,8 @@ public record SensitiveText(String value) {
             segments.add(seg);
             return;
         }
-        if (!segments.isEmpty() && canPopSegment(segments.get(segments.size() - 1))) {
-            segments.remove(segments.size() - 1);
+        if (!segments.isEmpty() && canPopSegment(segments.getLast())) {
+            segments.removeLast();
         } else if (!absolute) {
             segments.add("..");
         }
@@ -377,7 +871,7 @@ public record SensitiveText(String value) {
         if (hasGlobWildcard(lower) && (absolute || lower.indexOf('/') >= 0 || lower.startsWith("~") || lower.startsWith("."))) {
             return true;
         }
-        String base = segments.get(segments.size() - 1);
+        String base = segments.getLast();
         return isSensitiveSystemPath(segments, hasSlash)
             || isSensitiveDirectoryPath(segments)
             || isSensitiveFileName(base);
@@ -398,7 +892,7 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isSensitiveSystemPath(List<String> segments, boolean hasSlash) {
-        String first = segments.get(0);
+        String first = segments.getFirst();
         if (segments.size() == 1) {
             return hasSlash && ("etc".equals(first) || "proc".equals(first));
         }

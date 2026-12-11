@@ -124,4 +124,21 @@ class OwnerOnlyFileTest {
 
         assertThat(Files.readAllBytes(file)).isEqualTo(large);
     }
+
+    @Test
+    @Tag("windows-only")
+    void anNtfsJunctionParentIsRefusedWithoutFollowing(@TempDir Path root) throws Exception {
+        Path target = Files.createDirectories(root.resolve("junction-target"));
+        Path junction = root.resolve("junction-parent");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), target.toString())
+            .redirectErrorStream(true).start();
+        assertThat(p.waitFor()).isZero();
+        try {
+            assertThatThrownBy(() -> files.createNew(junction.resolve("settings.env"), CONTENT))
+                .isInstanceOf(IOException.class);
+            assertThat(Files.exists(target.resolve("settings.env"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(junction);
+        }
+    }
 }

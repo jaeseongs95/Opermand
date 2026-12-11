@@ -1,31 +1,17 @@
-# 구현·검증 작업 기록
+# Governance & Verification Principles
 
-이 문서는 현재 작업 범위와 과거 후보의 기록을 구분합니다. 사용자 승인 범위는 SSH Approval Portal 0.3.0의 기존 기능·보안 경계를 유지하면서 SOLID 검토의 14개 항목을 수정하고 도메인·애플리케이션·어댑터의 세 계층으로 구조를 정리하는 작업입니다.
+**English** | [한국어](GOVERNANCE.ko.md)
 
-## 1.0.0 릴리스 요청
+This document defines repository governance, change ownership, and verification boundaries for **Opermand**.
 
-2026-10-16 사용자가 기존 로컬 마무리 뒤 원격 push와 1.0 릴리스 생성을 명시적으로 요청했습니다. 이 후속 요청은 검증한 비ARM 구현의 버전 정리, 원격 main·새 v1.0.0 태그와 GitHub 정식 릴리스 게시를 허용합니다. 운영 서비스 배포·기존 태그 덮어쓰기·force push는 포함하지 않습니다. ARM 검증은 고도화로 보류했고 기존 미검증·실패 기록을 통과로 바꾸지 않습니다.
+## Change & Contribution Governance
 
-아래의 2026-10-15 로컬 전용 범위는 당시의 기록입니다. 공개 패키지의 버전 변경분과 이전 기능 근거의 경계는 릴리스 VALIDATION.json에서 구분합니다.
+- **Maintainer & Copyright Policy**: Project direction, release signing, and security triage are managed by the repository maintainer. Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Architecture & Security Boundaries**: Core domain, application, desktop, SSH, storage, web, and client module boundaries are documented in [Architecture](docs/architecture.md) and automatically enforced via `:opermand-arch-checks`.
+- **Fail-Closed Defaults**: Administrator authentication (`token` / `oidc`), MCP per-agent scoping, strict SSH host key verification (`BRIDGE_HOST_KEY_MODE=strict`), owner-only private storage, and command/path safety policies are enforced fail-closed by default.
 
-## 현재 승인 범위
+## Verification Evidence Discipline
 
-2026-10-15 작업은 로컬 구현·문서·필수 시험, 구현자와 분리된 두 검토, 검증 후 커밋·로컬 기본 브랜치 병합까지입니다. 이번 요청은 역할별 병렬 구현을 명시적으로 허용했습니다. 과거 후보의 “구현 위임 없음”은 당시 작업 방식이며 현재 요청의 제한으로 적용하지 않습니다.
-
-공개 릴리스·원격 push·운영 배포·Cloudflare 설정 변경과 운영 SSH 실행은 이 로컬 구조 변경의 자동 권한에 포함되지 않습니다. 소유자의 승인·비공개 티켓·인증 경계, 사용자 변경과 기존 설치 설정을 보존합니다.
-
-| 책임 | 근거와 완료 조건 |
-| --- | --- |
-| 구현 | 담당 파일을 나누고 중립 내부 계약과 공개 호환성을 대조합니다. |
-| 시험 | 14개 검토 항목의 관측 가능한 회귀 경로와 기존 시험을 연결합니다. 실패한 기존 검증을 약화하지 않습니다. |
-| 독립 검토 | 구현과 분리된 검토자가 최종 후보와 실제 검증 근거를 확인합니다. 검토 전 완료로 기록하지 않습니다. |
-| 한국어 문서 | 한국어 산문 스킬의 선정·편집·검증 역할을 분리하고 결정적 최종화를 수행합니다. 직접 경로의 보증 상태는 `unverified`입니다. |
-| 병합 | 필수 시험·독립 검토 후 로컬 기본 브랜치에 병합합니다. 충돌이나 사용자 변경 위험이 있으면 강제하지 않습니다. |
-
-## 검증 기록 원칙
-
-현재 후보의 정확한 해시와 원시 결과를 기준으로 판정합니다. 시험 계획·소스 검토·모의 환경·실제 플랫폼 시험은 구분합니다. MCP guarded workflow나 실제 클라이언트 성공을 관측 없이 주장하지 않습니다. 구조와 후속 변경 기준은 [구조 안내](docs/architecture.ko.md), 필수 시험은 [검증 계획](test/PLAN.md)을 따릅니다.
-
-기존 ChatGPT 웹·Claude 데스크톱 카드의 승인·거부·PC 파일 왕복은 과거 후보에서 확인한 이력입니다. ChatGPT의 새 파일 입력은 source 설정 거부 응답까지 관측했고 전체 왕복은 미확인입니다. Claude 자동 파일 전달은 입력 계약과 샌드박스 egress에서 막혔습니다. 로컬 구조 변경의 성공을 새 플랫폼 지원으로 확대하지 않습니다.
-
-과거 Windows·WSL·Docker 환경 관측과 과거 시험 개수는 현재 실행 결과를 대신하지 않습니다. Ubuntu 22.04/24.04, 네이티브·Docker·Compose 업데이트·복원과 실제 ARM 하드웨어는 각각 수행한 근거로만 보고합니다. 이번 로컬 검증을 운영 배포 완료로 표현하지 않습니다.
+- **Exact Build & Test Scope**: All release and security claims require concrete command output tied to the current repository revision across unit tests, Java architecture checks, Admin UI Node 24 JS unit tests, Playwright UI integration tests, real Linux/Windows OpenSSH execution tests, OS packaging smoke checks, and SonarQube quality gate verification.
+- **No Extrapolation Across Environments**: Synthetic fixtures or mock transport checks do not substitute for live OpenSSH execution, live OIDC provider login, or real OS desktop rendering/input checks. Each capability is reported only at the scope actually executed and observed.
+- **Coordinated Security Disclosure**: Security vulnerabilities are reported privately through [SECURITY.md](SECURITY.md) rather than public issues or public documentation.

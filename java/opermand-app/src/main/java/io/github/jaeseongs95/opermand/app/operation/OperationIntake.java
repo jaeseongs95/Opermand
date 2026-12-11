@@ -23,6 +23,7 @@ import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
 import io.github.jaeseongs95.opermand.app.journal.JournalInsert;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource;
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.approval.MaintenanceState;
@@ -73,7 +74,7 @@ public class OperationIntake {
     private final ApprovalJudge judge;
     private final OperationIdGenerator ids;
     private final OperationScheduler scheduler;
-    private final ConcurrencyLimits limits;
+    private final ConcurrencyLimitsSource limitsSource;
     private final AdmissionGate gate;
     private final AuditGate audit;
     private final OutcomeAudit outcomes;
@@ -86,11 +87,19 @@ public class OperationIntake {
 
     @Autowired
     public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
+                           ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimitsSource limitsSource, AdmissionGate gate, AuditGate audit,
+                           OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, IntakeRateLimiter rateLimiter, Clock clock,
+                           PlatformTransactionManager transactionManager) {
+        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limitsSource, gate, audit, outcomes, writes, attachments, rateLimiter, clock,
+            readOnly(transactionManager), new TransactionTemplate(transactionManager));
+    }
+
+    public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimits limits, AdmissionGate gate, AuditGate audit,
                            OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, IntakeRateLimiter rateLimiter, Clock clock,
                            PlatformTransactionManager transactionManager) {
-        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limits, gate, audit, outcomes, writes, attachments, rateLimiter, clock,
-            readOnly(transactionManager), new TransactionTemplate(transactionManager));
+        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, () -> Objects.requireNonNull(limits, "limits"),
+            gate, audit, outcomes, writes, attachments, rateLimiter, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
 
     public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
@@ -103,13 +112,21 @@ public class OperationIntake {
     public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimits limits, AdmissionGate gate, AuditGate audit,
                            OutcomeAudit outcomes, OperationWrites writes, IntakeRateLimiter rateLimiter, Clock clock) {
-        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limits, gate, audit, outcomes, writes,
+        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, () -> limits, gate, audit, outcomes, writes,
+            OperationAttachmentPreparer.none(), rateLimiter, clock, TransactionOperations.withoutTransaction(),
+            TransactionOperations.withoutTransaction());
+    }
+
+    public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
+                           ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimitsSource limitsSource, AdmissionGate gate, AuditGate audit,
+                           OutcomeAudit outcomes, OperationWrites writes, IntakeRateLimiter rateLimiter, Clock clock) {
+        this(journal, queueView, maintenance, targets, approvalPolicy, judge, ids, scheduler, limitsSource, gate, audit, outcomes, writes,
             OperationAttachmentPreparer.none(), rateLimiter, clock, TransactionOperations.withoutTransaction(),
             TransactionOperations.withoutTransaction());
     }
 
     private OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
-                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimits limits, AdmissionGate gate, AuditGate audit,
+                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimitsSource limitsSource, AdmissionGate gate, AuditGate audit,
                             OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, IntakeRateLimiter rateLimiter, Clock clock,
                             TransactionOperations readTx, TransactionOperations writeTx) {
         this.journal = journal;
@@ -120,7 +137,7 @@ public class OperationIntake {
         this.judge = judge;
         this.ids = ids;
         this.scheduler = scheduler;
-        this.limits = limits;
+        this.limitsSource = Objects.requireNonNull(limitsSource, "limitsSource");
         this.gate = gate;
         this.audit = audit;
         this.outcomes = outcomes;
@@ -200,7 +217,7 @@ public class OperationIntake {
         }
         JournalInsert inserted;
         try {
-            inserted = Objects.requireNonNull(writeTx.execute(status -> journal.accept(spec, admission, id, at, prepared, room)), "insert");
+            inserted = Objects.requireNonNull(writeTx.execute(status -> journal.acceptDeferred(spec, admission, id, at, prepared, room)), "insert").get();
         } catch (DuplicateKeyException e) {
             attachments.discard(prepared);
             // The write transaction rolled back cleanly (PostgreSQL-safe, no 25P02): check whether a peer won the request_key or ready_sequence in a fresh read-only transaction.
@@ -277,6 +294,7 @@ public class OperationIntake {
     }
 
     private void requireRoomInQueue(TargetId target) {
+        ConcurrencyLimits limits = limitsSource.currentLimits();
         gate.require(scheduler.admitToQueue(target, queueView.schedulingView(limits, clock.instant(), limits.queueCapacity().value())));
     }
 

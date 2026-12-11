@@ -393,3 +393,65 @@ test('target edit form omits duplicate capacity inputs, preserves existing capac
   assert.equal(putPayloads[0].queueCapacity, 42);
   assert.equal(putPayloads[0].maxConcurrency, 7);
 });
+
+test('target refresh button locks while fetching, preserves open edit form state, and ignores stale responses', async () => {
+  let resolveSlow;
+  let fetchCount = 0;
+  const target = {
+    id: 'gamma', displayName: 'Gamma', origin: 'managed', profileMode: 'direct', enabled: true, os: 'linux',
+    readProfile: 'gamma_ro', writeProfile: 'gamma_rw', credentialRevision: 'v1', host: '10.0.0.12', port: 22, user: 'ops',
+    trustedHostKey: VALID_PIN, auth: 'key', hasStoredKey: true, updatedAt: '2026-12-06T00:00:00Z',
+  };
+  globalThis.fetch = async url => {
+    if (url !== '/api/targets/manage') return jsonResponse({}, 404);
+    fetchCount += 1;
+    if (fetchCount === 2) {
+      return new Promise(resolve => { resolveSlow = resolve; });
+    }
+    return jsonResponse({ version: fetchCount, updatedAt: '2026-12-06T00:00:00Z', targets: [target], profiles: [] });
+  };
+  const container = new FakeElement('div');
+  await renderManagedTargetsPanel(container, { isStale: () => false });
+
+  await container.queryAll(n => n.getAttribute?.('data-target-action') === 'edit')[0].click();
+  const displayInput = container.queryAll(n => n.id === 'tm-display')[0];
+  displayInput.value = 'Unsaved Custom Name';
+
+  const refreshBtn = container.queryAll(n => n.id === 'target-refresh-btn')[0];
+  const pSlow = refreshBtn.click();
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(refreshBtn.disabled, true, '#target-refresh-btn must lock during fetch');
+
+  // Newer direct load succeeds and must preserve the user's open edit form value
+  resolveSlow(jsonResponse({ version: 99, updatedAt: '2026-12-06T00:00:00Z', targets: [target], profiles: [] }));
+  await pSlow;
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(refreshBtn.disabled, false);
+  assert.equal(container.queryAll(n => n.id === 'tm-display')[0].value, 'Unsaved Custom Name');
+});
+
+test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-flight inventory fetch on route leave', async () => {
+  let capturedSignal = null;
+  const routeController = new AbortController();
+  globalThis.fetch = async (url, opts = {}) => {
+    capturedSignal = opts.signal;
+    return new Promise((_, reject) => {
+      opts.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  const container = new FakeElement('div');
+  const pending = renderManagedTargetsPanel(container, {
+    isStale: () => routeController.signal.aborted,
+    signal: routeController.signal,
+  });
+  await new Promise(r => setTimeout(r, 5));
+  assert.ok(capturedSignal && !capturedSignal.aborted);
+  routeController.abort();
+  await pending;
+  assert.equal(capturedSignal.aborted, true);
+  assert.equal(container.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+});

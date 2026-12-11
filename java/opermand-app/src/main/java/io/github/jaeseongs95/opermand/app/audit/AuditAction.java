@@ -36,7 +36,23 @@ public enum AuditAction {
     /** A target server configuration or status was updated dynamically via admin management. */
     TARGET_UPDATED("target-updated", AuditSubjectKind.TARGET),
     /** A target server was detached dynamically via admin management. */
-    TARGET_DETACHED("target-detached", AuditSubjectKind.TARGET);
+    TARGET_DETACHED("target-detached", AuditSubjectKind.TARGET),
+    /** An OAuth 2.1 client was registered (manually or via DCR). */
+    OAUTH_CLIENT_ADDED("oauth-client-added", AuditSubjectKind.OAUTH),
+    /** An OAuth 2.1 manual client was updated by the owner. */
+    OAUTH_CLIENT_EDITED("oauth-client-edited", AuditSubjectKind.OAUTH),
+    /** An OAuth 2.1 client was revoked by the owner. */
+    OAUTH_CLIENT_REVOKED("oauth-client-revoked", AuditSubjectKind.OAUTH),
+    /** An OAuth 2.1 token grant was issued. */
+    OAUTH_GRANT_ISSUED("oauth-grant-issued", AuditSubjectKind.OAUTH),
+    /** An OAuth 2.1 token family/grant was revoked. */
+    OAUTH_GRANT_REVOKED("oauth-grant-revoked", AuditSubjectKind.OAUTH),
+    /** An OAuth 2.1 signing key entered graceful retirement (VERIFY_ONLY). */
+    OAUTH_KEY_RETIRED("oauth-key-retired", AuditSubjectKind.OAUTH),
+    /** An OAuth 2.1 signing key was immediately force-retired (RETIRED). */
+    OAUTH_KEY_FORCE_RETIRED("oauth-key-force-retired", AuditSubjectKind.OAUTH),
+    /** OAuth 2.1 runtime policy (TTLs, DCR limits, prune retention) was updated by the owner. */
+    OAUTH_POLICY_UPDATED("oauth-policy-updated", AuditSubjectKind.OAUTH);
 
     private final String wire;
     private final AuditSubjectKind subjectKind;

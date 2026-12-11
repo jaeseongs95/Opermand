@@ -36,11 +36,13 @@ class ClientAutostartManagerTest {
         ClientAutostartManager.Registration reg = manager.register(ClientPlatform.WINDOWS, shortConfig);
         assertThat(reg.platform()).isEqualTo(ClientPlatform.WINDOWS);
         assertThat(runner.commands).hasSize(1);
-        assertThat(runner.commands.get(0)).contains("reg.exe", "add", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
+        assertThat(runner.commands.get(0).get(0)).endsWith("\\System32\\reg.exe");
+        assertThat(runner.commands.get(0)).contains("add", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
 
         manager.unregister(ClientPlatform.WINDOWS, shortConfig);
         assertThat(runner.commands).hasSize(2);
-        assertThat(runner.commands.get(1)).contains("reg.exe", "delete", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
+        assertThat(runner.commands.get(1).get(0)).endsWith("\\System32\\reg.exe");
+        assertThat(runner.commands.get(1)).contains("delete", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
 
         AutostartConfig overLimit = new AutostartConfig(
             "opermand-watch",
@@ -143,6 +145,65 @@ class ClientAutostartManagerTest {
         assertThatThrownBy(() -> manager.unregister(ClientPlatform.LINUX, deleteFailConfig))
             .isInstanceOf(UncheckedIOException.class)
             .hasMessageContaining("Failed deleting systemd --user unit");
+    }
+
+    @Test
+    @DisplayName("Autostart quotes trailing Windows backslashes, escapes systemd syntax tokens, and uses SystemRoot for reg.exe")
+    void quotesBackslashesSystemdSyntaxAndResolvesSystemRoot(@TempDir Path tempDir) {
+        RecordingRunner runner = new RecordingRunner();
+        ClientAutostartManager manager = new ClientAutostartManager(runner, "D:\\WinCustom\\");
+        assertThat(manager.resolveWindowsRegExe()).isEqualTo("D:\\WinCustom\\System32\\reg.exe");
+
+        Path exe = tempDir.resolve("bin dir").resolve("node.exe").toAbsolutePath();
+        Path workDir = tempDir.resolve("Program Files").toAbsolutePath();
+        AutostartConfig cfg = new AutostartConfig(
+            "opermand-watch",
+            exe,
+            List.of("dir with space\\", "arg$val;semi'q\\tail%1"),
+            tempDir.toAbsolutePath(),
+            workDir
+        );
+
+        String winCmd = manager.buildWindowsRunCommand(cfg);
+        assertThat(winCmd).contains("\"dir with space\\\\\"");
+
+        String unit = manager.renderSystemdUserUnit(cfg);
+        assertThat(unit).contains("arg$$val\\;semi\\'q\\\\tail%%1");
+    }
+
+    @Test
+    @DisplayName("resolveWindowsRegExe normalizes blank/root/slash SystemRoot values and rejects control chars, UNC, traversal, and non-rooted paths")
+    void resolveWindowsRegExeValidatesSystemRootBoundariesAndRejectsUnsafePaths() {
+        RecordingRunner runner = new RecordingRunner();
+
+        // Blank SystemRoot falls back to default C:\Windows; drive root avoids double backslash; forward slashes normalize
+        assertThat(new ClientAutostartManager(runner, "   ").resolveWindowsRegExe()).isEqualTo("C:\\Windows\\System32\\reg.exe");
+        assertThat(new ClientAutostartManager(runner, "D:\\").resolveWindowsRegExe()).isEqualTo("D:\\System32\\reg.exe");
+        assertThat(new ClientAutostartManager(runner, "D:/WinCustom//").resolveWindowsRegExe()).isEqualTo("D:\\WinCustom\\System32\\reg.exe");
+
+        // Control characters rejected fail-closed
+        for (String badControl : List.of("C:\\Win\0dow", "C:\\Win\rdow", "C:\\Win\ndow")) {
+            ClientAutostartManager mgr = new ClientAutostartManager(runner, badControl);
+            assertThatThrownBy(mgr::resolveWindowsRegExe)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("control characters");
+        }
+
+        // UNC and relative traversal paths rejected fail-closed
+        for (String badTraversal : List.of("\\\\attacker\\share", "//attacker/share", "C:\\..\\Windows", "C:\\Windows\\..", "..")) {
+            ClientAutostartManager mgr = new ClientAutostartManager(runner, badTraversal);
+            assertThatThrownBy(mgr::resolveWindowsRegExe)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("UNC or relative traversal");
+        }
+
+        // Non-rooted or malformed Windows drive paths rejected fail-closed
+        for (String badRoot : List.of("C:", "1:\\Windows", "C;\\Windows", "C:Windows")) {
+            ClientAutostartManager mgr = new ClientAutostartManager(runner, badRoot);
+            assertThatThrownBy(mgr::resolveWindowsRegExe)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("rooted Windows path");
+        }
     }
 
     private static final class RecordingRunner implements CommandRunner {

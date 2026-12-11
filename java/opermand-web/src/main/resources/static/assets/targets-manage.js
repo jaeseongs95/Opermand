@@ -1,11 +1,13 @@
-import { apiRequest, setCsrfToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
   el,
   makeStatusPill,
+  mountLiveStepUp,
   runLocked,
+  showErrorFeedback,
   showToast,
 } from './dom.js';
 import { t } from './i18n.js';
@@ -185,54 +187,35 @@ export function buildTogglePayload(targetView, expectedVersion) {
 
 export async function renderManagedTargetsPanel(
   container,
-  { isStale = () => false, session = null, onTargetsChanged = async () => {}, onOpenCapacityTab = null, loadFallbackTargets = null } = {}
+  {
+    isStale = () => false,
+    signal = undefined,
+    session = null,
+    onSessionUpdated = null,
+    onTargetsChanged = async () => {},
+    onOpenCapacityTab = null,
+    loadFallbackTargets = null,
+  } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const formSlot = el('div');
   const listSlot = el('div');
   let inventory = null;
   let formMode = null; // null | 'new' | targetId
+  let loadSeq = 0;
+  let loadAbort = null;
   const testResults = new Map();
 
-  function showStepUpPrompt(retryFn) {
-    const authMode = session?.mode || 'token';
-    if (authMode === 'oidc') {
-      feedbackSlot.replaceChildren(
-        el('div', { className: 'alert error', role: 'alert' },
-          el('p', { textContent: t('stepUpOidcHint') }),
-          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction') })
-        )
-      );
-      return;
-    }
-    const tokenInput = el('input', {
-      type: 'password',
-      placeholder: t('stepUpTokenPlaceholder'),
-      'aria-label': t('stepUpTokenPlaceholder'),
+  function showStepUpPrompt(retryFn, lockButtons = []) {
+    return mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
+      retryFn,
+      lockButtons,
+      isStale,
     });
-    const verifyBtn = el('button', {
-      type: 'button',
-      className: 'btn small',
-      textContent: t('stepUpVerifyBtn'),
-      onClick: () => void runLocked(verifyBtn, async () => {
-        try {
-          const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
-          if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-          await retryFn();
-        } catch (reauthErr) {
-          if (!isStale()) {
-            feedbackSlot.replaceChildren(alertBox('error', reauthErr.message));
-          }
-        }
-      }),
-    });
-    attachImeSafeEnter(tokenInput, () => verifyBtn.click());
-    feedbackSlot.replaceChildren(
-      el('div', { className: 'alert error', role: 'alert' },
-        el('p', { textContent: t('stepUpRequiredHint') }),
-        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
-      )
-    );
   }
 
   function renderForm(editingTarget) {
@@ -543,9 +526,9 @@ export async function renderManagedTargetsPanel(
       } catch (err) {
         if (isStale()) return;
         if (err.code === 'OWNER_REAUTH_REQUIRED') {
-          showStepUpPrompt(submitForm);
+          await showStepUpPrompt(submitForm, [saveBtn]);
         } else {
-          formErrorSlot.replaceChildren(alertBox('error', err.message));
+          showErrorFeedback(formErrorSlot, err.message);
         }
       }
     }
@@ -602,16 +585,17 @@ export async function renderManagedTargetsPanel(
 
   function renderCards() {
     const targets = inventory?.targets ?? [];
+    const refreshBtn = el('button', {
+      type: 'button',
+      id: 'target-refresh-btn',
+      className: 'btn secondary small',
+      textContent: t('refresh'),
+    });
+    refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, loadInventory));
     const headerRow = el('div', { className: 'section-header' },
       el('p', { className: 'muted small-meta', textContent: t('registeredTargets', { count: targets.length }) }),
       el('div', { className: 'actions inline-controls' },
-        el('button', {
-          type: 'button',
-          id: 'target-refresh-btn',
-          className: 'btn secondary small',
-          textContent: t('refresh'),
-          onClick: () => void loadInventory(),
-        }),
+        refreshBtn,
         el('button', {
           type: 'button',
           id: 'target-add-btn',
@@ -683,9 +667,9 @@ export async function renderManagedTargetsPanel(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performDetach);
+                await showStepUpPrompt(performDetach, [confirmDetachBtn]);
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', err.message));
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -721,9 +705,9 @@ export async function renderManagedTargetsPanel(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performTest);
+                await showStepUpPrompt(performTest, [testBtn]);
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', err.message));
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -753,9 +737,9 @@ export async function renderManagedTargetsPanel(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performToggle);
+                await showStepUpPrompt(performToggle, [toggleBtn]);
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', err.message));
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -812,21 +796,33 @@ export async function renderManagedTargetsPanel(
   }
 
   async function loadInventory() {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      inventory = await apiRequest('/api/targets/manage');
-      if (isStale()) return;
+      const nextInventory = await apiRequest('/api/targets/manage', { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
+      inventory = nextInventory;
       renderCards();
       if (formMode && formMode !== 'new') {
         const currentTarget = (inventory?.targets ?? []).find(x => x.id === formMode);
-        renderForm(currentTarget || null);
+        if (!currentTarget) {
+          formMode = null;
+          renderForm(null);
+        } else if (!formSlot.querySelector?.('#target-manage-form') && !formSlot.children?.length) {
+          renderForm(currentTarget);
+        }
       }
     } catch (err) {
-      if (isStale()) return;
+      if (isAbortError(err) || isStale() || seq !== loadSeq) return;
       if ((err.status === 403 || err.status === 404) && typeof loadFallbackTargets === 'function') {
         container.replaceChildren(loadFallbackTargets());
         return;
       }
-      feedbackSlot.replaceChildren(alertBox('error', err.message));
+      showErrorFeedback(feedbackSlot, err.message);
+    } finally {
+      linked.dispose();
     }
   }
 

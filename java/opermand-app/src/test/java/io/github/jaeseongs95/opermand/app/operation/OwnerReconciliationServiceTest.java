@@ -70,7 +70,7 @@ class OwnerReconciliationServiceTest {
             .settle(ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), List.of()), NOW);
         Operation alreadyReconciled = unknownOp.reconcile(new ReconciliationEvidence.Failed(), NOW);
 
-        when(journal.find(OP_ID)).thenReturn(Optional.of(unknownOp)).thenReturn(Optional.of(alreadyReconciled));
+        when(journal.fetch(OP_ID)).thenReturn(() -> Optional.of(unknownOp)).thenReturn(() -> Optional.of(alreadyReconciled));
         doThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT))
             .when(journal).save(any(), eq(unknownOp.version()));
 
@@ -78,7 +78,7 @@ class OwnerReconciliationServiceTest {
             new ReconciliationEvidence.Completed(new io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence.OwnerConfirmed(NOW)));
         assertThat(conflicted).isEqualTo(new ReconcileOutcome.Conflicted(alreadyReconciled));
 
-        when(journal.find(OP_ID)).thenReturn(Optional.of(unknownOp));
+        when(journal.fetch(OP_ID)).thenReturn(() -> Optional.of(unknownOp));
         doThrow(new RequestRefusedException(RequestErrorCode.OPERATIONS_UNAVAILABLE))
             .when(journal).save(any(), eq(unknownOp.version()));
         assertThatThrownBy(() -> service.reconcile(OP_ID, new ReconciliationEvidence.NeverRan()))

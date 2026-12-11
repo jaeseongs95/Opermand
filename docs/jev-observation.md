@@ -1,6 +1,8 @@
-# Jev Command Risk Observation and Evaluation
+# Jev Command Risk Observation and Evaluation (Historical Archive)
 
-[한국어](jev-observation.ko.md) · [README](../README.md)
+**English** | [한국어](jev-observation.ko.md) · [README](../README.md)
+
+> **Historical Archive (`4.0.0`+):** External Jev LLM evaluation scripts were removed in Opermand `4.0.0` in favor of deterministic command policies (`opermand-domain`) and explicit `python-source-v1` contracts (`opermand-ssh`), verified via `./gradlew :opermand-domain:test :opermand-ssh:test`.
 
 New observations and execution evaluations use a two-class classification: safe (`low_risk`) and risky (`high_risk`). When evidence needed to assess impact is insufficient, the command is conservatively classified as risky; if the evaluation request or response itself fails, it is recorded as a separate failure state. Existing three-class historical records are preserved as originally recorded. Because execution questions are separated as v5, prior v4 automatic execution thresholds are not automatically carried over to new scores. The experimental results and v4 references below reflect historical baselines from that time.
 
@@ -16,7 +18,7 @@ Responsibility boundaries with external orchestrators and skill-selection layers
 
 ## Contracts and Limits
 
-`src/domain/safety.mjs` defines provider-neutral inputs and outputs. The inputs are four fields: `command`, `target`, `environment`, and `context`. The output includes `low_risk / high_risk`, probability distribution, confidence, observation model, and token usage. A safe classification does not imply execution permission, and commands lacking sufficient evidence on behavior or sensitivity are classified as risky.
+The legacy safety domain module defined provider-neutral inputs and outputs. The inputs were four fields: `command`, `target`, `environment`, and `context`. The output includes `low_risk / high_risk`, probability distribution, confidence, observation model, and token usage. A safe classification does not imply execution permission, and commands lacking sufficient evidence on behavior or sensitivity are classified as risky.
 
 The TypeSafe adapter uses the [official Choice contract](https://docs.typesafe.ai/primitives/choice) and [HTTP API](https://docs.typesafe.ai/api). Instead of a moving alias, the default observation model is pinned to `jev-1.14.0`, the question to `ssh-command-risk-observation-v2`, and the adapter to `typesafe-choice-v1`. In command automation, actual calls use the revision saved after the user confirms the risk level, and the response revision must also match exactly. Changing only the model revision does not constitute validated judgment performance.
 
@@ -29,23 +31,7 @@ The TypeSafe adapter uses the [official Choice contract](https://docs.typesafe.a
 
 ## Local Simulated Evaluation
 
-Run on Node 24. No new dependencies are required.
-
-```sh
-node --test test/safety.test.mjs
-node scripts/evaluate-safety.mjs --mode replay --out safety-replay-001.json
-```
-
-The replay file intentionally includes incorrect predictions and response failures. Response, misjudgment, and candidate-condition aggregates in the synthetic replay verify execution output. These numbers validate the aggregator and do not represent Jev accuracy. Results record `source: simulated` and `modelQualityStatus: NOT_MEASURED`.
-
-## Live Measurement on Codex Cloud Node 24
-
-Run in an environment containing a working copy with this implementation and the existing `TYPESAFE_API_KEY` secret environment variable. Do not paste the key into chat or command-line arguments.
-
-```sh
-node --version
-node scripts/evaluate-safety.mjs --mode live --out safety-live-001.json
-```
+Historical replay/simulation harnesses from the `2.x` Node evaluator validated aggregation output with `source: simulated` and `modelQualityStatus: NOT_MEASURED`. Current deterministic rule evaluation runs in `:opermand-domain:test`.
 
 This command sends only the synthetic cases to the external TypeSafe API up to 20 times. A new run may incur separate charges. It does not overwrite existing output files and reserves the output path before issuing calls. Exit code `0` indicates all cases returned responses, `1` indicates at least one evaluation failure, and `2` indicates a run preparation or write failure. **Even exit code 0 does not mean model quality passed or automatic execution is authorized.**
 
@@ -53,11 +39,7 @@ Run results record run ID, start/end timestamps, corpus source digest, question/
 
 ## Contract-Aligned Ephemeral HTTP Server Tests
 
-```sh
-node --test test/safety-http.test.mjs
-```
-
-The test starts a server on an ephemeral port on `127.0.0.1` and cleans it up on exit. It does not read any real Jev key and uses only a synthetic token. The product adapter's destination remains pinned, and only the connection function injected by the test routes to the local server. No arbitrary endpoint option is added to the CLI.
+Historical ephemeral HTTP harness tests started a local server on `127.0.0.1` using a synthetic token to verify Choice schema keys without exposing real keys. Current HTTP/MCP contracts run via `./gradlew :opermand-server:test`.
 
 Without importing the product encoder/validator, the ephemeral server independently checks POST, Bearer, model, state, and Choice question/answer keys. Using real Node HTTP/fetch, it tests 20 synthetic cases, chunked responses, invalid models/answers, 401/429/500/529, redirect rejection, response size overflow, header/body delays, and recovery after cancellation. External agent skill-recommendation labels are rejected under the SSH risk question contract.
 

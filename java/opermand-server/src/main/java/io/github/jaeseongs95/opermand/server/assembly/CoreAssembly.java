@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.store.StoreConfiguration;
     "io.github.jaeseongs95.opermand.app.device", "io.github.jaeseongs95.opermand.app.file",
     "io.github.jaeseongs95.opermand.app.output", "io.github.jaeseongs95.opermand.app.storage",
     "io.github.jaeseongs95.opermand.app.history", "io.github.jaeseongs95.opermand.app.capacity", "io.github.jaeseongs95.opermand.app.lifecycle",
-    "io.github.jaeseongs95.opermand.app.secret", "io.github.jaeseongs95.opermand.app.policy"},
+    "io.github.jaeseongs95.opermand.app.secret", "io.github.jaeseongs95.opermand.app.policy", "io.github.jaeseongs95.opermand.app.oauth"},
     excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {OperationUploadAdmission.class, DirectTransferService.class}))
 @EnableScheduling
 public class CoreAssembly {

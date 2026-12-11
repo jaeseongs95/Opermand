@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, setCsrfToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   createLoadingState,
@@ -6,8 +6,9 @@ import {
   el,
   makePageHeader,
   makeStatusPill,
-  mountStepUpPrompt,
+  mountLiveStepUp,
   runLocked,
+  showErrorFeedback,
 } from './dom.js';
 import { formatDateTime, t } from './i18n.js';
 
@@ -36,8 +37,10 @@ function unsupportedReasonText(reason) {
 
 export async function renderUpdatesView(
   root,
-  { registerCleanup, isStale = () => false, session = null, onVersionUpdated = null } = {}
+  { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, onVersionUpdated = null } = {}
 ) {
+  let loadSeq = 0;
+  let loadAbort = null;
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const statusCardSlot = el('div', {}, createLoadingState());
   const poller = createReadinessPoller({
@@ -45,9 +48,14 @@ export async function renderUpdatesView(
     feedbackSlot,
     probeSession,
     onOnline: () => loadVersion(false),
+    onError: msg => showErrorFeedback(feedbackSlot, msg),
     isStale,
   });
-  registerCleanup?.(poller.stop);
+  registerCleanup?.(() => {
+    loadAbort?.controller.abort();
+    loadAbort = null;
+    poller.stop();
+  });
 
   const checkBtn = el('button', {
     id: 'updates-check-btn',
@@ -81,22 +89,26 @@ export async function renderUpdatesView(
     guideCard
   );
 
-  function showStepUpPrompt(retryFn) {
-    mountStepUpPrompt(feedbackSlot, {
-      authMode: session?.mode || 'token',
-      reauth: async token => {
-        const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token } });
-        if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-      },
+  function showStepUpPrompt(retryFn, lockButtons = []) {
+    return mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
       retryFn,
+      lockButtons,
       isStale,
     });
   }
 
   async function loadVersion(refresh = false) {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`);
-      if (isStale()) return;
+      const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`, { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
       onVersionUpdated?.(v);
 
       const summary = v.updateAvailable && v.latestVersion
@@ -141,9 +153,33 @@ export async function renderUpdatesView(
                 confirming = false;
                 updateBtn.textContent = t('versionUpdateNow');
                 cancelBtn.hidden = true;
+                const targetVersion = res.toVersion || v.latestVersion;
+                let sawDowntime = false;
                 poller.start({
-                  initialMessage: t('versionUpdateTriggered', { version: v.latestVersion }),
-                  onlineMessage: t('versionUpdateCompleted', { version: res.toVersion || v.latestVersion }),
+                  initialMessage: t('versionUpdateTriggered', { version: targetVersion }),
+                  onlineMessage: t('versionUpdateCompleted', { version: targetVersion }),
+                  onPollError: () => {
+                    sawDowntime = true;
+                  },
+                  verifyReady: async () => {
+                    const ver = await apiRequest('/api/version?refresh=1', { signal });
+                    if (ver?.currentVersion === targetVersion) {
+                      return { state: 'ready' };
+                    }
+                    const actualVersion = ver?.currentVersion || v.currentVersion || '';
+                    if (sawDowntime && actualVersion) {
+                      return {
+                        state: 'failed',
+                        message: t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion }),
+                      };
+                    }
+                    return {
+                      state: 'pending',
+                      timeoutMessage: actualVersion
+                        ? t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion })
+                        : null,
+                    };
+                  },
                 });
               } else {
                 feedbackSlot.replaceChildren(alertBox('info', res?.message || t('versionUpdating')));
@@ -151,11 +187,11 @@ export async function renderUpdatesView(
             } catch (err) {
               if (isStale()) return;
               if (err.code === 'OWNER_REAUTH_REQUIRED') {
-                showStepUpPrompt(performUpdate);
+                await showStepUpPrompt(performUpdate, [updateBtn, cancelBtn]);
               } else if (err.code === 'RESTART_BUSY') {
-                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateBusy')));
+                showErrorFeedback(feedbackSlot, t('versionUpdateBusy'));
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', t('versionUpdateFailed', { error: err.message })));
+                showErrorFeedback(feedbackSlot, t('versionUpdateFailed', { error: err.message }));
               }
             } finally {
               cancelBtn.disabled = false;
@@ -219,13 +255,15 @@ export async function renderUpdatesView(
           updateControls ? el('div', { className: 'actions inline-controls updates-cta-row' }, ...updateControls) : null
         )
       );
-    } catch {
-      if (!isStale()) {
+    } catch (err) {
+      if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         onVersionUpdated?.({ __error: true });
         statusCardSlot.replaceChildren(
           el('section', { className: 'card' }, alertBox('error', t('versionUnavailable')))
         );
       }
+    } finally {
+      linked.dispose();
     }
   }
 

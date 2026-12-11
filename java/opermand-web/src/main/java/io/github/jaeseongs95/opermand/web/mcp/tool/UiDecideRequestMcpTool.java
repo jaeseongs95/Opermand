@@ -21,6 +21,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-decide-request}. */
@@ -73,7 +74,7 @@ public final class UiDecideRequestMcpTool implements McpTool {
             OperationId opId = new OperationId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
             String action = support.requireString(args, "action", RequestErrorCode.INVALID_OPERATION_INPUT);
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, UiApprovalJobPresenter.SCOPE_DECIDE, opId.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.APPROVAL_DECIDE, opId.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             Operation current = journal.find(opId)

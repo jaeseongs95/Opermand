@@ -182,13 +182,13 @@ public final class VendorCommandClassifier implements CommandClassifier {
 
     private List<String> firstSegmentWords(String command, Dialect dialect) {
         List<Segment> segments = tokenizer.segments(command, dialect);
-        return segments.isEmpty() ? List.of() : segments.get(0).words();
+        return segments.isEmpty() ? List.of() : segments.getFirst().words();
     }
 
     /** The first word of the first segment, the verb of a tool layer command text such as {@code sftp:upload ...}; empty for an empty command. */
     private String syntheticVerb(String command, Dialect dialect) {
         List<String> words = firstSegmentWords(command, dialect);
-        return words.isEmpty() ? "" : words.get(0);
+        return words.isEmpty() ? "" : words.getFirst();
     }
 
     /** True when a segment's program word has {@code $} or a backtick: the command name is only known to the shell (CL-U01). */

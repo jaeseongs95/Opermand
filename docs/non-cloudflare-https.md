@@ -1,14 +1,13 @@
 # Connecting without Cloudflare
 
-[한국어](non-cloudflare-https.ko.md) · [README](../README.md)
+**English** | [한국어](non-cloudflare-https.ko.md) · [README](../README.md)
 
 The server's default administrator authentication is `token`. You can connect MCP and the administrator UI through an HTTPS reverse proxy without Cloudflare Access or Cloudflare Tunnel. Commands and files on this path still follow the existing owner approval policies.
 
-Install from the server's administrator terminal using the actual administrator HTTPS origin:
+Configure the administrator HTTPS origin in `/etc/opermand/opermand.env` (see [the installation workflow](install-workflow.md)) before starting `opermand`:
 
-```bash
-python3 scripts/portal.py install --admin-origin https://approve.example.com --dry-run
-sudo python3 scripts/portal.py install --admin-origin https://approve.example.com
+```dotenv
+BRIDGE_ADMIN_ORIGIN=https://approve.example.com
 ```
 
 HTTPS termination and certificates are prepared in the production environment. The MCP host forwards to the loopback MCP port (default `39124`), and the administrator host forwards to the loopback administrator port (default `39125`). The reverse proxy must preserve `Authorization` and `Origin`, and the administrator origin must match `BRIDGE_ADMIN_ORIGIN` exactly. Use clients that validate the certificate trust chain and hostname.
@@ -17,6 +16,13 @@ Configure the MCP token in the MCP client's connection settings, and use a separ
 
 Policies are saved in the administrator UI. Command registration, `sudo`, upload, download, and model auto-approval remain independent settings and are not enabled merely because the HTTPS connection succeeds. Download links also continue to enforce request approval and single-use credentials.
 
-For local reproduction, run `test/non-cloudflare-container-test.sh` in an isolated Linux container. It creates a synthetic CA and certificates for both hosts to perform real TLS verification, and tests admin/MCP token separation, forged headers, mismatched `Origin`, manual approval, real SSH and binary file round trips, single-use links, and proxy failures. Do not install this CA on real servers or user devices.
+For local verification, run the Java security integration suite and the embedded-TLS Playwright suite:
 
-Local CA checks do not mean that public certificate issuance, public DNS, external proxy products, or real SSO sign-in have been completed. Check the separate local verification records for execution results.
+```bash
+./gradlew --no-daemon :opermand-server:test --tests "*AdminAndMcpSecurityIntegrationTest"
+./gradlew --no-daemon :opermand-server:uiPlaywrightTest
+```
+
+These tests verify loopback MCP/admin port isolation, Bearer and device-token separation, forged-header rejection, `Origin` and CSRF enforcement, cookie attributes, and browser admin flows behind an embedded TLS reverse proxy.
+
+Local and embedded verification does not mean that public certificate issuance, public DNS, external reverse proxy products, or live OIDC provider sign-in have been completed; verify those components separately in the target environment.

@@ -65,7 +65,7 @@ public final class PythonSourceReceiver {
 
     /** The fixed PowerShell receiver takes printable ASCII, TAB, CR and LF only. */
     private static final Pattern FIXED_ARGUMENTS = Pattern.compile("[\\t\\r\\n\\x20-\\x7e]+");
-    private static final Pattern EXECUTION_TAG_PATTERN = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
+    private static final Pattern EXECUTION_TAG_PATTERN = Pattern.compile("[A-Za-z0-9_.-]{8,128}");
 
     private final RemoteScripts scripts;
     private final Digester digester;

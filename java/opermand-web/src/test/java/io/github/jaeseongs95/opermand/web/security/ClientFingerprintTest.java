@@ -41,7 +41,7 @@ class ClientFingerprintTest {
             "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"))
             .isEqualTo("Safari / iOS");
         assertThat(ClientFingerprint.classifyUserAgent(
-            "Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"))
+            "Mozilla/5.0 (iPod; CPU OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"))
             .isEqualTo("Safari / iOS");
         assertThat(ClientFingerprint.classifyUserAgent("CustomClient/1.0 (iPhone)"))
             .isEqualTo("Other / iOS");

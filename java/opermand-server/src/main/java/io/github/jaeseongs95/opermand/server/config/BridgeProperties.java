@@ -21,6 +21,7 @@ import org.springframework.boot.context.properties.bind.Name;
 import org.springframework.validation.annotation.Validated;
 
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 /**
@@ -52,7 +53,8 @@ public record BridgeProperties(
     @DefaultValue Source source,
     @DefaultValue Viewer viewer,
     @DefaultValue Operator operator,
-    @DefaultValue Step step
+    @DefaultValue Step step,
+    @DefaultValue OAuth oauth
 ) {
 
     public static final int MIN_TOKEN_LENGTH = 16;
@@ -69,7 +71,7 @@ public record BridgeProperties(
         Vault vault, Source source
     ) {
         this(mcp, admin, ui, host, transfer, request, queue, max, config, data, upload, oidc, display, target,
-            targets, defaultTarget, secret, test, vault, source, null, null, null);
+            targets, defaultTarget, secret, test, vault, source, null, null, null, null);
     }
 
     @ConstructorBinding
@@ -98,6 +100,8 @@ public record BridgeProperties(
         test = test != null ? test : new TestSection(new TestSection.Server(new TestSection.Server.Secret("")));
         vault = vault != null ? vault : new Vault("", "secret", new Vault.Token(""));
         source = source != null ? source : new Source("");
+        oauth = oauth != null ? oauth : new OAuth();
+        validateOAuthConfiguration(oauth, admin);
     }
 
     /** {@code BRIDGE_MCP_PORT}, {@code BRIDGE_MCP_TOKEN}, {@code BRIDGE_MCP_AGENT_TOKENS}. */
@@ -125,9 +129,13 @@ public record BridgeProperties(
     }
 
     /** {@code BRIDGE_ADMIN_PORT}, {@code BRIDGE_ADMIN_TOKEN}, {@code BRIDGE_ADMIN_ORIGIN}, {@code BRIDGE_ADMIN_AUTH_MODE}, {@code BRIDGE_ADMIN_SESSION_*}. */
-    public record Admin(@DefaultValue("39125") int port, SecretValue token, @DefaultValue("") String origin, @DefaultValue Auth auth, @DefaultValue Session session) {
+    public record Admin(@DefaultValue("39125") int port, SecretValue token, @DefaultValue("") String origin, @DefaultValue Auth auth, @DefaultValue Session session, @DefaultValue AdminOAuth oauth) {
         public Admin(int port, SecretValue token, String origin, Auth auth) {
-            this(port, token, origin, auth, new Session());
+            this(port, token, origin, auth, new Session(), new AdminOAuth());
+        }
+
+        public Admin(int port, SecretValue token, String origin, Auth auth, Session session) {
+            this(port, token, origin, auth, session, new AdminOAuth());
         }
 
         @ConstructorBinding
@@ -137,6 +145,7 @@ public record BridgeProperties(
             origin = origin != null ? origin : "";
             auth = auth != null ? auth : new Auth("token");
             session = session != null ? session : new Session();
+            oauth = oauth != null ? oauth : new AdminOAuth();
             if (!origin.isEmpty()) {
                 if (origin.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_ORIGIN_BYTES || !ORIGIN_PATTERN.matcher(origin).matches()) {
                     throw new IllegalArgumentException("BRIDGE_ADMIN_ORIGIN must be a valid https origin");
@@ -180,6 +189,35 @@ public record BridgeProperties(
                 public Max {
                     if (seconds < 900L || seconds > 2_592_000L) {
                         throw new IllegalArgumentException("BRIDGE_ADMIN_SESSION_MAX_SECONDS must be between 900 and 2592000");
+                    }
+                }
+            }
+        }
+
+        /** {@code BRIDGE_ADMIN_OAUTH_ENABLED}, {@code BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL}. */
+        public record AdminOAuth(@DefaultValue("false") boolean enabled, @DefaultValue McpResource mcp) {
+            public AdminOAuth() {
+                this(false, new McpResource());
+            }
+
+            @ConstructorBinding
+            public AdminOAuth {
+                mcp = mcp != null ? mcp : new McpResource();
+            }
+
+            public record McpResource(@DefaultValue ResourceUrl resource) {
+                public McpResource() {
+                    this(new ResourceUrl(""));
+                }
+
+                @ConstructorBinding
+                public McpResource {
+                    resource = resource != null ? resource : new ResourceUrl("");
+                }
+
+                public record ResourceUrl(@DefaultValue("") String url) {
+                    public ResourceUrl {
+                        url = url != null ? url.trim() : "";
                     }
                 }
             }
@@ -575,5 +613,180 @@ public record BridgeProperties(
         byte[] bytes = new byte[buf.remaining()];
         buf.get(bytes);
         return bytes;
+    }
+
+    /**
+     * OAuth 2.1 server configuration ({@code BRIDGE_OAUTH_*}).
+     */
+    public record OAuth(
+        @DefaultValue("false") boolean enabled,
+        @Name("public") @DefaultValue UrlHolder publicUrl,
+        @DefaultValue UrlHolder authorization,
+        @DefaultValue KeyDir key,
+        @DefaultValue TokenTtl access,
+        @DefaultValue RefreshTtl refresh,
+        @DefaultValue AuthCode auth,
+        @DefaultValue Handoff handoff,
+        @DefaultValue Dcr dcr,
+        @DefaultValue Prune prune
+    ) {
+        public OAuth() {
+            this(false, new UrlHolder(""), new UrlHolder(""), new KeyDir(null),
+                new TokenTtl(), new RefreshTtl(), new AuthCode(), new Handoff(), new Dcr(), new Prune());
+        }
+
+        @ConstructorBinding
+        public OAuth {
+            publicUrl = publicUrl != null ? publicUrl : new UrlHolder("");
+            authorization = authorization != null ? authorization : new UrlHolder("");
+            key = key != null ? key : new KeyDir(null);
+            access = access != null ? access : new TokenTtl();
+            refresh = refresh != null ? refresh : new RefreshTtl();
+            auth = auth != null ? auth : new AuthCode();
+            handoff = handoff != null ? handoff : new Handoff();
+            dcr = dcr != null ? dcr : new Dcr();
+            prune = prune != null ? prune : new Prune();
+        }
+
+        public record UrlHolder(@DefaultValue("") String url) {
+            public UrlHolder {
+                url = url != null ? url.trim() : "";
+            }
+        }
+
+        public record KeyDir(Path directory) {
+        }
+
+        public record TtlSeconds(@DefaultValue("900") long seconds) {
+        }
+
+        public record TokenTtl(@DefaultValue AccessToken token) {
+            public TokenTtl() {
+                this(new AccessToken(new TtlSeconds(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS)));
+            }
+
+            @ConstructorBinding
+            public TokenTtl {
+                token = token != null ? token : new AccessToken(new TtlSeconds(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS));
+            }
+
+            public record AccessToken(@DefaultValue TtlSeconds ttl) {
+                public AccessToken {
+                    ttl = ttl != null ? ttl : new TtlSeconds(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS);
+                }
+            }
+        }
+
+        public record RefreshTtl(@DefaultValue RefreshToken token) {
+            public RefreshTtl() {
+                this(new RefreshToken(new RefreshTtlSeconds(OAuthRuntimePolicy.DEFAULT_REFRESH_TOKEN_TTL_SECONDS)));
+            }
+
+            @ConstructorBinding
+            public RefreshTtl {
+                token = token != null ? token : new RefreshToken(new RefreshTtlSeconds(OAuthRuntimePolicy.DEFAULT_REFRESH_TOKEN_TTL_SECONDS));
+            }
+
+            public record RefreshToken(@DefaultValue RefreshTtlSeconds ttl) {
+                public RefreshToken {
+                    ttl = ttl != null ? ttl : new RefreshTtlSeconds(OAuthRuntimePolicy.DEFAULT_REFRESH_TOKEN_TTL_SECONDS);
+                }
+            }
+
+            public record RefreshTtlSeconds(@DefaultValue("2592000") long seconds) {
+            }
+        }
+
+        public record AuthCode(@DefaultValue CodeTtl code) {
+            public AuthCode() {
+                this(new CodeTtl(new CodeTtlSeconds(OAuthRuntimePolicy.DEFAULT_AUTH_CODE_TTL_SECONDS)));
+            }
+
+            @ConstructorBinding
+            public AuthCode {
+                code = code != null ? code : new CodeTtl(new CodeTtlSeconds(OAuthRuntimePolicy.DEFAULT_AUTH_CODE_TTL_SECONDS));
+            }
+
+            public record CodeTtl(@DefaultValue CodeTtlSeconds ttl) {
+                public CodeTtl {
+                    ttl = ttl != null ? ttl : new CodeTtlSeconds(OAuthRuntimePolicy.DEFAULT_AUTH_CODE_TTL_SECONDS);
+                }
+            }
+
+            public record CodeTtlSeconds(@DefaultValue("120") long seconds) {
+            }
+        }
+
+        public record Handoff(@DefaultValue HandoffTtlSeconds ttl) {
+            public Handoff() {
+                this(new HandoffTtlSeconds(OAuthRuntimePolicy.DEFAULT_HANDOFF_TTL_SECONDS));
+            }
+
+            @ConstructorBinding
+            public Handoff {
+                ttl = ttl != null ? ttl : new HandoffTtlSeconds(OAuthRuntimePolicy.DEFAULT_HANDOFF_TTL_SECONDS);
+            }
+
+            public record HandoffTtlSeconds(@DefaultValue("300") long seconds) {
+            }
+        }
+
+        public record Dcr(@DefaultValue("false") boolean enabled, @DefaultValue MaxClients max) {
+            public Dcr() {
+                this(false, new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS));
+            }
+
+            @ConstructorBinding
+            public Dcr {
+                max = max != null ? max : new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS);
+            }
+
+            public record MaxClients(@DefaultValue("100") int clients) {
+            }
+        }
+
+        public record Prune(@DefaultValue RetentionSeconds retention) {
+            public Prune() {
+                this(new RetentionSeconds(OAuthRuntimePolicy.DEFAULT_PRUNE_RETENTION_SECONDS));
+            }
+
+            @ConstructorBinding
+            public Prune {
+                retention = retention != null ? retention : new RetentionSeconds(OAuthRuntimePolicy.DEFAULT_PRUNE_RETENTION_SECONDS);
+            }
+
+            public record RetentionSeconds(@DefaultValue("604800") long seconds) {
+            }
+        }
+
+        public OAuthRuntimePolicy toRuntimePolicy() {
+            return new OAuthRuntimePolicy(
+                java.time.Duration.ofSeconds(access.token().ttl().seconds()),
+                java.time.Duration.ofSeconds(refresh.token().ttl().seconds()),
+                java.time.Duration.ofSeconds(auth.code().ttl().seconds()),
+                java.time.Duration.ofSeconds(handoff.ttl().seconds()),
+                dcr.enabled(),
+                dcr.max().clients(),
+                java.time.Duration.ofSeconds(prune.retention().seconds())
+            );
+        }
+    }
+
+    private static void validateOAuthConfiguration(OAuth oauth, Admin admin) {
+        // Always validate runtime policy bounds and access <= refresh invariant.
+        oauth.toRuntimePolicy();
+        if (oauth.enabled()) {
+            if (oauth.publicUrl().url().isEmpty()) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_PUBLIC_URL is required when BRIDGE_OAUTH_ENABLED=true");
+            }
+            if (oauth.authorization().url().isEmpty()) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_AUTHORIZATION_URL is required when BRIDGE_OAUTH_ENABLED=true");
+            }
+        }
+        if (admin.oauth().enabled()) {
+            if (admin.oauth().mcp().resource().url().isEmpty()) {
+                throw new IllegalArgumentException("BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL is required when BRIDGE_ADMIN_OAUTH_ENABLED=true");
+            }
+        }
     }
 }

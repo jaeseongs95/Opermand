@@ -50,6 +50,18 @@ class ProcessCommandRunnerTest {
         defaultEnv.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-tok");
         defaultEnv.put("NODE_OPTIONS", "--require=/tmp/x.js");
         defaultEnv.put("JAVA_TOOL_OPTIONS", "-agentlib:jdwp");
+        defaultEnv.put("JDK_JAVA_OPTIONS", "-showversion");
+        defaultEnv.put("_JAVA_OPTIONS", "-Xmx32m");
+        defaultEnv.put("LD_PRELOAD", "/tmp/libx.so");
+        defaultEnv.put("LD_LIBRARY_PATH", "/tmp/lib");
+        defaultEnv.put("DYLD_INSERT_LIBRARIES", "/tmp/x.dylib");
+        defaultEnv.put("DYLD_LIBRARY_PATH", "/tmp/dylib");
+        defaultEnv.put("ELECTRON_RUN_AS_NODE", "1");
+        defaultEnv.put("GIT_SSH_COMMAND", "ssh -i /tmp/k");
+        defaultEnv.put("ComSpec", "C:\\Windows\\System32\\cmd.exe");
+        defaultEnv.put("PATHEXT", ".COM;.EXE");
+        defaultEnv.put("SSL_CERT_FILE", "/tmp/cert.pem");
+        defaultEnv.put("BRIDGE_VIEWER_TOKEN", "viewer-tok");
         defaultEnv.put("PATH", "/usr/bin");
 
         // Default scrub removes ALL sensitive variables including device/CF secrets

@@ -7,6 +7,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -26,6 +27,7 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
  */
 public final class HttpUploadTransport implements UploadTransport {
 
+    public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final String HEADER_CHUNK_SHA256 = "X-Chunk-SHA256";
     private static final int OK_MIN = 200;
     private static final int OK_MAX_EXCLUSIVE = 300;
@@ -33,9 +35,10 @@ public final class HttpUploadTransport implements UploadTransport {
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
     private final Function<URI, Map<String, String>> extraHeadersProvider;
+    private final Duration requestTimeout;
 
     public HttpUploadTransport(HttpClient httpClient, JsonMapper jsonMapper) {
-        this(httpClient, jsonMapper, origin -> Map.of());
+        this(httpClient, jsonMapper, origin -> Map.of(), DEFAULT_REQUEST_TIMEOUT);
     }
 
     public HttpUploadTransport(
@@ -43,9 +46,23 @@ public final class HttpUploadTransport implements UploadTransport {
         JsonMapper jsonMapper,
         Function<URI, Map<String, String>> extraHeadersProvider
     ) {
+        this(httpClient, jsonMapper, extraHeadersProvider, DEFAULT_REQUEST_TIMEOUT);
+    }
+
+    public HttpUploadTransport(
+        HttpClient httpClient,
+        JsonMapper jsonMapper,
+        Function<URI, Map<String, String>> extraHeadersProvider,
+        Duration requestTimeout
+    ) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.extraHeadersProvider = Objects.requireNonNull(extraHeadersProvider, "extraHeadersProvider");
+        Objects.requireNonNull(requestTimeout, "requestTimeout");
+        if (requestTimeout.isNegative() || requestTimeout.isZero()) {
+            throw new IllegalArgumentException("requestTimeout must be positive");
+        }
+        this.requestTimeout = requestTimeout;
     }
 
     @Override
@@ -76,6 +93,7 @@ public final class HttpUploadTransport implements UploadTransport {
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text() + "/chunks/" + sequence);
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+            .timeout(requestTimeout)
             .header("Authorization", authorizationHeader)
             .header("Content-Type", "application/octet-stream")
             .header(HEADER_CHUNK_SHA256, chunkSha256.hex());
@@ -107,6 +125,7 @@ public final class HttpUploadTransport implements UploadTransport {
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text());
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+            .timeout(requestTimeout)
             .header("Authorization", authorizationHeader);
         applyExtraHeaders(builder, adminOrigin);
         HttpRequest request = builder.GET().build();
@@ -121,6 +140,7 @@ public final class HttpUploadTransport implements UploadTransport {
 
     private JsonNode sendJson(URI adminOrigin, String method, URI uri, String authorizationHeader, String body) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+            .timeout(requestTimeout)
             .header("Authorization", authorizationHeader)
             .header("Content-Type", "application/json");
         applyExtraHeaders(builder, adminOrigin);

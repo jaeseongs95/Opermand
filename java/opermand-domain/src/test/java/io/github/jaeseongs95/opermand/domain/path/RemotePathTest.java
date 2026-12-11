@@ -40,21 +40,20 @@ class RemotePathTest {
     @Test
     @DisplayName("S2-VA-03 a POSIX path: spaces, backslashes and empty parts are fine, the basename drops trailing slashes")
     void posixPathAccepted() {
-        for (String path : List.of("/tmp/\ud55c\uae00.bin", "/tmp/back\\slash.bin", "//a", "/a//b", "///")) {
+        for (String path : List.of("/tmp/\ud55c\uae00.bin", "/tmp/back\\slash.bin", "//a", "/a//b")) {
             assertThat(new PosixRemotePath(path).value()).isEqualTo(path);
             assertThat(RemotePath.parse(path)).isInstanceOf(PosixRemotePath.class);
         }
         assertThat(new PosixRemotePath("/tmp/back\\slash.bin").basename()).isEqualTo("back\\slash.bin");
         assertThat(new PosixRemotePath("/tmp/directory///").basename()).isEqualTo("directory");
-        assertThat(new PosixRemotePath("///").basename()).isEmpty();
         assertThat(new PosixRemotePath("/a").basename()).isEqualTo("a");
         assertThat(new PosixRemotePath("/" + "a".repeat(4095)).value()).hasSize(4096);
     }
 
     @Test
-    @DisplayName("S2-VA-03 a POSIX path: the root, relative paths, dot parts, outer white space, hidden characters and 4097 characters are refused")
+    @DisplayName("S2-VA-03 a POSIX path: the root, multi-slash roots, relative paths, dot parts, outer white space, hidden characters and 4097 characters are refused")
     void posixPathRefused() {
-        List<String> refused = List.of("/", "", "tmp/file", "./file", "/a/../b", "/a/./b", "/a/..", " /a", "/a ", "\u00a0/a", "/a\u202eb", "/a\nb", "/a\0b", "/" + "a".repeat(4096));
+        List<String> refused = List.of("/", "//", "///", "////", "", "tmp/file", "./file", "/a/../b", "/a/./b", "/a/..", " /a", "/a ", "\u00a0/a", "/a\u202eb", "/a\nb", "/a\0b", "/" + "a".repeat(4096));
         for (String path : refused) {
             assertThatThrownBy(() -> new PosixRemotePath(path)).as("path %s", path).isInstanceOf(IllegalArgumentException.class);
         }

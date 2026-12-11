@@ -21,7 +21,7 @@ public sealed interface JumpResolution permits JumpResolution.Resolved, JumpReso
 
         /** The server the request is for. */
         public Hop target() {
-            return hops.get(hops.size() - 1);
+            return hops.getLast();
         }
     }
 

@@ -170,9 +170,19 @@ class DirectTransferServiceTest {
             .isEqualTo(new DirectTransferService.DirectBegin.Begun(created));
 
         RequestKey opKey = new RequestKey("direct-key-1234567890");
+        ArtifactRecord keyedCreated = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER, opKey),
+                new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST),
+            ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(keyedCreated));
         assertThat(service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
             DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
-            .isEqualTo(new DirectTransferService.DirectBegin.Begun(created));
+            .isEqualTo(new DirectTransferService.DirectBegin.Begun(keyedCreated));
+
+        when(registry.findTransferByKey(OWNER, opKey)).thenReturn(Optional.of(keyedCreated));
 
         // Mismatch targetId
         assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, OTHER_TARGET_ID, OTHER_TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
@@ -189,25 +199,26 @@ class DirectTransferServiceTest {
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
 
-        // Unassigned destination in cached record
+        // Unassigned destination in persisted record
         ArtifactRecord unassigned = new ArtifactRecord(ART_ID,
-            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER),
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER, opKey),
                 new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
                 ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST),
             ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
             new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
-        when(registry.find(ART_ID)).thenReturn(Optional.of(unassigned));
+        when(registry.findTransferByKey(OWNER, opKey)).thenReturn(Optional.of(unassigned));
         assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
             DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
 
-        // Cached id no longer in registry -> reserves fresh
-        when(registry.find(ART_ID)).thenReturn(Optional.empty()).thenReturn(Optional.of(created));
+        // Key absent in registry -> reserves fresh
+        when(registry.findTransferByKey(OWNER, opKey)).thenReturn(Optional.empty());
+        when(registry.find(ART_ID)).thenReturn(Optional.of(keyedCreated));
         assertThat(service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
             DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
-            .isEqualTo(new DirectTransferService.DirectBegin.Begun(created));
+            .isEqualTo(new DirectTransferService.DirectBegin.Begun(keyedCreated));
     }
 
     @Test
@@ -483,52 +494,67 @@ class DirectTransferServiceTest {
             assertThat(vd.sha256()).isEqualTo(DIGEST);
         }
 
-        // Key tracking prunes already-expired entries and stays bounded by MAX_TRACKED_KEYS across thousands of distinct keys
-        java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong(1L);
+        // Persistent idempotency key survives across service restarts and resolves DB key conflicts atomically
+        RequestKey duplicateKey = new RequestKey("race-transfer-key-01");
+        ArtifactSpec specWithKey = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 10, new ArtifactOrigin.Transfer(OWNER, duplicateKey),
+            new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
+        java.util.concurrent.atomic.AtomicReference<ArtifactRecord> persisted = new java.util.concurrent.atomic.AtomicReference<>();
+        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(inv -> Optional.ofNullable(persisted.get()));
         when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
-            String hex = String.format("%048x", seq.getAndIncrement());
-            return new ArtifactReservation.Reserved(new ArtifactId(hex));
+            ArtifactId aid = new ArtifactId(String.format("%048x", 1L));
+            ArtifactRecord rec = new ArtifactRecord(aid, specWithKey, ArtifactState.STAGING, 0, 0,
+                new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
+                new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+            if (persisted.compareAndSet(null, rec)) {
+                return new ArtifactReservation.Reserved(aid);
+            }
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
         });
         when(registry.find(any())).thenAnswer(inv -> {
+            ArtifactRecord rec = persisted.get();
             ArtifactId aid = inv.getArgument(0);
-            ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 10, new ArtifactOrigin.Transfer(OWNER),
-                new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
-                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
-            Instant exp = aid.value().endsWith("00001") ? NOW : NOW.plusSeconds(600);
-            return Optional.of(new ArtifactRecord(aid, spec, ArtifactState.STAGING, 0, 0,
-                new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
-                new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, exp));
+            return rec != null && rec.id().equals(aid) ? Optional.of(rec) : Optional.empty();
         });
-        service.beginUpload(OWNER, new RequestKey("expired-transfer-key-01"), TARGET_ID, TARGET.revision(), REMOTE_PATH,
-            FILE_NAME, 10, DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1);
-        assertThat(service.trackedKeyCount()).isEqualTo(1);
-        for (int i = 0; i < 4500; i++) {
-            service.beginUpload(OWNER, new RequestKey("bound-transfer-key-" + i), TARGET_ID, TARGET.revision(), REMOTE_PATH,
-                FILE_NAME, 10, DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1);
-        }
-        assertThat(service.trackedKeyCount()).isLessThanOrEqualTo(DirectTransferService.MAX_TRACKED_KEYS);
+
+        DirectTransferService freshService = new DirectTransferService(registry, payloads, maintenance, targets, platforms,
+            StagingTimes.defaults(), DIGESTER, fixedOpIds(), CLOCK, admission, journal);
+        DirectTransferService.DirectBegin first = service.beginUpload(
+            OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1);
+        DirectTransferService.DirectBegin second = freshService.beginUpload(
+            OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1);
+        assertThat(first).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
+        assertThat(second).isEqualTo(first);
     }
 
     @Test
-    void concurrentDuplicateOperationKeyLeavesNoOrphanedTransferKeys() throws Exception {
+    void concurrentDuplicateOperationKeyResolvesToSameWinningArtifact() throws Exception {
+        RequestKey duplicateKey = new RequestKey("race-transfer-key-01");
+        ArtifactSpec specWithKey = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 10, new ArtifactOrigin.Transfer(OWNER, duplicateKey),
+            new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
         java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
-        java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong(1L);
+        java.util.concurrent.atomic.AtomicReference<ArtifactRecord> persisted = new java.util.concurrent.atomic.AtomicReference<>();
+        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(inv -> Optional.ofNullable(persisted.get()));
         when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
             barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
-            String hex = String.format("%048x", seq.getAndIncrement());
-            return new ArtifactReservation.Reserved(new ArtifactId(hex));
+            ArtifactId aid = new ArtifactId(String.format("%048x", 1L));
+            ArtifactRecord rec = new ArtifactRecord(aid, specWithKey, ArtifactState.STAGING, 0, 0,
+                new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
+                new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+            if (persisted.compareAndSet(null, rec)) {
+                return new ArtifactReservation.Reserved(aid);
+            }
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
         });
         when(registry.find(any())).thenAnswer(inv -> {
+            ArtifactRecord rec = persisted.get();
             ArtifactId aid = inv.getArgument(0);
-            ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 10, new ArtifactOrigin.Transfer(OWNER),
-                new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
-                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
-            return Optional.of(new ArtifactRecord(aid, spec, ArtifactState.STAGING, 0, 0,
-                new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
-                new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600)));
+            return rec != null && rec.id().equals(aid) ? Optional.of(rec) : Optional.empty();
         });
 
-        RequestKey duplicateKey = new RequestKey("race-transfer-key-01");
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
             java.util.concurrent.Future<DirectTransferService.DirectBegin> first = pool.submit(() -> service.beginUpload(
@@ -537,13 +563,160 @@ class DirectTransferServiceTest {
             java.util.concurrent.Future<DirectTransferService.DirectBegin> second = pool.submit(() -> service.beginUpload(
                 OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
                 OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1));
-            assertThat(first.get(5, java.util.concurrent.TimeUnit.SECONDS)).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
-            assertThat(second.get(5, java.util.concurrent.TimeUnit.SECONDS)).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
+            DirectTransferService.DirectBegin r1 = first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            DirectTransferService.DirectBegin r2 = second.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(r1).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
+            assertThat(r2).isEqualTo(r1);
         } finally {
             pool.shutdownNow();
         }
-        assertThat(service.trackedKeyCount()).isEqualTo(1);
-        assertThat(service.trackedArtifactKeyCount()).isEqualTo(1);
+    }
+
+    @Test
+    void validatesChunkBoundsEarlyAndCompensatesDiskOnDbCommitFailure() {
+        // sequence = -1 refused before hashing or DB access
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, -1, new byte[]{1, 2}, DIGEST, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE));
+        org.mockito.Mockito.verifyNoInteractions(payloads);
+
+        ArtifactRecord staging1 = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 4, 1,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(staging1));
+        when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(1), any(), any()))
+            .thenThrow(new IllegalStateException("db commit failed"));
+        byte[] chunk = new byte[]{1, 2, 3};
+        Digest chunkDigest = new Sha256Digester().digest(chunk);
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 1, chunk, chunkDigest, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(IllegalStateException.class);
+        org.mockito.Mockito.verify(payloads).append(ART_ID, 4L, chunk);
+        org.mockito.Mockito.verify(payloads).truncate(ART_ID, 4L);
+
+        ArtifactRecord staging0 = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 0, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(staging0));
+        when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(0), any(), any()))
+            .thenThrow(new IllegalStateException("db commit failed at chunk 0"));
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, chunk, chunkDigest, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(IllegalStateException.class);
+        org.mockito.Mockito.verify(payloads).delete(ART_ID);
+    }
+
+    @Test
+    @DisplayName("Covers beginUpload race conflict branches, keyed finishUpload request key, appendChunk cleanup suppression, and requireVerifiedDownload beforeOpen gate")
+    void coversConcurrentBeginConflictBranchesKeyedFinishCleanupSuppressionAndBeforeOpenGate() throws IOException {
+        RequestKey opKey = new RequestKey("direct-race-key-12345");
+        ArtifactRecord mismatchedWinner = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER, opKey),
+                new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), OTHER_DIGEST),
+            ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+
+        // 1. Concurrent reserve conflict where winning record has mismatched digest -> OPERATION_KEY_CONFLICT
+        when(registry.findTransferByKey(OWNER, opKey))
+            .thenReturn(Optional.empty())
+            .thenReturn(Optional.of(mismatchedWinner));
+        when(registry.reserve(any(), any(), any()))
+            .thenThrow(new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
+        // 1b. Cross-purpose collision: existing STAGED artifact with same (owner, operationKey, fileName, sizeBytes, digest)
+        // is refused with OPERATION_KEY_CONFLICT on direct beginUpload.
+        ArtifactRecord stagedRow = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L,
+                new ArtifactOrigin.Staged(new io.github.jaeseongs95.opermand.domain.id.ArtifactUuid(java.util.UUID.fromString("11111111-1111-4111-8111-111111111111")), OWNER, opKey.value()),
+                new ArtifactDestination.Unassigned(),
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST),
+            ArtifactState.STAGING, 0L, 0, new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.findTransferByKey(OWNER, opKey)).thenReturn(Optional.of(stagedRow));
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
+        // 2. Concurrent reserve conflict where winner is no longer present -> rethrows original conflict
+        when(registry.findTransferByKey(OWNER, opKey)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
+        // 3. Reserve throws non-key-conflict RequestRefusedException -> rethrows directly without lookup retry
+        org.mockito.Mockito.doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_MAINTENANCE))
+            .when(registry).reserve(any(), any(), any());
+        assertThatThrownBy(() -> service.beginUpload(OWNER, opKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_MAINTENANCE));
+
+        // 4. Reserve throws OPERATION_KEY_CONFLICT when operationKey == null -> rethrows directly
+        org.mockito.Mockito.doThrow(new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT))
+            .when(registry).reserve(any(), any(), any());
+        assertThatThrownBy(() -> service.beginUpload(OWNER, null, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 5L,
+            DIGEST, OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
+
+        // 5. finishUpload on keyed transfer artifact preserves transfer.operationKey() as NewOperation requestKey
+        ArtifactRecord keyedReady = new ArtifactRecord(ART_ID,
+            new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L, new ArtifactOrigin.Transfer(OWNER, opKey),
+                new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
+                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
+                ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST),
+            ArtifactState.READY, 5L, 1, new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
+            new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(keyedReady));
+        java.util.concurrent.atomic.AtomicReference<NewOperation> admittedSpec = new java.util.concurrent.atomic.AtomicReference<>();
+        when(admission.admit(any(), any())).thenAnswer(inv -> {
+            admittedSpec.set(inv.getArgument(0));
+            return OP_ID;
+        });
+        Operation admittedOp = commandOperation(OP_ID, OWNER);
+        when(journal.find(OP_ID)).thenReturn(Optional.of(admittedOp));
+        assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
+        assertThat(admittedSpec.get().requestKey()).isEqualTo(opKey);
+
+        // 6. appendChunk attaches cleanup exception as suppressed when compensating truncate fails
+        ArtifactRecord stagingOne = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 4, 1,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(stagingOne));
+        when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(1), any(), any()))
+            .thenThrow(new IllegalStateException("db write failed"));
+        org.mockito.Mockito.doThrow(new IllegalStateException("truncate cleanup failed")).when(payloads).truncate(ART_ID, 4L);
+        byte[] chunk = new byte[]{9, 8, 7};
+        Digest chunkDigest = DIGESTER.digest(chunk);
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 1, chunk, chunkDigest, UploadProtocol.MCP_JSON_V1))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("db write failed")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).hasMessage("truncate cleanup failed");
+            });
+
+        // 7. 1-arg requireVerifiedDownload succeeds on READY sealed download; failing beforeOpen predicate refuses without opening payload
+        Operation completedDownload = completedDownloadOperation(OP_ID, OWNER);
+        ArtifactRecord readyDownload = downloadArtifact(ArtifactState.READY, 5L, new ContentDigest.Sealed(DIGEST));
+        when(journal.find(OP_ID)).thenReturn(Optional.of(completedDownload));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyDownload));
+        byte[] content = "hello".getBytes(StandardCharsets.UTF_8);
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel(content), content.length));
+        try (DirectTransferService.VerifiedDownload verified = service.requireVerifiedDownload(OP_ID)) {
+            assertThat(verified.artifact()).isSameAs(readyDownload);
+            assertThat(verified.sha256()).isEqualTo(DIGEST);
+        }
+
+        org.mockito.Mockito.clearInvocations(payloads);
+        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID, (art, sha) -> false))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
+        org.mockito.Mockito.verify(payloads, org.mockito.Mockito.never()).open(any());
     }
 
     private ArtifactRecord transferUploadRecord(OwnerId owner, ArtifactState state, long size, long received, int chunks,

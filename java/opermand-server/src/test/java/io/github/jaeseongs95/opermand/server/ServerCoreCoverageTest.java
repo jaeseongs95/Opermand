@@ -383,6 +383,115 @@ class ServerCoreCoverageTest {
         assertThat(adminFactory.getPort()).isEqualTo(39202);
     }
 
+    @Test
+    @DisplayName("PortalServerApplication resolves failure dataDir across environment variants, strips service flags, resolves version, and launches with null overrides")
+    void portalServerCliHelpersFailureDataDirAndLaunch(@TempDir Path tempDir) throws Exception {
+        // 1. Windows service flag detection and stripping
+        assertThat(PortalServerApplication.hasWindowsServiceFlag(null)).isFalse();
+        assertThat(PortalServerApplication.hasWindowsServiceFlag(new String[] {"--bridge.mcp.port=0"})).isFalse();
+        assertThat(PortalServerApplication.hasWindowsServiceFlag(new String[] {"--foo=1", PortalServerApplication.WINDOWS_SERVICE_FLAG})).isTrue();
+        assertThat(PortalServerApplication.stripWindowsServiceFlag(null)).isEmpty();
+        assertThat(PortalServerApplication.stripWindowsServiceFlag(new String[0])).isEmpty();
+        assertThat(PortalServerApplication.stripWindowsServiceFlag(
+            new String[] {null, PortalServerApplication.WINDOWS_SERVICE_FLAG, "--bridge.data.dir=/x"}
+        )).containsExactly("--bridge.data.dir=/x");
+
+        // 2. Version fallback and trimming
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.4.0");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.4.0");
+        assertThat(PortalServerApplication.resolveVersion(" 5.2.0 ")).isEqualTo("5.2.0");
+
+        // 3. resolveFailureDataDir: default 1-arg overload, null baseEnvironment, non-ConfigurableEnvironment,
+        //    blank BRIDGE_DATA_DIR fallback to bridge.data.dir, missing both -> null, and unreadable secret env file ignored
+        Path cliDataDir = tempDir.resolve("cli-data");
+        assertThat(PortalServerApplication.resolveFailureDataDir(new String[] {"--bridge.data.dir=" + cliDataDir}))
+            .isEqualTo(cliDataDir);
+        assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], null)).isNull();
+        assertThat(PortalServerApplication.resolveFailureDataDir(
+            new String[0],
+            new MockEnvironment().withProperty("BRIDGE_DATA_DIR", "   ").withProperty("bridge.data.dir", "  ")
+        )).isNull();
+
+        Path fallbackDataDir = tempDir.resolve("plain-env-data");
+        Map<String, String> plainProps = Map.of(
+            "BRIDGE_DATA_DIR", "   ",
+            "bridge.data.dir", fallbackDataDir.toString(),
+            io.github.jaeseongs95.opermand.server.config.SecretEnvFileLoader.FILE_PROPERTY, tempDir.resolve("missing-secret.env").toString()
+        );
+        Environment plainEnv = (Environment) java.lang.reflect.Proxy.newProxyInstance(
+            Environment.class.getClassLoader(),
+            new Class<?>[] {Environment.class},
+            (proxy, method, args) -> "getProperty".equals(method.getName()) && args != null && args.length == 1
+                ? plainProps.get(args[0])
+                : null
+        );
+        assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], plainEnv))
+            .isEqualTo(fallbackDataDir);
+
+        for (String unsafeDataDir : List.of(
+            "\\\\127.0.0.1\\share\\opermand",
+            "//127.0.0.1/share/opermand",
+            "\\/127.0.0.1/share/opermand",
+            "/\\127.0.0.1/share/opermand",
+            "\\\\.\\pipe\\opermand",
+            "\\\\?\\UNC\\127.0.0.1\\share\\opermand",
+            "C:relative\\opermand",
+            "C:\\temp\\CON"
+        )) {
+            MockEnvironment unsafeEnv = new MockEnvironment().withProperty("BRIDGE_DATA_DIR", unsafeDataDir);
+            assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], unsafeEnv))
+                .as("resolveFailureDataDir for %s", unsafeDataDir)
+                .isNull();
+        }
+
+        // 4. launch() happy path and start() with null mcpOverrides/adminOverrides
+        Path sshConfig = tempDir.resolve("ssh-launch.toml");
+        java.nio.file.Files.writeString(sshConfig, """
+            [[profiles]]
+            name = "stub_ro"
+            host = "stub.internal"
+            port = 22
+            user = "ops"
+            auth = "password"
+            trustedHostKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+            readOnly = true
+            """, StandardCharsets.UTF_8);
+        Path dataDir = java.nio.file.Files.createDirectories(tempDir.resolve("launch-data"));
+        PortalServerApplication app = new PortalServerApplication();
+        try (PortalServerApplication.RunningPortal launched = app.launch(new String[] {
+            "--bridge.data.dir=" + dataDir,
+            "--bridge.config.path=" + sshConfig,
+            "--bridge.mcp.token=mcp-launch-token-0123456789",
+            "--bridge.admin.token=admin-launch-token-01234567",
+            "--" + McpWebConfiguration.PORT_OVERRIDE_PROPERTY + "=0",
+            "--" + AdminWebConfiguration.PORT_OVERRIDE_PROPERTY + "=0",
+            "--spring.datasource.url=jdbc:h2:mem:portal_launch_test;DB_CLOSE_DELAY=-1"
+        })) {
+            assertThat(launched.mcpPort()).isPositive();
+            assertThat(launched.adminPort()).isPositive();
+        }
+
+        try (PortalServerApplication.RunningPortal nullOverrides = app.start(
+            new String[0],
+            Map.of(
+                "bridge.data.dir", dataDir.toString(),
+                "bridge.config.path", sshConfig.toString(),
+                "bridge.mcp.token", "mcp-null-ov-token-0123456789",
+                "bridge.admin.token", "admin-null-ov-token-01234567",
+                McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0,
+                AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0,
+                "spring.datasource.url", "jdbc:h2:mem:portal_null_ov_test;DB_CLOSE_DELAY=-1"
+            ),
+            null,
+            null,
+            null,
+            null
+        )) {
+            assertThat(nullOverrides.mcpPort()).isPositive();
+            assertThat(nullOverrides.adminPort()).isPositive();
+        }
+    }
+
     private static ConditionContext conditionContext(Environment env) {
         return new ConditionContext() {
             @Override

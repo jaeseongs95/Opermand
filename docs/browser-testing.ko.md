@@ -1,18 +1,19 @@
 # 브라우저 호환성 검사
 
-기존 Playwright 1.62.1과 Node 테스트 runner를 사용합니다. 의존성을 추가하지 않습니다. 제품 코드와 서버 설정을 변경하지 않고 loopback fixture에서 Chromium·Firefox·WebKit에 같은 브라우저 검사를 실행합니다.
+[English](browser-testing.md) | **한국어** · [README](../README.ko.md)
 
-브라우저 엔진을 설치한 경로를 PLAYWRIGHT_BROWSERS_PATH로 지정합니다. Windows PowerShell 예시입니다.
+Java Playwright 통합 테스트(`:opermand-server:uiPlaywrightTest`)와 Node 24 관리자 UI JS 단위 테스트(`.nvmrc`)를 사용하며 별도 런타임 의존성을 추가하지 않습니다. 제품 설정을 변경하지 않고 로컬 픽스처 및 테스트 서버 엔드포인트에서 브라우저 UI 동작을 검증합니다.
+
+Playwright 브라우저 바이너리 캐시 경로를 `PLAYWRIGHT_BROWSERS_PATH`로 지정해 실행합니다.
 
 ```powershell
 $env:PLAYWRIGHT_BROWSERS_PATH = '<엔진 설치 디렉터리>'
-node node_modules/playwright/cli.js install firefox webkit
-$env:SOLID_CHROMIUM_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
-$env:UI_TEST_RESULTS = '<검사 결과 디렉터리>'
-node test/browser/run.mjs all
+node --test java/opermand-web/src/test/js/*.mjs
+cd java
+.\gradlew.bat --no-daemon :opermand-server:uiPlaywrightTest
 ```
 
-하나만 실행할 때는 all 대신 chromium, firefox, webkit을 지정합니다. 기존 npm run test:browser는 Chromium 기본값을 유지하며 UI_TEST_BROWSER로 엔진을 선택할 수도 있습니다. 지정한 엔진 실행에 실패하면 다른 엔진으로 대체하지 않고 실패로 기록합니다. 결과 디렉터리에는 엔진별 버전·실행 경로·종료 코드·검사 합계·원시 로그·화면을 남깁니다.
+지정한 브라우저 엔진 실행에 실패하면 다른 엔진으로 대체하지 않고 실패로 처리합니다. 관리자 UI 다국어, DOM 컨트롤, 모바일 카드 동작, 반응형 뷰포트, 페이지네이션 및 기간 검색 회귀는 `:opermand-web:test`와 `AdminUiPlaywrightTest`에서 검증합니다.
 
 승인·이력·명령 관리·ENV UI 회귀와 7개 화면 크기, 페이지·목록·긴 명령·출력 스크롤을 검사합니다. 합성 요청·모델·ENV 응답을 사용하는 경계는 실제 서버 및 실제 인증 검증과 구분합니다.
 

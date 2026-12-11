@@ -10,6 +10,13 @@ val sshdCoreVersion: String = Regex("""org\.apache\.sshd:sshd-core:([\w.\-]+)"""
     ?.groupValues?.get(1)
     ?: error("opermand-ssh/build.gradle.kts has no org.apache.sshd:sshd-core:<version> line to take the MINA SSHD version from")
 
+val vernacularVersion: String = Regex("""io\.xpipe:vernacular:([\w.\-]+)""")
+    .find(providers.fileContents(rootProject.layout.projectDirectory.file("opermand-desktop/build.gradle.kts")).asText.get())
+    ?.groupValues?.get(1)
+    ?: error("opermand-desktop/build.gradle.kts has no io.xpipe:vernacular:<version> line to take the Vernacular version from")
+
+val springAiVersion = property("springAiVersion")
+
 dependencies {
     // Bytecode rules. Not in the Spring Boot BOM (spring-boot-dependencies-4.1.2.pom has no com.tngtech entry), so the version is pinned here: 1.5.1 is the
     // newest release on Maven Central (maven-metadata.xml, 2026-11-12) and lists Java 25 class files as supported since 1.4.1 (ArchUnit release notes, 1.4.1).
@@ -26,6 +33,9 @@ dependencies {
     testImplementation("org.springframework:spring-context")
     testImplementation("org.springframework:spring-core")
     testImplementation("org.apache.sshd:sshd-core:$sshdCoreVersion")
+    testImplementation("io.xpipe:vernacular:$vernacularVersion")
+    testImplementation(platform("org.springframework.ai:spring-ai-bom:$springAiVersion"))
+    testImplementation("org.springframework.ai:spring-ai-starter-mcp-server-webmvc")
 }
 
 tasks.named<Test>("test") {

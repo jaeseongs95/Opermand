@@ -202,31 +202,34 @@ class OperationMapper {
     }
 
     OperationReconciliationRow reconciliationRow(OperationId id, ReconciledAs reconciled) {
-        String outcome;
-        String evidenceKind;
+        ReconciliationOutcome outcome;
+        OperationReconciliationRow.EvidenceKind evidenceKind;
         switch (reconciled.evidence()) {
             case ReconciliationEvidence.Completed completed -> {
-                outcome = "COMPLETED";
-                evidenceKind = "OWNER_CONFIRMED";
+                outcome = ReconciliationOutcome.COMPLETED;
+                evidenceKind = OperationReconciliationRow.EvidenceKind.OWNER_CONFIRMED;
             }
             case ReconciliationEvidence.Failed failed -> {
-                outcome = "FAILED";
+                outcome = ReconciliationOutcome.FAILED;
                 evidenceKind = null;
             }
             case ReconciliationEvidence.NeverRan neverRan -> {
-                outcome = "NEVER_RAN";
+                outcome = ReconciliationOutcome.NEVER_RAN;
                 evidenceKind = null;
             }
         }
-        return new OperationReconciliationRow(id.value(), outcome, evidenceKind, reconciled.at(), "OWNER");
+        return new OperationReconciliationRow(id.value(), outcome, evidenceKind, reconciled.at(), OperationReconciliationRow.ReconciledBy.OWNER);
     }
 
     private ReconciledAs reconciledAs(OperationReconciliationRow row) {
-        ReconciliationEvidence evidence = switch (row.outcome()) {
-            case "COMPLETED" -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(row.confirmedAt()));
-            case "FAILED" -> new ReconciliationEvidence.Failed();
-            case "NEVER_RAN" -> new ReconciliationEvidence.NeverRan();
-            default -> throw new IllegalStateException("Unexpected reconciliation outcome: " + row.outcome());
+        ReconciliationOutcome outcome = row.outcome();
+        if (outcome == null) {
+            throw new IllegalStateException("Unexpected reconciliation outcome: null");
+        }
+        ReconciliationEvidence evidence = switch (outcome) {
+            case COMPLETED -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(row.confirmedAt()));
+            case FAILED -> new ReconciliationEvidence.Failed();
+            case NEVER_RAN -> new ReconciliationEvidence.NeverRan();
         };
         return new ReconciledAs(evidence, row.confirmedAt());
     }

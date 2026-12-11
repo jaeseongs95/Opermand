@@ -7,6 +7,21 @@ pluginManagement {
     }
 }
 
+gradle.beforeProject {
+    buildscript.configurations.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.apache.commons" && requested.name == "commons-lang3") {
+                useVersion("3.20.0")
+                because("Require non-vulnerable commons-lang3 in build and plugin classpaths")
+            }
+            if (requested.group == "org.bouncycastle" && requested.name == "bcprov-jdk18on") {
+                useVersion("1.86")
+                because("Require non-vulnerable BouncyCastle provider in build and plugin classpaths")
+            }
+        }
+    }
+}
+
 rootProject.name = "opermand"
 
 // Module order is the dependency order: domain <- app <- (store, ssh, desktop, web) <- server;

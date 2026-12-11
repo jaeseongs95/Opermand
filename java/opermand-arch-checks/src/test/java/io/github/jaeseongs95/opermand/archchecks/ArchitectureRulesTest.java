@@ -297,9 +297,20 @@ class ArchitectureRulesTest {
     }
 
     @Test
-    @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, or TRUNCATE against audit_record")
+    @DisplayName("A-RFB-ISOLATION: only opermand-desktop.rfb accesses com.shinyhut.vernacular")
+    void a_rfbIsolation() {
+        check(PortalRules.rfb(TABLE));
+    }
+
+    @Test
+    @DisplayName("A-STARTUP-SEQUENCE: only StartupSequence implements SmartInitializingSingleton")
+    void a_singleSmartInitializingSingleton() {
+        check(PortalRules.startupSequence(TABLE));
+    }
+
+    @Test
+    @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, or ALTER against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
-        java.util.regex.Pattern mutation = java.util.regex.Pattern.compile("(?i)\\b(?:UPDATE\\s+audit_record|DELETE\\s+FROM\\s+audit_record|TRUNCATE\\s+(?:TABLE\\s+)?audit_record)\\b");
         List<String> violations = new ArrayList<>();
         for (String module : modules) {
             Path mainDir = root.resolve(module).resolve("src").resolve("main");
@@ -312,13 +323,40 @@ class ArchitectureRulesTest {
                     .toList();
                 for (Path file : files) {
                     String text = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
-                    if (mutation.matcher(text).find()) {
+                    if (hasAuditRecordMutation(text)) {
                         violations.add(root.relativize(file).toString());
                     }
                 }
             }
         }
         assertThat(violations).as("audit_record must remain strictly append-only across all src/main Java and SQL files").isEmpty();
+    }
+
+    static boolean hasAuditRecordMutation(String text) {
+        String stripped = text
+            .replaceAll("--[^\\r\\n]*", " ")
+            .replaceAll("(?s)/\\*.*?\\*/", " ");
+        java.util.regex.Pattern mutation = java.util.regex.Pattern.compile(
+            "(?i)\\b(?:UPDATE|DELETE(?:\\s+FROM)?|MERGE(?:\\s+INTO)?|TRUNCATE(?:\\s+TABLE)?|DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?)\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
+                + "|\\bALTER\\s+TABLE\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b(?!\\s+(?:ADD|DROP)\\s+CONSTRAINT\\b)"
+        );
+        return mutation.matcher(stripped).find();
+    }
+
+    @Test
+    @DisplayName("hasAuditRecordMutation catches schema-qualified, quoted, comment-obfuscated, FROM-less, and DDL mutations while sparing append-only SQL")
+    void s4_as_02_auditRecordMutationDetectorCatchesEvasions() {
+        assertThat(hasAuditRecordMutation("DELETE audit_record WHERE id = 1")).isTrue();
+        assertThat(hasAuditRecordMutation("UPDATE public.audit_record SET action = 'x'")).isTrue();
+        assertThat(hasAuditRecordMutation("UPDATE \"audit_record\" SET action = 'x'")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE /* bypass */ FROM audit_record")).isTrue();
+        assertThat(hasAuditRecordMutation("MERGE INTO audit_record USING src ON (1=0) WHEN MATCHED THEN DELETE")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP TABLE IF EXISTS audit_record")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE public.\"audit_record\" DROP COLUMN action")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record RENAME TO x")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_x CHECK (1=1)")).isFalse();
+        assertThat(hasAuditRecordMutation("INSERT INTO audit_record (id, action) VALUES (1, 'ok')")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT * FROM audit_record ORDER BY id")).isFalse();
     }
 
     private void check(List<ArchRule> rules) {

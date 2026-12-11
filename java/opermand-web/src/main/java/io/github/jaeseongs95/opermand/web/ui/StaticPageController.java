@@ -58,6 +58,7 @@ public class StaticPageController {
         "/devices",
         "/sessions",
         "/reconciliation",
+        "/oauth",
         "/login",
         "/signed-out"
     })

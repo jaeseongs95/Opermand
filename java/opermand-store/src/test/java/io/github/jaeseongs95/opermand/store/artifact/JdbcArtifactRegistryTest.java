@@ -366,6 +366,35 @@ class JdbcArtifactRegistryTest {
     }
 
     @Test
+    @DisplayName("findStagedByKey and findTransferByKey expose cross-purpose (owner, operationKey) collisions while reserve enforces uq_artifact_owner_key")
+    void crossPurposeOwnerAndKeyCollisionsAreDetectedAndRefused() {
+        OwnerId owner = new OwnerId("shared-owner");
+        RequestKey key = new RequestKey("shared-operation-key-001");
+        ArtifactSpec transferSpec = new ArtifactSpec(
+            io.github.jaeseongs95.opermand.app.artifact.ArtifactDirection.UPLOAD,
+            new io.github.jaeseongs95.opermand.domain.file.FileName("direct.bin"),
+            4,
+            new ArtifactOrigin.Transfer(owner, key),
+            new ArtifactDestination.Assigned(new PosixRemotePath("/tmp/direct.bin"), new TargetId("alpha"), TargetRevision.of("a".repeat(64)), BindingKind.BOUND),
+            OverwriteMode.REPLACE,
+            Elevation.NONE,
+            UploadProtocol.MCP_JSON_V1,
+            ArtifactRetention.RELEASABLE,
+            ArtifactLimits.UPLOAD_TTL
+        );
+        ArtifactId transferId = fixtures.reservedId(reserve(transferSpec));
+
+        assertThat(registry.findTransferByKey(owner, key)).map(ArtifactRecord::id).contains(transferId);
+        ArtifactRecord seenByStagedLookup = registry.findStagedByKey(owner, key.value()).orElseThrow();
+        assertThat(seenByStagedLookup.id()).isEqualTo(transferId);
+        assertThat(seenByStagedLookup.spec().origin()).isInstanceOf(ArtifactOrigin.Transfer.class);
+
+        long chargedBeforeConflict = registry.budget().chargedBytes();
+        assertRefused(() -> reserve(fixtures.staged(owner.value(), key.value(), fixtures.nextUuid(), 4)), RequestErrorCode.OPERATION_KEY_CONFLICT);
+        assertThat(registry.budget().chargedBytes()).isEqualTo(chargedBeforeConflict);
+    }
+
+    @Test
     @DisplayName("a staged operation key with a trailing CR or LF is refused at the store, a digest or UUID with one is no value, and nothing is stored")
     void lineBreakSuffixesAreRefused() {
         ArtifactUuid uuid = fixtures.nextUuid();

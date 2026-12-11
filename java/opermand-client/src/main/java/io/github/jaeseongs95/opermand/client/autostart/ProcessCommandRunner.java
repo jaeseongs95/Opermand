@@ -36,6 +36,7 @@ public final class ProcessCommandRunner implements CommandRunner {
     private static final Set<String> SCRUBBED_ENV_KEYS = Set.of(
         "BRIDGE_ADMIN_TOKEN",
         "BRIDGE_OPERATOR_TOKEN",
+        "BRIDGE_VIEWER_TOKEN",
         "BRIDGE_MCP_TOKEN",
         "BRIDGE_MCP_AGENT_TOKENS",
         "OPERMAND_DEVICE_TOKEN",
@@ -46,6 +47,17 @@ public final class ProcessCommandRunner implements CommandRunner {
         "ANTIGRAVITY_SIDECAR_UI_TOKEN",
         "NODE_OPTIONS",
         "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "ELECTRON_RUN_AS_NODE",
+        "GIT_SSH_COMMAND",
+        "COMSPEC",
+        "PATHEXT",
+        "SSL_CERT_FILE",
         "BASH_ENV",
         "ENV"
     );
@@ -93,16 +105,16 @@ public final class ProcessCommandRunner implements CommandRunner {
             if (!finished) {
                 process.destroyForcibly();
                 process.waitFor(2, TimeUnit.SECONDS);
-                throw new IllegalStateException("Command timed out after " + TIMEOUT_SECONDS + "s: " + command.get(0));
+                throw new IllegalStateException("Command timed out after " + TIMEOUT_SECONDS + "s: " + command.getFirst());
             }
             String stdout = awaitStream(stdoutFuture);
             String stderr = awaitStream(stderrFuture);
             return new CommandResult(process.exitValue(), stdout, stderr);
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed running command: " + command.get(0), ex);
+            throw new UncheckedIOException("Failed running command: " + command.getFirst(), ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted running command: " + command.get(0), ex);
+            throw new IllegalStateException("Interrupted running command: " + command.getFirst(), ex);
         }
     }
 
@@ -128,7 +140,7 @@ public final class ProcessCommandRunner implements CommandRunner {
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             return pb.start().pid();
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed spawning detached process: " + command.get(0), ex);
+            throw new UncheckedIOException("Failed spawning detached process: " + command.getFirst(), ex);
         }
     }
 

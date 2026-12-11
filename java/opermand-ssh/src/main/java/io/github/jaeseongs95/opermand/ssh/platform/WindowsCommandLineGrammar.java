@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -45,33 +46,123 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     /** The characters an unquoted word may not contain: quoting, expansion, grouping, redirection, call and comment syntax. */
     private static final String UNQUOTED_FORBIDDEN = "'\"`$@(){}[],&<>#~";
     private static final String STOP_PARSING = "--%";
+    private static final Pattern PSDRIVE_OR_PROVIDER = Pattern.compile("^[A-Za-z0-9_.+-]{2,}:");
 
-    /** PowerShell parameters that redirect output to files or run arbitrary code. */
+    /** PowerShell parameters that redirect output to files or run arbitrary code on non-module executables. */
     private static final Set<String> UNIVERSAL_UNSAFE_FLAGS = Set.of(
         "-outfile", "-filepath", "-scriptblock", "-encodedcommand", "-enc", "-ec"
     );
-    /** PowerShell cmdlets that execute arbitrary scripts, write files, or stop/modify system state unconditionally. */
-    private static final Set<String> ALWAYS_UNSAFE_CMDLETS = Set.of(
-        "invoke-expression", "invoke-command", "start-process",
-        "out-file", "set-content", "add-content", "clear-content",
-        "new-item", "remove-item", "copy-item", "move-item", "rename-item",
-        "stop-process", "stop-service", "restart-service",
-        "microsoft.powershell.utility\\invoke-expression",
-        "microsoft.powershell.core\\invoke-command",
-        "microsoft.powershell.management\\start-process",
-        "microsoft.powershell.utility\\out-file",
-        "microsoft.powershell.management\\set-content",
-        "microsoft.powershell.management\\add-content",
-        "microsoft.powershell.management\\clear-content",
-        "microsoft.powershell.management\\new-item",
-        "microsoft.powershell.management\\remove-item",
-        "microsoft.powershell.management\\copy-item",
-        "microsoft.powershell.management\\move-item",
-        "microsoft.powershell.management\\rename-item",
-        "microsoft.powershell.management\\stop-process",
-        "microsoft.powershell.management\\stop-service",
-        "microsoft.powershell.management\\restart-service"
+    /** Read-only PowerShell common diagnostic parameters allowed across allowlisted module cmdlets (variable/remote params excluded). */
+    private static final Set<String> SAFE_COMMON_PS_PARAMS = Set.of(
+        "-verbose", "-debug", "-erroraction", "-ea", "-warningaction", "-wa"
     );
+    /**
+     * Explicit read-only built-in module-qualified PowerShell cmdlets and their exact safe parameter allowlists.
+     * Unlisted cmdlets, unrecognized parameters, and shortened ambiguous/remote/credential/variable prefixes fail closed.
+     * {@code Invoke-WebRequest} and {@code Invoke-RestMethod} are validated separately by {@link Reader#isUnsafeWebRequestArgs(List)}.
+     */
+    private static final Map<String, Set<String>> SAFE_MODULE_CMDLET_PARAMS = Map.ofEntries(
+        Map.entry("microsoft.powershell.utility\\get-date", Set.of(
+            "-date", "-year", "-month", "-day", "-hour", "-minute", "-second", "-millisecond", "-displayhint", "-uformat", "-format"
+        )),
+        Map.entry("microsoft.powershell.utility\\select-object", Set.of(
+            "-inputobject", "-property", "-excludeproperty", "-expandproperty", "-unique", "-last", "-first", "-skip", "-skiplast", "-wait", "-index"
+        )),
+        Map.entry("microsoft.powershell.utility\\sort-object", Set.of(
+            "-descending", "-unique", "-inputobject", "-property", "-culture", "-casesensitive"
+        )),
+        Map.entry("microsoft.powershell.utility\\group-object", Set.of(
+            "-noelement", "-ashashtable", "-asstring", "-inputobject", "-property", "-culture", "-casesensitive"
+        )),
+        Map.entry("microsoft.powershell.utility\\measure-object", Set.of(
+            "-inputobject", "-property", "-sum", "-average", "-maximum", "-minimum", "-line", "-word", "-character", "-ignorewhitespace"
+        )),
+        Map.entry("microsoft.powershell.utility\\compare-object", Set.of(
+            "-referenceobject", "-differenceobject", "-syncwindow", "-property", "-excludedifferent", "-includeequal", "-passthru", "-culture", "-casesensitive"
+        )),
+        Map.entry("microsoft.powershell.utility\\select-string", Set.of(
+            "-inputobject", "-pattern", "-path", "-literalpath", "-simplematch", "-casesensitive", "-quiet", "-list", "-include", "-exclude", "-notmatch", "-allmatches", "-encoding", "-context"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-table", Set.of(
+            "-autosize", "-repeatheader", "-hidetableheaders", "-wrap", "-property", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-list", Set.of(
+            "-property", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-wide", Set.of(
+            "-property", "-autosize", "-column", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-custom", Set.of(
+            "-property", "-depth", "-groupby", "-view", "-showerror", "-displayerror", "-force", "-expand", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\format-hex", Set.of(
+            "-path", "-literalpath", "-inputobject", "-encoding", "-raw"
+        )),
+        Map.entry("microsoft.powershell.utility\\out-string", Set.of(
+            "-stream", "-width", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.utility\\write-output", Set.of(
+            "-inputobject", "-noenumerate"
+        )),
+        Map.entry("microsoft.powershell.utility\\get-filehash", Set.of(
+            "-path", "-literalpath", "-algorithm"
+        )),
+        Map.entry("microsoft.powershell.utility\\get-host", Set.of()),
+        Map.entry("microsoft.powershell.utility\\get-culture", Set.of()),
+        Map.entry("microsoft.powershell.utility\\get-uiculture", Set.of()),
+        Map.entry("microsoft.powershell.utility\\convertto-json", Set.of(
+            "-inputobject", "-depth", "-compress"
+        )),
+        Map.entry("microsoft.powershell.utility\\convertfrom-json", Set.of("-inputobject")),
+        Map.entry("microsoft.powershell.utility\\convertto-csv", Set.of(
+            "-inputobject", "-delimiter", "-useculture", "-notypeinformation"
+        )),
+        Map.entry("microsoft.powershell.utility\\convertfrom-csv", Set.of(
+            "-delimiter", "-useculture", "-inputobject", "-header"
+        )),
+        Map.entry("microsoft.powershell.utility\\invoke-webrequest", Set.of()),
+        Map.entry("microsoft.powershell.utility\\invoke-restmethod", Set.of()),
+        Map.entry("microsoft.powershell.management\\get-location", Set.of(
+            "-psprovider", "-psdrive", "-stack", "-stackname"
+        )),
+        Map.entry("microsoft.powershell.management\\test-path", Set.of(
+            "-path", "-literalpath", "-filter", "-include", "-exclude", "-pathtype", "-type", "-isvalid", "-olderthan", "-newerthan"
+        )),
+        Map.entry("microsoft.powershell.management\\get-childitem", Set.of(
+            "-path", "-literalpath", "-filter", "-include", "-exclude", "-recurse", "-depth", "-force", "-name", "-attributes", "-directory", "-file", "-hidden", "-readonly", "-system"
+        )),
+        Map.entry("microsoft.powershell.management\\get-content", Set.of(
+            "-readcount", "-totalcount", "-first", "-head", "-tail", "-last", "-path", "-literalpath", "-filter", "-include", "-exclude", "-force", "-delimiter", "-wait", "-raw", "-encoding", "-stream"
+        )),
+        Map.entry("microsoft.powershell.management\\get-item", Set.of(
+            "-path", "-literalpath", "-filter", "-include", "-exclude", "-force", "-stream"
+        )),
+        Map.entry("microsoft.powershell.management\\get-itemproperty", Set.of(
+            "-path", "-literalpath", "-name", "-filter", "-include", "-exclude"
+        )),
+        Map.entry("microsoft.powershell.management\\get-process", Set.of(
+            "-name", "-processname", "-id", "-pid", "-inputobject", "-includeusername", "-module", "-fileversioninfo"
+        )),
+        Map.entry("microsoft.powershell.management\\get-service", Set.of(
+            "-name", "-servicename", "-dependentservices", "-requiredservices", "-displayname", "-include", "-exclude", "-inputobject"
+        )),
+        Map.entry("microsoft.powershell.management\\get-computerinfo", Set.of("-property")),
+        Map.entry("microsoft.powershell.management\\get-timezone", Set.of("-id", "-listavailable", "-name")),
+        Map.entry("microsoft.powershell.management\\resolve-path", Set.of("-path", "-literalpath", "-relative")),
+        Map.entry("microsoft.powershell.management\\split-path", Set.of(
+            "-path", "-literalpath", "-qualifier", "-noqualifier", "-parent", "-leaf", "-resolve", "-isabsolute"
+        )),
+        Map.entry("microsoft.powershell.management\\join-path", Set.of("-path", "-childpath", "-resolve")),
+        Map.entry("microsoft.powershell.management\\get-psdrive", Set.of("-name", "-literalname", "-scope", "-psprovider")),
+        Map.entry("microsoft.powershell.core\\get-command", Set.of(
+            "-name", "-verb", "-noun", "-module", "-fullyqualifiedmodule", "-commandtype", "-type", "-totalcount", "-syntax", "-listimported", "-parametername", "-parametertype"
+        )),
+        Map.entry("microsoft.powershell.core\\get-module", Set.of(
+            "-name", "-fullyqualifiedname", "-all", "-listavailable", "-psedition", "-refresh"
+        ))
+    );
+    /** Matches RFC 3986 URI schemes with 2+ scheme characters so Windows drive paths like {@code C:\file} are not misclassified. */
+    private static final Pattern URI_SCHEME_PREFIX = Pattern.compile("^[a-z][a-z0-9+.-]+:.*");
     /** Windows script-host executables that execute arbitrary scripts regardless of flags. */
     private static final Set<String> ALWAYS_UNSAFE_EXECUTABLES = Set.of(
         "wscript.exe", "cscript.exe", "mshta.exe"
@@ -89,51 +180,15 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> SAFE_SHELL_INFO_FLAGS = Set.of(
         "-?", "/?", "-h", "-help", "--help", "-v", "-version", "--version"
     );
-    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
-        "-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff"
+    /** Read-only certutil.exe verbs; all other flags/verbs (-encodehex, -addstore, -delstore, -importpfx, -exportpfx, -f, etc.) fail closed. */
+    private static final Set<String> CERTUTIL_SAFE_VERBS = Set.of(
+        "-hashfile", "/hashfile", "-verify", "/verify", "-dump", "/dump",
+        "-store", "/store", "-verifystore", "/verifystore", "-?", "/?"
     );
-    private static final Set<String> CURL_UNSAFE_FLAGS = Set.of(
-        "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-T", "--upload-file", "-d", "--data",
-        "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "-X", "--request", "-K", "--config",
-        "-D", "--dump-header", "-c", "--cookie-jar", "-Q", "--quote", "-J", "--remote-header-name", "-a", "--append",
-        "--trace", "--trace-ascii",
-        "--stderr", "--output-dir", "-w", "--write-out", "-:", "--next", "--url", "--etag-save", "--libcurl", "--trace-config"
+    private static final Set<String> CERTUTIL_SAFE_AUX_FLAGS = Set.of(
+        "-v", "/v", "-user", "/user", "-enterprise", "/enterprise", "-silent", "/silent"
     );
-    private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
-        "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
-        "--new-volume-script", "--info-script", "--files-from",
-        "--extract", "--get", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete",
-        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
-    );
-    private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
-    private static final Set<String> CERTUTIL_UNSAFE_FLAGS = Set.of(
-        "-urlcache", "-decode", "-encode", "-decodehex", "-f",
-        "/urlcache", "/decode", "/encode", "/decodehex", "/f"
-    );
-    private static final Set<String> GIT_SAFE_LONG_FLAGS = Set.of(
-        "--version", "--help", "--no-pager", "--paginate", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
-        "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
-        "--author", "--grep", "--abbrev-commit", "--no-merges", "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat",
-        "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified"
-    );
-    private static final Set<String> GIT_SAFE_LONG_PREFIXES = Set.of(
-        "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=", "--color=", "--unified=", "--decorate="
-    );
-    private static final Set<String> CURL_SAFE_LONG_FLAGS = Set.of(
-        "--silent", "--show-error", "--fail", "--location", "--head", "--include", "--verbose", "--max-time", "--connect-timeout",
-        "--header", "--user-agent", "--compressed", "--http1.1", "--http2", "--ipv4", "--ipv6", "--version", "--help"
-    );
-    private static final Set<String> CURL_SAFE_LONG_PREFIXES = Set.of("--max-time=", "--connect-timeout=", "--header=", "--user-agent=");
-    private static final Set<String> TAR_SAFE_LONG_FLAGS = Set.of(
-        "--list", "--verbose", "--gzip", "--bzip2", "--xz", "--zstd", "--file", "--directory", "--numeric-owner", "--utc", "--full-time", "--version", "--help"
-    );
-    private static final Set<String> TAR_SAFE_LONG_PREFIXES = Set.of("--file=", "--directory=");
-    private static final Set<String> SORT_SAFE_LONG_FLAGS = Set.of(
-        "--reverse", "--numeric-sort", "--general-numeric-sort", "--human-numeric-sort", "--month-sort", "--version-sort", "--unique",
-        "--ignore-case", "--ignore-leading-blanks", "--dictionary-order", "--stable", "--check", "--merge", "--key", "--field-separator",
-        "--zero-terminated", "--version", "--help"
-    );
-    private static final Set<String> SORT_SAFE_LONG_PREFIXES = Set.of("--key=", "--field-separator=", "--check=");
+    private static final SharedCommandUtilityRules UTILITY_RULES = new SharedCommandUtilityRules();
 
     @Override
     public CommandLineAnalysis analyze(CommandText command) {
@@ -191,7 +246,9 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         Reading read() {
             boolean complete = true;
             try {
-                if (!withinLimit() || new Utf8Text(source).isBlank() || CURVED_OR_DASH.matcher(source).find() || CONTROL.matcher(source).find()) {
+                if (!withinLimit() || new Utf8Text(source).isBlank()
+                    || CURVED_OR_DASH.matcher(source).find() || CONTROL.matcher(source).find()
+                    || hasUnsafeUnicodeWhitespace(source)) {
                     throw new Unknown();
                 }
                 commands();
@@ -216,6 +273,17 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             while (at(index) == ' ' || at(index) == '\t') {
                 index++;
             }
+        }
+
+        private static boolean hasUnsafeUnicodeWhitespace(String text) {
+            for (int i = 0; i < text.length(); ) {
+                int cp = text.codePointAt(i);
+                if (cp != ' ' && (Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff')) {
+                    return true;
+                }
+                i += Character.charCount(cp);
+            }
+            return false;
         }
 
         private void commands() {
@@ -305,91 +373,288 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
          */
         private void checkDangerousFlags(String headKey, List<Word> args) {
             String exe = executableBasename(headKey);
-            if (ALWAYS_UNSAFE_CMDLETS.contains(headKey) || ALWAYS_UNSAFE_EXECUTABLES.contains(exe)) {
+            if (isUnsafeModuleCmdlet(headKey) || ALWAYS_UNSAFE_EXECUTABLES.contains(exe)) {
                 throw new Unknown();
             }
-            if (args.isEmpty()) {
-                return;
-            }
-            if ("git.exe".equals(exe) && args.stream().anyMatch(w -> "config".equalsIgnoreCase(w.text()))) {
+            if (WINDOWS_SHELL_EXES.contains(exe) && args.isEmpty()) {
                 throw new Unknown();
             }
-            if ("tar.exe".equals(exe) && !args.get(0).text().startsWith("-")) {
-                String cluster = args.get(0).text();
-                if (cluster.chars().anyMatch(ch -> ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W')) {
-                    throw new Unknown();
-                }
+            if ("tar.exe".equals(exe) && UTILITY_RULES.isUnsafeTarArgs(argTexts(args), true)) {
+                throw new Unknown();
             }
-            if (isUnsafePortedUtility(exe, args)) {
+            if ("sort.exe".equals(exe) && UTILITY_RULES.isUnsafeSortArgs(argTexts(args), true)) {
+                throw new Unknown();
+            }
+            if (isUnsafePortedUtility(exe, args)
+                || ("certutil.exe".equals(exe) && isUnsafeCertutilArgs(args))
+                || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestArgs(args))
+                || (isModuleCmdlet(headKey) && !WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeModuleCmdletArgs(headKey, args))) {
                 throw new Unknown();
             }
             boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
+                if (hasWindowsUncOrDevicePath(raw)) {
+                    throw new Unknown();
+                }
                 String lower = raw.toLowerCase(Locale.ROOT);
                 String flagHead = stripFlagValue(lower);
                 if (WINDOWS_SHELL_EXES.contains(exe) && !SAFE_SHELL_INFO_FLAGS.contains(lower)) {
                     throw new Unknown();
                 }
-                if (isUnsafePowerShellFlag(flagHead)
-                    || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestFlag(flagHead))
-                    || ("sort.exe".equals(exe) && flagHead.startsWith("/o"))) {
+                if (isUnsafePowerShellFlag(flagHead)) {
                     throw new Unknown();
                 }
                 if (!optionsEnded && "--".equals(raw)) {
                     optionsEnded = true;
-                    continue;
-                }
-                if (!optionsEnded) {
-                    checkExecutableFlag(exe, raw, flagHead);
                 }
             }
         }
 
-        private static boolean isUnsafePortedUtility(String exe, List<Word> args) {
+        private static boolean isModuleCmdlet(String headKey) {
+            int slash = headKey.lastIndexOf('\\');
+            return slash > 0 && headKey.charAt(1) != ':';
+        }
+
+        private static boolean isUnsafeModuleCmdlet(String headKey) {
+            return isModuleCmdlet(headKey) && !SAFE_MODULE_CMDLET_PARAMS.containsKey(headKey);
+        }
+
+        private static boolean isUnsafeModuleCmdletArgs(String headKey, List<Word> args) {
+            Set<String> allowed = SAFE_MODULE_CMDLET_PARAMS.get(headKey);
+            boolean optionsEnded = false;
+            for (Word arg : args) {
+                String raw = arg.text();
+                if (!optionsEnded && "--".equals(raw)) {
+                    optionsEnded = true;
+                    continue;
+                }
+                if (!optionsEnded && !arg.quoted() && raw.startsWith("-")) {
+                    String lower = raw.toLowerCase(Locale.ROOT);
+                    int colon = lower.indexOf(':');
+                    int eq = lower.indexOf('=');
+                    int sep = colon > 0 && eq > 0 ? Math.min(colon, eq) : Math.max(colon, eq);
+                    String flagHead = sep > 0 ? lower.substring(0, sep) : lower;
+                    if (!allowed.contains(flagHead) && !SAFE_COMMON_PS_PARAMS.contains(flagHead)) {
+                        return true;
+                    }
+                    if (sep > 0 && hasPsDriveOrProviderInSemicolonList(raw.substring(sep + 1))) {
+                        return true;
+                    }
+                    continue;
+                }
+                if (hasPsDriveOrProviderInSemicolonList(raw)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static boolean hasPsDriveOrProviderInSemicolonList(String raw) {
+            int start = 0;
+            while (start < raw.length()) {
+                int semi = raw.indexOf(';', start);
+                int end = semi < 0 ? raw.length() : semi;
+                String part = raw.substring(start, end).strip();
+                if (!part.isEmpty() && (part.contains("::") || PSDRIVE_OR_PROVIDER.matcher(part).lookingAt())) {
+                    return true;
+                }
+                if (semi < 0) {
+                    break;
+                }
+                start = semi + 1;
+            }
+            return false;
+        }
+
+        private static boolean isUnsafeCertutilArgs(List<Word> args) {
+            String verb = null;
+            List<String> positionals = new ArrayList<>();
+            for (Word arg : args) {
+                String lower = arg.text().toLowerCase(Locale.ROOT);
+                if (lower.startsWith("-") || lower.startsWith("/")) {
+                    if (CERTUTIL_SAFE_VERBS.contains(lower)) {
+                        if (verb != null) {
+                            return true;
+                        }
+                        verb = lower;
+                    } else if (!CERTUTIL_SAFE_AUX_FLAGS.contains(lower)) {
+                        return true;
+                    }
+                } else {
+                    if (hasUriSchemeOrUnc(lower)) {
+                        return true;
+                    }
+                    positionals.add(arg.text());
+                }
+            }
+            if (verb == null) {
+                return true;
+            }
+            if ("-?".equals(verb) || "/?".equals(verb)) {
+                return !positionals.isEmpty();
+            }
+            if (positionals.isEmpty() || positionals.size() > 2) {
+                return true;
+            }
+            if ("-store".equals(verb) || "/store".equals(verb) || "-verifystore".equals(verb) || "/verifystore".equals(verb)) {
+                String storeName = positionals.getFirst().trim();
+                return storeName.isEmpty() || storeName.indexOf('\\') >= 0 || storeName.indexOf('/') >= 0;
+            }
+            return false;
+        }
+
+        private static boolean hasUriSchemeOrUnc(String lower) {
+            String trimmed = lower.trim();
+            if (startsWithUncOrDevicePrefix(trimmed)) {
+                return true;
+            }
+            return trimmed.contains("://") || URI_SCHEME_PREFIX.matcher(trimmed).matches();
+        }
+
+        private static boolean hasWindowsUncOrDevicePath(String raw) {
+            String trimmed = raw.trim();
+            if (isUncOrDeviceSegment(trimmed)) {
+                return true;
+            }
+            if (trimmed.startsWith("-") || trimmed.startsWith("/")) {
+                int colon = trimmed.indexOf(':');
+                int eq = trimmed.indexOf('=');
+                int sep = colon > 0 && eq > 0 ? Math.min(colon, eq) : Math.max(colon, eq);
+                if (sep > 0 && hasUncInSemicolonList(trimmed.substring(sep + 1))) {
+                    return true;
+                }
+                if (trimmed.startsWith("-") && !trimmed.startsWith("--") && hasGluedShortOptionUnc(trimmed)) {
+                    return true;
+                }
+            }
+            return trimmed.indexOf(';') >= 0 && hasUncInSemicolonList(trimmed);
+        }
+
+        private static boolean hasUncInSemicolonList(String text) {
+            int start = 0;
+            while (start < text.length()) {
+                int semi = text.indexOf(';', start);
+                int end = semi < 0 ? text.length() : semi;
+                if (isUncOrDeviceSegment(text.substring(start, end).trim())) {
+                    return true;
+                }
+                if (semi < 0) {
+                    break;
+                }
+                start = semi + 1;
+            }
+            return false;
+        }
+
+        private static boolean isUncOrDeviceSegment(String trimmed) {
+            if (startsWithUncOrDevicePrefix(trimmed)) {
+                return true;
+            }
+            if (trimmed.length() >= 7 && trimmed.regionMatches(true, 0, "file:", 0, 5)
+                && isSlashPair(trimmed.charAt(5), trimmed.charAt(6))) {
+                return true;
+            }
+            int providerSep = trimmed.indexOf("::");
+            return providerSep >= 0;
+        }
+
+        private static boolean isSlashPair(char first, char second) {
+            return (first == '/' || first == '\\') && (second == '/' || second == '\\');
+        }
+
+        private static boolean hasGluedShortOptionUnc(String trimmed) {
+            int i = 1;
+            while (i < trimmed.length() && Character.isLetterOrDigit(trimmed.charAt(i))) {
+                i++;
+            }
+            return i > 1 && startsWithUncOrDevicePrefix(trimmed.substring(i));
+        }
+
+        private static boolean startsWithUncOrDevicePrefix(String text) {
+            if (text.length() < 2) {
+                return false;
+            }
+            char c0 = text.charAt(0);
+            char c1 = text.charAt(1);
+            return (c0 == '\\' || c0 == '/') && (c1 == '\\' || c1 == '/');
+        }
+
+        private boolean isUnsafeWebRequestArgs(List<Word> args) {
+            boolean optionsEnded = false;
+            int uriCount = 0;
+            for (int i = 0; i < args.size(); i++) {
+                String raw = args.get(i).text();
+                if (!optionsEnded && "--".equals(raw)) {
+                    optionsEnded = true;
+                    continue;
+                }
+                if (!optionsEnded && raw.startsWith("-")) {
+                    int next = inspectSafeWebRequestOption(args, i, raw);
+                    if (next == -1) {
+                        return true;
+                    }
+                    if (next == -2) {
+                        uriCount++;
+                    } else if (next == -3) {
+                        uriCount++;
+                        i++;
+                    } else {
+                        i = next;
+                    }
+                    continue;
+                }
+                if (!UTILITY_RULES.isExplicitHttpUrl(raw)) {
+                    return true;
+                }
+                uriCount++;
+            }
+            return uriCount != 1;
+        }
+
+        private int inspectSafeWebRequestOption(List<Word> args, int index, String raw) {
+            String lower = raw.toLowerCase(Locale.ROOT);
+            int colon = lower.indexOf(':');
+            String flagHead = colon > 0 ? lower.substring(0, colon) : lower;
+            String attachedVal = colon > 0 ? raw.substring(colon + 1) : null;
+            if (matchesPrefix(flagHead, "-uri", 3)) {
+                if (attachedVal != null) {
+                    return UTILITY_RULES.isExplicitHttpUrl(attachedVal) ? -2 : -1;
+                }
+                if (index + 1 >= args.size() || !UTILITY_RULES.isExplicitHttpUrl(args.get(index + 1).text())) {
+                    return -1;
+                }
+                return -3;
+            }
+            if (matchesPrefix(flagHead, "-timeoutsec", 3)
+                || matchesPrefix(flagHead, "-maximumredirection", 4)
+                || matchesPrefix(flagHead, "-useragent", 5)) {
+                if (attachedVal != null) {
+                    return hasPsDriveOrProviderInSemicolonList(attachedVal) ? -1 : index;
+                }
+                if (index + 1 >= args.size()) {
+                    return -1;
+                }
+                return hasPsDriveOrProviderInSemicolonList(args.get(index + 1).text()) ? -1 : index + 1;
+            }
+            if (attachedVal == null
+                && (matchesPrefix(flagHead, "-usebasicparsing", 5) || matchesPrefix(flagHead, "-disablekeepalive", 4))) {
+                return index;
+            }
+            return -1;
+        }
+
+        private boolean isUnsafePortedUtility(String exe, List<Word> args) {
             return switch (exe) {
+                case "git.exe" -> UTILITY_RULES.isUnsafeGitArgs(argTexts(args));
+                case "curl.exe" -> PosixCommandLineGrammar.isUnsafeCurlArgs(argTexts(args));
                 case "wget.exe" -> PosixCommandLineGrammar.isUnsafeWgetArgs(argTexts(args));
-                case "rsync.exe" -> PosixCommandLineGrammar.isUnsafeRsyncArgs(argTexts(args));
+                case "rsync.exe" -> UTILITY_RULES.isUnsafeRsyncArgs(argTexts(args), true);
                 case "uniq.exe" -> PosixCommandLineGrammar.isUnsafeUniqArgs(argTexts(args));
                 case "sed.exe" -> PosixCommandLineGrammar.isUnsafeSedArgs(argTexts(args));
                 case "find.exe" -> PosixCommandLineGrammar.isUnsafeFindArgs(argTexts(args));
                 default -> WINDOWS_AWK_EXES.contains(exe) && PosixCommandLineGrammar.isUnsafeAwkArgs(argTexts(args));
             };
-        }
-
-        private static void checkExecutableFlag(String exe, String raw, String flagHead) {
-            switch (exe) {
-                case "git.exe" -> failIfUnsafe(raw, GIT_UNSAFE_FLAGS, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_PREFIXES);
-                case "curl.exe" -> failIfUnsafe(raw, CURL_UNSAFE_FLAGS, CURL_SAFE_LONG_FLAGS, CURL_SAFE_LONG_PREFIXES);
-                case "tar.exe" -> failIfUnsafe(raw, TAR_UNSAFE_FLAGS, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_PREFIXES);
-                case "sort.exe" -> failIfUnsafe(raw, SORT_UNSAFE_FLAGS, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_PREFIXES);
-                case "certutil.exe" -> {
-                    if (CERTUTIL_UNSAFE_FLAGS.contains(flagHead)) {
-                        throw new Unknown();
-                    }
-                }
-                default -> {
-                    // No additional executable-specific flags.
-                }
-            }
-        }
-
-        private static void failIfUnsafe(String arg, Set<String> unsafeFlags, Set<String> safeLongExact, Set<String> safeLongPrefixes) {
-            if (matchesPosixFlag(arg, unsafeFlags) || !isAllowedLongFlag(arg, safeLongExact, safeLongPrefixes)) {
-                throw new Unknown();
-            }
-        }
-
-        private static boolean isAllowedLongFlag(String arg, Set<String> safeExact, Set<String> safePrefixes) {
-            if (!arg.startsWith("--") || safeExact.contains(arg)) {
-                return true;
-            }
-            for (String prefix : safePrefixes) {
-                if (arg.startsWith(prefix)) {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static List<String> argTexts(List<Word> args) {
@@ -422,37 +687,8 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 || matchesPrefix(flagHead, "-encodedcommand", 4);
         }
 
-        private static boolean isUnsafeWebRequestFlag(String flagHead) {
-            return matchesPrefix(flagHead, "-method", 3)
-                || matchesPrefix(flagHead, "-infile", 3)
-                || matchesPrefix(flagHead, "-body", 2)
-                || matchesPrefix(flagHead, "-form", 3);
-        }
-
         private static boolean matchesPrefix(String flagHead, String canonicalFlag, int minLength) {
             return flagHead.length() >= minLength && canonicalFlag.startsWith(flagHead);
-        }
-
-        private static boolean matchesPosixFlag(String arg, Set<String> flags) {
-            if (flags.contains(arg)) {
-                return true;
-            }
-            int eq = arg.indexOf('=');
-            if (eq > 0 && flags.contains(arg.substring(0, eq))) {
-                return true;
-            }
-            if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
-                if (flags.contains(arg.substring(0, 2))) {
-                    return true;
-                }
-                for (int k = 1; k < arg.length(); k++) {
-                    char flag = arg.charAt(k);
-                    if (flags.contains("-" + flag)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
         }
     }
 }

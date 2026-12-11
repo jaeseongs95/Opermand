@@ -75,33 +75,32 @@ class FileArtifactPayloadStoreEdgeTest {
     }
 
     @Test
-    @DisplayName("Classifies Windows/Korean lock violation IOExceptions on read as ARTIFACT_BUSY and other IOExceptions as ARTIFACT_STORAGE_IO_ERROR")
+    @DisplayName("Classifies real data-region lock contention as ARTIFACT_BUSY independent of exception message, and general IOExceptions as ARTIFACT_STORAGE_IO_ERROR")
     void classifiesReadIoExceptionsBetweenLockViolationAndGeneralIoError(@TempDir Path dir) throws IOException {
         StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
         Files.createDirectories(roots.artifacts());
-        Files.write(roots.artifacts().resolve(ID.value()), new byte[] {1, 2, 3, 4});
+        Path artifactFile = Files.write(roots.artifacts().resolve(ID.value()), new byte[] {1, 2, 3, 4});
 
         AttachmentKeyring ring = keyringIn(dir);
-        String[] lockMessages = {
-            "The process cannot access the file because another process has locked a portion of the file",
-            "File lock violation on region",
-            "다른 프로세스가 파일의 일부를 잠갔으므로 액세스할 수 없습니다"
-        };
-        for (String msg : lockMessages) {
-            ChunkedAeadCodec throwingCodec = throwingReadCodec(ring, new IOException(msg));
-            FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(), throwingCodec);
+        ChunkedAeadCodec throwingCodec = throwingReadCodec(ring, new IOException("any os error message"));
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(), throwingCodec);
+
+        // When data bytes [0..4) are exclusively locked, IOException classifies as ARTIFACT_BUSY without matching OS strings
+        try (FileChannel holder = FileChannel.open(artifactFile, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE);
+             FileLock lock = holder.lock(0L, 4L, false)) {
+            assertThat(lock.isValid()).isTrue();
             assertRefused(() -> store.length(ID), ArtifactErrorCode.ARTIFACT_BUSY);
             assertRefused(() -> store.open(ID), ArtifactErrorCode.ARTIFACT_BUSY);
         }
 
-        // Null message and non-lock message map to ARTIFACT_STORAGE_IO_ERROR
+        // Without an active data-region lock, read/write IOExceptions map to ARTIFACT_STORAGE_IO_ERROR
         for (String msg : new String[] {null, "disk read failed"}) {
-            ChunkedAeadCodec throwingCodec = throwingReadCodec(ring, new IOException(msg));
-            FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(), throwingCodec);
-            assertRefused(() -> store.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-            assertRefused(() -> store.open(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-            assertRefused(() -> store.append(ID, 0L, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-            assertRefused(() -> store.truncate(ID, 0L), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+            ChunkedAeadCodec plainCodec = throwingReadCodec(ring, new IOException(msg));
+            FileArtifactPayloadStore unlockedStore = new FileArtifactPayloadStore(roots, TestStorage.rules(), plainCodec);
+            assertRefused(() -> unlockedStore.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+            assertRefused(() -> unlockedStore.open(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+            assertRefused(() -> unlockedStore.append(ID, 0L, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+            assertRefused(() -> unlockedStore.truncate(ID, 0L), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         }
     }
 

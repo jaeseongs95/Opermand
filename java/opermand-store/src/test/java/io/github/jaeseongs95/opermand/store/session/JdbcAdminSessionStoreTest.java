@@ -11,6 +11,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Propagation;
@@ -60,7 +62,7 @@ class JdbcAdminSessionStoreTest {
     @Test
     @DisplayName("persists families and hashed tokens, enforces atomic rotation CAS, supports live listing and revocation")
     void fullSessionLifecycleAndPolicyPersistence() throws Exception {
-        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, timestamps);
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
         assertThat(store.findFamily(null)).isEmpty();
         assertThat(store.findFamily(" ")).isEmpty();
         assertThat(store.findToken(null)).isEmpty();
@@ -171,7 +173,7 @@ class JdbcAdminSessionStoreTest {
     @Test
     @DisplayName("accepts every AdminSessionRevocationReason against V16 CHECK constraint and rejects unknown reasons")
     void allRevocationReasonsAcceptedAndUnknownRejected() {
-        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, timestamps);
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
         Instant t0 = Instant.parse("2026-12-02T02:00:00Z");
 
         for (AdminSessionRevocationReason reason : AdminSessionRevocationReason.values()) {
@@ -196,5 +198,154 @@ class JdbcAdminSessionStoreTest {
             timestamps.write(t0.plusSeconds(60)),
             badFamId
         )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("savePolicy survives DuplicateKeyException inside an active transaction via Savepoint under PgAbortedTransactionDataSource and enforces V19 token FK")
+    void savePolicyUsesSavepointInsideTransactionAndTokenForeignKeyEnforced(
+        @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager txManager,
+        @org.springframework.beans.factory.annotation.Autowired javax.sql.DataSource rawDataSource
+    ) {
+        org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+        Instant t0 = Instant.parse("2026-12-02T03:00:00Z");
+
+        // Pre-insert row id=1 via JdbcTemplate outside race, then force first UPDATE to affect 0 rows while INSERT hits DuplicateKeyException inside TX
+        JdbcAdminSessionStore directStore = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
+        directStore.savePolicy(120, "seed-owner", t0);
+
+        JdbcClient simulatedRaceClient = new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient);
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(simulatedRaceClient, jdbc, timestamps);
+        AdminSessionPolicy updated = tx.execute(status -> {
+            AdminSessionPolicy res = store.savePolicy(360, "race-winner", t0.plusSeconds(10));
+            // Follow-up read/write in same TX must NOT fail with PostgreSQL 25P02 aborted transaction
+            assertThat(store.readPolicy()).isPresent();
+            return res;
+        });
+        assertThat(updated).isNotNull();
+        assertThat(updated.ttlMinutes()).isEqualTo(360);
+
+        // V19 FK constraint blocks orphan admin_session_token inserts
+        assertThatThrownBy(() -> jdbc.update(
+            "INSERT INTO admin_session_token (token_hash, family_id, issued_at, rotated_at) VALUES (?, ?, ?, NULL)",
+            "f".repeat(64), "99999999-9999-4999-8999-999999999999", timestamps.write(t0)
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("two-arg constructor savePolicy inserts fresh row and recovers via fallback UPDATE on DuplicateKeyException")
+    void savePolicyViaTwoArgConstructorPersistsAndRecoversFromDuplicateKey() {
+        Instant t0 = Instant.parse("2026-12-02T04:00:00Z");
+        JdbcAdminSessionStore twoArgStore = new JdbcAdminSessionStore(jdbcClient, timestamps);
+
+        AdminSessionPolicy inserted = twoArgStore.savePolicy(480, "owner-a", t0);
+        assertThat(inserted.ttlMinutes()).isEqualTo(480);
+        assertThat(inserted.updatedBy()).isEqualTo("owner-a");
+        assertThat(twoArgStore.readPolicy()).contains(inserted);
+
+        JdbcAdminSessionStore racingStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), timestamps);
+        AdminSessionPolicy recovered = racingStore.savePolicy(240, "owner-b", t0.plusSeconds(30));
+        assertThat(recovered.ttlMinutes()).isEqualTo(240);
+        assertThat(recovered.updatedBy()).isEqualTo("owner-b");
+        assertThat(twoArgStore.readPolicy()).contains(recovered);
+    }
+
+    @Test
+    @DisplayName("savePolicy releases savepoint on transactional insert, tolerates unsupported releaseSavepoint, and recovers outside transactions")
+    void savePolicyReleasesSavepointToleratesUnsupportedReleaseAndHandlesAutoCommitRace(
+        @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager txManager
+    ) {
+        org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+        Instant t0 = Instant.parse("2026-12-02T05:00:00Z");
+
+        // 1. Fresh insert inside transaction takes savepoint and releases it cleanly
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
+        AdminSessionPolicy createdInTx = tx.execute(status -> {
+            AdminSessionPolicy policy = store.savePolicy(180, "tx-owner", t0);
+            assertThat(store.readPolicy()).contains(policy);
+            return policy;
+        });
+        assertThat(createdInTx).isNotNull();
+        assertThat(createdInTx.ttlMinutes()).isEqualTo(180);
+
+        // 2. Fresh insert inside transaction when JDBC driver throws SQLFeatureNotSupportedException on releaseSavepoint
+        jdbc.update("DELETE FROM admin_session_policy");
+        JdbcAdminSessionStore unsupportedReleaseStore = new JdbcAdminSessionStore(jdbcClient, withUnsupportedSavepointRelease(jdbc), timestamps);
+        AdminSessionPolicy createdWithUnsupportedRelease = tx.execute(status -> unsupportedReleaseStore.savePolicy(300, "driver-compat", t0.plusSeconds(10)));
+        assertThat(createdWithUnsupportedRelease).isNotNull();
+        assertThat(createdWithUnsupportedRelease.ttlMinutes()).isEqualTo(300);
+        assertThat(store.readPolicy()).contains(createdWithUnsupportedRelease);
+
+        // 3. DuplicateKeyException recovery outside a transaction (autoCommit=true -> savepoint is null)
+        JdbcAdminSessionStore autoCommitRaceStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), jdbc, timestamps);
+        AdminSessionPolicy recoveredAutoCommit = autoCommitRaceStore.savePolicy(420, "autocommit-race", t0.plusSeconds(20));
+        assertThat(recoveredAutoCommit.ttlMinutes()).isEqualTo(420);
+        assertThat(store.readPolicy()).contains(recoveredAutoCommit);
+    }
+
+    private static JdbcOperations withUnsupportedSavepointRelease(JdbcOperations delegate) {
+        return (JdbcOperations) java.lang.reflect.Proxy.newProxyInstance(
+            JdbcOperations.class.getClassLoader(),
+            new Class<?>[] {JdbcOperations.class},
+            (proxy, method, args) -> {
+                if ("execute".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof ConnectionCallback<?> callback) {
+                    return delegate.execute((ConnectionCallback<Object>) conn -> callback.doInConnection(unsupportedSavepointReleaseConnection(conn)));
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
+    }
+
+    private static java.sql.Connection unsupportedSavepointReleaseConnection(java.sql.Connection delegate) {
+        return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+            java.sql.Connection.class.getClassLoader(),
+            new Class<?>[] {java.sql.Connection.class},
+            (proxy, method, args) -> {
+                if ("releaseSavepoint".equals(method.getName())) {
+                    throw new java.sql.SQLFeatureNotSupportedException("Simulated driver without releaseSavepoint");
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
+    }
+
+    private static final class SimulatedEmptyPolicyUpdateJdbcClient implements JdbcClient {
+        private final JdbcClient delegate;
+        private int updatePolicyCalls;
+
+        private SimulatedEmptyPolicyUpdateJdbcClient(JdbcClient delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public StatementSpec sql(String sql) {
+            StatementSpec inner = delegate.sql(sql);
+            boolean firstPolicyUpdate = sql.contains("UPDATE admin_session_policy") && updatePolicyCalls++ == 0;
+            if (!firstPolicyUpdate) {
+                return inner;
+            }
+            return wrapZeroUpdateStatementSpec(inner);
+        }
+
+        private static StatementSpec wrapZeroUpdateStatementSpec(StatementSpec inner) {
+            return (StatementSpec) java.lang.reflect.Proxy.newProxyInstance(
+                StatementSpec.class.getClassLoader(),
+                new Class<?>[] {StatementSpec.class},
+                (proxy, method, args) -> {
+                    if ("update".equals(method.getName())) {
+                        return 0;
+                    }
+                    Object res = method.invoke(inner, args);
+                    return res == inner ? proxy : res;
+                }
+            );
+        }
     }
 }

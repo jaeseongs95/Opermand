@@ -5,8 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.security.SecureRandom;
@@ -15,6 +19,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -30,6 +35,9 @@ import io.github.jaeseongs95.opermand.app.attachment.AttachmentLimits;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentMetadata;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentUnreadableException;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentUnreadableException.Reason;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentIdGenerator;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
@@ -121,23 +129,106 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         AttachmentKeyring badParentRing = new AttachmentKeyring(regularFileAsParent.resolve("k.keys"), TestStorage.rules(), new SecureRandom(), CLOCK);
         assertThatThrownBy(badParentRing::activeKey).isInstanceOf(RuntimeException.class);
 
-        // Directly trigger persist() Files.move failure by creating a non-empty directory at target inside a custom PrivateStorages
+        // Persist move failure rolls back without leaving temporary files behind; non-regular target on reload fails safely
         Path moveFailTarget = dir.resolve("move-fail.keys");
         AttachmentKeyring moveFailRing = new AttachmentKeyring(moveFailTarget, TestStorage.rules(), new SecureRandom(), CLOCK);
         moveFailRing.activeKey();
         Files.delete(moveFailTarget);
         Files.createDirectories(moveFailTarget);
         Files.writeString(moveFailTarget.resolve("nested"), "block-replace", StandardCharsets.UTF_8);
-        assertThatThrownBy(moveFailRing::rotate).isInstanceOf(UncheckedIOException.class);
+        assertThatThrownBy(moveFailRing::rotate).isInstanceOf(RuntimeException.class);
+        io.github.jaeseongs95.opermand.store.storage.PrivateFileVault failingVault =
+            new io.github.jaeseongs95.opermand.store.storage.PrivateFileVault(
+                TestStorage.rules(),
+                (src, dst, opts) -> {
+                    throw new IOException("simulated move failure");
+                },
+                p -> { },
+                ms -> { });
+        AttachmentKeyring persistFailVaultRing = new AttachmentKeyring(dir.resolve("persist-vault.keys"),
+            TestStorage.rules(), failingVault, new SecureRandom(), CLOCK);
+        assertThatThrownBy(persistFailVaultRing::activeKey).isInstanceOf(UncheckedIOException.class);
         // Verify temp file was cleaned up
         try (var list = Files.list(dir)) {
             assertThat(list.map(p -> p.getFileName().toString()).noneMatch(n -> n.startsWith(".tmp-keyring-"))).isTrue();
         }
+        // Concurrent rotate across two AttachmentKeyring instances preserves both keys without losing either
+        Path sharedKeys = dir.resolve("shared.keys");
+        AttachmentKeyring ringA = new AttachmentKeyring(sharedKeys, TestStorage.rules(), new SecureRandom(), CLOCK);
+        AttachmentKeyring ringB = new AttachmentKeyring(sharedKeys, TestStorage.rules(), new SecureRandom(), CLOCK);
+        String k0 = ringA.activeKey().keyId();
+        String k1 = ringA.rotate().keyId();
+        String k2 = ringB.rotate().keyId();
+        AttachmentKeyring verifier = new AttachmentKeyring(sharedKeys, TestStorage.rules(), new SecureRandom(), CLOCK);
+        assertThat(verifier.findKey(k0)).isPresent();
+        assertThat(verifier.findKey(k1)).isPresent();
+        assertThat(verifier.findKey(k2)).isPresent();
+
+        // Wide permissions on existing attachment.keys are refused fail-closed on load
+        Path wideKeys = dir.resolve("wide.keys");
+        AttachmentKeyring wideWriter = new AttachmentKeyring(wideKeys, TestStorage.rules(), new SecureRandom(), CLOCK);
+        wideWriter.activeKey();
+        TestStorage.openUp(wideKeys);
+        AttachmentKeyring wideReader = new AttachmentKeyring(wideKeys, TestStorage.rules(), new SecureRandom(), CLOCK);
+        assertThatThrownBy(wideReader::activeKey).isInstanceOf(UnsafeStorageException.class);
+
+        // Rotating after the on-disk keyfile was removed skips disk reload and re-persists all keys
+        Path deletedBeforeRotate = dir.resolve("deleted-before-rotate.keys");
+        AttachmentKeyring deletedRing = new AttachmentKeyring(deletedBeforeRotate, TestStorage.rules(), new SecureRandom(), CLOCK);
+        AttachmentKeyring.KeyEntry beforeDelete = deletedRing.activeKey();
+        Files.delete(deletedBeforeRotate);
+        AttachmentKeyring.KeyEntry afterRotate = deletedRing.rotate();
+        assertThat(afterRotate.keyId()).isNotEqualTo(beforeDelete.keyId());
+        assertThat(deletedRing.findKey(beforeDelete.keyId())).isPresent();
+        assertThat(deletedRing.findKey(afterRotate.keyId())).isPresent();
+
+        // Invalid FileLock during rotate throws IOException wrapped in UncheckedIOException
+        Path invalidLockKeys = dir.resolve("invalid-lock.keys");
+        PrivateStorages realStorages = TestStorage.rules();
+        FileChannel invalidLockChannel = Mockito.mock(FileChannel.class);
+        FileLock invalidLock = Mockito.mock(FileLock.class);
+        Mockito.when(invalidLock.isValid()).thenReturn(false);
+        Mockito.when(invalidLockChannel.lock()).thenReturn(invalidLock);
+        PrivateStorage interceptLockRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore store) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) throws IOException {
+                realStorages.createFolder(folder);
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
+                if (file.getFileName() != null && file.getFileName().toString().endsWith(".lock")) {
+                    return invalidLockChannel;
+                }
+                return realStorages.open(file, options);
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) throws IOException {
+                realStorages.requireOwnerOnlyFile(file);
+            }
+        };
+        AttachmentKeyring invalidLockRing = new AttachmentKeyring(
+            invalidLockKeys, new PrivateStorages(List.of(interceptLockRule)), new SecureRandom(), CLOCK);
+        invalidLockRing.activeKey();
+        assertThatThrownBy(invalidLockRing::rotate)
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class)
+            .hasMessageContaining("Failed to rotate");
+
+        // Filesystem root (no parent directory) is rejected as a non-regular keyring file
+        AttachmentKeyring rootRing = new AttachmentKeyring(dir.getRoot(), TestStorage.rules(), new SecureRandom(), CLOCK);
+        assertThatThrownBy(rootRing::activeKey).isInstanceOf(UnsafeStorageException.class);
     }
 
     @Test
     @DisplayName("AttachmentFiles handles write/read/delete/quarantine I/O failures and filters non-matching bucket entries")
-    void attachmentFilesHandlesErrorsAndDirectoryScanningEdgeCases(@TempDir Path dir) throws IOException {
+    void attachmentFilesHandlesErrorsAndDirectoryScanningEdgeCases(@TempDir Path dir) throws Exception {
         StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
         AttachmentFiles files = new AttachmentFiles(roots, TestStorage.rules(), new SecureRandom());
 
@@ -180,6 +271,48 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         Files.writeString(quarantineBlocker, "blocker", StandardCharsets.UTF_8);
         assertThatThrownBy(() -> files.quarantine(ID)).isInstanceOf(RuntimeException.class);
         Files.delete(quarantineBlocker);
+
+        // Windows NTFS junction at keyring/attachment bucket is refused without following (unprivileged mklink /J)
+        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
+            Path realTarget = Files.createDirectories(dir.resolve("junction-target"));
+            AttachmentId junctionChildId = new AttachmentId("ac" + "d".repeat(46));
+            Path junctionChildFile = realTarget.resolve(junctionChildId.value());
+            Files.write(junctionChildFile, new byte[] {9, 9});
+            Files.setLastModifiedTime(junctionChildFile, FileTime.from(T0.minusSeconds(60)));
+            Path junctionScanBucket = roots.attachments().resolve("ac");
+            Process juncScan = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionScanBucket.toString(), realTarget.toString())
+                .redirectErrorStream(true).start();
+            assertThat(juncScan.waitFor()).isZero();
+            assertThat(files.storedFilesOlderThan(T0)).doesNotContain(junctionChildId);
+            Files.deleteIfExists(junctionScanBucket);
+
+            Files.write(realTarget.resolve(ID.value()), new byte[] {9, 9});
+            Path junctionBucket = roots.attachments().resolve(ID.bucket());
+            TestStorage.deleteTree(junctionBucket);
+            Process junc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionBucket.toString(), realTarget.toString())
+                .redirectErrorStream(true).start();
+            assertThat(junc.waitFor()).isZero();
+            assertUnreadable(() -> files.read(ID, AttachmentRole.COMMAND_TEXT), Reason.IO_ERROR);
+            Path juncKeyParent = dir.resolve("junc-keys");
+            Process juncK = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncKeyParent.toString(), realTarget.toString())
+                .redirectErrorStream(true).start();
+            assertThat(juncK.waitFor()).isZero();
+            Files.writeString(realTarget.resolve("attachment.keys"), "# bad\n", StandardCharsets.UTF_8);
+            AttachmentKeyring juncRing = new AttachmentKeyring(juncKeyParent.resolve("attachment.keys"), TestStorage.rules(), new SecureRandom(), CLOCK);
+            assertThatThrownBy(juncRing::activeKey).isInstanceOf(UnsafeStorageException.class);
+            TestStorage.deleteTree(junctionBucket);
+            TestStorage.deleteTree(juncKeyParent);
+        } else {
+            Path realTarget = Files.createDirectories(dir.resolve("symlink-target"));
+            AttachmentId symlinkChildId = new AttachmentId("ac" + "d".repeat(46));
+            Path symlinkChildFile = realTarget.resolve(symlinkChildId.value());
+            Files.write(symlinkChildFile, new byte[] {9, 9});
+            Files.setLastModifiedTime(symlinkChildFile, FileTime.from(T0.minusSeconds(60)));
+            Path symlinkScanBucket = roots.attachments().resolve("ac");
+            Files.createSymbolicLink(symlinkScanBucket, realTarget);
+            assertThat(files.storedFilesOlderThan(T0)).doesNotContain(symlinkChildId);
+            Files.deleteIfExists(symlinkScanBucket);
+        }
     }
 
     @Test

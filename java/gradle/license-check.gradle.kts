@@ -92,13 +92,19 @@ fun extractLicenses(
     return extractLicenses(projectRef, pGroup, pName, pVersion, depth + 1)
 }
 
+private val MIT_ZERO_REGEX = Regex("\\bmit-0\\b|mit no attribution")
+private val MIT_WORD_REGEX = Regex("\\bmit\\b")
+private val MIT_URL_REGEX = Regex("(?:opensource|spdx)\\.org/licenses/mit(?:\\.html)?(?:[?#\\s]|$)")
+
 fun normalizeLicense(raw: PomLicense): String? {
     val combined = "${raw.name} ${raw.url}".lowercase()
     return when {
         combined.contains("apache") && combined.contains("2.0") -> "Apache-2.0"
         combined.contains("apache-2.0") -> "Apache-2.0"
-        combined.contains("mit") || combined.contains("opensource.org/licenses/mit") -> "MIT"
+        MIT_ZERO_REGEX.containsMatchIn(combined) || combined.contains("spdx.org/licenses/mit-0") -> "MIT-0"
+        MIT_WORD_REGEX.containsMatchIn(combined) || MIT_URL_REGEX.containsMatchIn(combined) -> "MIT"
         combined.contains("bouncy castle") -> "MIT"
+        combined.contains("isc license") || combined.contains("opensource.org/licenses/isc") -> "ISC"
         combined.contains("bsd") && combined.contains("3-clause") -> "BSD-3-Clause"
         combined.contains("3-clause bsd") -> "BSD-3-Clause"
         combined.contains("new bsd") || combined.contains("bsd-3-clause") -> "BSD-3-Clause"
@@ -116,6 +122,8 @@ fun normalizeLicense(raw: PomLicense): String? {
             combined.contains("2.1") || combined.contains("2") -> "LGPL-2.1"
             else -> null
         }
+        combined.contains("classpath exception") && combined.contains("general public license") -> "GPL-2.0-with-classpath-exception"
+        combined.contains("gpl") && combined.contains("classpath") -> "GPL-2.0-with-classpath-exception"
         combined.contains("common development and distribution") || combined.contains("cddl") -> "CDDL-1.0"
         combined.contains("mozilla public license") && combined.contains("2.0") -> "MPL-2.0"
         combined.contains("mpl-2.0") || combined.contains("mpl 2.0") || combined.contains("mpl/2.0") -> "MPL-2.0"
@@ -126,20 +134,67 @@ fun normalizeLicense(raw: PomLicense): String? {
 val allowedLicenses = setOf(
     "Apache-2.0",
     "MIT",
+    "MIT-0",
+    "ISC",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    "EPL-1.0",
-    "EPL-2.0",
     "LGPL-2.1",
     "LGPL-3.0",
-    "CDDL-1.0",
-    "MPL-2.0"
+    "MPL-2.0",
+    "GPL-2.0-with-classpath-exception"
 )
+
+fun isArtifactLicenseCompatible(licenses: List<PomLicense>): Boolean =
+    licenses.mapNotNull(::normalizeLicense).any { it in allowedLicenses }
+
+fun verifyLicensePolicyRules() {
+    check("EPL-1.0" !in allowedLicenses && "EPL-2.0" !in allowedLicenses && "CDDL-1.0" !in allowedLicenses) {
+        "AGPL-3.0-incompatible licenses must not be globally allowlisted"
+    }
+    check(normalizeLicense(PomLicense("MIT-0", "https://spdx.org/licenses/MIT-0.html")) == "MIT-0") {
+        "MIT-0 must normalize distinctly from MIT"
+    }
+    val rejectedSamples = listOf(
+        listOf(PomLicense("Eclipse Public License 1.0", "https://www.eclipse.org/legal/epl-v10.html")),
+        listOf(PomLicense("Eclipse Public License v. 2.0", "https://www.eclipse.org/legal/epl-2.0")),
+        listOf(PomLicense("COMMON DEVELOPMENT AND DISTRIBUTION LICENSE (CDDL) Version 1.0", "https://oss.oracle.com/licenses/CDDL")),
+        listOf(PomLicense("Limited Proprietary License", "https://example.invalid/limited")),
+        listOf(PomLicense("Permitted Distribution Terms", "https://example.invalid/permitted")),
+        listOf(PomLicense("Submitted Contributor Agreement", "https://example.invalid/submitted")),
+        listOf(PomLicense("All Rights Reserved", "https://example.invalid/proprietary"))
+    )
+    rejectedSamples.forEach { sample ->
+        check(!isArtifactLicenseCompatible(sample)) {
+            "Expected license sample to be rejected: $sample"
+        }
+    }
+    val acceptedSamples = listOf(
+        listOf(PomLicense("The MIT License (MIT)", "https://opensource.org/licenses/MIT")),
+        listOf(
+            PomLicense("Eclipse Public License - v 1.0", "https://www.eclipse.org/legal/epl-v10.html"),
+            PomLicense("GNU Lesser General Public License", "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html")
+        ),
+        listOf(
+            PomLicense("EPL 2.0", "http://www.eclipse.org/legal/epl-2.0"),
+            PomLicense("GPL2 w/ CPE", "https://www.gnu.org/software/classpath/license.html")
+        ),
+        listOf(
+            PomLicense("MPL 2.0", "https://www.mozilla.org/en-US/MPL/2.0/"),
+            PomLicense("EPL 1.0", "https://opensource.org/licenses/eclipse-1.0.php")
+        )
+    )
+    acceptedSamples.forEach { sample ->
+        check(isArtifactLicenseCompatible(sample)) {
+            "Expected dual-licensed/compatible sample to be accepted: $sample"
+        }
+    }
+}
 
 val checkDependencyLicenses = tasks.register("checkDependencyLicenses") {
     group = "verification"
     description = "Verifies all runtime classpath dependencies declare an allowlisted AGPL-3.0-compatible license."
     doLast {
+        verifyLicensePolicyRules()
         val inspected = linkedMapOf<String, List<PomLicense>>()
         val failures = mutableListOf<String>()
 
@@ -154,8 +209,7 @@ val checkDependencyLicenses = tasks.register("checkDependencyLicenses") {
                     if (!inspected.containsKey(coord)) {
                         val licenses = extractLicenses(sp, id.group, id.module, id.version)
                         inspected[coord] = licenses
-                        val normalized = licenses.mapNotNull(::normalizeLicense).filter { it in allowedLicenses }
-                        if (normalized.isEmpty()) {
+                        if (!isArtifactLicenseCompatible(licenses)) {
                             val rawDesc = if (licenses.isEmpty()) {
                                 "NONE declared in POM"
                             } else {

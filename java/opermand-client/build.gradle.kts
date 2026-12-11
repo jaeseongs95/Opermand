@@ -8,7 +8,6 @@ dependencies {
     api(project(":opermand-domain"))
     implementation("org.springframework.boot:spring-boot-starter")
     implementation("org.springframework.boot:spring-boot-starter-json")
-    runtimeOnly("com.h2database:h2")
 }
 
 tasks.named<Jar>("jar") {

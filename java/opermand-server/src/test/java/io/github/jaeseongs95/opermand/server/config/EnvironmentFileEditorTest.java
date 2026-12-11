@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -46,7 +47,6 @@ import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
-import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRefusalReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
@@ -144,7 +144,7 @@ class EnvironmentFileEditorTest {
         String updatedContent = Files.readString(envFile, StandardCharsets.UTF_8);
         assertThat(updatedContent)
             .contains("BRIDGE_ADMIN_TOKEN=super-secret-admin-token")
-            .contains("BRIDGE_DISPLAY_NAME='Updated Bridge'")
+            .contains("BRIDGE_DISPLAY_NAME=\"Updated Bridge\"")
             .contains("BRIDGE_UI_ENABLED=true")
             .doesNotContain("BRIDGE_REQUEST_CAPACITY");
 
@@ -291,10 +291,12 @@ class EnvironmentFileEditorTest {
             }
         );
         String failRev = failingReplacerEditor.get().revision();
+        assertThat(guard.hasPending()).isFalse();
         assertThatThrownBy(() -> failingReplacerEditor.save(
             "{\"expectedRevision\":\"" + failRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"ShouldNotWrite\"}}"
         )).isInstanceOf(UncheckedIOException.class);
         assertThat(Files.readString(envFile, StandardCharsets.UTF_8)).isEqualTo(original);
+        assertThat(guard.hasPending()).isFalse();
         try (var files = Files.list(root)) {
             assertThat(files.map(p -> p.getFileName().toString()).toList()).noneMatch(name -> name.contains(".tmp-"));
         }
@@ -385,10 +387,17 @@ class EnvironmentFileEditorTest {
         );
         assertThatThrownBy(bigEditor::get).isInstanceOf(UncheckedIOException.class);
 
-        Path wideEnv = Files.writeString(root.resolve("wide.env"), "BRIDGE_DISPLAY_NAME=Wide\n", StandardCharsets.UTF_8);
+        Path wideEnv = root.resolve("wide.env");
+        writePrivateEnvFile(wideEnv, "BRIDGE_DISPLAY_NAME=Wide\n");
         PosixFileAttributeView posix = Files.getFileAttributeView(wideEnv, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
         if (posix != null) {
             posix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
+        } else {
+            Process icacls = new ProcessBuilder("icacls.exe", wideEnv.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
+                .redirectErrorStream(true)
+                .start();
+            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(icacls.exitValue()).isZero();
         }
         EnvironmentFileEditor wideEditor = new EnvironmentFileEditor(
             wideEnv,
@@ -518,7 +527,7 @@ class EnvironmentFileEditorTest {
         assertThat(saved.saved()).isTrue();
         assertOwnerOnlyPermissions(overrideFile);
         String disk = Files.readString(overrideFile, StandardCharsets.UTF_8);
-        assertThat(disk).contains("BRIDGE_DISPLAY_NAME='Updated Portal'").contains("BRIDGE_TRANSFER_MAX_BYTES=1024");
+        assertThat(disk).contains("BRIDGE_DISPLAY_NAME=\"Updated Portal\"").contains("BRIDGE_TRANSFER_MAX_BYTES=1024");
         assertThat(disk).doesNotContain("BRIDGE_ADMIN_TOKEN");
     }
 
@@ -570,7 +579,7 @@ class EnvironmentFileEditorTest {
             rev = reloaded.revision();
         }
         String disk = Files.readString(envFile, StandardCharsets.UTF_8);
-        assertThat(disk).contains("BRIDGE_DISPLAY_NAME='Ops'\\'' Portal'");
+        assertThat(disk).contains("BRIDGE_DISPLAY_NAME=\"Ops' Portal\"");
     }
 
     @Test
@@ -687,6 +696,191 @@ class EnvironmentFileEditorTest {
             reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), CLOCK, MESSAGES
         );
         assertThatThrownBy(oversizedEditor::get).isInstanceOf(UncheckedIOException.class);
+
+        // Integer.MAX_VALUE cap on capacities and 64 MiB cap on BRIDGE_TRANSFER_MAX_BYTES
+        String boundRev = editor.get().revision();
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + boundRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"2147483648\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + boundRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_MAX_CONCURRENCY\":\"2147483648\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + boundRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_MAX_BYTES\":\"67108865\",\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"134217728\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+
+        // Systemd-compatible round-trip with apostrophes, double quotes, backslashes, spaces, and '#' via SecretEnvFileLoader
+        Path rtEnv = root.resolve("roundtrip-special.env");
+        writePrivateEnvFile(rtEnv, "BRIDGE_DISPLAY_NAME=Init\n");
+        EnvironmentFileEditor rtEditor = new EnvironmentFileEditor(
+            rtEnv, root.resolve("rt-bak"), SettingsKeys.loadDefault(), PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("rt-data")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), CLOCK, MESSAGES
+        );
+        String rtRev = rtEditor.get().revision();
+        EnvironmentEditorPort.EnvironmentMutationView savedSpecial = rtEditor.save(
+            "{\"expectedRevision\":\"" + rtRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_DISPLAY_NAME\":\"Ops' Portal #1 \\\"beta\\\" \\\\ node\"}}"
+        );
+        assertThat(savedSpecial.saved()).isTrue();
+        Map<String, Object> reloaded = new SecretEnvFileLoader().parseFile(rtEnv);
+        assertThat(reloaded.get("BRIDGE_DISPLAY_NAME")).isEqualTo("Ops' Portal #1 \"beta\" \\ node");
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
+    void rejectsWindowsJunctionAncestor(@TempDir Path root) throws Exception {
+        Path realDir = Files.createDirectories(root.resolve("real-env-dir"));
+        writePrivateEnvFile(realDir.resolve("opermand.env"), "BRIDGE_DISPLAY_NAME=Real\n");
+        Path junction = root.resolve("junction-env-dir");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            junction.resolve("opermand.env"),
+            root.resolve("backups-junc"),
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            new StartupFailureGuard(root.resolve("data-junc")),
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    @DisplayName("validates positive budget, empty timeout overrides, trailing JSON tokens, pre-existing pending marker preservation, and temp cleanup errors")
+    void coversBudgetValidationEmptyTimeoutsTrailingTokensAndPreExistingPendingFailure(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("edges.env");
+        Path backupDir = root.resolve("backups-edges");
+        Path dataDir = root.resolve("data-edges");
+        writePrivateEnvFile(envFile, "BRIDGE_DISPLAY_NAME=Init\nBRIDGE_TRANSFER_MAX_BYTES=1024\nBRIDGE_TRANSFER_BUDGET_BYTES=4096\n");
+
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES
+        );
+        String rev = editor.get().revision();
+
+        // 1. containsDisallowedPlaceholder null check
+        assertThat(EnvironmentFileEditor.containsDisallowedPlaceholder(null)).isFalse();
+
+        // 2. BRIDGE_TRANSFER_BUDGET_BYTES rejects non-positive & non-numeric values; accepts valid positive values
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"0\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"not-a-number\"}}", "INVALID_OPERATION_INPUT");
+        var budgetSaved = editor.save(
+            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_TRANSFER_BUDGET_BYTES\":\"1048576\","
+                + "\"BRIDGE_UI_ENABLED\":\"false\","
+                + "\"BRIDGE_HOST_KEY_MODE\":\"tofu\","
+                + "\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"\","
+                + "\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"\","
+                + "\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"\""
+                + "}}"
+        );
+        assertThat(budgetSaved.saved()).isTrue();
+        String rev2 = budgetSaved.revision();
+
+        // 3. Valid non-empty step-up and idle <= max session timeouts
+        var timeoutsSaved = editor.save(
+            "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_STEP_UP_WINDOW_SECONDS\":\"300\","
+                + "\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"1800\","
+                + "\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"3600\""
+                + "}}"
+        );
+        assertThat(timeoutsSaved.saved()).isTrue();
+        String rev3 = timeoutsSaved.revision();
+
+        // 4. Setting only BRIDGE_ADMIN_SESSION_MAX_SECONDS to empty clears idle/max pairing cleanly
+        var halfEmpty = editor.save(
+            "{\"expectedRevision\":\"" + rev3 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"\"}}"
+        );
+        assertThat(halfEmpty.saved()).isTrue();
+        String rev4 = halfEmpty.revision();
+
+        // 5. Trailing, duplicate-key, wrong-key-name, and truncated JSON payloads rejected cleanly
+        assertRefused(editor, null, "INVALID_JSON");
+        assertRefused(editor, "{", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}} {}", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"acknowledged\":false,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}}", "INVALID_JSON");
+        assertRefused(editor, "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"unknown\":{\"BRIDGE_DISPLAY_NAME\":\"X\"}}", "INVALID_OPERATION_INPUT");
+        assertThatThrownBy(() -> editor.restart(null))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_JSON");
+        assertThatThrownBy(() -> editor.restart("{"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_JSON");
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true} {}"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_JSON");
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev4 + "\",\"wrong\":true}"))
+            .isInstanceOf(AdminApiException.class)
+            .extracting(ex -> ((AdminApiException) ex).code())
+            .isEqualTo("INVALID_OPERATION_INPUT");
+
+        // 6. Managed override mode with null springEnvironment falls back safely in runtimeBaseResolver()
+        EnvironmentFileEditor nullSpringEnvManaged = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES,
+            null,
+            true
+        );
+        assertThat(nullSpringEnvManaged.get().editable()).isTrue();
+
+        // 7. When a pending marker ALREADY exists before save and atomic replacement fails (with temp cleanup also failing),
+        //    the pre-existing pending marker is preserved rather than cleared.
+        assertThat(guard.hasPending()).isTrue();
+        String markerBefore = Files.readString(guard.markerPath(), StandardCharsets.UTF_8);
+        EnvironmentFileEditor failingWithExistingPending = new EnvironmentFileEditor(
+            envFile,
+            backupDir,
+            SettingsKeys.loadDefault(),
+            PRIVATE_STORAGES,
+            guard,
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+            CLOCK,
+            MESSAGES,
+            (src, dst) -> {
+                Files.delete(src);
+                Files.createDirectories(src.resolve("keep-temp-dir-non-empty"));
+                throw new IOException("simulated replace failure");
+            }
+        );
+        String failRev = failingWithExistingPending.get().revision();
+        assertThatThrownBy(() -> failingWithExistingPending.save(
+            "{\"expectedRevision\":\"" + failRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Nope\"}}"
+        )).isInstanceOf(UncheckedIOException.class);
+        assertThat(guard.hasPending()).isTrue();
+        assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8)).isEqualTo(markerBefore);
     }
 
     private static void writePrivateEnvFile(Path file, String text) throws IOException {

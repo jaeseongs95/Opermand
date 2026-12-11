@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.imageio.ImageIO;
 
 import org.slf4j.Logger;
@@ -57,15 +58,22 @@ final class VernacularRfbClient implements RfbClientPort {
     private static final Logger LOG = LoggerFactory.getLogger(VernacularRfbClient.class);
     private static final int MAX_HELD_KEYS = 256;
     private static final int POINTER_BUTTON_BITS = 8;
+    private static final int TARGET_FRAMES_PER_SECOND = 2;
 
     private final DesktopFailureClassifier classifier;
     private final RfbSessionOptions options;
     private final Object lock = new Object();
     private final Set<Integer> heldKeys = new LinkedHashSet<>();
+    private final AtomicLong frameCopyCount = new AtomicLong();
 
     private Socket socket;
     private VernacularClient client;
-    private CompletableFuture<RawSnapshot> nextFrameFuture = new CompletableFuture<>();
+    private CompletableFuture<RawSnapshot> pendingObserveFuture;
+    private int observeWaiters;
+    private boolean updateInProgress;
+    private ImageBuffer latestBuffer;
+    private long latestBufferVersion;
+    private long snappedBufferVersion;
     private RawSnapshot latestFrame;
     private long geometryRevision;
     private int lastWidth;
@@ -75,8 +83,14 @@ final class VernacularRfbClient implements RfbClientPort {
     private int pointerY;
     private DesktopFailure fatalFailure;
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final Object encodeLock = new Object();
+    private RawSnapshot cachedSnapshot;
+    private int cachedWidth;
+    private int cachedHeight;
+    private int[] cachedPixels;
+    private byte[] cachedPng;
 
-    private static final class RawSnapshot {
+    static final class RawSnapshot {
         private final int width;
         private final int height;
         private final long geometryRevision;
@@ -89,19 +103,19 @@ final class VernacularRfbClient implements RfbClientPort {
             this.pixels = pixels;
         }
 
-        private int width() {
+        int width() {
             return width;
         }
 
-        private int height() {
+        int height() {
             return height;
         }
 
-        private long geometryRevision() {
+        long geometryRevision() {
             return geometryRevision;
         }
 
-        private int[] pixels() {
+        int[] pixels() {
             return pixels;
         }
     }
@@ -113,11 +127,27 @@ final class VernacularRfbClient implements RfbClientPort {
 
     void connect(Socket connectedSocket) {
         Objects.requireNonNull(connectedSocket, "connectedSocket");
-        this.socket = connectedSocket;
+        GuardedRfbSocket guardedSocket;
+        try {
+            guardedSocket = new GuardedRfbSocket(
+                connectedSocket,
+                classifier,
+                options.allowNoneSecurity(),
+                options.maxPixels(),
+                this::onFramebufferUpdateStart
+            );
+        } catch (IOException ex) {
+            closeQuietSocket(connectedSocket);
+            throw new DesktopFailureException(
+                classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""),
+                ex
+            );
+        }
+        this.socket = guardedSocket;
         VernacularConfig config = new VernacularConfig();
         config.setShared(true);
         config.setEnableExtendedClipboard(false);
-        config.setTargetFramesPerSecond(15);
+        config.setTargetFramesPerSecond(TARGET_FRAMES_PER_SECOND);
         config.setUseLocalMousePointer(false);
         config.setEnableCopyrectEncoding(true);
         config.setEnableRreEncoding(true);
@@ -140,8 +170,8 @@ final class VernacularRfbClient implements RfbClientPort {
         VernacularClient vncClient = new VernacularClient(config);
         this.client = vncClient;
         try {
-            connectedSocket.setSoTimeout(clampMillis(options.connectTimeout()));
-            vncClient.start(connectedSocket);
+            guardedSocket.setSoTimeout(clampMillis(options.connectTimeout()));
+            vncClient.start(guardedSocket);
             DesktopFailure failure = currentFatalFailure();
             if (failure != null) {
                 close();
@@ -163,11 +193,14 @@ final class VernacularRfbClient implements RfbClientPort {
                     );
                 }
             }
-            connectedSocket.setSoTimeout(0);
+            guardedSocket.setSoTimeout(0);
         } catch (DesktopFailureException ex) {
             throw ex;
         } catch (IOException ex) {
             close();
+            if (ex instanceof GuardedRfbSocket.RfbGuardException guarded) {
+                throw new DesktopFailureException(guarded.failure(), guarded);
+            }
             if (ex instanceof SocketTimeoutException) {
                 throw new DesktopFailureException(classifier.startTimeout(), ex);
             }
@@ -183,7 +216,7 @@ final class VernacularRfbClient implements RfbClientPort {
         Objects.requireNonNull(timeout, "timeout");
         ensureOpen();
         RawSnapshot snapshot = awaitFrame(timeout);
-        byte[] png = encodePng(snapshot.width(), snapshot.height(), snapshot.pixels());
+        byte[] png = encodePng(snapshot);
         return new DesktopFrame(snapshot.width(), snapshot.height(), snapshot.geometryRevision(), png);
     }
 
@@ -275,12 +308,14 @@ final class VernacularRfbClient implements RfbClientPort {
             }
         }
         synchronized (lock) {
-            if (!nextFrameFuture.isDone()) {
-                nextFrameFuture.completeExceptionally(
+            updateInProgress = false;
+            if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
+                pendingObserveFuture.completeExceptionally(
                     new DesktopFailureException(
                         classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
                     )
                 );
+                pendingObserveFuture = null;
             }
         }
     }
@@ -372,13 +407,49 @@ final class VernacularRfbClient implements RfbClientPort {
         return 0x1000000 + codePoint;
     }
 
-    private RawSnapshot awaitFrame(Duration timeout) {
+    void onFramebufferUpdateStart() {
+        synchronized (lock) {
+            updateInProgress = true;
+        }
+    }
+
+    int observeWaiters() {
+        synchronized (lock) {
+            return observeWaiters;
+        }
+    }
+
+    boolean isUpdateInProgress() {
+        synchronized (lock) {
+            return updateInProgress;
+        }
+    }
+
+    RawSnapshot awaitFrame(Duration timeout) {
         CompletableFuture<RawSnapshot> waiter;
         synchronized (lock) {
-            if (latestFrame != null) {
+            if (fatalFailure != null) {
+                throw new DesktopFailureException(fatalFailure);
+            }
+            if (closed.get()) {
+                throw new DesktopFailureException(
+                    classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
+                );
+            }
+            if (latestFrame != null && snappedBufferVersion == latestBufferVersion) {
                 return latestFrame;
             }
-            waiter = nextFrameFuture;
+            if (latestBuffer != null && !updateInProgress) {
+                RawSnapshot snapshot = copyBuffer(latestBuffer, geometryRevision);
+                latestFrame = snapshot;
+                snappedBufferVersion = latestBufferVersion;
+                return snapshot;
+            }
+            observeWaiters++;
+            if (pendingObserveFuture == null || pendingObserveFuture.isDone()) {
+                pendingObserveFuture = new CompletableFuture<>();
+            }
+            waiter = pendingObserveFuture;
         }
         try {
             return waiter.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -398,10 +469,21 @@ final class VernacularRfbClient implements RfbClientPort {
                 classifier.classify(DesktopErrorCode.DESKTOP_CAPTURE_UNAVAILABLE, false, ExecutionAttempt.UNKNOWN, ""),
                 ex.getCause()
             );
+        } finally {
+            synchronized (lock) {
+                observeWaiters = Math.max(0, observeWaiters - 1);
+                if (observeWaiters == 0 && pendingObserveFuture == waiter && !waiter.isDone()) {
+                    pendingObserveFuture = null;
+                }
+            }
         }
     }
 
-    private void onScreenUpdate(ImageBuffer buffer) {
+    long frameCopyCount() {
+        return frameCopyCount.get();
+    }
+
+    void onScreenUpdate(ImageBuffer buffer) {
         int width = buffer.getWidth();
         int height = buffer.getHeight();
         long pixelsCount = (long) width * height;
@@ -411,21 +493,34 @@ final class VernacularRfbClient implements RfbClientPort {
             close();
             return;
         }
-        int[] raw = buffer.getBuffer();
-        int[] copy = Arrays.copyOf(raw, width * height);
         synchronized (lock) {
+            updateInProgress = false;
             if (width != lastWidth || height != lastHeight) {
                 geometryRevision++;
                 lastWidth = width;
                 lastHeight = height;
             }
-            RawSnapshot snapshot = new RawSnapshot(width, height, geometryRevision, copy);
-            latestFrame = snapshot;
-            if (!nextFrameFuture.isDone()) {
-                nextFrameFuture.complete(snapshot);
+            latestBuffer = buffer;
+            latestBufferVersion++;
+            if (observeWaiters > 0 || (pendingObserveFuture != null && !pendingObserveFuture.isDone())) {
+                RawSnapshot snapshot = copyBuffer(buffer, geometryRevision);
+                latestFrame = snapshot;
+                snappedBufferVersion = latestBufferVersion;
+                if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
+                    pendingObserveFuture.complete(snapshot);
+                    pendingObserveFuture = null;
+                }
             }
-            nextFrameFuture = new CompletableFuture<>();
         }
+    }
+
+    private RawSnapshot copyBuffer(ImageBuffer buffer, long revision) {
+        int width = buffer.getWidth();
+        int height = buffer.getHeight();
+        int[] raw = buffer.getBuffer();
+        int[] copy = Arrays.copyOf(raw, width * height);
+        frameCopyCount.incrementAndGet();
+        return new RawSnapshot(width, height, revision, copy);
     }
 
     private void onVncError(VncException ex, boolean duringStartup) {
@@ -438,16 +533,21 @@ final class VernacularRfbClient implements RfbClientPort {
 
     private void failAsync(DesktopFailure failure) {
         synchronized (lock) {
+            updateInProgress = false;
             if (fatalFailure == null) {
                 fatalFailure = failure;
             }
-            if (!nextFrameFuture.isDone()) {
-                nextFrameFuture.completeExceptionally(new DesktopFailureException(fatalFailure));
+            if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
+                pendingObserveFuture.completeExceptionally(new DesktopFailureException(fatalFailure));
+                pendingObserveFuture = null;
             }
         }
     }
 
     private DesktopFailure mapVncException(VncException ex, boolean duringStartup) {
+        if (ex.getCause() instanceof GuardedRfbSocket.RfbGuardException guarded) {
+            return guarded.failure();
+        }
         if (ex instanceof UnsupportedProtocolVersionException) {
             return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_RFB_VERSION, false, ExecutionAttempt.NOT_ATTEMPTED, "");
         }
@@ -467,6 +567,9 @@ final class VernacularRfbClient implements RfbClientPort {
             return classifier.classify(DesktopErrorCode.DESKTOP_INVALID_FRAME, false, ExecutionAttempt.UNKNOWN, "");
         }
         Throwable cause = ex.getCause();
+        if (cause instanceof GuardedRfbSocket.RfbGuardException guarded) {
+            return guarded.failure();
+        }
         if (cause instanceof SocketTimeoutException) {
             return duringStartup ? classifier.startTimeout() : classifier.operationTimeout();
         }
@@ -504,21 +607,56 @@ final class VernacularRfbClient implements RfbClientPort {
         }
     }
 
-    private byte[] encodePng(int width, int height, int[] pixels) {
-        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-        image.setRGB(0, 0, width, height, pixels, 0, width);
+    private byte[] encodePng(RawSnapshot snapshot) {
+        int width = snapshot.width();
+        int height = snapshot.height();
+        int[] pixels = snapshot.pixels();
+        synchronized (encodeLock) {
+            if (cachedPng != null && (cachedSnapshot == snapshot
+                || (cachedWidth == width && cachedHeight == height && Arrays.equals(cachedPixels, pixels)))) {
+                cachedSnapshot = snapshot;
+                return cachedPng;
+            }
+        }
+        java.awt.image.DataBufferInt dataBuffer = new java.awt.image.DataBufferInt(pixels, pixels.length);
+        java.awt.image.WritableRaster raster = java.awt.image.Raster.createPackedRaster(
+            dataBuffer,
+            width,
+            height,
+            width,
+            new int[]{0x00FF0000, 0x0000FF00, 0x000000FF},
+            null
+        );
+        java.awt.image.DirectColorModel colorModel = new java.awt.image.DirectColorModel(24, 0x00FF0000, 0x0000FF00, 0x000000FF);
+        BufferedImage image = new BufferedImage(colorModel, raster, false, null);
         try (ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1024, width * height / 4))) {
             if (!ImageIO.write(image, "png", out)) {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_CAPTURE_UNAVAILABLE, false, ExecutionAttempt.UNKNOWN, "")
                 );
             }
-            return out.toByteArray();
+            byte[] encoded = out.toByteArray();
+            synchronized (encodeLock) {
+                cachedSnapshot = snapshot;
+                cachedWidth = width;
+                cachedHeight = height;
+                cachedPixels = pixels;
+                cachedPng = encoded;
+            }
+            return encoded;
         } catch (IOException ex) {
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_CAPTURE_UNAVAILABLE, false, ExecutionAttempt.UNKNOWN, ""),
                 ex
             );
+        }
+    }
+
+    private static void closeQuietSocket(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ex) {
+            LOG.debug("Ignoring socket close failure on guarded RFB socket setup", ex);
         }
     }
 

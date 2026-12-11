@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
@@ -47,14 +49,23 @@ public final class AclPrivateStorage implements PrivateStorage {
     }
 
     private final AclViewReader aclViewReader;
+    private final Supplier<String> processOwnerSupplier;
 
     @Autowired
     public AclPrivateStorage() {
-        this(path -> Files.getFileAttributeView(path, AclFileAttributeView.class));
+        this(
+            path -> Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),
+            () -> ProcessHandle.current().info().user().orElse(null)
+        );
     }
 
     public AclPrivateStorage(AclViewReader aclViewReader) {
+        this(aclViewReader, () -> ProcessHandle.current().info().user().orElse(null));
+    }
+
+    public AclPrivateStorage(AclViewReader aclViewReader, Supplier<String> processOwnerSupplier) {
         this.aclViewReader = Objects.requireNonNull(aclViewReader, "aclViewReader");
+        this.processOwnerSupplier = Objects.requireNonNull(processOwnerSupplier, "processOwnerSupplier");
     }
 
     @Override
@@ -73,7 +84,7 @@ public final class AclPrivateStorage implements PrivateStorage {
             try {
                 Files.createDirectory(path);
             } catch (FileAlreadyExistsException | AccessDeniedException notCreated) {
-                if (Files.isDirectory(path)) {
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                     continue;
                 }
                 throw notCreated;
@@ -110,33 +121,78 @@ public final class AclPrivateStorage implements PrivateStorage {
         return channel;
     }
 
-    /** Enforces strict owner-only ACLs on existing private key files: every ALLOW entry must match the file owner. */
+    /** Enforces strict owner-only ACLs and process-owner match on existing private key files. */
     @Override
     public void verifyOwnerOnly(Path file) throws IOException {
-        if (!Files.isRegularFile(file)) {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new UnsafeStorageException(file.toString(), "not a regular file");
         }
-        AclFileAttributeView aclView = aclViewReader.viewOf(file);
+        verifyOwnerOnlyAclEntries(file, "private file");
+    }
+
+    /** Enforces strict owner-only ACLs and process-owner match on existing private directories. */
+    @Override
+    public void verifyOwnerOnlyDirectory(Path directory) throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UnsafeStorageException(directory.toString(), "not a directory");
+        }
+        verifyOwnerOnlyAclEntries(directory, "private directory");
+    }
+
+    private void verifyOwnerOnlyAclEntries(Path target, String label) throws IOException {
+        AclFileAttributeView aclView = aclViewReader.viewOf(target);
         if (aclView == null) {
-            throw new UnsafeStorageException(file.toString(), "the file store has no access control list view");
+            throw new UnsafeStorageException(target.toString(), "the file store has no access control list view");
         }
         UserPrincipal owner = aclView.getOwner();
+        verifyProcessOwnsAclTarget(target, owner, label);
         List<AclEntry> entries = aclView.getAcl();
         if (entries == null || entries.isEmpty()) {
-            throw new UnsafeStorageException(file.toString(), "the file has no access control list entries");
+            throw new UnsafeStorageException(target.toString(), "the " + label + " has no access control list entries");
         }
         boolean hasOwnerAllow = false;
         for (AclEntry entry : entries) {
             if (entry.type() == AclEntryType.ALLOW) {
                 if (!entry.principal().equals(owner)) {
-                    throw new UnsafeStorageException(file.toString(), "private file grants access beyond its owner");
+                    throw new UnsafeStorageException(target.toString(), label + " grants access beyond its owner");
                 }
                 hasOwnerAllow = true;
             }
         }
         if (!hasOwnerAllow) {
-            throw new UnsafeStorageException(file.toString(), "private file has no owner allow access control entry");
+            throw new UnsafeStorageException(target.toString(), label + " has no owner allow access control entry");
         }
+    }
+
+    private void verifyProcessOwnsAclTarget(Path target, UserPrincipal owner, String label) {
+        if (owner == null || owner.getName() == null || owner.getName().isBlank()) {
+            throw new UnsafeStorageException(target.toString(), label + " has no owner principal");
+        }
+        String procUser = processOwnerSupplier.get();
+        if (procUser == null || procUser.isBlank()) {
+            return;
+        }
+        if (!principalMatchesProcessUser(owner.getName(), procUser)) {
+            throw new UnsafeStorageException(target.toString(),
+                label + " owner " + owner.getName() + " does not match current process user " + procUser);
+        }
+    }
+
+    static boolean principalMatchesProcessUser(String aclOwner, String procUser) {
+        String a = aclOwner.trim().toLowerCase(Locale.ROOT);
+        String b = procUser.trim().toLowerCase(Locale.ROOT);
+        if (a.equals(b)) {
+            return true;
+        }
+        int aSlash = a.lastIndexOf('\\');
+        int bSlash = b.lastIndexOf('\\');
+        if (aSlash >= 0 && bSlash < 0) {
+            return a.substring(aSlash + 1).equals(b);
+        }
+        if (bSlash >= 0 && aSlash < 0) {
+            return b.substring(bSlash + 1).equals(a);
+        }
+        return false;
     }
 
     private UnsafeStorageException refusal(Path path, Exception cause, List<Path> left) {

@@ -62,7 +62,9 @@ import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
+import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
+import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
@@ -82,7 +84,9 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.web.admin.DesktopAdminPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
+import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
@@ -125,16 +129,19 @@ class AdminUiPlaywrightTest {
         Path dataDir = root.resolve("data-token");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
 
-        try (LoopbackTlsProxy proxy = LoopbackTlsProxy.start(root.resolve("proxy-token.p12"));
-             PortalServerApplication.RunningPortal portal = new PortalServerApplication().start(
-                 new String[0],
-                 baseProps(dataDir, profiles, "token", proxy.origin(), CUSTOM_SOURCE_URL, "ui_tok_" + System.nanoTime()),
-                 Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
-                 Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
-                 new Class<?>[0],
-                 new Class<?>[0]
-             )) {
+        try (LoopbackTlsProxy proxy = LoopbackTlsProxy.start(root.resolve("proxy-token.p12"))) {
+            Map<String, Object> tokenProps = baseProps(dataDir, profiles, "token", proxy.origin(), CUSTOM_SOURCE_URL, "ui_tok_" + System.nanoTime());
+            tokenProps.put("opermand.desktop.enabled", "true");
+            try (PortalServerApplication.RunningPortal portal = new PortalServerApplication().start(
+                new String[0],
+                tokenProps,
+                Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0, "spring.main.allow-bean-definition-overriding", "true"),
+                new Class<?>[0],
+                new Class<?>[]{StubDesktopAdminConfig.class}
+            )) {
             proxy.forwardTo(portal.adminPort());
+            StubDesktopBackend desktopBackend = portal.admin().getBean(StubDesktopBackend.class);
 
             // Seed one pending command and 26 unknown operations (26/32 = 81.25% >= 80% warning threshold)
             OperationIntake intake = portal.parent().getBean(OperationIntake.class);
@@ -223,6 +230,7 @@ class AdminUiPlaywrightTest {
                 assertThat(pendingCommand.textContent()).contains("uname -a");
                 assertThat(context.cookies(proxy.origin())).anySatisfy(c -> assertThat(c.name).isEqualTo("__Host-portal-admin"));
                 assertThat(page.locator("#view-root h2", new Page.LocatorOptions().setHasText("Recent Requests")).count()).isZero();
+                page.locator("#nav-reconciliation-link").waitFor();
                 assertThat(page.locator("#nav-reconciliation-link").isVisible()).isTrue();
                 if (screenshotDir != null) {
                     page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("02-work-light.png")).setFullPage(true));
@@ -243,7 +251,7 @@ class AdminUiPlaywrightTest {
                 recBanner.waitFor();
                 assertThat(recBanner.textContent()).contains("Blocked: 32/32");
 
-                // Follow banner link to /reconciliation, reconcile one item as completed after confirm dialog
+                // Follow banner link to /reconciliation, reconcile one item via non-blocking inline confirm
                 page.locator("#reconciliation-banner a[href='/reconciliation']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Unknown Operations Reconciliation")).waitFor();
                 Locator recSummary = page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 32 / 32"));
@@ -251,11 +259,8 @@ class AdminUiPlaywrightTest {
                 assertThat(recSummary.textContent()).contains("BLOCKED / SATURATED");
                 page.locator("#view-root table tbody tr").first().waitFor();
 
-                page.onceDialog(dialog -> {
-                    assertThat(dialog.message()).contains("Confirm reconciling");
-                    dialog.accept();
-                });
                 page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm completed")).first().click();
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm").setExact(true)).click();
                 page.locator(".alert.success").waitFor();
                 page.locator("#view-root p", new Page.LocatorOptions().setHasText("Unknown operations: 31 / 32")).waitFor();
                 page.locator("#reconciliation-banner-text", new Page.LocatorOptions().setHasText("Warning: 31/32")).waitFor();
@@ -389,11 +394,49 @@ class AdminUiPlaywrightTest {
                 page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Capacity")).click();
                 assertThat(page.locator("#servers-panel-capacity").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
+                page.locator("#servers-panel-capacity .capacity-live-cell", new Page.LocatorOptions().setHasText("Queued")).first().waitFor();
+                assertThat(page.locator("#servers-panel-capacity").textContent()).contains("Running");
                 page.getByRole(AriaRole.TAB, new Page.GetByRoleOptions().setName("Remote Desktop")).click();
                 assertThat(page.locator("#servers-panel-desktop").isVisible()).isTrue();
                 assertThat(page.locator("#servers-panel-policy").isVisible()).isFalse();
                 assertThat(page.locator("#servers-tab-agent-cli").count()).isZero();
                 assertThat(page.locator("#servers-panel-agent-cli").count()).isZero();
+
+                // Exercise Remote Desktop open/status/observe/keydown/close and active-session locks against the live DesktopAdminController
+                Locator deskPanel = page.locator("#servers-panel-desktop");
+                Locator deskTarget = deskPanel.locator("select").first();
+                Locator deskOpenBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Open session"));
+                Locator deskStatusBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Check status"));
+                Locator deskObserveBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Refresh frame"));
+                Locator deskCloseBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Close session"));
+                deskOpenBtn.click();
+                page.waitForCondition(() -> Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                assertThat(deskTarget.isDisabled()).isTrue();
+                assertThat(deskOpenBtn.isDisabled()).isTrue();
+                assertThat(deskStatusBtn.isDisabled()).isFalse();
+                deskStatusBtn.click();
+                page.waitForCondition(() -> desktopBackend.calls().contains("status"));
+                assertThat(deskPanel.textContent()).contains("ready");
+                deskObserveBtn.click();
+                Locator deskCanvas = deskPanel.locator(".desktop-canvas-wrap");
+                deskCanvas.waitFor();
+                assertThat(deskCanvas.getAttribute("aria-describedby")).isEqualTo("desktop-canvas-hint");
+                deskCanvas.focus();
+                page.keyboard().press("Control+c");
+                page.waitForCondition(() -> !desktopBackend.inputBodies().isEmpty() && !deskCloseBtn.isDisabled());
+                assertThat(desktopBackend.inputBodies().get(0)).contains("\"type\":\"key\"").contains("65507");
+                // WCAG 2.1.2 keyboard exit: Escape shifts focus out of canvasWrap to Close session without trapping
+                page.keyboard().press("Escape");
+                assertThat((String) page.evaluate("() => document.activeElement?.textContent")).isEqualTo("Close session");
+                deskCanvas.focus();
+                page.keyboard().press("Tab");
+                assertThat((Boolean) page.evaluate("() => !document.activeElement?.classList?.contains('desktop-canvas-wrap')")).isTrue();
+                deskCloseBtn.click();
+                page.waitForCondition(() -> !Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                assertThat(deskTarget.isDisabled()).isFalse();
+                assertThat(deskOpenBtn.isDisabled()).isFalse();
+                assertThat(desktopBackend.calls()).contains("open", "status", "observe", "input", "close");
+                assertThat(desktopBackend.derivedOwnerIds()).isNotEmpty().allSatisfy(id -> assertThat(id).startsWith("admin:"));
 
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
@@ -486,6 +529,45 @@ class AdminUiPlaywrightTest {
                 assertThat(unexpectedConsoleErrors).isEmpty();
                 assertThat(unexpectedHttpErrors).isEmpty();
                 assertThat(pageErrors).isEmpty();
+
+                // Verify real backend HTTP 410/409/404 desktop error contracts via live DesktopAdminController + AdminExceptionHandler
+                desktopBackend.enableErrorSequence();
+                try (Page deskErrPage = context.newPage()) {
+                    List<String> deskErrPageErrors = new ArrayList<>();
+                    List<Integer> observedDesktopStatusCodes = new ArrayList<>();
+                    deskErrPage.onPageError(deskErrPageErrors::add);
+                    deskErrPage.onResponse(res -> {
+                        if ("/api/desktop/status".equals(URI.create(res.url()).getPath())) {
+                            observedDesktopStatusCodes.add(res.status());
+                        }
+                    });
+
+                    deskErrPage.navigate(proxy.origin() + "/servers?tab=desktop");
+                    Locator errPanel = deskErrPage.locator("#servers-panel-desktop");
+                    Locator errTarget = errPanel.locator("select").first();
+                    Locator errOpen = errPanel.locator("button").nth(0);
+                    Locator errStatus = errPanel.locator("button").nth(1);
+                    errOpen.waitFor();
+
+                    // HTTP 410 DESKTOP_EXPIRED, HTTP 409 DESKTOP_STALE_LEASE, and HTTP 404 DESKTOP_NOT_FOUND unlock controls and preserve panel
+                    for (int i = 0; i < 3; i++) {
+                        errOpen.click();
+                        deskErrPage.waitForCondition(() -> Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        assertThat(errTarget.isDisabled()).isTrue();
+                        assertThat(errOpen.isDisabled()).isTrue();
+
+                        errStatus.click();
+                        deskErrPage.waitForCondition(() -> !Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        assertThat(errTarget.isDisabled()).isFalse();
+                        assertThat(errOpen.isDisabled()).isFalse();
+                        assertThat(errStatus.isDisabled()).isTrue();
+                        assertThat(errOpen.isVisible()).isTrue();
+                    }
+
+                    assertThat(observedDesktopStatusCodes).containsExactly(410, 409, 404);
+                    assertThat(deskErrPageErrors).isEmpty();
+                }
+            }
             }
         }
     }
@@ -696,15 +778,31 @@ class AdminUiPlaywrightTest {
             page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
             assertThat(page.locator("#updates-apply-btn").count()).isZero();
 
+            // When opermand.desktop.enabled is not set, live POST /api/desktop/open returns 404 and renders desktopUnavailable
+            java.util.concurrent.atomic.AtomicInteger unregisteredDesktopStatus = new java.util.concurrent.atomic.AtomicInteger();
+            page.onResponse(res -> {
+                if ("/api/desktop/open".equals(URI.create(res.url()).getPath())) {
+                    unregisteredDesktopStatus.set(res.status());
+                }
+            });
+            page.navigate(proxy.origin() + "/servers?tab=desktop");
+            Locator unavailablePanel = page.locator("#servers-panel-desktop");
+            Locator unavailableOpenBtn = unavailablePanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Open session"));
+            unavailableOpenBtn.waitFor();
+            unavailableOpenBtn.click();
+            unavailablePanel.locator(".alert.info").waitFor();
+            assertThat(unregisteredDesktopStatus.get()).isEqualTo(404);
+            assertThat(unavailablePanel.locator("button").count()).isZero();
+
             page.locator("nav a[href='/updates']").click();
             Locator updateBtn = page.locator("#updates-apply-btn");
             updateBtn.waitFor();
             assertThat(updateBtn.textContent()).isEqualTo("Update now");
             updateBtn.click();
-            assertThat(updateBtn.textContent()).contains("4.4.0");
+            assertThat(updateBtn.textContent()).contains("4.5.0");
             updateBtn.click();
 
-            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("4.4.0")).waitFor();
+            page.locator("#view-root .alert.success", new Page.LocatorOptions().setHasText("4.5.0")).waitFor();
             assertThat(portal.admin().getBean(StubUpdateRecorder.class).calls()).isEqualTo(1);
         }
     }
@@ -819,11 +917,28 @@ class AdminUiPlaywrightTest {
                     return box != null && box.y >= 0.0 && box.y + box.height <= 844.0;
                 });
 
-                inlineAlert.locator("input[type='password']").fill(ADMIN_TOKEN);
-                inlineAlert.locator("button").tap();
+                Locator stepUpInput = inlineAlert.locator("input[type='password']");
+                Locator stepUpVerifyBtn = inlineAlert.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("확인 후 재시도"));
+                BoundingBox stepUpInputBox = stepUpInput.boundingBox();
+                BoundingBox stepUpBtnBox = stepUpVerifyBtn.boundingBox();
+                assertThat(stepUpInputBox).isNotNull();
+                assertThat(stepUpBtnBox).isNotNull();
+                assertThat(stepUpInputBox.height).as("mobile inline step-up input height >= 44px").isGreaterThanOrEqualTo(44.0);
+                assertThat(stepUpBtnBox.height).as("mobile inline step-up button height >= 44px").isGreaterThanOrEqualTo(44.0);
+
+                // Wrong token must preserve inline step-up input and button while displaying inline error
+                stepUpInput.fill("wrong-token-value");
+                stepUpVerifyBtn.tap();
+                inlineAlert.locator(".step-up-error [role='alert']").waitFor();
+                assertThat(stepUpInput.isVisible()).isTrue();
+                assertThat(stepUpVerifyBtn.isVisible()).isTrue();
+
+                // Correct token succeeds on retry
+                stepUpInput.fill(ADMIN_TOKEN);
+                stepUpVerifyBtn.tap();
                 page.waitForCondition(() -> page.locator("#view-root article.nested-card", new Page.LocatorOptions().setHasText("rm -rf /tmp/mobile-stepup-test")).count() == 0);
 
-                // 4. Mobile session revocation while tab stays open -> inline Sign-in CTA + topbar sync to 로그인 필요
+                // 4. Mobile session revocation while tab stays open -> inline Sign-in CTA (>= 44px) + topbar sync to 로그인 필요
                 for (AdminSessionFamily fam : sessionStore.findLiveFamilies(clock.instant())) {
                     sessionStore.revokeFamily(fam.familyId(), clock.instant(), AdminSessionRevocationReason.REVOKED);
                 }
@@ -832,11 +947,81 @@ class AdminUiPlaywrightTest {
                 Locator signInLink = unauthCard.locator(".card-feedback [role='alert'] a[href='/login']");
                 signInLink.waitFor();
                 assertThat(signInLink.isVisible()).isTrue();
+                BoundingBox signInLinkBox = signInLink.boundingBox();
+                assertThat(signInLinkBox).isNotNull();
+                assertThat(signInLinkBox.height).as("mobile inline recovery CTA height >= 44px").isGreaterThanOrEqualTo(44.0);
                 assertThat(page.locator("#connection-status").textContent()).contains("로그인 필요");
                 assertThat(page.locator("#toast-region .toast.error").count()).isGreaterThan(0);
 
                 assertThat(pageErrors).isEmpty();
             }
+        }
+    }
+
+    static final class StubDesktopBackend implements DesktopAdminPort {
+        private static final String TINY_PNG_BASE64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        private static final String OBSERVE_DETAIL =
+            "{\"frameId\":\"f1\",\"width\":800,\"height\":600,\"geometryRevision\":1,\"nextInputSequence\":1,\"mimeType\":\"image/png\",\"data\":\""
+                + TINY_PNG_BASE64 + "\"}";
+
+        private final List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final List<String> inputBodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final List<String> derivedOwnerIds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final java.util.concurrent.atomic.AtomicBoolean errorMode = new java.util.concurrent.atomic.AtomicBoolean(false);
+        private final java.util.concurrent.atomic.AtomicInteger errStep = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        List<String> calls() {
+            return List.copyOf(calls);
+        }
+
+        List<String> inputBodies() {
+            return List.copyOf(inputBodies);
+        }
+
+        List<String> derivedOwnerIds() {
+            return List.copyOf(derivedOwnerIds);
+        }
+
+        void enableErrorSequence() {
+            errStep.set(0);
+            errorMode.set(true);
+        }
+
+        @Override
+        public DesktopActionView handle(String action, tools.jackson.databind.JsonNode payload, String derivedOwnerId) {
+            calls.add(action);
+            derivedOwnerIds.add(derivedOwnerId);
+            if ("input".equals(action)) {
+                inputBodies.add(payload.toString());
+            }
+            if (errorMode.get()) {
+                if ("open".equals(action)) {
+                    int step = errStep.get();
+                    return new DesktopActionView("open", "pw-err-" + step, 1L, "active", "alpha", "rev-1", 0L, "ready");
+                }
+                int step = errStep.getAndIncrement();
+                DesktopErrorCode code = step == 0
+                    ? DesktopErrorCode.DESKTOP_EXPIRED
+                    : (step == 1 ? DesktopErrorCode.DESKTOP_STALE_LEASE : DesktopErrorCode.DESKTOP_NOT_FOUND);
+                throw new RequestRefusedException(code);
+            }
+            return switch (action) {
+                case "open", "status" -> new DesktopActionView(action, "pw-desk", 1L, "active", "alpha", "rev-1", 0L, "ready");
+                case "observe" -> new DesktopActionView("observe", "pw-desk", 1L, "active", "alpha", "rev-1", 0L, OBSERVE_DETAIL);
+                case "input" -> new DesktopActionView("input", "pw-desk", 1L, "active", "alpha", "rev-1", 0L, "{\"sequence\":1,\"state\":\"accepted\"}");
+                case "close" -> new DesktopActionView("close", "pw-desk", 1L, "closed", "alpha", "rev-1", 0L, "{}");
+                default -> new DesktopActionView(action, "pw-desk", 1L, "active", "alpha", "rev-1", 0L, "{}");
+            };
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class StubDesktopAdminConfig {
+        @Bean
+        @org.springframework.context.annotation.Primary
+        StubDesktopBackend stubDesktopBackend() {
+            return new StubDesktopBackend();
         }
     }
 
@@ -861,18 +1046,21 @@ class AdminUiPlaywrightTest {
 
         @Bean("portalReleaseChecker")
         @org.springframework.context.annotation.Primary
-        ReleaseCheckPort portalReleaseChecker() {
-            return refresh -> new ReleaseCheckPort.ReleaseStatusView(
-                "4.3.4",
-                "4.4.0",
-                true,
-                "update_available",
-                ReleaseCheckPort.DEFAULT_RELEASE_URL,
-                "2026-12-02T00:00:00Z",
-                1_764_640_000_000L,
-                true,
-                null
-            );
+        ReleaseCheckPort portalReleaseChecker(StubUpdateRecorder recorder) {
+            return refresh -> {
+                boolean updated = recorder.calls() > 0;
+                return new ReleaseCheckPort.ReleaseStatusView(
+                    updated ? "4.5.0" : "4.4.0",
+                    "4.5.0",
+                    !updated,
+                    updated ? ReleaseCheckStatus.UP_TO_DATE : ReleaseCheckStatus.UPDATE_AVAILABLE,
+                    ReleaseCheckPort.DEFAULT_RELEASE_URL,
+                    "2026-12-02T00:00:00Z",
+                    1_764_640_000_000L,
+                    true,
+                    null
+                );
+            };
         }
 
         @Bean
@@ -887,7 +1075,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "4.3.4", "4.4.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "4.4.0", "4.5.0", "Update staged cleanly", true);
                 }
             };
         }

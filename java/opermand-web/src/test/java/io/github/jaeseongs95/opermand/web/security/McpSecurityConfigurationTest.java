@@ -1,0 +1,421 @@
+package io.github.jaeseongs95.opermand.web.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+
+import jakarta.servlet.Filter;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+
+/**
+ * Security boundary tests for {@link McpSecurityConfiguration}'s Host/Origin DNS-rebinding defenses,
+ * IPv6 literal parsing, port validation, and configured admin origin matching.
+ */
+class McpSecurityConfigurationTest {
+
+    private static final String MCP_TOKEN = "mcp-secret-token-12345678";
+    private static final String ADMIN_TOKEN = "admin-secret-token-123456";
+    private static final String ADMIN_ORIGIN = "https://admin.opermand.test";
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
+
+    @ParameterizedTest
+    @DisplayName("permits loopback IPv4/IPv6/localhost and configured admin origin hosts with valid optional ports")
+    @ValueSource(strings = {
+        "localhost",
+        "localhost:39124",
+        "127.0.0.1",
+        "127.0.0.1:39124",
+        "[::1]",
+        "[::1]:39124",
+        "admin.opermand.test",
+        "admin.opermand.test:443"
+    })
+    void permitsLoopbackAndConfiguredOriginHosts(String hostHeader) throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/health");
+        req.setServletPath("/health");
+        req.addHeader(HttpHeaders.HOST, hostHeader);
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, resp, chain);
+
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(resp.getStatus()).isEqualTo(200);
+        assertThat(resp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+    }
+
+    @ParameterizedTest
+    @DisplayName("rejects malformed Host headers, credentials, path separators, whitespace, and invalid IPv6 or port suffixes with 403 ORIGIN_REJECTED")
+    @ValueSource(strings = {
+        "   ",
+        "user@localhost",
+        "localhost/evil",
+        "localhost\\evil",
+        "local host",
+        "[::1",
+        "[]",
+        "[::1]extra",
+        "[::1]:",
+        "[::1]:80a",
+        "[::1]:-1",
+        "127.0.0.1:80:90",
+        "127.0.0.1:",
+        "127.0.0.1:abc",
+        "127.0.0.1:-1",
+        "evil.example",
+        "evil.example:39124"
+    })
+    void rejectsMalformedOrDisallowedHostHeaders(String hostHeader) throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/health");
+        req.setServletPath("/health");
+        req.addHeader(HttpHeaders.HOST, hostHeader);
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(req, resp, chain);
+
+        assertThat(chain.getRequest()).isNull();
+        assertThat(resp.getStatus()).isEqualTo(403);
+        assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+    }
+
+    @Test
+    @DisplayName("validates Origin header against configured adminOrigin and rejects Origin when adminOrigin is empty")
+    void validatesOriginAgainstConfiguredAdminOrigin() throws Exception {
+        Filter withOrigin = mcpFilter(ADMIN_ORIGIN);
+        MockHttpServletRequest matching = new MockHttpServletRequest("GET", "/health");
+        matching.setServletPath("/health");
+        matching.addHeader(HttpHeaders.HOST, "admin.opermand.test:443");
+        matching.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN);
+        MockFilterChain matchingChain = new MockFilterChain();
+        withOrigin.doFilter(matching, new MockHttpServletResponse(), matchingChain);
+        assertThat(matchingChain.getRequest()).isNotNull();
+
+        Filter withoutOrigin = mcpFilter("");
+        MockHttpServletRequest originWithEmptyConfig = new MockHttpServletRequest("GET", "/health");
+        originWithEmptyConfig.setServletPath("/health");
+        originWithEmptyConfig.addHeader(HttpHeaders.HOST, "localhost");
+        originWithEmptyConfig.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN);
+        MockHttpServletResponse emptyConfigResp = new MockHttpServletResponse();
+        withoutOrigin.doFilter(originWithEmptyConfig, emptyConfigResp, new MockFilterChain());
+        assertThat(emptyConfigResp.getStatus()).isEqualTo(403);
+        assertThat(emptyConfigResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest nonLoopbackWithoutOrigin = new MockHttpServletRequest("GET", "/health");
+        nonLoopbackWithoutOrigin.setServletPath("/health");
+        nonLoopbackWithoutOrigin.addHeader(HttpHeaders.HOST, "admin.opermand.test");
+        MockHttpServletResponse nonLoopbackResp = new MockHttpServletResponse();
+        withoutOrigin.doFilter(nonLoopbackWithoutOrigin, nonLoopbackResp, new MockFilterChain());
+        assertThat(nonLoopbackResp.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("fails closed when configured adminOrigin has invalid URI syntax or no host component")
+    void failsClosedOnInvalidOrHostlessAdminOrigin() throws Exception {
+        Filter malformedOriginFilter = mcpFilter("https://bad host/path");
+        MockHttpServletRequest req1 = new MockHttpServletRequest("GET", "/health");
+        req1.setServletPath("/health");
+        req1.addHeader(HttpHeaders.HOST, "other.example");
+        MockHttpServletResponse resp1 = new MockHttpServletResponse();
+        malformedOriginFilter.doFilter(req1, resp1, new MockFilterChain());
+        assertThat(resp1.getStatus()).isEqualTo(403);
+
+        Filter hostlessOriginFilter = mcpFilter("urn:opermand:no-host");
+        MockHttpServletRequest req2 = new MockHttpServletRequest("GET", "/health");
+        req2.setServletPath("/health");
+        req2.addHeader(HttpHeaders.HOST, "other.example");
+        MockHttpServletResponse resp2 = new MockHttpServletResponse();
+        hostlessOriginFilter.doFilter(req2, resp2, new MockFilterChain());
+        assertThat(resp2.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("normalizes fallback serverName when Host header is absent, accepting bracketed ::1 and rejecting blank, null, or malformed names")
+    void normalizesFallbackServerNameWhenHostHeaderAbsent() throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+
+        MockHttpServletRequest ipv6ServerName = new MockHttpServletRequest("GET", "/health");
+        ipv6ServerName.setServletPath("/health");
+        ipv6ServerName.setServerName("[::1]");
+        MockFilterChain ipv6Chain = new MockFilterChain();
+        filter.doFilter(ipv6ServerName, new MockHttpServletResponse(), ipv6Chain);
+        assertThat(ipv6Chain.getRequest()).isNotNull();
+
+        for (String badServerName : new String[] {"   ", "[]", "[::1"}) {
+            MockHttpServletRequest badReq = new MockHttpServletRequest("GET", "/health");
+            badReq.setServletPath("/health");
+            badReq.setServerName(badServerName);
+            MockHttpServletResponse badResp = new MockHttpServletResponse();
+            filter.doFilter(badReq, badResp, new MockFilterChain());
+            assertThat(badResp.getStatus()).isEqualTo(403);
+        }
+
+        MockHttpServletRequest baseReq = new MockHttpServletRequest("GET", "/health");
+        baseReq.setServletPath("/health");
+        HttpServletRequestWrapper nullServerNameReq = new HttpServletRequestWrapper(baseReq) {
+            @Override
+            public String getServerName() {
+                return null;
+            }
+        };
+        MockHttpServletResponse nullResp = new MockHttpServletResponse();
+        filter.doFilter(nullServerNameReq, nullResp, new MockFilterChain());
+        assertThat(nullResp.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("enforces MCP POST /mcp body byte limit on declared Content-Length and chunked streams while passing valid payloads")
+    void enforcesMcpRequestBodyByteLimit() throws Exception {
+        List<Filter> filters = mcpFilters(ADMIN_ORIGIN);
+        assertThat(filters).hasSizeGreaterThanOrEqualTo(2);
+        Filter bodyLimitFilter = filters.get(1);
+
+        // 1. Valid JSON-RPC payload (including ~350 KiB base64 chunk) passes with exact bytes via getInputStream and getReader
+        String validPayload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"artifact-chunk\",\"arguments\":{\"data\":\""
+            + "A".repeat(350_000) + "\"}}}";
+        byte[] validBytes = validPayload.getBytes(StandardCharsets.UTF_8);
+        MockHttpServletRequest validReq = new MockHttpServletRequest("POST", "/mcp");
+        validReq.setServletPath("/mcp");
+        validReq.setCharacterEncoding("UTF-8");
+        validReq.setContent(validBytes);
+        MockHttpServletResponse validResp = new MockHttpServletResponse();
+        MockFilterChain validChain = new MockFilterChain();
+
+        bodyLimitFilter.doFilter(validReq, validResp, validChain);
+
+        assertThat(validResp.getStatus()).isEqualTo(200);
+        HttpServletRequest wrapped = (HttpServletRequest) validChain.getRequest();
+        assertThat(wrapped).isNotNull();
+        assertThat(wrapped.getContentLength()).isEqualTo(validBytes.length);
+        assertThat(wrapped.getContentLengthLong()).isEqualTo(validBytes.length);
+        ServletInputStream sis = wrapped.getInputStream();
+        assertThat(sis.isReady()).isTrue();
+        assertThat(sis.isFinished()).isFalse();
+        assertThat(sis.read()).isEqualTo('{');
+        byte[] remaining = sis.readAllBytes();
+        assertThat(remaining.length).isEqualTo(validBytes.length - 1);
+        assertThat(sis.isFinished()).isTrue();
+        assertThatThrownBy(() -> sis.setReadListener(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> sis.setReadListener(new ReadListener() {
+            @Override
+            public void onDataAvailable() {
+            }
+
+            @Override
+            public void onAllDataRead() {
+            }
+
+            @Override
+            public void onError(Throwable t) {
+            }
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(wrapped.getReader().readLine()).isEqualTo(validPayload);
+
+        // 2. GET /mcp, HEAD /mcp, and OPTIONS /mcp pass through without buffering
+        for (String safeMethod : List.of("GET", "HEAD", "OPTIONS")) {
+            MockHttpServletRequest safeReq = new MockHttpServletRequest(safeMethod, "/mcp");
+            MockFilterChain safeChain = new MockFilterChain();
+            bodyLimitFilter.doFilter(safeReq, new MockHttpServletResponse(), safeChain);
+            assertThat(safeChain.getRequest()).isSameAs(safeReq);
+        }
+
+        // 3. Oversized Content-Length pre-check rejects with 413 without reading a single byte from the stream
+        AtomicLong precheckBytesRead = new AtomicLong();
+        HttpServletRequest declaredHuge = streamingPostRequest(
+            McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES + 1L,
+            null,
+            10_000_000L,
+            precheckBytesRead
+        );
+        MockHttpServletResponse precheckResp = new MockHttpServletResponse();
+        MockFilterChain precheckChain = new MockFilterChain();
+        bodyLimitFilter.doFilter(declaredHuge, precheckResp, precheckChain);
+        assertThat(precheckResp.getStatus()).isEqualTo(413);
+        assertThat(precheckResp.getContentAsString()).isEqualTo("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
+        assertThat(precheckChain.getRequest()).isNull();
+        assertThat(precheckBytesRead.get()).isZero();
+
+        // 4. Content-Length header edge cases when getContentLengthLong() returns -1:
+        //    huge decimal (> Long.MAX_VALUE) and > maxBytes reject with 413; small/blank/non-numeric fall through to stream counting
+        AtomicLong overflowHeaderReads = new AtomicLong();
+        HttpServletRequest overflowHeaderReq = streamingPostRequest(
+            -1L,
+            "99999999999999999999999999",
+            10_000_000L,
+            overflowHeaderReads
+        );
+        MockHttpServletResponse overflowHeaderResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(overflowHeaderReq, overflowHeaderResp, new MockFilterChain());
+        assertThat(overflowHeaderResp.getStatus()).isEqualTo(413);
+        assertThat(overflowHeaderReads.get()).isZero();
+
+        AtomicLong numericExceedHeaderReads = new AtomicLong();
+        HttpServletRequest numericExceedReq = streamingPostRequest(
+            -1L,
+            Long.toString(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES + 10L),
+            10_000_000L,
+            numericExceedHeaderReads
+        );
+        MockHttpServletResponse numericExceedResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(numericExceedReq, numericExceedResp, new MockFilterChain());
+        assertThat(numericExceedResp.getStatus()).isEqualTo(413);
+        assertThat(numericExceedHeaderReads.get()).isZero();
+
+        for (String fallbackHeader : List.of("10", "   ", "not-a-number")) {
+            AtomicLong smallReads = new AtomicLong();
+            HttpServletRequest smallReq = streamingPostRequest(-1L, fallbackHeader, 4L, smallReads);
+            MockHttpServletResponse smallResp = new MockHttpServletResponse();
+            MockFilterChain smallChain = new MockFilterChain();
+            bodyLimitFilter.doFilter(smallReq, smallResp, smallChain);
+            assertThat(smallResp.getStatus()).isEqualTo(200);
+            assertThat(smallReads.get()).isEqualTo(4L);
+            assertThat(smallChain.getRequest()).isNotNull();
+        }
+
+        // 5. Chunked/streaming body (Content-Length == -1) stops promptly once exceeding MAX_MCP_REQUEST_BYTES without buffering 10 MiB
+        AtomicLong chunkedBytesRead = new AtomicLong();
+        HttpServletRequest chunkedHuge = streamingPostRequest(-1L, null, 10_485_760L, chunkedBytesRead);
+        MockHttpServletResponse chunkedResp = new MockHttpServletResponse();
+        MockFilterChain chunkedChain = new MockFilterChain();
+        bodyLimitFilter.doFilter(chunkedHuge, chunkedResp, chunkedChain);
+        assertThat(chunkedResp.getStatus()).isEqualTo(413);
+        assertThat(chunkedResp.getContentAsString()).isEqualTo("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
+        assertThat(chunkedChain.getRequest()).isNull();
+        assertThat(chunkedBytesRead.get())
+            .isGreaterThan(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES)
+            .isLessThanOrEqualTo(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES + 8_192L);
+
+        // 6. Lied small Content-Length with oversized stream is also caught by streaming byte counter
+        AtomicLong liedBytesRead = new AtomicLong();
+        HttpServletRequest liedLengthReq = streamingPostRequest(16L, "16", 10_485_760L, liedBytesRead);
+        MockHttpServletResponse liedResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(liedLengthReq, liedResp, new MockFilterChain());
+        assertThat(liedResp.getStatus()).isEqualTo(413);
+        assertThat(liedBytesRead.get()).isLessThanOrEqualTo(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES + 8_192L);
+
+        // 7. Null, blank, and unknown charsets fall back to UTF-8 on getReader(), and non-positive maxBytes is rejected
+        for (String encoding : new String[] {null, "   ", "NO-SUCH-CHARSET-999"}) {
+            MockHttpServletRequest charsetReq = new MockHttpServletRequest("POST", "/mcp");
+            charsetReq.setCharacterEncoding(encoding);
+            charsetReq.setContent("{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+            MockFilterChain charsetChain = new MockFilterChain();
+            bodyLimitFilter.doFilter(charsetReq, new MockHttpServletResponse(), charsetChain);
+            assertThat(((HttpServletRequest) charsetChain.getRequest()).getReader().readLine()).isEqualTo("{\"ok\":true}");
+        }
+
+        assertThatThrownBy(() -> new McpSecurityConfiguration.McpRequestBodyLimitFilter(0L))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static HttpServletRequest streamingPostRequest(
+        long contentLengthLong,
+        String rawContentLengthHeader,
+        long streamTotalBytes,
+        AtomicLong bytesReadCounter
+    ) {
+        MockHttpServletRequest base = new MockHttpServletRequest("POST", "/mcp");
+        base.setServletPath("/mcp");
+        if (rawContentLengthHeader != null) {
+            base.addHeader(HttpHeaders.CONTENT_LENGTH, rawContentLengthHeader);
+        }
+        return new HttpServletRequestWrapper(base) {
+            @Override
+            public int getContentLength() {
+                return contentLengthLong > Integer.MAX_VALUE ? -1 : (int) contentLengthLong;
+            }
+
+            @Override
+            public long getContentLengthLong() {
+                return contentLengthLong;
+            }
+
+            @Override
+            public ServletInputStream getInputStream() {
+                return new ServletInputStream() {
+                    private long remaining = streamTotalBytes;
+
+                    @Override
+                    public int read() throws IOException {
+                        if (remaining <= 0L) {
+                            return -1;
+                        }
+                        remaining--;
+                        bytesReadCounter.incrementAndGet();
+                        return 'a';
+                    }
+
+                    @Override
+                    public int read(byte[] b, int off, int len) throws IOException {
+                        if (remaining <= 0L) {
+                            return -1;
+                        }
+                        int chunk = (int) Math.min(len, remaining);
+                        java.util.Arrays.fill(b, off, off + chunk, (byte) 'a');
+                        remaining -= chunk;
+                        bytesReadCounter.addAndGet(chunk);
+                        return chunk;
+                    }
+
+                    @Override
+                    public boolean isFinished() {
+                        return remaining <= 0L;
+                    }
+
+                    @Override
+                    public boolean isReady() {
+                        return true;
+                    }
+
+                    @Override
+                    public void setReadListener(ReadListener readListener) {
+                    }
+                };
+            }
+        };
+    }
+
+    private static Filter mcpFilter(String adminOrigin) throws Exception {
+        return mcpFilters(adminOrigin).getFirst();
+    }
+
+    private static List<Filter> mcpFilters(String adminOrigin) throws Exception {
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN,
+            SecretValue.of(MCP_TOKEN),
+            SecretValue.of(ADMIN_TOKEN),
+            adminOrigin,
+            "", "", null, "", null, "", "", false
+        );
+        ObjectProvider<Clock> clockProvider = new ObjectProvider<>() {
+            @Override
+            public Clock getIfAvailable() {
+                return FIXED_CLOCK;
+            }
+        };
+        return new McpSecurityConfiguration().mcpSecurityFilterChain(settings, clockProvider).getFilters();
+    }
+}

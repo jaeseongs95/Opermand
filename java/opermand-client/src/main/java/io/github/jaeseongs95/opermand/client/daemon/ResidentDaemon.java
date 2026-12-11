@@ -22,17 +22,21 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.TaskExecutor;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
+import io.github.jaeseongs95.opermand.client.watch.WakeOutcome;
 import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
 
 /**
@@ -59,6 +63,7 @@ public final class ResidentDaemon implements Closeable {
     private final Path stateDir;
     private final WatchRouteConfig routeConfig;
     private final OperationObserver observer;
+    private final Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver;
     private final CompletionWaker waker;
     private final CompletionInbox legacyInboxMirror;
     private final Environment environment;
@@ -73,6 +78,7 @@ public final class ResidentDaemon implements Closeable {
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final AtomicBoolean asyncCloseScheduled = new AtomicBoolean(false);
     private final CountDownLatch closeDelayLatch = new CountDownLatch(1);
+    private final CountDownLatch watchLoopDone = new CountDownLatch(1);
     private boolean closed;
     private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private final Object pollSignal = new Object();
@@ -84,6 +90,7 @@ public final class ResidentDaemon implements Closeable {
         Path stateDir,
         WatchRouteConfig routeConfig,
         OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
         CompletionWaker waker,
         CompletionInbox legacyInboxMirror,
         Environment environment,
@@ -96,6 +103,7 @@ public final class ResidentDaemon implements Closeable {
         this.stateDir = stateDir;
         this.routeConfig = routeConfig;
         this.observer = observer;
+        this.routeObserverResolver = routeObserverResolver != null ? routeObserverResolver : ignored -> observer;
         this.waker = waker;
         this.legacyInboxMirror = legacyInboxMirror;
         this.environment = environment;
@@ -125,6 +133,25 @@ public final class ResidentDaemon implements Closeable {
         TaskExecutor executor,
         JsonMapper jsonMapper
     ) {
+        return tryStart(
+            stateDir, routeConfig, observer, ignored -> observer,
+            waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper
+        );
+    }
+
+    public static Optional<ResidentDaemon> tryStart(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        JsonMapper jsonMapper
+    ) {
         Optional<DaemonStateStore> opened = DaemonStateStore.tryOpen(stateDir, jsonMapper, clock, fs);
         if (opened.isEmpty()) {
             return Optional.empty();
@@ -132,7 +159,8 @@ public final class ResidentDaemon implements Closeable {
         DaemonStateStore store = opened.orElseThrow();
         try {
             return Optional.of(new ResidentDaemon(
-                stateDir, routeConfig, observer, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store
+                stateDir, routeConfig, observer, routeObserverResolver, waker,
+                legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store
             ));
         } catch (RuntimeException | Error ex) {
             DaemonStateStore.closeQuietly(store, ex);
@@ -163,7 +191,7 @@ public final class ResidentDaemon implements Closeable {
         Map<String, List<DaemonStateStore.WatchEntry>> byRoute = new LinkedHashMap<>();
         for (DaemonStateStore.WatchEntry w : active) {
             if (isExpired(w)) {
-                store.updateWatchProgress(w.watchId(), w.requestId(), w.operationKey(), w.target(), w.lastSeenVersion(), "EXPIRED");
+                store.updateWatchProgress(w.watchId(), w.requestId(), w.operationKey(), w.target(), w.lastSeenVersion(), WatchState.EXPIRED);
                 continue;
             }
             byRoute.computeIfAbsent(w.routeName(), ignored -> new ArrayList<>()).add(w);
@@ -181,20 +209,24 @@ public final class ResidentDaemon implements Closeable {
 
     private void watchLoop() {
         long backoffMs = 1_000L;
-        while (running.get()) {
-            try {
-                drainPendingCodexWakes();
-                List<DaemonStateStore.WatchEntry> active = store.activeWatches();
-                if (active.isEmpty()) {
-                    awaitSignal(IDLE_POLL_SLEEP_MS);
-                    continue;
+        try {
+            while (running.get()) {
+                try {
+                    drainPendingCodexWakes();
+                    List<DaemonStateStore.WatchEntry> active = store.activeWatches();
+                    if (active.isEmpty()) {
+                        awaitSignal(IDLE_POLL_SLEEP_MS);
+                        continue;
+                    }
+                    pollOnce(DEFAULT_BATCH_WAIT_MS);
+                    backoffMs = 1_000L;
+                } catch (RuntimeException ex) {
+                    awaitSignal(backoffMs);
+                    backoffMs = Math.min(backoffMs * 2L, 30_000L);
                 }
-                pollOnce(DEFAULT_BATCH_WAIT_MS);
-                backoffMs = 1_000L;
-            } catch (RuntimeException ex) {
-                awaitSignal(backoffMs);
-                backoffMs = Math.min(backoffMs * 2L, 30_000L);
             }
+        } finally {
+            watchLoopDone.countDown();
         }
     }
 
@@ -207,12 +239,13 @@ public final class ResidentDaemon implements Closeable {
         if (token == null || token.isBlank()) {
             return;
         }
+        OperationObserver routeObserver = resolveRouteObserver(route);
         String authHeader = "Bearer " + token;
         URI origin = URI.create(route.origin().trim());
         boolean useBatch = routeBatchSupported.getOrDefault(routeName, Boolean.TRUE);
         if (useBatch) {
             if (watches.size() <= MAX_BATCH_SIZE) {
-                if (pollBatchChunk(routeName, origin, authHeader, watches, waitMs)) {
+                if (pollBatchChunk(routeName, origin, authHeader, routeObserver, watches, waitMs)) {
                     return;
                 }
             } else {
@@ -228,7 +261,7 @@ public final class ResidentDaemon implements Closeable {
                         chunk.add(watches.get((startOffset + i) % total));
                     }
                     long thisWait = (offset + MAX_BATCH_SIZE >= total) ? chunkWaitMs : 0L;
-                    if (!pollBatchChunk(routeName, origin, authHeader, chunk, thisWait)) {
+                    if (!pollBatchChunk(routeName, origin, authHeader, routeObserver, chunk, thisWait)) {
                         batchOk = false;
                         break;
                     }
@@ -243,14 +276,20 @@ public final class ResidentDaemon implements Closeable {
         // Graceful fallback for <= v4.2.2 servers without POST /api/operations/watch.
         long perOpWait = watches.size() == 1 ? waitMs : Math.min(waitMs, 2_000L);
         for (DaemonStateStore.WatchEntry w : watches) {
-            pollSingleLegacy(routeName, origin, authHeader, w, perOpWait);
+            pollSingleLegacy(routeName, origin, authHeader, routeObserver, w, perOpWait);
         }
+    }
+
+    private OperationObserver resolveRouteObserver(WatchRouteConfig.Route route) {
+        OperationObserver resolved = routeObserverResolver.apply(route);
+        return resolved != null ? resolved : observer;
     }
 
     private boolean pollBatchChunk(
         String routeName,
         URI origin,
         String authHeader,
+        OperationObserver routeObserver,
         List<DaemonStateStore.WatchEntry> batch,
         long waitMs
     ) {
@@ -258,7 +297,7 @@ public final class ResidentDaemon implements Closeable {
         for (DaemonStateStore.WatchEntry w : batch) {
             targets.add(new OperationObserver.BatchWatchTarget(w.requestId(), w.operationKey(), w.lastSeenVersion()));
         }
-        OperationObserver.BatchWatchResult result = observer.watchBatch(origin, authHeader, targets, waitMs);
+        OperationObserver.BatchWatchResult result = routeObserver.watchBatch(origin, authHeader, targets, waitMs);
         if (!result.batchSupported()) {
             return false;
         }
@@ -271,15 +310,45 @@ public final class ResidentDaemon implements Closeable {
         List<DaemonStateStore.WatchEntry> requested,
         List<OperationObserver.BatchWatchItemResult> items
     ) {
-        int count = Math.min(requested.size(), items.size());
-        for (int i = 0; i < count; i++) {
-            DaemonStateStore.WatchEntry watch = requested.get(i);
-            OperationObserver.BatchWatchItemResult item = items.get(i);
+        if (requested.isEmpty() || items == null || items.isEmpty()) {
+            return;
+        }
+        Map<String, DaemonStateStore.WatchEntry> byRequestId = new LinkedHashMap<>();
+        Map<String, DaemonStateStore.WatchEntry> byOperationKey = new LinkedHashMap<>();
+        for (DaemonStateStore.WatchEntry w : requested) {
+            if (w.requestId() != null && !w.requestId().isBlank()) {
+                byRequestId.putIfAbsent(w.requestId(), w);
+            }
+            if (w.operationKey() != null && !w.operationKey().isBlank()) {
+                byOperationKey.putIfAbsent(w.operationKey(), w);
+            }
+        }
+        for (OperationObserver.BatchWatchItemResult item : items) {
+            if (item == null) {
+                continue;
+            }
+            DaemonStateStore.WatchEntry watch = null;
+            if (item.id() != null && !item.id().isBlank()) {
+                watch = byRequestId.get(item.id());
+            }
+            if (watch == null && item.operationKey() != null && !item.operationKey().isBlank()) {
+                watch = byOperationKey.get(item.operationKey());
+            }
+            if (watch == null) {
+                continue;
+            }
             long version = item.version() != null ? item.version() : watch.lastSeenVersion();
             if ("CHANGED".equals(item.status()) && item.operation() != null) {
                 handleObservedOperation(routeName, watch, item.operation(), version);
             } else if ("UNCHANGED".equals(item.status())) {
-                store.updateWatchProgress(watch.watchId(), item.id(), item.operationKey(), watch.target(), version, "ACTIVE");
+                store.updateWatchProgress(
+                    watch.watchId(),
+                    item.id() != null && !item.id().isBlank() ? item.id() : watch.requestId(),
+                    item.operationKey() != null && !item.operationKey().isBlank() ? item.operationKey() : watch.operationKey(),
+                    watch.target(),
+                    version,
+                    WatchState.ACTIVE
+                );
             }
         }
     }
@@ -288,17 +357,18 @@ public final class ResidentDaemon implements Closeable {
         String routeName,
         URI origin,
         String authHeader,
+        OperationObserver routeObserver,
         DaemonStateStore.WatchEntry watch,
         long waitMs
     ) {
         try {
             OperationObserver.ObservedOperation obs = watch.requestId() != null && !watch.requestId().isBlank()
-                ? observer.observeById(origin, authHeader, watch.requestId(), waitMs)
-                : observer.observeByKey(origin, authHeader, watch.operationKey(), waitMs);
+                ? routeObserver.observeById(origin, authHeader, watch.requestId(), waitMs)
+                : routeObserver.observeByKey(origin, authHeader, watch.operationKey(), waitMs);
             handleObservedOperation(routeName, watch, obs, watch.lastSeenVersion() + 1L);
         } catch (OperationObserver.OperationObserveException ex) {
             if (!ex.retryable() && ex.statusCode() != 404 && ex.statusCode() != 409) {
-                store.updateWatchProgress(watch.watchId(), watch.requestId(), watch.operationKey(), watch.target(), watch.lastSeenVersion(), "ABANDONED");
+                store.updateWatchProgress(watch.watchId(), watch.requestId(), watch.operationKey(), watch.target(), watch.lastSeenVersion(), WatchState.ABANDONED);
             }
         }
     }
@@ -310,7 +380,7 @@ public final class ResidentDaemon implements Closeable {
         long version
     ) {
         boolean isTerminal = terminalStates.isTerminalWire(obs.state());
-        String nextStatus = isTerminal && !"UNKNOWN".equalsIgnoreCase(obs.state()) ? "TERMINAL_RECORDED" : "ACTIVE";
+        WatchState nextStatus = isTerminal && !"UNKNOWN".equalsIgnoreCase(obs.state()) ? WatchState.TERMINAL_RECORDED : WatchState.ACTIVE;
         DaemonStateStore.WatchEntry updated = store.updateWatchProgress(
             watch.watchId(), obs.id(), obs.operationKey(), obs.targetId(), version, nextStatus
         );
@@ -363,20 +433,20 @@ public final class ResidentDaemon implements Closeable {
     }
 
     private void dispatchHostWakeIfDaemonOwned(DaemonStateStore.NoticeEntry notice) {
-        if ("claude-code".equals(notice.host())) {
-            store.reportWakeResult(notice.receipt(), "DEFERRED", "CLAUDE_NATIVE_HOOK_WAITING")
+        HostKind host = HostKind.requireWireValue(notice.host(), "Unsupported host");
+        switch (host) {
+            case CLAUDE_CODE -> store.reportWakeResult(notice.receipt(), WakeState.DEFERRED, "CLAUDE_NATIVE_HOOK_WAITING")
                 .ifPresent(this::recordLastWakeStatus);
-            return;
+            case CODEX -> drainPendingCodexWakes();
+            case ANTIGRAVITY -> {
+                // Pattern S1 Sidecar relay claims Antigravity wakes over local IPC via claim_wake.
+            }
         }
-        if ("codex".equals(notice.host())) {
-            drainPendingCodexWakes();
-        }
-        // For "antigravity", Pattern S1 Sidecar relay claims wakes over local IPC via claim_wake.
     }
 
     void drainPendingCodexWakes() {
         while (running.get()) {
-            Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake("codex", CODEX_LEASE_MS);
+            Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake(HostKind.CODEX, CODEX_LEASE_MS);
             if (claimed.isEmpty()) {
                 return;
             }
@@ -388,32 +458,33 @@ public final class ResidentDaemon implements Closeable {
     private void executeCodexWake(DaemonStateStore.NoticeEntry target) {
         CompletionWaker.WakeResult res;
         try {
-            res = waker.wake("codex", target.sessionId(), target.receipt(), null);
+            res = waker.wake(HostKind.CODEX, target.sessionId(), target.receipt(), null);
         } catch (Throwable err) {
             store.releaseWakeLease(target.receipt(), 500L, err.getClass().getSimpleName());
             throw err;
         }
-        if ("unknown".equals(res.state()) && target.wakeAttempts() < MAX_TRANSIENT_WAKE_ATTEMPTS) {
+        if (res.state() == WakeOutcome.UNKNOWN && target.wakeAttempts() < MAX_TRANSIENT_WAKE_ATTEMPTS) {
             store.releaseWakeLease(target.receipt(), CODEX_RETRY_DELAY_MS, res.reasonCode());
             return;
         }
-        String mapped = switch (res.state()) {
-            case "requested" -> "REQUESTED";
-            case "unavailable" -> "UNAVAILABLE";
-            default -> "FAILED";
+        WakeState mapped = switch (res.state()) {
+            case REQUESTED -> WakeState.REQUESTED;
+            case UNAVAILABLE -> WakeState.UNAVAILABLE;
+            case DEFERRED, UNKNOWN -> WakeState.FAILED;
         };
         store.reportWakeResult(target.receipt(), mapped, res.reasonCode())
             .ifPresent(this::recordLastWakeStatus);
     }
 
     private Map<String, Object> handleIpc(JsonNode req) {
-        String command = req.path("command").asString("");
+        String rawCommand = req.path("command").asString("");
         // Static-trust enforcement: reject dynamic origin, token, or executable overrides over local IPC.
         if (req.has("origin") || req.has("tokenFile") || req.has("tokenEnv") || req.has("cloudflared") || req.has("wakeExecutable")) {
             throw new IllegalArgumentException("Dynamic origin, token, or executable parameters are forbidden over local IPC");
         }
+        DaemonIpcCommand command = DaemonIpcCommand.requireWireValue(rawCommand);
         return switch (command) {
-            case "status" -> {
+            case STATUS -> {
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("ok", true);
                 out.put("pid", ProcessHandle.current().pid());
@@ -423,7 +494,7 @@ public final class ResidentDaemon implements Closeable {
                 out.put("sidecarRelayConnected", isSidecarRelayConnected());
                 yield out;
             }
-            case "register_watch" -> {
+            case REGISTER_WATCH -> {
                 String routeName = req.path("routeName").asString("default");
                 if (resolveStaticRoute(routeName) == null) {
                     throw new IllegalArgumentException("Unknown static watch route: " + routeName);
@@ -439,14 +510,14 @@ public final class ResidentDaemon implements Closeable {
                 signalPollLoop();
                 yield Map.of("ok", true, "watchId", watch.watchId(), "routeName", watch.routeName(), "status", watch.status());
             }
-            case "list_pending" -> {
+            case LIST_PENDING -> {
                 String host = req.path("host").asString("");
                 String sessionId = req.path("sessionId").asString("");
                 long afterSeq = req.path("afterSeq").asLong(0L);
                 List<DaemonStateStore.NoticeEntry> items = store.listPending(host, sessionId, afterSeq);
                 yield Map.of("ok", true, "currentSeq", store.currentSeq(), "pending", items);
             }
-            case "wait_next" -> {
+            case WAIT_NEXT -> {
                 String host = req.path("host").asString("");
                 String sessionId = req.path("sessionId").asString("");
                 long afterSeq = req.path("afterSeq").asLong(0L);
@@ -454,12 +525,12 @@ public final class ResidentDaemon implements Closeable {
                 List<DaemonStateStore.NoticeEntry> items = store.waitForPendingAfter(host, sessionId, afterSeq, timeoutMs);
                 yield Map.of("ok", true, "currentSeq", store.currentSeq(), "pending", items);
             }
-            case "has_active_watches" -> {
+            case HAS_ACTIVE_WATCHES -> {
                 String host = req.path("host").asString("");
                 String sessionId = req.path("sessionId").asString("");
                 yield Map.of("ok", true, "active", store.hasActiveWatchesForSession(host, sessionId));
             }
-            case "ack" -> {
+            case ACK -> {
                 DaemonStateStore.NoticeEntry acked = store.ack(
                     req.path("host").asString(""),
                     req.path("sessionId").asString(""),
@@ -468,15 +539,15 @@ public final class ResidentDaemon implements Closeable {
                 );
                 yield Map.of("ok", true, "receipt", acked.receipt(), "ackedAt", acked.ackedAt());
             }
-            case "claim_wake" -> {
-                String host = req.path("host").asString("");
-                if ("antigravity".equals(host)) {
+            case CLAIM_WAKE -> {
+                HostKind host = HostKind.requireWireValue(req.path("host").asString(""), "Unsupported host");
+                if (host == HostKind.ANTIGRAVITY) {
                     lastSidecarHeartbeat.set(clock.instant());
                 }
                 long leaseMs = req.path("leaseMs").asLong(8_000L);
                 long waitMs = Math.clamp(req.path("waitMs").asLong(0L), 0L, 25_000L);
                 Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake(host, leaseMs, waitMs);
-                if ("antigravity".equals(host)) {
+                if (host == HostKind.ANTIGRAVITY) {
                     lastSidecarHeartbeat.set(clock.instant());
                 }
                 if (claimed.isEmpty()) {
@@ -495,26 +566,26 @@ public final class ResidentDaemon implements Closeable {
                     "wakeAttempts", n.wakeAttempts()
                 );
             }
-            case "release_wake" -> {
+            case RELEASE_WAKE -> {
                 String receipt = req.path("receipt").asString("");
                 long retryAfterMs = req.path("retryAfterMs").asLong(1_000L);
                 String reason = req.path("reason").asString(null);
                 store.releaseWakeLease(receipt, retryAfterMs, reason);
                 yield Map.of("ok", true);
             }
-            case "report_wake" -> {
+            case REPORT_WAKE -> {
                 String receipt = req.path("receipt").asString("");
-                String state = req.path("wakeState").asString("");
+                WakeState state = WakeState.requireReportableWireValue(req.path("wakeState").asString(""));
                 String reason = req.path("reason").asString(null);
                 store.reportWakeResult(receipt, state, reason)
                     .ifPresent(this::recordLastWakeStatus);
                 yield Map.of("ok", true);
             }
-            case "sidecar_heartbeat" -> {
+            case SIDECAR_HEARTBEAT -> {
                 lastSidecarHeartbeat.set(clock.instant());
                 yield Map.of("ok", true, "sidecarRelayConnected", true);
             }
-            case "shutdown" -> {
+            case SHUTDOWN -> {
                 running.set(false);
                 store.beginShutdown();
                 signalPollLoop();
@@ -522,7 +593,6 @@ public final class ResidentDaemon implements Closeable {
                 scheduleAsyncShutdownClose();
                 yield Map.of("ok", true, "stopping", true, "pid", ProcessHandle.current().pid());
             }
-            default -> throw new IllegalArgumentException("Unknown IPC command: " + command);
         };
     }
 
@@ -551,13 +621,10 @@ public final class ResidentDaemon implements Closeable {
             record.put("host", entry.host());
             record.put("sessionId", entry.sessionId());
             record.put("requestId", entry.requestId());
-            String normalizedState = switch (entry.wakeState() != null ? entry.wakeState() : "") {
-                case "REQUESTED" -> "requested";
-                case "DEFERRED" -> "deferred";
-                case "UNAVAILABLE" -> "unavailable";
-                default -> "unknown";
-            };
-            record.put("state", normalizedState);
+            WakeOutcome normalizedState = WakeState.fromWireValue(entry.wakeState())
+                .map(WakeState::toWakeOutcome)
+                .orElse(WakeOutcome.UNKNOWN);
+            record.put("state", normalizedState.wireValue());
             if (entry.wakeReason() != null && !entry.wakeReason().isBlank()) {
                 record.put("reasonCode", entry.wakeReason());
             }
@@ -573,16 +640,12 @@ public final class ResidentDaemon implements Closeable {
             || (route.tokenEnv() != null && !route.tokenEnv().isBlank());
         if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
             try {
-                Path p = CompletionInbox.validateSafePath(route.tokenFile().trim());
-                fs.rejectSymlinkChain(p);
-                fs.rejectReparsePoint(p, false);
-                if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
-                    String raw = Files.readString(p, StandardCharsets.UTF_8).trim();
-                    if (!raw.isEmpty()) {
-                        return raw;
-                    }
+                Path p = fs.validateSafePath(route.tokenFile().trim());
+                String raw = fs.readBoundedUtf8File(p, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
+                if (!raw.isEmpty()) {
+                    return raw;
                 }
-            } catch (IOException | IllegalArgumentException | UncheckedIOException ex) {
+            } catch (IllegalArgumentException | UncheckedIOException ex) {
                 return null;
             }
         }
@@ -673,6 +736,12 @@ public final class ResidentDaemon implements Closeable {
             return;
         }
         closed = true;
+        try {
+            boolean stopped = watchLoopDone.await(2L, TimeUnit.SECONDS);
+            Objects.requireNonNull(Boolean.valueOf(stopped));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
         IOException first = null;
         try {
             ipcServer.close();

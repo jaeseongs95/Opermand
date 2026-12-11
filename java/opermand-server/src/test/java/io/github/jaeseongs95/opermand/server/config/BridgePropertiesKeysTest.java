@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.server.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
@@ -71,6 +73,21 @@ class BridgePropertiesKeysTest {
             "BRIDGE_MCP_TOKEN", "shared-collision-secret-1",
             "BRIDGE_VIEWER_TOKEN", "shared-collision-secret-1"
         ))).hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("SettingsKeys rejects duplicate JSON keys and trailing tokens in settings catalog")
+    void settingsKeysRejectsDuplicateKeysAndTrailingTokens() {
+        for (String badJson : java.util.List.of(
+            "{\"keyPrefix\":\"BRIDGE_\",\"keyPrefix\":\"OTHER_\"}",
+            "{\"defaults\":{\"BRIDGE_MCP_PORT\":\"39124\",\"BRIDGE_MCP_PORT\":\"9999\"}}",
+            "{\"removedKeys\":[{\"key\":\"A\",\"key\":\"B\",\"reason\":\"r\"}]}",
+            "{\"keyPrefix\":\"BRIDGE_\"} trailing"
+        )) {
+            assertThatThrownBy(() -> SettingsKeys.parse(new ByteArrayInputStream(badJson.getBytes(StandardCharsets.UTF_8))))
+                .as("invalid catalog JSON: %s", badJson)
+                .isInstanceOf(IllegalStateException.class);
+        }
     }
 
     private static BridgeProperties bind(Map<String, Object> env) {

@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,10 +47,28 @@ class JdbcCommandPolicyStoreTest {
 
     private final JdbcCommandPolicyStore store;
     private final JdbcTemplate jdbc;
+    private final CommandPolicyRowRepository policies;
+    private final PolicyRuleRowRepository rules;
+    private final PolicyNameRowRepository names;
+    private final JdbcAggregateOperations aggregates;
+    private final PolicyMapper mapper;
 
-    JdbcCommandPolicyStoreTest(JdbcCommandPolicyStore store, JdbcTemplate jdbc) {
+    JdbcCommandPolicyStoreTest(
+        JdbcCommandPolicyStore store,
+        JdbcTemplate jdbc,
+        CommandPolicyRowRepository policies,
+        PolicyRuleRowRepository rules,
+        PolicyNameRowRepository names,
+        JdbcAggregateOperations aggregates,
+        PolicyMapper mapper
+    ) {
         this.store = store;
         this.jdbc = jdbc;
+        this.policies = policies;
+        this.rules = rules;
+        this.names = names;
+        this.aggregates = aggregates;
+        this.mapper = mapper;
     }
 
     @Test
@@ -138,6 +157,29 @@ class JdbcCommandPolicyStoreTest {
         assertThat(store.targetPolicy(alphaId)).isEqualTo(new TargetPolicy(5L, new RuleLookup.Rule(alpha2)));
         assertThat(store.targetPolicy(betaId)).isEqualTo(new TargetPolicy(2L, new RuleLookup.Rule(beta2)));
         assertThat(store.current()).isEqualTo(new PolicySnapshot(5L, new CommandPolicyDocument(List.of(alpha2, beta2))));
+    }
+
+    @Test
+    @DisplayName("five-arg constructor without JdbcOperations persists and clears policy rows via JdbcAggregateOperations fallback")
+    void fiveArgConstructorReplacesPolicyViaAggregateInsertFallback() {
+        JdbcCommandPolicyStore fallbackStore = new JdbcCommandPolicyStore(policies, rules, names, aggregates, mapper);
+        TargetRule alpha = linuxRule("alpha", 'a', List.of("ls", "cat"), List.of("rm"));
+        TargetRule beta = windowsRule("beta", 'b', List.of("powershell.exe"));
+        CommandPolicyDocument document = new CommandPolicyDocument(List.of(alpha, beta));
+
+        PolicySnapshot saved = fallbackStore.replace(document, 0);
+        assertThat(saved).isEqualTo(new PolicySnapshot(1L, document));
+        assertThat(fallbackStore.current()).isEqualTo(new PolicySnapshot(1L, document));
+        assertThat(fallbackStore.targetPolicy(new TargetId("alpha"))).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(alpha)));
+        assertThat(fallbackStore.targetPolicy(new TargetId("beta"))).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(beta)));
+        assertThat(count("command_policy_rule")).isEqualTo(2);
+        assertThat(count("command_policy_name")).isEqualTo(4);
+
+        PolicySnapshot cleared = fallbackStore.replace(CommandPolicyDocument.empty(), 1L);
+        assertThat(cleared).isEqualTo(new PolicySnapshot(2L, CommandPolicyDocument.empty()));
+        assertThat(fallbackStore.current()).isEqualTo(new PolicySnapshot(2L, CommandPolicyDocument.empty()));
+        assertThat(count("command_policy_rule")).isZero();
+        assertThat(count("command_policy_name")).isZero();
     }
 
     @Test

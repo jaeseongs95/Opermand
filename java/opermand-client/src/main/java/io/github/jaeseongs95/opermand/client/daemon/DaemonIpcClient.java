@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -42,6 +43,12 @@ public final class DaemonIpcClient {
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.fs = Objects.requireNonNull(fs, "fs");
         this.readTimeoutBufferMs = Math.clamp(readTimeoutBufferMs, 50L, 30_000L);
+    }
+
+    /** Sends a typed authenticated IPC command to the running daemon; returns empty if no daemon is reachable. */
+    public Optional<JsonNode> send(DaemonIpcCommand command, Map<String, Object> fields) {
+        Objects.requireNonNull(command, "command");
+        return send(command.wireValue(), fields);
     }
 
     /** Sends an authenticated IPC command to the running daemon; returns empty if no daemon is reachable. */

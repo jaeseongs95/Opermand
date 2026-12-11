@@ -7,6 +7,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
@@ -97,13 +98,14 @@ public class UiTicketSigner {
             return false;
         }
         long expEpoch;
+        Instant expiresAt;
         try {
             expEpoch = Long.parseLong(ticket.substring(0, dot));
-        } catch (NumberFormatException ex) {
+            expiresAt = Instant.ofEpochSecond(expEpoch);
+        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
             return false;
         }
         Instant now = clock.instant();
-        Instant expiresAt = Instant.ofEpochSecond(expEpoch);
         if (!expiresAt.isAfter(now)) {
             return false;
         }
@@ -121,17 +123,34 @@ public class UiTicketSigner {
     }
 
     /** Signs a scoped UI card capability token for MCP Apps ({@code show-*} / {@code ui-*}). */
-    public String signCardTicket(String scope, String subjectId, Duration ttl) {
+    public String signCardTicket(CardTicketScope scope, String subjectId, Duration ttl) {
         Objects.requireNonNull(scope, "scope");
         Objects.requireNonNull(subjectId, "subjectId");
         Objects.requireNonNull(ttl, "ttl");
         long expEpoch = clock.instant().plus(ttl).getEpochSecond();
-        String sig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expEpoch);
+        String sig = hmacHex("ui:" + scope.wireValue() + ":" + subjectId + ":" + expEpoch);
         return expEpoch + "." + sig;
     }
 
     /** Verifies a scoped UI card capability token. */
-    public boolean verifyCardTicket(String ticket, String scope, String subjectId) {
+    public boolean verifyCardTicket(String ticket, CardTicketScope scope, String subjectId) {
+        Objects.requireNonNull(scope, "scope");
+        if (!isValidUnexpiredShape(ticket, 43)) {
+            return false;
+        }
+        int dot = ticket.indexOf('.');
+        String expPart = ticket.substring(0, dot);
+        String presentedSig = ticket.substring(dot + 1);
+        String expectedSig = hmacHex("ui:" + scope.wireValue() + ":" + subjectId + ":" + expPart);
+        return MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /** Performs fast syntax and expiry pre-validation on a download ticket before any DB or file I/O. */
+    public boolean isValidUnexpiredDownloadTicketFormat(String ticket) {
+        return isValidUnexpiredShape(ticket, 43);
+    }
+
+    private boolean isValidUnexpiredShape(String ticket, int expectedSigLength) {
         if (ticket == null || ticket.isBlank()) {
             return false;
         }
@@ -139,18 +158,28 @@ public class UiTicketSigner {
         if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
             return false;
         }
-        long expEpoch;
+        Instant expiresAt;
         try {
-            expEpoch = Long.parseLong(ticket.substring(0, dot));
-        } catch (NumberFormatException ex) {
+            long expEpoch = Long.parseLong(ticket.substring(0, dot));
+            expiresAt = Instant.ofEpochSecond(expEpoch);
+        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
             return false;
         }
-        if (!Instant.ofEpochSecond(expEpoch).isAfter(clock.instant())) {
+        if (!expiresAt.isAfter(clock.instant())) {
             return false;
         }
-        String presentedSig = ticket.substring(dot + 1);
-        String expectedSig = hmacHex("ui:" + scope + ":" + subjectId + ":" + expEpoch);
-        return MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII));
+        String sig = ticket.substring(dot + 1);
+        if (sig.length() != expectedSigLength) {
+            return false;
+        }
+        for (int i = 0; i < sig.length(); i++) {
+            char c = sig.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String hmacHex(String message) {

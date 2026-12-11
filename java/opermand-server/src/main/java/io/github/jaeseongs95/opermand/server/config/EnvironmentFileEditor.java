@@ -30,6 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MutablePropertySources;
@@ -38,10 +39,10 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.PropertySourcesPropertyResolver;
 import org.springframework.http.HttpStatus;
 import tools.jackson.core.JacksonException;
-import tools.jackson.core.JsonParser;
-import tools.jackson.core.JsonToken;
-import tools.jackson.core.ObjectReadContext;
-import tools.jackson.core.json.JsonFactory;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -51,7 +52,12 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRefusalReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
+import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthPolicyPersistencePort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
@@ -60,7 +66,7 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
  * atomic file replacement, {@link StartupFailureGuard} rollback markers, and {@link RestartRequester} integration
  *.
  */
-public class EnvironmentFileEditor implements EnvironmentEditorPort {
+public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicyPersistencePort {
 
     private static final Logger LOG = LoggerFactory.getLogger(EnvironmentFileEditor.class);
     static final Set<String> SECRET_KEYS = Set.of(
@@ -73,28 +79,13 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         "BRIDGE_OIDC_CLIENT_SECRET"
     );
 
-    static final Set<String> EDITABLE_KEYS = Set.of(
-        "BRIDGE_DISPLAY_NAME",
-        "BRIDGE_TARGET_DISPLAY_NAME",
-        "BRIDGE_UI_ENABLED",
-        "BRIDGE_UI_TOOL_PREFIX",
-        "BRIDGE_HOST_KEY_MODE",
-        "BRIDGE_STEP_UP_WINDOW_SECONDS",
-        "BRIDGE_ADMIN_SESSION_IDLE_SECONDS",
-        "BRIDGE_ADMIN_SESSION_MAX_SECONDS",
-        "BRIDGE_TRANSFER_MAX_BYTES",
-        "BRIDGE_TRANSFER_BUDGET_BYTES",
-        "BRIDGE_REQUEST_CAPACITY",
-        "BRIDGE_QUEUE_CAPACITY",
-        "BRIDGE_MAX_CONCURRENCY",
-        "BRIDGE_UPLOAD_SOURCE_HOSTS",
-        "BRIDGE_DEFAULT_TARGET",
-        "BRIDGE_SOURCE_URL"
-    );
+    static final Set<String> EDITABLE_KEYS = EditableEnvKey.allKeys();
 
     static final int MAX_ENV_FILE_BYTES = 262_144;
     private static final int MAX_VALUE_BYTES = 8192;
-    private static final JsonFactory JSON = new JsonFactory();
+    private static final Set<String> SAVE_REQUEST_KEYS = Set.of("expectedRevision", "acknowledged", "changes");
+    private static final Set<String> RESTART_REQUEST_KEYS = Set.of("expectedRevision", "acknowledged");
+    private static final SystemdEnvCodec ENV_CODEC = new SystemdEnvCodec();
 
     /** Atomic file replacement seam for deterministic write-failure testing. */
     @FunctionalInterface
@@ -113,9 +104,16 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     private final Environment springEnvironment;
     private final boolean managedOverrideMode;
     private final FileReplacer fileReplacer;
+    private final JsonMapper jsonMapper;
     private final SecureRandom secureRandom = new SecureRandom();
     private final byte[] revisionHmacKey = randomKey32(secureRandom);
     private final Object envLock = new Object();
+    private volatile OAuthServerSettings.RuntimePolicyHolder oauthPolicyHolder;
+
+    @Autowired(required = false)
+    public void setOAuthPolicyHolder(OAuthServerSettings.RuntimePolicyHolder holder) {
+        this.oauthPolicyHolder = holder;
+    }
 
     public EnvironmentFileEditor(
         Path envFile,
@@ -138,7 +136,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             messages,
             null,
             false,
-            EnvironmentFileEditor::atomicMove
+            EnvironmentFileEditor::atomicMove,
+            null
         );
     }
 
@@ -165,7 +164,37 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             messages,
             springEnvironment,
             managedOverrideMode,
-            EnvironmentFileEditor::atomicMove
+            EnvironmentFileEditor::atomicMove,
+            null
+        );
+    }
+
+    public EnvironmentFileEditor(
+        Path envFile,
+        Path backupDir,
+        SettingsKeys settingsKeys,
+        PrivateStorages privateStorages,
+        StartupFailureGuard startupFailureGuard,
+        RestartRequester restartRequester,
+        Clock clock,
+        PortalMessages messages,
+        Environment springEnvironment,
+        boolean managedOverrideMode,
+        JsonMapper jsonMapper
+    ) {
+        this(
+            envFile,
+            backupDir,
+            settingsKeys,
+            privateStorages,
+            startupFailureGuard,
+            restartRequester,
+            clock,
+            messages,
+            springEnvironment,
+            managedOverrideMode,
+            EnvironmentFileEditor::atomicMove,
+            jsonMapper
         );
     }
 
@@ -191,7 +220,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             messages,
             null,
             false,
-            fileReplacer
+            fileReplacer,
+            null
         );
     }
 
@@ -206,7 +236,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         PortalMessages messages,
         Environment springEnvironment,
         boolean managedOverrideMode,
-        FileReplacer fileReplacer
+        FileReplacer fileReplacer,
+        JsonMapper jsonMapper
     ) {
         this.envFile = Objects.requireNonNull(envFile, "envFile").toAbsolutePath().normalize();
         this.backupDir = Objects.requireNonNull(backupDir, "backupDir").toAbsolutePath().normalize();
@@ -219,6 +250,15 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         this.springEnvironment = springEnvironment;
         this.managedOverrideMode = managedOverrideMode;
         this.fileReplacer = Objects.requireNonNull(fileReplacer, "fileReplacer");
+        this.jsonMapper = strictJsonMapper(jsonMapper);
+    }
+
+    private static JsonMapper strictJsonMapper(JsonMapper base) {
+        JsonMapper.Builder builder = (base != null ? base : JsonMapper.shared()).rebuild();
+        return builder
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
     }
 
     @Override
@@ -278,10 +318,20 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
 
             byte[] nextBytes = formatEnv(updated).getBytes(StandardCharsets.UTF_8);
             Path backupFile = writeOwnerOnlyBackup(currentBytes, currentRevision);
+            boolean wroteNewPending = false;
             if (!startupFailureGuard.hasPending()) {
                 startupFailureGuard.writePending(envFile, backupFile);
+                wroteNewPending = true;
             }
-            writeEnvAtomically(nextBytes);
+            try {
+                writeEnvAtomically(nextBytes);
+            } catch (RuntimeException ex) {
+                if (wroteNewPending) {
+                    startupFailureGuard.clearPendingOnHealthyStartup();
+                }
+                throw ex;
+            }
+            syncOAuthPolicyIfChanged(req.changes().keySet(), updated);
             String newRevision = revisionMacHex(nextBytes);
             return new EnvironmentMutationView(
                 true,
@@ -362,47 +412,81 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         if (containsDisallowedPlaceholder(value)) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
-        switch (key) {
-            case "BRIDGE_UI_ENABLED" -> {
+        EditableEnvKey editableKey = EditableEnvKey.fromKey(key);
+        if (editableKey == null) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "ENV_KEY_READ_ONLY");
+        }
+        switch (editableKey) {
+            case BRIDGE_UI_ENABLED -> {
                 if (!"true".equals(value) && !"false".equals(value)) {
                     throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
                 }
             }
-            case "BRIDGE_HOST_KEY_MODE" -> {
+            case BRIDGE_HOST_KEY_MODE -> {
                 String lower = value.toLowerCase(Locale.ROOT);
                 if (!"strict".equals(lower) && !"tofu".equals(lower)) {
                     throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
                 }
             }
-            case "BRIDGE_REQUEST_CAPACITY", "BRIDGE_QUEUE_CAPACITY", "BRIDGE_MAX_CONCURRENCY" -> {
+            case BRIDGE_REQUEST_CAPACITY, BRIDGE_QUEUE_CAPACITY, BRIDGE_MAX_CONCURRENCY -> {
                 if (!value.isEmpty()) {
-                    parsePositiveLong(value);
+                    parseBoundedLong(value, 1L, Integer.MAX_VALUE);
                 }
             }
-            case "BRIDGE_STEP_UP_WINDOW_SECONDS" -> {
+            case BRIDGE_STEP_UP_WINDOW_SECONDS -> {
                 if (!value.isEmpty()) {
-                    try {
-                        long seconds = Long.parseLong(value);
-                        if (seconds < 0 || seconds > 86_400L) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                    } catch (NumberFormatException ex) {
-                        throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                    }
+                    parseBoundedLong(value, 0L, 86_400L);
                 }
             }
-            case "BRIDGE_ADMIN_SESSION_IDLE_SECONDS", "BRIDGE_ADMIN_SESSION_MAX_SECONDS" -> {
+            case BRIDGE_ADMIN_SESSION_IDLE_SECONDS, BRIDGE_ADMIN_SESSION_MAX_SECONDS -> {
                 if (!value.isEmpty()) {
                     parseBoundedLong(value, 900L, 2_592_000L);
                 }
             }
-            case "BRIDGE_TRANSFER_MAX_BYTES", "BRIDGE_TRANSFER_BUDGET_BYTES" -> parsePositiveLong(value);
-            case "BRIDGE_SOURCE_URL" -> {
+            case BRIDGE_TRANSFER_MAX_BYTES -> parseBoundedLong(value, 1L, ArtifactLimits.MAX_FILE_BYTES);
+            case BRIDGE_TRANSFER_BUDGET_BYTES -> parsePositiveLong(value);
+            case BRIDGE_SOURCE_URL -> {
                 if (!value.isEmpty() && !value.startsWith("https://")) {
                     throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
                 }
             }
-            default -> {
+            case BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_ACCESS_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_ACCESS_TOKEN_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_REFRESH_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_REFRESH_TOKEN_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_AUTH_CODE_TTL_SECONDS, OAuthRuntimePolicy.MAX_AUTH_CODE_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_HANDOFF_TTL_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_HANDOFF_TTL_SECONDS, OAuthRuntimePolicy.MAX_HANDOFF_TTL_SECONDS);
+                }
+            }
+            case BRIDGE_OAUTH_DCR_ENABLED -> {
+                if (!"true".equals(value) && !"false".equals(value)) {
+                    throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                }
+            }
+            case BRIDGE_OAUTH_DCR_MAX_CLIENTS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_DCR_MAX_CLIENTS, OAuthRuntimePolicy.MAX_DCR_MAX_CLIENTS);
+                }
+            }
+            case BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS -> {
+                if (!value.isEmpty()) {
+                    parseBoundedLong(value, OAuthRuntimePolicy.MIN_PRUNE_RETENTION_SECONDS, OAuthRuntimePolicy.MAX_PRUNE_RETENTION_SECONDS);
+                }
+            }
+            case BRIDGE_DISPLAY_NAME, BRIDGE_TARGET_DISPLAY_NAME, BRIDGE_UI_TOOL_PREFIX,
+                BRIDGE_UPLOAD_SOURCE_HOSTS, BRIDGE_DEFAULT_TARGET -> {
             }
         }
     }
@@ -415,7 +499,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         PropertyResolver baseEnvironment = managedOverrideMode ? runtimeBaseResolver() : null;
         String maxRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_MAX_BYTES", baseEnvironment);
         String budgetRaw = effectiveCombinationValue(env, "BRIDGE_TRANSFER_BUDGET_BYTES", baseEnvironment);
-        long max = parsePositiveLong(maxRaw);
+        long max = parseBoundedLong(maxRaw, 1L, ArtifactLimits.MAX_FILE_BYTES);
         long budget = parsePositiveLong(budgetRaw);
         if (max > budget) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
@@ -428,6 +512,93 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             if (idleSeconds > maxSeconds) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
             }
+        }
+        String oauthAccessRaw = effectiveCombinationValue(env, "BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", baseEnvironment);
+        String oauthRefreshRaw = effectiveCombinationValue(env, "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", baseEnvironment);
+        if (oauthAccessRaw != null && !oauthAccessRaw.isEmpty() && oauthRefreshRaw != null && !oauthRefreshRaw.isEmpty()) {
+            long accessSeconds = parseBoundedLong(oauthAccessRaw, OAuthRuntimePolicy.MIN_ACCESS_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_ACCESS_TOKEN_TTL_SECONDS);
+            long refreshSeconds = parseBoundedLong(oauthRefreshRaw, OAuthRuntimePolicy.MIN_REFRESH_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_REFRESH_TOKEN_TTL_SECONDS);
+            if (accessSeconds > refreshSeconds) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            }
+        }
+    }
+
+    @Override
+    public boolean persistPolicy(OAuthRuntimePolicy policy) {
+        Objects.requireNonNull(policy, "policy");
+        synchronized (envLock) {
+            byte[] currentBytes = readCurrentBytes();
+            String currentRevision = revisionMacHex(currentBytes);
+            Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
+            if (managedOverrideMode) {
+                updated.keySet().retainAll(EDITABLE_KEYS);
+            }
+            updated.put("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", Long.toString(policy.accessTokenTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", Long.toString(policy.refreshTokenTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS", Long.toString(policy.authCodeTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_HANDOFF_TTL_SECONDS", Long.toString(policy.handoffTtl().toSeconds()));
+            updated.put("BRIDGE_OAUTH_DCR_ENABLED", Boolean.toString(policy.dcrEnabled()));
+            updated.put("BRIDGE_OAUTH_DCR_MAX_CLIENTS", Integer.toString(policy.dcrMaxClients()));
+            updated.put("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", Long.toString(policy.pruneRetention().toSeconds()));
+            validateEffectiveCombination(updated);
+            byte[] nextBytes = formatEnv(updated).getBytes(StandardCharsets.UTF_8);
+            Path backupFile = writeOwnerOnlyBackup(currentBytes, currentRevision);
+            boolean wroteNewPending = false;
+            if (!startupFailureGuard.hasPending()) {
+                startupFailureGuard.writePending(envFile, backupFile);
+                wroteNewPending = true;
+            }
+            try {
+                writeEnvAtomically(nextBytes);
+            } catch (RuntimeException ex) {
+                if (wroteNewPending) {
+                    startupFailureGuard.clearPendingOnHealthyStartup();
+                }
+                throw ex;
+            }
+            return true;
+        }
+    }
+
+    private void syncOAuthPolicyIfChanged(Set<String> changedKeys, Map<String, String> updated) {
+        OAuthServerSettings.RuntimePolicyHolder holder = this.oauthPolicyHolder;
+        if (holder == null) {
+            return;
+        }
+        boolean touched = changedKeys.stream().anyMatch(k -> k.startsWith("BRIDGE_OAUTH_"));
+        if (!touched) {
+            return;
+        }
+        PropertyResolver baseEnvironment = managedOverrideMode ? runtimeBaseResolver() : null;
+        OAuthRuntimePolicy cur = holder.current();
+        long access = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", baseEnvironment), cur.accessTokenTtl().toSeconds());
+        long refresh = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", baseEnvironment), cur.refreshTokenTtl().toSeconds());
+        long authCode = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS", baseEnvironment), cur.authCodeTtl().toSeconds());
+        long handoff = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_HANDOFF_TTL_SECONDS", baseEnvironment), cur.handoffTtl().toSeconds());
+        String dcrEnabledRaw = effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_ENABLED", baseEnvironment);
+        boolean dcrEnabled = (dcrEnabledRaw == null || dcrEnabledRaw.isEmpty()) ? cur.dcrEnabled() : Boolean.parseBoolean(dcrEnabledRaw);
+        int dcrMax = (int) parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_MAX_CLIENTS", baseEnvironment), cur.dcrMaxClients());
+        long prune = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", baseEnvironment), cur.pruneRetention().toSeconds());
+        holder.update(new OAuthRuntimePolicy(
+            java.time.Duration.ofSeconds(access),
+            java.time.Duration.ofSeconds(refresh),
+            java.time.Duration.ofSeconds(authCode),
+            java.time.Duration.ofSeconds(handoff),
+            dcrEnabled,
+            dcrMax,
+            java.time.Duration.ofSeconds(prune)
+        ));
+    }
+
+    private static long parseLongOr(String raw, long fallback) {
+        if (raw == null || raw.isEmpty()) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ex) {
+            return fallback;
         }
     }
 
@@ -484,38 +655,17 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     }
 
     private byte[] readCurrentBytes() {
-        if (!Files.exists(envFile, LinkOption.NOFOLLOW_LINKS)) {
-            return new byte[0];
-        }
-        if (Files.isSymbolicLink(envFile) || !Files.isRegularFile(envFile, LinkOption.NOFOLLOW_LINKS)) {
-            throw new UncheckedIOException(new IOException("Environment file must be a regular non-symlink file"));
-        }
         try {
-            privateStorages.requireOwnerOnlyFile(envFile);
-            try (FileChannel channel = FileChannel.open(envFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-                if (channel.size() > MAX_ENV_FILE_BYTES) {
-                    throw new IOException("Environment file exceeds maximum size of " + MAX_ENV_FILE_BYTES + " bytes");
-                }
-                ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(channel.size(), MAX_ENV_FILE_BYTES));
-                byte[] buf = new byte[4096];
-                ByteBuffer bb = ByteBuffer.wrap(buf);
-                int total = 0;
-                while (true) {
-                    bb.clear();
-                    int read = channel.read(bb);
-                    if (read < 0) {
-                        break;
-                    }
-                    total += read;
-                    if (total > MAX_ENV_FILE_BYTES) {
-                        throw new IOException("Environment file exceeds maximum size of " + MAX_ENV_FILE_BYTES + " bytes");
-                    }
-                    out.write(buf, 0, read);
-                }
-                return out.toByteArray();
+            PrivateFileVault vault = new PrivateFileVault(privateStorages);
+            PrivateFileVault.requireNoLinkOrReparseInChain(envFile);
+            if (!Files.exists(envFile, LinkOption.NOFOLLOW_LINKS)) {
+                return new byte[0];
             }
+            vault.requireRegularNonLink(envFile);
+            privateStorages.requireOwnerOnlyFile(envFile);
+            return vault.readBoundedRegularFile(envFile, MAX_ENV_FILE_BYTES);
         } catch (UnsafeStorageException ex) {
-            throw new UncheckedIOException(new IOException("Environment file permissions must be owner-only", ex));
+            throw new UncheckedIOException(new IOException("Environment file permissions or link chain unsafe", ex));
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed to read environment file", ex);
         }
@@ -523,12 +673,14 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
 
     private Path writeOwnerOnlyBackup(byte[] originalBytes, String revision) {
         try {
+            PrivateFileVault vault = new PrivateFileVault(privateStorages);
+            vault.requireDirectoryNonLink(backupDir);
             privateStorages.createFolder(backupDir);
             String shortRev = revision.length() >= 12 ? revision.substring(0, 12) : revision;
             String baseName = "backup-" + clock.instant().toEpochMilli() + "-" + shortRev;
             Path backupFile = backupDir.resolve(baseName + ".env");
             int suffix = 0;
-            while (Files.exists(backupFile)) {
+            while (Files.exists(backupFile, LinkOption.NOFOLLOW_LINKS)) {
                 suffix++;
                 backupFile = backupDir.resolve(baseName + "-" + suffix + ".env");
             }
@@ -540,8 +692,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
                 channel.force(true);
             }
             return backupFile;
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to create environment backup", ex);
+        } catch (IOException | UnsafeStorageException ex) {
+            throw new UncheckedIOException("Failed to create environment backup", new IOException(ex.getMessage(), ex));
         }
     }
 
@@ -550,9 +702,12 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
         Path tempFile = parent.resolve(envFile.getFileName() + ".tmp-" + randomHex16());
         boolean moved = false;
         try {
+            PrivateFileVault vault = new PrivateFileVault(privateStorages);
+            vault.requireDirectoryNonLink(parent);
             privateStorages.createFolder(parent);
-            if (Files.isSymbolicLink(envFile)) {
-                throw new IOException("Environment file must not be a symbolic link");
+            PrivateFileVault.requireNoLinkOrReparseInChain(envFile);
+            if (Files.exists(envFile, LinkOption.NOFOLLOW_LINKS)) {
+                vault.requireRegularNonLink(envFile);
             }
             try (FileChannel channel = privateStorages.open(
                 tempFile,
@@ -563,8 +718,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
             }
             fileReplacer.replace(tempFile, envFile);
             moved = true;
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to write environment file atomically", ex);
+        } catch (IOException | UnsafeStorageException ex) {
+            throw new UncheckedIOException("Failed to write environment file atomically", new IOException(ex.getMessage(), ex));
         } finally {
             if (!moved) {
                 try {
@@ -592,162 +747,83 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort {
     }
 
     static Map<String, String> parseEnv(String text) {
-        Map<String, String> map = new LinkedHashMap<>();
-        String[] lines = text.split("\\r?\\n");
-        for (String line : lines) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                continue;
-            }
-            if (trimmed.startsWith("export ")) {
-                trimmed = trimmed.substring("export ".length()).trim();
-            }
-            int eq = trimmed.indexOf('=');
-            if (eq <= 0) {
-                continue;
-            }
-            String key = trimmed.substring(0, eq).trim();
-            String value = unquote(trimmed.substring(eq + 1).trim());
-            map.put(key, value);
-        }
-        return map;
-    }
-
-    private static String unquote(String raw) {
-        if (raw.length() >= 2) {
-            char first = raw.charAt(0);
-            char last = raw.charAt(raw.length() - 1);
-            if (first == '\'' && last == '\'') {
-                return raw.substring(1, raw.length() - 1).replace("'\\''", "'");
-            }
-            if (first == '"' && last == '"') {
-                return raw.substring(1, raw.length() - 1);
-            }
-        }
-        return raw;
+        return ENV_CODEC.parse(text, false);
     }
 
     static String formatEnv(Map<String, String> entries) {
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, String> entry : entries.entrySet()) {
-            sb.append(entry.getKey()).append('=').append(formatEnvValue(entry.getValue())).append('\n');
-        }
-        return sb.toString();
-    }
-
-    private static String formatEnvValue(String value) {
-        if (value.isEmpty()) {
-            return "";
-        }
-        boolean needsQuotes = false;
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (Character.isWhitespace(c) || c == '#' || c == '"' || c == '\'' || c == '\\') {
-                needsQuotes = true;
-                break;
-            }
-        }
-        if (!needsQuotes) {
-            return value;
-        }
-        return "'" + value.replace("'", "'\\''") + "'";
+        return ENV_CODEC.format(entries);
     }
 
     private SaveRequest parseSaveRequest(String rawJsonBody) {
-        if (rawJsonBody == null || rawJsonBody.isBlank()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-        }
-        String expectedRevision = null;
-        Boolean acknowledged = null;
-        Map<String, String> changes = null;
-        try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), rawJsonBody)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-            }
-            while (parser.nextToken() != JsonToken.END_OBJECT) {
-                String field = parser.currentName();
-                JsonToken token = parser.nextToken();
-                switch (field) {
-                    case "expectedRevision" -> {
-                        if (token != JsonToken.VALUE_STRING) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        expectedRevision = parser.getString();
-                    }
-                    case "acknowledged" -> {
-                        if (token != JsonToken.VALUE_TRUE && token != JsonToken.VALUE_FALSE) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        acknowledged = token == JsonToken.VALUE_TRUE;
-                    }
-                    case "changes" -> changes = parseChangesObject(parser, token);
-                    default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                }
-            }
-        } catch (JacksonException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-        }
-        if (expectedRevision == null || acknowledged == null || changes == null) {
+        JsonNode root = parseRootObject(rawJsonBody);
+        requireExactKeys(root, SAVE_REQUEST_KEYS);
+        String expectedRevision = requireStringField(root, "expectedRevision");
+        boolean acknowledged = requireBooleanField(root, "acknowledged");
+        JsonNode changesNode = root.get("changes");
+        if (!changesNode.isObject()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
-        return new SaveRequest(expectedRevision, acknowledged, changes);
-    }
-
-    private static Map<String, String> parseChangesObject(JsonParser parser, JsonToken start) {
-        if (start != JsonToken.START_OBJECT) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-        }
-        Map<String, String> map = new LinkedHashMap<>();
-        while (parser.nextToken() != JsonToken.END_OBJECT) {
-            String key = parser.currentName();
-            JsonToken valToken = parser.nextToken();
-            if (valToken == JsonToken.VALUE_NULL) {
-                map.put(key, null);
-            } else if (valToken == JsonToken.VALUE_STRING) {
-                map.put(key, parser.getString());
+        Map<String, String> changes = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonNode> entry : changesNode.properties()) {
+            JsonNode value = entry.getValue();
+            if (value.isNull()) {
+                changes.put(entry.getKey(), null);
+            } else if (value.isString()) {
+                changes.put(entry.getKey(), value.asString());
             } else {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
             }
         }
-        return map;
+        return new SaveRequest(expectedRevision, acknowledged, changes);
     }
 
     private RestartRequest parseRestartRequest(String rawJsonBody) {
+        JsonNode root = parseRootObject(rawJsonBody);
+        requireExactKeys(root, RESTART_REQUEST_KEYS);
+        return new RestartRequest(requireStringField(root, "expectedRevision"), requireBooleanField(root, "acknowledged"));
+    }
+
+    private JsonNode parseRootObject(String rawJsonBody) {
         if (rawJsonBody == null || rawJsonBody.isBlank()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
         }
-        String expectedRevision = null;
-        Boolean acknowledged = null;
-        try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), rawJsonBody)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
-            }
-            while (parser.nextToken() != JsonToken.END_OBJECT) {
-                String field = parser.currentName();
-                JsonToken token = parser.nextToken();
-                switch (field) {
-                    case "expectedRevision" -> {
-                        if (token != JsonToken.VALUE_STRING) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        expectedRevision = parser.getString();
-                    }
-                    case "acknowledged" -> {
-                        if (token != JsonToken.VALUE_TRUE && token != JsonToken.VALUE_FALSE) {
-                            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                        }
-                        acknowledged = token == JsonToken.VALUE_TRUE;
-                    }
-                    default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
-                }
-            }
+        JsonNode root;
+        try {
+            root = jsonMapper.readTree(rawJsonBody);
         } catch (JacksonException ex) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
         }
-        if (expectedRevision == null || acknowledged == null) {
+        if (root == null || !root.isObject()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        return root;
+    }
+
+    private static void requireExactKeys(JsonNode root, Set<String> expectedKeys) {
+        if (root.size() != expectedKeys.size()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
-        return new RestartRequest(expectedRevision, acknowledged);
+        for (String key : expectedKeys) {
+            if (!root.has(key)) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            }
+        }
+    }
+
+    private static String requireStringField(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (!node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        return node.asString();
+    }
+
+    private static boolean requireBooleanField(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (!node.isBoolean()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
+        return node.booleanValue();
     }
 
     private String revisionMacHex(byte[] bytes) {

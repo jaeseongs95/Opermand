@@ -1,7 +1,7 @@
 {
   "name": "files",
   "description": "Use a staged UUID from opermand-client upload: stat reads metadata; copy retains it; move consumes it after confirmed publication; remove deletes staged bytes only. Every action requires a stable operationKey; copy/move also require target, expectedTargetRevision and remotePath (optional overwrite defaults true, elevate defaults false; both are rejected on stat/remove). Configured native hooks automatically watch copy/move requests; otherwise observe data.request.id (pending/queued is not publication). If request is null, inspect file.operations on the same UUID. Policy and SSH permissions apply; no PC or internal staging paths are exposed.",
-  "descriptionSha256": "6eeea5498049e403ddd7f049c07bcc56889dec86ef5d7d31d786a93c631baa35",
+  "descriptionSha256": "aa59247a3e85ee48d11288cb718c40153ebda65c7964e9f1a45105342640c864",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

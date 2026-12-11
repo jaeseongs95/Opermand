@@ -3,9 +3,13 @@ package io.github.jaeseongs95.opermand.store.storage;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -80,5 +84,63 @@ class PrivateStorageProtectionTest {
         });
         assertThat(base.resolve("artifacts")).doesNotExist();
         assertThat(base.resolve("outputs")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("refuses linked data directory (NTFS junction on Windows, symlink on POSIX) with zero directories created inside external target")
+    void linkedDataDirectoryIsRejectedWithoutCreatingSubdirectories(@TempDir Path base) throws Exception {
+        Path externalTarget = Files.createDirectories(base.resolve("external-target"));
+        Path linkedDataDir = createDirectoryLink(base.resolve("linked-data"), externalTarget);
+        try {
+            StorageRoots roots = new StorageRoots(linkedDataDir.resolve("artifacts"), linkedDataDir.resolve("outputs"));
+            PrivateStorageProtection protection = new PrivateStorageProtection(roots, TestStorage.rules());
+
+            assertThat(protection.check()).isInstanceOfSatisfying(ProtectionCheck.Unprotected.class, unprotected -> {
+                assertThat(unprotected.area()).isEqualTo(StorageArea.ARTIFACTS);
+                assertThat(unprotected.cause()).isInstanceOf(UnsafeStorageException.class);
+            });
+            assertThat(Files.exists(externalTarget.resolve("artifacts"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+            assertThat(Files.exists(externalTarget.resolve("outputs"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+            assertThat(Files.exists(externalTarget.resolve("attachments"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+            assertThat(Files.exists(externalTarget.resolve("keyring"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(linkedDataDir);
+        }
+    }
+
+    @Test
+    @DisplayName("refuses linked area folder before creating any sibling area folders")
+    void linkedAreaFolderIsRejectedBeforeCreatingEarlierAreas(@TempDir Path base) throws Exception {
+        Path externalOutputs = Files.createDirectories(base.resolve("external-outputs"));
+        Path dataDir = Files.createDirectories(base.resolve("data"));
+        Path linkedOutputs = createDirectoryLink(dataDir.resolve("outputs"), externalOutputs);
+        try {
+            StorageRoots roots = new StorageRoots(dataDir.resolve("artifacts"), linkedOutputs);
+            PrivateStorageProtection protection = new PrivateStorageProtection(roots, TestStorage.rules());
+
+            assertThat(protection.check()).isInstanceOfSatisfying(ProtectionCheck.Unprotected.class, unprotected -> {
+                assertThat(unprotected.area()).isEqualTo(StorageArea.OUTPUTS);
+                assertThat(unprotected.cause()).isInstanceOf(UnsafeStorageException.class);
+            });
+            assertThat(Files.exists(dataDir.resolve("artifacts"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+            assertThat(Files.exists(dataDir.resolve("attachments"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+            assertThat(Files.exists(dataDir.resolve("keyring"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(linkedOutputs);
+        }
+    }
+
+    private static Path createDirectoryLink(Path link, Path target) throws Exception {
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
+        } else {
+            Files.createSymbolicLink(link, target);
+        }
+        return link;
     }
 }

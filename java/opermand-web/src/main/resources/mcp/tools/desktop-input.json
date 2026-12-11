@@ -1,7 +1,7 @@
 {
   "name": "desktop-input",
   "description": "Send key/pointer/text actions (up to 4096 aggregate events; pointer x/y within frame bounds) using the same sessionId/epoch and latest frameId/geometryRevision from desktop-observe. Use nextInputSequence and a per-input requestKey (distinct from desktop-open operationKey). Identical latest input recovers its receipt without replay. After uncertainty read desktop-status; do not send a new key.",
-  "descriptionSha256": "65ca8533b4d34bcb1a206c0b40f374d6d581a727ebf83102643f57bb0b94139f",
+  "descriptionSha256": "2c88125995668f62a7a35ae962eea3cea7488f0478b5a663b9371e052b23f559",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

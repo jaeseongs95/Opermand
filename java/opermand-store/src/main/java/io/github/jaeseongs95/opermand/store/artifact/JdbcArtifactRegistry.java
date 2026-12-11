@@ -530,10 +530,19 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
     }
 
     @Override
+    public boolean hasActiveTransfers() {
+        return artifacts.countActiveTransfers() > 0L;
+    }
+
+    @Override
     public List<ChunkDigest> chunks(ArtifactId id) {
         return chunks.findByArtifactIdOrderByChunkNo(id.value()).stream().map(mapper::toChunk).toList();
     }
 
+    /**
+     * Looks up any artifact occupying the {@code uq_artifact_owner_key (owner_id, operation_key)} slot across both
+     * {@code STAGED} and {@code TRANSFER} purposes so callers can detect and refuse cross-purpose key collisions cleanly.
+     */
     @Override
     public Optional<ArtifactRecord> findStagedByKey(OwnerId owner, String operationKey) {
         return artifacts.findByOwnerIdAndOperationKey(owner.value(), operationKey).map(mapper::toRecord);

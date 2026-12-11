@@ -227,10 +227,13 @@ class SqlBuilderTest {
 
         assertThat(SqlBuilder.generateHistoryTimestampType(SqlBuilder.Database.MARIADB)).isEqualTo("DATETIME(6)");
         assertThat(SqlBuilder.generateHistoryTimestampType(SqlBuilder.Database.MYSQL)).isEqualTo("DATETIME(6)");
+        assertThat(SqlBuilder.generateHistoryTimestampType(SqlBuilder.Database.SQLSERVER)).isEqualTo("DATETIME2(6)");
         for (SqlBuilder.Database db : new SqlBuilder.Database[] {SqlBuilder.Database.H2, SqlBuilder.Database.POSTGRESQL, SqlBuilder.Database.ORACLE,
-                SqlBuilder.Database.DB2, SqlBuilder.Database.SQLSERVER}) {
+                SqlBuilder.Database.DB2}) {
             assertThat(SqlBuilder.generateHistoryTimestampType(db)).as(db.name()).isEqualTo("TIMESTAMP");
         }
+        assertThat(SqlBuilder.generateDropIndexStatement(SqlBuilder.Database.MARIADB, "tbl", "ix_a")).isEqualTo("DROP INDEX ix_a ON tbl");
+        assertThat(SqlBuilder.generateDropIndexStatement(SqlBuilder.Database.H2, "tbl", "ix_a")).isEqualTo("DROP INDEX ix_a");
 
         for (SqlBuilder.Database db : new SqlBuilder.Database[] {SqlBuilder.Database.POSTGRESQL, SqlBuilder.Database.DB2, SqlBuilder.Database.SQLSERVER}) {
             assertThat(SqlBuilder.supportsTransactionalDdl(db)).as(db.name()).isTrue();

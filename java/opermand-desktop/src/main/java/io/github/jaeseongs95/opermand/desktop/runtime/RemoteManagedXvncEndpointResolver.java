@@ -89,12 +89,37 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
     }
 
     @Override
+    public boolean performsRemoteX11Preflight() {
+        return true;
+    }
+
+    @Override
     public int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel) {
         return resolveEndpoint(target, sessionId, cancel).rfbPort();
     }
 
     @Override
     public DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpoint(Target target, String sessionId, CancelSource cancel) {
+        return resolveEndpointInternal(target, null, sessionId, cancel);
+    }
+
+    @Override
+    public DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpoint(
+        Target target,
+        TargetRevision expectedRevision,
+        String sessionId,
+        CancelSource cancel
+    ) {
+        Objects.requireNonNull(expectedRevision, "expectedRevision");
+        return resolveEndpointInternal(target, expectedRevision, sessionId, cancel);
+    }
+
+    private DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpointInternal(
+        Target target,
+        TargetRevision expectedRevision,
+        String sessionId,
+        CancelSource cancel
+    ) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(sessionId, "sessionId");
         Objects.requireNonNull(cancel, "cancel");
@@ -106,8 +131,13 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         }
 
         ResolvedTarget resolved = requireTarget(target.id());
-        TargetRevision expectedRevision = resolved.revision();
-        RemoteTarget remoteTarget = new RemoteTarget(target.id(), expectedRevision, target.writeProfile(), AccessMode.READ_WRITE);
+        if (expectedRevision != null && !resolved.revision().equals(expectedRevision)) {
+            throw new DesktopFailureException(
+                classifier.classify(DesktopErrorCode.DESKTOP_STALE_TARGET, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+            );
+        }
+        TargetRevision boundRevision = expectedRevision != null ? expectedRevision : resolved.revision();
+        RemoteTarget remoteTarget = new RemoteTarget(target.id(), boundRevision, target.writeProfile(), AccessMode.READ_WRITE);
         ExecutionLimits limits = new ExecutionLimits(
             settings.connectTimeout(),
             settings.stopGrace(),
@@ -117,7 +147,7 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         byte[] stdinPayload = buildPasswordStdin(vncPassword);
         PreparedCommand command = new PreparedCommand(buildLaunchCommand(xvnc.geometry()), new StdinBytes(stdinPayload), CommandKind.COMMAND);
         java.util.Arrays.fill(stdinPayload, (byte) 0);
-        ExecutionControl control = new ExecutionControl(cancel, () -> verifyTargetRevision(target.id(), expectedRevision));
+        ExecutionControl control = new ExecutionControl(cancel, () -> verifyTargetRevision(target.id(), boundRevision));
 
         BoundedCapture capture = new BoundedCapture();
         ExecutionReport report;
@@ -135,6 +165,15 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
 
     @Override
     public void releaseEndpoint(Target target, DesktopSessionCoordinator.ManagedXvncEndpoint endpoint) {
+        releaseEndpoint(target, null, endpoint);
+    }
+
+    @Override
+    public void releaseEndpoint(
+        Target target,
+        TargetRevision targetRevision,
+        DesktopSessionCoordinator.ManagedXvncEndpoint endpoint
+    ) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(endpoint, "endpoint");
         boolean hasProcess = endpoint.pid() > 0 && endpoint.displayNumber() >= 10 && endpoint.displayNumber() <= 99;
@@ -142,11 +181,18 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         if (!hasProcess && safeAuthDir.isEmpty()) {
             return;
         }
-        if (!(targetSource.lookup(target.id()) instanceof TargetLookup.Found found)) {
+        TargetLookup lookup = targetSource.lookup(target.id());
+        RemoteTarget remoteTarget;
+        if (lookup instanceof TargetLookup.Found found) {
+            Target current = found.target().target();
+            remoteTarget = new RemoteTarget(current.id(), found.target().revision(), current.writeProfile(), AccessMode.READ_WRITE);
+        } else if (lookup instanceof TargetLookup.Disabled) {
+            TargetRevision teardownRevision = targetRevision != null ? targetRevision : TargetRevision.of("0".repeat(64));
+            remoteTarget = new RemoteTarget(target.id(), teardownRevision, target.writeProfile(), AccessMode.READ_WRITE);
+        } else {
+            LOG.warn("Skipping remote Xvnc teardown for unregistered target {}", target.id().value());
             return;
         }
-        Target current = found.target().target();
-        RemoteTarget remoteTarget = new RemoteTarget(current.id(), found.target().revision(), current.writeProfile(), AccessMode.READ_WRITE);
         ExecutionLimits limits = new ExecutionLimits(
             settings.connectTimeout(),
             settings.stopGrace(),
@@ -311,8 +357,11 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             Locale.ROOT,
             "sh -c 'command -v Xvnc >/dev/null 2>&1 || exit 127; "
                 + "command -v vncpasswd >/dev/null 2>&1 || exit 126; "
+                + "[ ! -L /tmp ] && [ -d /tmp ] && [ -k /tmp ] && [ -w /tmp ] || { echo \"Remote /tmp must be a writable sticky non-symlink directory.\" >&2; exit 1; }; "
+                + "if [ -L /tmp/.X11-unix ]; then echo \"Remote /tmp/.X11-unix must not be a symbolic link.\" >&2; exit 1; fi; "
+                + "if [ -e /tmp/.X11-unix ]; then [ -d /tmp/.X11-unix ] && [ -k /tmp/.X11-unix ] && [ -w /tmp/.X11-unix ] || { echo \"Remote /tmp/.X11-unix must be a writable sticky directory.\" >&2; exit 1; }; fi; "
                 + "IFS= read -r vncpw || exit 1; "
-                + "umask 077; pwdir=$(mktemp -d \"${TMPDIR:-/tmp}/.opermand-vnc-XXXXXX\") || exit 1; "
+                + "umask 077; pwdir=$(mktemp -d \"/tmp/.opermand-vnc-XXXXXX\") || exit 1; "
                 + "chmod 700 \"$pwdir\" || { rm -rf \"$pwdir\"; exit 1; }; "
                 + "printf \"%%s\\n\" \"$vncpw\" | vncpasswd -f > \"$pwdir/passwd\" || { rm -rf \"$pwdir\"; exit 1; }; "
                 + "chmod 600 \"$pwdir/passwd\"; "

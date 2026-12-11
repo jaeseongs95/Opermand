@@ -96,24 +96,7 @@ public class SqlBuilder {
      * Where an omitted length would make the limit small, the length is written.
      */
     public static String generateLongText(Database database) {
-        // PostgreSQL text, any length up to about 1 GB: https://www.postgresql.org/docs/current/datatype-character.html
-        // H2 CHARACTER LARGE OBJECT: the datatypes page does not state the limit of an omitted length (https://h2database.com/html/datatypes.html#character_large_object_type),
-        //     so the largest length is written (2147483647 is accepted by H2 2.4.240: measured by the SSH MCP, 400,000 Korean characters round trip).
-        // Oracle CLOB takes no length, (4 GB - 1) * block size: https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/Data-Types.html
-        // Db2 CLOB is up to 2,147,483,647 bytes, and 1,048,576 (1M) code units when the length is omitted:
-        //     https://www.ibm.com/docs/en/db2/12.1.x?topic=list-character-strings and https://www.ibm.com/docs/en/db2/12.1.x?topic=statements-create-table
-        // SQL Server NVARCHAR(MAX), up to 2^31-1 bytes, UTF-16 whatever the collation (VARCHAR(MAX) holds Korean only with a UTF-8 collation of 2019 or later):
-        //     https://learn.microsoft.com/en-us/sql/t-sql/data-types/nchar-and-nvarchar-transact-sql
-        // MariaDB LONGTEXT, 4,294,967,295 bytes, takes no length: https://mariadb.com/docs/server/reference/data-types/string-data-types/longtext
-        // MySQL LONGTEXT, 4,294,967,295 bytes, takes no length: https://dev.mysql.com/doc/refman/8.4/en/string-type-syntax.html
-        return switch (database) {
-            case POSTGRESQL -> "TEXT";
-            case H2 -> "CHARACTER LARGE OBJECT(2147483647)";
-            case ORACLE -> "CLOB";
-            case DB2 -> "CLOB(2147483647)";
-            case SQLSERVER -> "NVARCHAR(MAX)";
-            case MARIADB, MYSQL -> "LONGTEXT";
-        };
+        return SqlDataType.LONG_TEXT.forDatabase(database);
     }
 
     /**
@@ -184,20 +167,46 @@ public class SqlBuilder {
     }
 
     /**
+     * Catalog query returning 1+ when an index (lower-cased table {@code ?}, lower-cased index name {@code ?}) exists in the current default schema.
+     */
+    public static String generateIndexExistsQuery(Database database) {
+        return switch (database) {
+            case ORACLE -> "SELECT COUNT(*) FROM user_indexes WHERE LOWER(table_name) = ? AND LOWER(index_name) = ?";
+            case DB2 -> "SELECT COUNT(*) FROM syscat.indexes WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(indname) = ?";
+            case H2 -> "SELECT COUNT(*) FROM information_schema.indexes WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(index_name) = ?";
+            case POSTGRESQL -> "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = CURRENT_SCHEMA() AND LOWER(tablename) = ? AND LOWER(indexname) = ?";
+            case MARIADB, MYSQL -> "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(index_name) = ?";
+            case SQLSERVER -> "SELECT COUNT(*) FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE t.schema_id = SCHEMA_ID() AND LOWER(t.name) = ? AND LOWER(i.name) = ?";
+        };
+    }
+
+    /**
      * Timestamp column declaration for migration history tables.
      * MariaDB and MySQL default the first {@code TIMESTAMP NOT NULL} column to {@code ON UPDATE CURRENT_TIMESTAMP} when {@code explicit_defaults_for_timestamp=OFF},
      * silently corrupting {@code applied_at} when {@code outcome} is updated; {@code DATETIME(6)} stores exact UTC without auto-update or 2038 truncation.
+     * SQL Server {@code TIMESTAMP} is an opaque auto-generated binary rowversion rather than a date/time type, so {@code DATETIME2(6)} is required.
      */
     public static String generateHistoryTimestampType(Database database) {
+        return SqlDataType.TIMESTAMP.forDatabase(database);
+    }
+
+    /** DDL statement to drop an index created during non-transactional migration compensation. */
+    public static String generateDropIndexStatement(Database database, String tableName, String indexName) {
         return switch (database) {
-            case MARIADB, MYSQL -> "DATETIME(6)";
-            case H2, POSTGRESQL, ORACLE, DB2, SQLSERVER -> "TIMESTAMP";
+            case MARIADB, MYSQL -> "DROP INDEX " + indexName + " ON " + tableName;
+            case H2, POSTGRESQL, ORACLE, DB2, SQLSERVER -> "DROP INDEX " + indexName;
         };
     }
 
     private static final Pattern ALTER_ADD_COLUMN = Pattern.compile(
             "^(ALTER\\s++TABLE\\s++[A-Za-z0-9_.\"`\\[\\]]++)\\s++ADD\\s++COLUMN\\s++(.+)$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern CREATE_TABLE_BLOCK = Pattern.compile(
+            "^(CREATE\\s++TABLE\\s++(?:IF\\s++NOT\\s++EXISTS\\s++)?([A-Za-z0-9_.\"]++))\\s*\\((.*)\\)\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern UNIQUE_CONSTRAINT_CLAUSE = Pattern.compile(
+            "^CONSTRAINT\\s++([A-Za-z0-9_.\"]++)\\s++UNIQUE\\s*\\(([^)]+)\\)\\s*$",
+            Pattern.CASE_INSENSITIVE);
 
     /**
      * Whether DDL statements participate in transaction rollback.
@@ -219,6 +228,7 @@ public class SqlBuilder {
      * Translates a portable {@code db/expand} SQL statement for the target {@link Database} dialect at execution time:
      * rewrites {@code ALTER TABLE ... ADD COLUMN} (Oracle {@code ADD (...)}, SQL Server {@code ADD ...}), converts
      * {@code TIMESTAMP(6)} / {@code TIMESTAMP} for SQL Server ({@code DATETIME2(6)}) and MariaDB/MySQL ({@code DATETIME(6)}),
+     * adapts {@code CHAR_LENGTH} and oversized {@code VARCHAR(>4000)} for Oracle/SQL Server/Db2,
      * and quotes reserved column names ({@code position}, {@code scope}) outside string literals and comments.
      */
     public static String translateMigrationDdl(Database database, String statement) {
@@ -226,6 +236,86 @@ public class SqlBuilder {
         Objects.requireNonNull(statement, "statement");
         String tokensTranslated = translateDdlTokens(database, statement);
         return rewriteAlterAddColumn(database, tokensTranslated);
+    }
+
+    /**
+     * Translates one portable {@code db/expand} SQL statement into one or more statements executable on {@code database}.
+     * On SQL Server and Db2, nullable {@code CONSTRAINT ... UNIQUE (...)} table clauses are converted into filtered or
+     * null-excluding unique indexes so multiple {@code NULL} rows remain valid across all supported databases.
+     */
+    public static java.util.List<String> translateMigrationStatements(Database database, String statement) {
+        Objects.requireNonNull(database, "database");
+        Objects.requireNonNull(statement, "statement");
+        if (database != Database.SQLSERVER && database != Database.DB2) {
+            return java.util.List.of(translateMigrationDdl(database, statement));
+        }
+        int sqlStart = skipLeadingWhitespaceAndComments(statement);
+        String leading = statement.substring(0, sqlStart);
+        String tail = statement.substring(sqlStart);
+        Matcher tableMatcher = CREATE_TABLE_BLOCK.matcher(tail);
+        if (!tableMatcher.matches()) {
+            return java.util.List.of(translateMigrationDdl(database, statement));
+        }
+        String createPrefix = tableMatcher.group(1);
+        String tableName = tableMatcher.group(2);
+        String body = tableMatcher.group(3);
+        java.util.List<String> items = splitTopLevelComma(body);
+        java.util.Set<String> notNullCols = new java.util.HashSet<>();
+        for (String item : items) {
+            String trimmed = item.trim();
+            String upper = trimmed.toUpperCase(Locale.ROOT);
+            if (!upper.startsWith("CONSTRAINT ") && !upper.startsWith("PRIMARY KEY") && !upper.startsWith("UNIQUE")
+                    && !upper.startsWith("CHECK") && !upper.startsWith("FOREIGN KEY")) {
+                int space = findFirstWhitespace(trimmed);
+                if (space > 0 && trimmed.toUpperCase(Locale.ROOT).contains("NOT NULL")) {
+                    notNullCols.add(unquoteIdentifier(trimmed.substring(0, space)).toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        java.util.List<String> keptItems = new java.util.ArrayList<>(items.size());
+        java.util.List<String> extraIndexes = new java.util.ArrayList<>();
+        for (String item : items) {
+            Matcher uq = UNIQUE_CONSTRAINT_CLAUSE.matcher(item.trim());
+            if (uq.matches()) {
+                String constraintName = uq.group(1);
+                String colsRaw = uq.group(2);
+                java.util.List<String> nullableCols = new java.util.ArrayList<>();
+                for (String rawCol : colsRaw.split(",")) {
+                    String col = unquoteIdentifier(rawCol.trim()).toLowerCase(Locale.ROOT);
+                    if (!notNullCols.contains(col)) {
+                        nullableCols.add(col);
+                    }
+                }
+                if (!nullableCols.isEmpty()) {
+                    if (database == Database.SQLSERVER) {
+                        StringBuilder predicate = new StringBuilder();
+                        for (int idx = 0; idx < nullableCols.size(); idx++) {
+                            if (idx > 0) {
+                                predicate.append(" AND ");
+                            }
+                            predicate.append(nullableCols.get(idx)).append(" IS NOT NULL");
+                        }
+                        extraIndexes.add("CREATE UNIQUE INDEX " + constraintName + " ON " + tableName
+                                + " (" + colsRaw.trim() + ") WHERE " + predicate);
+                    } else {
+                        extraIndexes.add("CREATE UNIQUE INDEX " + constraintName + " ON " + tableName
+                                + " (" + colsRaw.trim() + ") EXCLUDE NULL KEYS");
+                    }
+                    continue;
+                }
+            }
+            keptItems.add(item);
+        }
+        if (extraIndexes.isEmpty()) {
+            return java.util.List.of(translateMigrationDdl(database, statement));
+        }
+        java.util.List<String> result = new java.util.ArrayList<>(1 + extraIndexes.size());
+        String rebuiltCreate = leading + createPrefix + " (" + String.join(",", keptItems) + ")";
+        result.add(translateMigrationDdl(database, rebuiltCreate));
+        for (String indexSql : extraIndexes) {
+            result.add(translateMigrationDdl(database, indexSql));
+        }
+        return java.util.List.copyOf(result);
     }
 
     private static String translateDdlTokens(Database database, String sql) {
@@ -306,19 +396,156 @@ public class SqlBuilder {
         if ("timestamp".equals(lower)) {
             int precisionEnd = matchTimestampPrecisionSix(sql, end);
             if (precisionEnd > 0) {
-                out.append(translateTimestampType(database, sql.substring(start, precisionEnd)));
+                out.append(SqlDataType.TIMESTAMP_6.forDatabase(database, sql.substring(start, precisionEnd)));
                 return precisionEnd;
             }
             if (!nextNonSpaceIsParen(sql, end)) {
-                out.append(translateTimestampType(database, word));
+                out.append(SqlDataType.TIMESTAMP.forDatabase(database, word));
                 return end;
             }
-        } else if ("position".equals(lower) || "scope".equals(lower)) {
-            out.append(quoteReservedColumn(database, lower));
-            return end;
+        } else if ("char_length".equals(lower)) {
+            int openParen = nextNonSpaceParenIndex(sql, end);
+            if (openParen >= 0) {
+                if (database == Database.ORACLE) {
+                    out.append("LENGTH");
+                    return end;
+                }
+                if (database == Database.SQLSERVER) {
+                    out.append("LEN");
+                    return end;
+                }
+                if (database == Database.DB2) {
+                    int closeParen = findMatchingParen(sql, openParen);
+                    if (closeParen > openParen) {
+                        String inner = translateDdlTokens(database, sql.substring(openParen + 1, closeParen));
+                        out.append("CHARACTER_LENGTH(").append(inner).append(" USING CODEUNITS32)");
+                        return closeParen + 1;
+                    }
+                }
+            }
+        } else if ("varchar".equals(lower)) {
+            int openParen = nextNonSpaceParenIndex(sql, end);
+            if (openParen >= 0) {
+                int closeParen = findMatchingParen(sql, openParen);
+                if (closeParen > openParen) {
+                    String lenRaw = sql.substring(openParen + 1, closeParen).trim();
+                    if (exceedsVarcharThreshold(lenRaw)) {
+                        out.append(SqlDataType.OVERSIZED_VARCHAR.forDatabase(database, sql.substring(start, closeParen + 1)));
+                        return closeParen + 1;
+                    }
+                }
+            }
+        } else {
+            SqlReservedColumn reserved = SqlReservedColumn.match(lower);
+            if (reserved != null) {
+                out.append(reserved.quote(database));
+                return end;
+            }
         }
         out.append(word);
         return end;
+    }
+
+    private static boolean exceedsVarcharThreshold(String lenRaw) {
+        if (lenRaw.isEmpty()) {
+            return false;
+        }
+        long value = 0L;
+        for (int i = 0; i < lenRaw.length(); i++) {
+            char c = lenRaw.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+            value = value * 10L + (c - '0');
+            if (value > Integer.MAX_VALUE) {
+                return false;
+            }
+        }
+        return value > 4000L;
+    }
+
+    private static int nextNonSpaceParenIndex(String sql, int pos) {
+        int i = pos;
+        int len = sql.length();
+        while (i < len && Character.isWhitespace(sql.charAt(i))) {
+            i++;
+        }
+        return (i < len && sql.charAt(i) == '(') ? i : -1;
+    }
+
+    private static int findMatchingParen(String sql, int openParenIndex) {
+        int depth = 0;
+        int len = sql.length();
+        for (int i = openParenIndex; i < len; i++) {
+            char c = sql.charAt(i);
+            if (c == '\'' || c == '"') {
+                i = skipQuoted(sql, i, c) - 1;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int skipQuoted(String sql, int start, char quote) {
+        int i = start + 1;
+        int len = sql.length();
+        while (i < len) {
+            char c = sql.charAt(i++);
+            if (c == quote) {
+                if (i < len && sql.charAt(i) == quote) {
+                    i++;
+                } else {
+                    break;
+                }
+            }
+        }
+        return i;
+    }
+
+    private static java.util.List<String> splitTopLevelComma(String body) {
+        java.util.List<String> items = new java.util.ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        int len = body.length();
+        for (int i = 0; i < len; i++) {
+            char c = body.charAt(i);
+            if (c == '\'' || c == '"') {
+                i = skipQuoted(body, i, c) - 1;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')' && depth > 0) {
+                depth--;
+            } else if (c == ',' && depth == 0) {
+                items.add(body.substring(start, i));
+                start = i + 1;
+            }
+        }
+        items.add(body.substring(start));
+        return items;
+    }
+
+    private static int findFirstWhitespace(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String unquoteIdentifier(String id) {
+        if (id.length() >= 2 && ((id.startsWith("\"") && id.endsWith("\""))
+                || (id.startsWith("`") && id.endsWith("`"))
+                || (id.startsWith("[") && id.endsWith("]")))) {
+            return id.substring(1, id.length() - 1);
+        }
+        return id;
     }
 
     private static int matchTimestampPrecisionSix(String sql, int pos) {
@@ -340,23 +567,6 @@ public class SqlBuilder {
             i++;
         }
         return i < len && sql.charAt(i) == '(';
-    }
-
-    private static String translateTimestampType(Database database, String original) {
-        return switch (database) {
-            case SQLSERVER -> "DATETIME2(6)";
-            case MARIADB, MYSQL -> "DATETIME(6)";
-            case H2, POSTGRESQL, ORACLE, DB2 -> original;
-        };
-    }
-
-    private static String quoteReservedColumn(Database database, String lowerColumn) {
-        return switch (database) {
-            case POSTGRESQL -> "\"" + lowerColumn + "\"";
-            case H2, ORACLE, DB2 -> "\"" + lowerColumn.toUpperCase(Locale.ROOT) + "\"";
-            case MARIADB, MYSQL -> "`" + lowerColumn + "`";
-            case SQLSERVER -> "[" + lowerColumn + "]";
-        };
     }
 
     private static String rewriteAlterAddColumn(Database database, String statement) {

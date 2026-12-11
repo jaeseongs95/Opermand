@@ -162,12 +162,14 @@ public class AdminPersistentSessionService {
 
         HttpSession httpSession = request.getSession(false);
         Object rawFamId = httpSession != null ? httpSession.getAttribute(FAMILY_ID_ATTR) : null;
-        if (rawFamId instanceof String familyId && !familyId.isBlank()) {
-            return verifyActiveHttpSessionFamily(request, response, familyId, presentedClientHash, policy, now);
-        }
+        String sessionFamilyId = rawFamId instanceof String s && !s.isBlank() ? s : null;
 
         CookieExtraction extracted = extractCookie(request);
         if (extracted instanceof CookieExtraction.Absent) {
+            if (sessionFamilyId != null) {
+                clearSessionCookie(response);
+                return AuthOutcome.INVALID;
+            }
             return AuthOutcome.ABSENT;
         }
         if (extracted instanceof CookieExtraction.Ambiguous) {
@@ -196,6 +198,10 @@ public class AdminPersistentSessionService {
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
         }
+        if (sessionFamilyId != null && !sessionFamilyId.equals(family.familyId())) {
+            clearSessionCookie(response);
+            return AuthOutcome.INVALID;
+        }
 
         if (token.rotatedAt() != null) {
             if (!now.isAfter(token.rotatedAt().plus(ROTATION_GRACE))) {
@@ -210,6 +216,16 @@ public class AdminPersistentSessionService {
             revokeCompromisedFamily(family, AdminSessionRevocationReason.REUSE_DETECTED, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
+        }
+
+        if (sessionFamilyId != null) {
+            AdminSessionFamily touched = touchIfStale(family, now);
+            if (touched == null) {
+                clearSessionCookie(response);
+                return AuthOutcome.INVALID;
+            }
+            attachRequestAttributes(request, touched);
+            return new AuthOutcome.Authenticated(touched, false);
         }
 
         boolean wonCas = store.markTokenRotated(tokenHash, now);
@@ -247,33 +263,6 @@ public class AdminPersistentSessionService {
         writeAuthCookie(response, nextRawToken, remainingSeconds);
         attachRequestAttributes(request, updated);
         return new AuthOutcome.Authenticated(updated, true);
-    }
-
-    private AuthOutcome verifyActiveHttpSessionFamily(
-        HttpServletRequest request,
-        HttpServletResponse response,
-        String familyId,
-        String presentedClientHash,
-        AdminSessionPolicy policy,
-        Instant now
-    ) {
-        AdminSessionFamily family = store.findFamily(familyId).orElse(null);
-        if (!checkEligibleOrRevoke(family, policy, now)) {
-            clearSessionCookie(response);
-            return AuthOutcome.INVALID;
-        }
-        if (!constantTimeHexEquals(family.clientHash(), presentedClientHash)) {
-            revokeCompromisedFamily(family, AdminSessionRevocationReason.CLIENT_MISMATCH, now);
-            clearSessionCookie(response);
-            return AuthOutcome.COMPROMISED;
-        }
-        AdminSessionFamily touched = touchIfStale(family, now);
-        if (touched == null) {
-            clearSessionCookie(response);
-            return AuthOutcome.INVALID;
-        }
-        attachRequestAttributes(request, touched);
-        return new AuthOutcome.Authenticated(touched, false);
     }
 
     private AdminSessionFamily touchIfStale(AdminSessionFamily family, Instant now) {
@@ -347,7 +336,7 @@ public class AdminPersistentSessionService {
                 revokeByRawToken(present.value(), AdminSessionRevocationReason.LOGOUT);
             }
         }
-        clearSessionCookie(response);
+        clearAllSessionCookies(response);
     }
 
     /** Revokes one specific session family by ID (e.g., from the active sessions table). */
@@ -374,7 +363,7 @@ public class AdminPersistentSessionService {
         if (session != null) {
             session.invalidate();
         }
-        clearSessionCookie(response);
+        clearAllSessionCookies(response);
         LOG.info("Revoked all live admin sessions count={} by={}", count, actor);
         return count;
     }
@@ -438,7 +427,17 @@ public class AdminPersistentSessionService {
     }
 
     public void clearSessionCookie(HttpServletResponse response) {
-        ResponseCookie cleared = ResponseCookie.from(BrowserSessionAdapter.COOKIE_NAME, "")
+        clearHostCookie(response, BrowserSessionAdapter.COOKIE_NAME);
+    }
+
+    /** Emits deletion headers for both {@code __Host-portal-admin} and {@code __Host-portal-preauth} cookies with {@code Secure}. */
+    public void clearAllSessionCookies(HttpServletResponse response) {
+        clearHostCookie(response, BrowserSessionAdapter.COOKIE_NAME);
+        clearHostCookie(response, BrowserSessionAdapter.PREAUTH_COOKIE_NAME);
+    }
+
+    private static void clearHostCookie(HttpServletResponse response, String cookieName) {
+        ResponseCookie cleared = ResponseCookie.from(cookieName, "")
             .httpOnly(true)
             .secure(true)
             .sameSite("Lax")

@@ -115,10 +115,15 @@ class CloudflareAccessHeaderProviderTest {
         assertThat(empty.apply(origin)).isEmpty();
         assertThat(provider.apply(null)).isEmpty();
 
-        // Missing binary rejected
+        // Missing binary and Windows script wrapper extensions rejected
         assertThatThrownBy(() -> CloudflareAccessHeaderProvider.validateCloudflaredBinary(tempDir.resolve("missing.exe")))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("not found");
+        Path badScriptCf = tempDir.resolve("cloudflared.cmd");
+        Files.writeString(badScriptCf, "@echo off", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> CloudflareAccessHeaderProvider.validateCloudflaredBinary(badScriptCf))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Script wrapper");
     }
 
     @Test

@@ -26,7 +26,12 @@ import io.github.jaeseongs95.opermand.app.target.TargetManagementException;
 import io.github.jaeseongs95.opermand.app.target.TargetManagementPort;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
+import io.github.jaeseongs95.opermand.domain.target.DesktopBackend;
+import io.github.jaeseongs95.opermand.domain.target.DesktopGeometry;
+import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
+import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
@@ -45,7 +50,7 @@ public class TargetManagementAdminController {
         "cert", "keychainEntry", "tty", "privateKey", "password", "passphrase",
         "readProfile", "writeProfile",
         "allowedRoot", "posixPython", "windowsWorkdir", "windowsPython",
-        "queueCapacity", "maxConcurrency"
+        "queueCapacity", "maxConcurrency", "desktop"
     );
 
     private static final Set<String> ATTACH_REQUIRED_KEYS = Set.of("expectedVersion", "targetId", "os");
@@ -214,7 +219,8 @@ public class TargetManagementAdminController {
             optionalString(body, "windowsWorkdir"),
             optionalString(body, "windowsPython"),
             optionalInteger(body, "queueCapacity"),
-            optionalInteger(body, "maxConcurrency")
+            optionalInteger(body, "maxConcurrency"),
+            parseDesktop(body.get("desktop"))
         );
     }
 
@@ -277,6 +283,75 @@ public class TargetManagementAdminController {
             throw invalidConfig(field + " must be a string");
         }
         return node.asString();
+    }
+
+    private static DesktopSettings parseDesktop(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return new DesktopSettings.NoDesktop();
+        }
+        if (!node.isObject()) {
+            throw invalidConfig("desktop must be an object");
+        }
+        for (String field : node.propertyNames()) {
+            if (!Set.of("backend", "enabled", "port", "credentialRef", "width", "height").contains(field)) {
+                throw invalidConfig("Unknown field in desktop block: " + field);
+            }
+        }
+        String backendRaw = optionalString(node, "backend");
+        boolean enabled = optionalBoolean(node, "enabled", true);
+        Integer port = optionalInteger(node, "port");
+        String credentialRef = optionalString(node, "credentialRef");
+        Integer width = optionalInteger(node, "width");
+        Integer height = optionalInteger(node, "height");
+        if (backendRaw == null || backendRaw.isBlank()) {
+            if (!enabled && port == null && (credentialRef == null || credentialRef.isBlank()) && width == null && height == null) {
+                return new DesktopSettings.NoDesktop();
+            }
+            throw invalidConfig("desktop.backend is required");
+        }
+        if ((width == null) != (height == null)) {
+            throw invalidConfig("desktop.width and desktop.height must be specified together");
+        }
+        DesktopGeometry geometry;
+        DesktopBackend backend;
+        try {
+            backend = DesktopBackend.fromWire(backendRaw);
+            geometry = width != null ? new DesktopGeometry(width, height) : DesktopGeometry.standard();
+            return switch (backend) {
+                case NONE -> {
+                    if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null || height != null) {
+                        throw invalidConfig("desktop backend 'none' does not accept port, credentialRef, or geometry");
+                    }
+                    yield new DesktopSettings.NoDesktop();
+                }
+                case RFB -> {
+                    if (credentialRef != null && !credentialRef.isBlank()) {
+                        throw invalidConfig("desktop backend 'rfb' does not accept credentialRef");
+                    }
+                    if (port == null) {
+                        throw invalidConfig("desktop backend 'rfb' requires port");
+                    }
+                    yield new DesktopSettings.AttachedRfb(Toggle.of(enabled), port, geometry);
+                }
+                case XVNC -> {
+                    if (port != null || (credentialRef != null && !credentialRef.isBlank())) {
+                        throw invalidConfig("desktop backend 'xvnc' does not accept port or credentialRef");
+                    }
+                    yield new DesktopSettings.ManagedXvnc(Toggle.of(enabled), geometry);
+                }
+                case RDP -> {
+                    if (port != null) {
+                        throw invalidConfig("desktop backend 'rdp' does not accept port");
+                    }
+                    if (credentialRef == null || credentialRef.isBlank()) {
+                        throw invalidConfig("desktop backend 'rdp' requires credentialRef");
+                    }
+                    yield new DesktopSettings.Rdp(Toggle.of(enabled), SecretReference.parse(credentialRef.trim()), geometry);
+                }
+            };
+        } catch (IllegalArgumentException ex) {
+            throw invalidConfig(ex.getMessage());
+        }
     }
 
     private static String optionalString(JsonNode body, String field) {

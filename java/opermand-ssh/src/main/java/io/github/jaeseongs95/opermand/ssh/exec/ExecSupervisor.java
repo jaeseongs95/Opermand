@@ -28,7 +28,10 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.future.OpenFuture;
@@ -75,6 +78,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     private final CompletableFuture<ExecutionOutcome> settled = new CompletableFuture<>();
     private final CompletableFuture<Void> stdinDone = new CompletableFuture<>();
     private final CompletableFuture<Void> cleanupDone;
+    private final CompletableFuture<Void> mainChannelClosed = new CompletableFuture<>();
     private final List<ScheduledFuture<?>> timers = new ArrayList<>();
 
     // The state below is guarded by this.
@@ -86,6 +90,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     private boolean refused;
     private boolean closed;
     private boolean stopProcedureStarted;
+    private boolean processTreeKillStarted;
     private boolean closingScheduled;
     private boolean drainGuardScheduled;
     private volatile boolean processTreeCleanupConfirmed;
@@ -106,10 +111,9 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         this.signals = signals;
         this.settings = settings;
         this.outcomes = outcomes;
-        this.cleanupDone = request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill
-            ? new CompletableFuture<>()
-            : CompletableFuture.completedFuture(null);
+        this.cleanupDone = new CompletableFuture<>();
         this.channel = new SupervisedExecChannel(request.command().commandLine(), this, lease.tty());
+        this.channel.addCloseFutureListener(future -> mainChannelClosed.complete(null));
     }
 
     /** Runs the command and returns when the execution is settled; the channel is closed (or its close started) before it returns. */
@@ -172,7 +176,15 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         lease.close();
     }
 
-    private void closeQuietly(Closeable stream) {
+    SupervisedExecChannel supervisedChannel() {
+        return channel;
+    }
+
+    boolean isProcessTreeCleanupConfirmed() {
+        return processTreeCleanupConfirmed;
+    }
+
+    void closeQuietly(Closeable stream) {
         if (stream == null) {
             return;
         }
@@ -193,7 +205,8 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     @Override
     public void requestWritten() {
-        boolean interrupt = false;
+        boolean startStop = false;
+        boolean sendInt = false;
         synchronized (this) {
             if (phase == Phase.DONE) {
                 return;
@@ -215,12 +228,18 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             if (request.reply() == ExecReply.AWAITED) {
                 schedule(settings.execReplyTimeout(), this::replyTimedOut);
             }
-            if (stop != StopReason.NONE) {
-                interrupt = beginStopProcedure() && !closed;
+            if (stop != StopReason.NONE && beginStopProcedure()) {
+                startStop = true;
+                sendInt = !closed;
+                if (request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill) {
+                    processTreeKillStarted = true;
+                }
             }
         }
-        if (interrupt) {
+        if (sendInt) {
             sendSignal(ChannelSignals.INTERRUPT);
+        }
+        if (startStop) {
             startProcessTreeKill();
         }
     }
@@ -250,7 +269,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     }
 
     /** The channel could not be opened (P2): a refusal by the server, or a session that is gone. Nothing was sent unless the request was already written. */
-    private void openFailed(Exception failure) {
+    void openFailed(Exception failure) {
         synchronized (this) {
             if (phase == Phase.DONE) {
                 return; // the run was stopped first and abandoned the channel: this failure is its own doing, not the server's
@@ -302,6 +321,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     }
 
     private void onClosed() {
+        mainChannelClosed.complete(null);
         synchronized (this) {
             closed = true;
             timeline.mark(ExecutionPhase.CLOSED);
@@ -324,8 +344,9 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             return;
         }
         if (phase == Phase.RUNNING && closed) {
-            // The writer of the standard input (and any remote process-tree cleanup) is awaited before settling.
-            if (outputDone() && stdinDone.isDone() && cleanupDone.isDone()) {
+            // Normal exit settles once stdin and output drain; active process-tree cleanup is awaited only when a stop procedure triggered it.
+            boolean cleanupReady = !processTreeKillStarted || cleanupDone.isDone();
+            if (outputDone() && stdinDone.isDone() && cleanupReady) {
                 settleNow();
             } else if (!drainGuardScheduled) {
                 drainGuardScheduled = true;
@@ -338,7 +359,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         return stdout != null && stderr != null && stdout.done().isDone() && stderr.done().isDone();
     }
 
-    private void settleIfRunning() {
+    void settleIfRunning() {
         synchronized (this) {
             if (phase == Phase.RUNNING) {
                 settleNow();
@@ -362,7 +383,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     }
 
     /** Fixes the outcome (once) and stops every timer. Called with the monitor held. */
-    private void settle(ExecutionOutcome outcome) {
+    void settle(ExecutionOutcome outcome) {
         if (phase == Phase.DONE) {
             return;
         }
@@ -375,9 +396,10 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     // ---- stop ---------------------------------------------------------------------------------------------------------------------------------------------
 
-    private void requestStop(StopReason reason) {
+    void requestStop(StopReason reason) {
         boolean closeNow = false;
-        boolean interrupt = false;
+        boolean startStop = false;
+        boolean sendInt = false;
         synchronized (this) {
             if (phase == Phase.DONE || stop != StopReason.NONE) {
                 return;
@@ -389,21 +411,28 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                     closeNow = true;
                 }
                 // Otherwise the request is being written: requestWritten() starts the stop procedure.
-            } else {
-                interrupt = beginStopProcedure() && !closed;
+            } else if (beginStopProcedure()) {
+                startStop = true;
+                sendInt = !closed;
+                if (request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill) {
+                    processTreeKillStarted = true;
+                }
             }
         }
         if (closeNow) {
             closeChannel();
         }
-        if (interrupt) {
+        if (sendInt) {
             sendSignal(ChannelSignals.INTERRUPT);
+        }
+        if (startStop) {
             startProcessTreeKill();
         }
     }
 
     private void startProcessTreeKill() {
         if (!(request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill kill)) {
+            cleanupDone.complete(null);
             return;
         }
         try {
@@ -411,26 +440,39 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         } catch (RuntimeException e) {
             LOG.warn("Executor rejected remote process-tree termination task", e);
             cleanupDone.complete(null);
+            synchronized (this) {
+                evaluate();
+            }
         }
     }
 
-    private void runProcessTreeKill(PreparedCommand cleanupCommand) {
+    void runProcessTreeKill(PreparedCommand cleanupCommand) {
         Duration grace = request.limits().stopGrace();
-        try (ChannelExec cleanupChannel = lease.session().createExecChannel(cleanupCommand.commandLine(), StandardCharsets.UTF_8, null, Map.of())) {
-            cleanupChannel.setOut(OutputStream.nullOutputStream());
-            cleanupChannel.setErr(OutputStream.nullOutputStream());
-            cleanupChannel.open().verify(grace);
-            cleanupChannel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), grace);
-            Integer exitStatus = cleanupChannel.getExitStatus();
-            if (exitStatus != null && (exitStatus == 0 || exitStatus == 3)) {
-                processTreeCleanupConfirmed = true;
-                LOG.debug("Remote process-tree cleanup succeeded with exit status {}", exitStatus);
-            } else {
-                LOG.warn("Remote process-tree cleanup finished without success confirmation (exit status={})", exitStatus);
+        ChannelLease cleanupLease = lease.tryAcquireAuxiliary().orElse(null);
+        try {
+            if (cleanupLease == null && !awaitMainChannelClosed(grace.plus(effectiveCloseTimeout()))) {
+                LOG.warn("Remote process-tree cleanup skipped because no secondary channel permit was available while main channel remained open");
+                return;
+            }
+            try (ChannelExec cleanupChannel = lease.session().createExecChannel(cleanupCommand.commandLine(), StandardCharsets.UTF_8, null, Map.of())) {
+                cleanupChannel.setOut(OutputStream.nullOutputStream());
+                cleanupChannel.setErr(OutputStream.nullOutputStream());
+                cleanupChannel.open().verify(grace);
+                cleanupChannel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), grace);
+                Integer exitStatus = cleanupChannel.getExitStatus();
+                if (exitStatus != null && (exitStatus == 0 || exitStatus == 3)) {
+                    processTreeCleanupConfirmed = true;
+                    LOG.debug("Remote process-tree cleanup succeeded with exit status {}", exitStatus);
+                } else {
+                    LOG.warn("Remote process-tree cleanup finished without success confirmation (exit status={})", exitStatus);
+                }
             }
         } catch (IOException | RuntimeException e) {
             LOG.warn("Remote process-tree cleanup failed", e);
         } finally {
+            if (cleanupLease != null) {
+                cleanupLease.close();
+            }
             cleanupDone.complete(null);
             synchronized (this) {
                 evaluate();
@@ -438,7 +480,26 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         }
     }
 
-    private ExecutionReason notDispatchedReason(StopReason reason) {
+    private boolean awaitMainChannelClosed(Duration waitLimit) {
+        if (channel.isClosed() || mainChannelClosed.isDone()) {
+            return true;
+        }
+        try {
+            mainChannelClosed.get(Math.max(1L, waitLimit.toMillis()), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return channel.isClosed() || mainChannelClosed.isDone();
+        } catch (TimeoutException | ExecutionException e) {
+            return channel.isClosed() || mainChannelClosed.isDone();
+        }
+    }
+
+    private Duration effectiveCloseTimeout() {
+        return CoreModuleProperties.CHANNEL_CLOSE_TIMEOUT.get(channel).orElse(closeTimeout);
+    }
+
+    ExecutionReason notDispatchedReason(StopReason reason) {
         return switch (reason) {
             case CANCEL -> ExecutionReason.CANCEL;
             case DEADLINE -> ExecutionReason.DEADLINE;
@@ -451,7 +512,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
      *
      * @return true for the first call: the caller then sends the INT signal, outside the monitor
      */
-    private boolean beginStopProcedure() {
+    boolean beginStopProcedure() {
         if (stopProcedureStarted) {
             return false;
         }
@@ -464,7 +525,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         return true;
     }
 
-    private void signalLater(String name) {
+    void signalLater(String name) {
         synchronized (this) {
             if (phase == Phase.DONE || closed) {
                 return;
@@ -485,16 +546,24 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     }
 
     /** After {@code after} the channel is closed gracefully; after the channel's own close timeout on top of that the execution is settled whatever has not arrived. */
-    private void scheduleClosing(Duration after) {
+    void scheduleClosing(Duration after) {
         if (closingScheduled) {
             return;
         }
         closingScheduled = true;
         schedule(after, this::forceClose);
-        schedule(after.plus(closeTimeout).plusMillis(250), this::settleIfRunning);
+        schedule(after.plus(effectiveCloseTimeout()).plusMillis(250), this::settleAfterCloseTimeout);
     }
 
-    private void forceClose() {
+    private void settleAfterCloseTimeout() {
+        synchronized (this) {
+            if (phase == Phase.RUNNING && !drainGuardScheduled) {
+                settleNow();
+            }
+        }
+    }
+
+    void forceClose() {
         synchronized (this) {
             if (phase == Phase.DONE || closed) {
                 return;
@@ -503,7 +572,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         closeChannel();
     }
 
-    private void replyTimedOut() {
+    void replyTimedOut() {
         synchronized (this) {
             if (replyAnswered || phase != Phase.RUNNING) {
                 return;
@@ -518,8 +587,15 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     private void schedule(Duration delay, Runnable action) {
         ScheduledFuture<?> timer = scheduler.schedule(action, clock.instant().plus(delay));
+        boolean alreadyDone;
         synchronized (this) {
-            timers.add(timer);
+            alreadyDone = phase == Phase.DONE;
+            if (!alreadyDone) {
+                timers.add(timer);
+            }
+        }
+        if (alreadyDone) {
+            timer.cancel(false);
         }
     }
 

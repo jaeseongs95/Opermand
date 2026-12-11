@@ -1,6 +1,6 @@
 # SSH execution failures and recovery
 
-[한국어](ssh-recovery.ko.md) · [README](../README.md)
+**English** | [한국어](ssh-recovery.ko.md) · [README](../README.md)
 
 1.7.1 improves request admission queuing, SSH connection recovery, failed-output storage accounting, and execution error diagnostics together. Existing settings, authentication, policies, and command execution permissions continue to apply unchanged.
 
@@ -10,7 +10,7 @@
 - Output reserves up to `16MiB` before execution. Even when an execution failure left only an empty temporary file, retaining the full reservation for up to 1 hour could exhaust the shared `128MiB` budget if failures accumulated.
 - Execution exceptions were lost across multiple boundaries, showing only output `unavailable` to MCP. From that value alone, connection failures could not be distinguished from output storage failures.
 
-In a real TEST incident, Windows execution failed while the Windows SSH banner and Linux queries were healthy, and queries for both targets recovered after restarting the bridge. Because internal errors before the restart were not preserved, the exact cause of that incident cannot be determined retroactively. Reproduction tests of the code paths above are distinct from that incident observation.
+In operational scenarios where a target SSH banner responds normally while a pooled session rejects new `exec` or SFTP channels, losing internal exception details before a bridge restart makes it impossible to distinguish transport failures from output storage failures. Preserving structured failure diagnostics and testing these code paths explicitly prevents silent ambiguity.
 
 ## Behavior
 

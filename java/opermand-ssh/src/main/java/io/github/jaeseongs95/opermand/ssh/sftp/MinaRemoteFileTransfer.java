@@ -286,16 +286,19 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
                 announced = present.state();
             }
         }
-        Optional<TransferFailureCause> stopped = watch.stopRequested();
-        if (stopped.isPresent()) {
-            return new PermissionResult.NotDispatched(stopped.orElseThrow());
-        }
         if (elevated) {
+            Optional<TransferFailureCause> stopped = watch.stopRequested();
+            if (stopped.isPresent()) {
+                return new PermissionResult.NotDispatched(stopped.orElseThrow());
+            }
             return setElevatedPermissions(client, lease, watch, location, announced, request.mode().bits());
         }
         // The change of the mode is one request and the look at its result one more: from here they run to their end, so a cancel or the time limit no longer closes the
         // channel half way and turns a live session into a lost transport.
-        watch.disarm();
+        Optional<TransferFailureCause> firedBeforeDisarm = watch.disarmAndCheckFired();
+        if (firedBeforeDisarm.isPresent()) {
+            return new PermissionResult.NotDispatched(firedBeforeDisarm.orElseThrow());
+        }
         try {
             client.setStat(location.file(), new SftpClient.Attributes().perms(request.mode().bits()));
         } catch (IOException e) {
@@ -352,7 +355,10 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             if (!LeafState.of(opened).equals(announced)) {
                 return new PermissionResult.Refused(TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None());
             }
-            watch.disarm();
+            Optional<TransferFailureCause> firedBeforeDisarm = watch.disarmAndCheckFired();
+            if (firedBeforeDisarm.isPresent()) {
+                return new PermissionResult.NotDispatched(firedBeforeDisarm.orElseThrow());
+            }
             try {
                 client.setStat(handle, new SftpClient.Attributes().perms(modeBits));
             } catch (IOException e) {

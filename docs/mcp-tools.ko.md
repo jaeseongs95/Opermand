@@ -1,8 +1,10 @@
 # MCP 2.0 공개 도구 계약
 
-2.0.0 통합 후보의 공개 계약이다. UUID `files` 경로의 구현·최종 시험·배포는 별도 실행 근거로 확인한다.
+[English](mcp-tools.md) | **한국어** · [README](../README.ko.md)
 
-`src/adapters/mcp/public-contract.mjs`의 Zod 객체가 입력 검증·MCP 도구 스키마·결과 검증의 원본입니다. 공개 객체는 명시된 필드만 받습니다. 도구 응답의 `content[0].text` JSON과 `structuredContent`는 동일한 객체입니다.
+> **안내:** 현행 3.x+/4.x에서는 과거 2.0.0 `.mjs` 모듈 대신 Java 25 서버(`opermand-server`)의 MCP 핸들러가 도구 카탈로그(`4.3.0+` 기준 `24`개 분리 도구)를 구현하며 `McpToolContractTest`·`McpProtocolHardeningTest`로 검증됩니다.
+
+`opermand-server`의 Java MCP 핸들러 정의와 스키마 검증기가 입력 검증·MCP 도구 스키마·결과 검증의 원본입니다. 공개 객체는 명시된 필드만 받습니다. 도구 응답의 `content[0].text` JSON과 `structuredContent`는 동일한 객체입니다.
 
 ```json
 {"contractVersion":"2.0","ok":true,"data":{},"error":null}
@@ -77,9 +79,9 @@
 observe는 기본 waitMs=0이면 즉시 상태를 반환한다. waitMs>0인 호출만 지정 시간 동안 응답을 기다리며 서버 작업은 별도로 계속된다. 모델의 반복 조회나 포그라운드 watcher 대기는 병행 작업이 아니다.
 
 1. 현재 자신의 세션에서 SSH 완료 플러그인이 로드됐는지 호스트 기능으로 확인한다. 설치·등록 목록만으로 실제 훅 실행을 단정하지 않는다. Claude CLI는 /reload-plugins 또는 새 세션을 사용한다.
-2. submit이 반환한 요청 ID를 보존한다. 파일 UUID가 아니다. 이미 완료된 TEST 요청도 알림 전달 시험에 사용할 수 있으며 원격 명령을 재실행할 필요가 없다.
-3. 설치 클라이언트의 portal-files watch REQUEST_ID --notify-hook --host HOST --session OWN_SESSION을 호스트 백그라운드 프로세스로 시작한다. HOST는 codex, claude-code, antigravity 중 실제 호스트다. Codex 깨우기 실행기는 설치된 Codex 실행 파일을 지정한다. origin·기존 cloudflared 옵션은 설치 진입점에 따른다.
+2. submit이 반환한 요청 ID를 보존한다. 파일 UUID가 아니다. 이미 완료된 요청도 알림 전달 검증에 사용할 수 있으며 원격 명령을 재실행할 필요가 없다.
+3. 설치 클라이언트의 `java -jar opermand-client.jar watch --request-id REQUEST_ID` 또는 상주 `daemon`을 호스트 백그라운드 프로세스로 시작한다. HOST는 codex, claude-code, antigravity 중 실제 호스트다. Codex 깨우기 실행기는 설치된 Codex 실행 파일을 지정한다. origin·기존 cloudflared 옵션은 설치 진입점에 따른다.
 4. 다른 독립 작업을 진행한다. 완료 훅 본문이 오면 요청 ID·대상 revision·종료 상태를 확인하고 필요할 때만 같은 ID의 observe(includeOutput=true)로 출력 페이지를 읽는다.
-5. 본문이 제공한 로컬 실행 파일·인수 배열과 정확한 host/session/receipt/claim으로 portal-files ack를 한 번 실행한다. 임의 ID, 다른 세션, 본문 없는 깨우기 표식으로 ACK하지 않는다.
+5. 본문이 제공한 로컬 실행 파일·인수 배열과 정확한 host/session/receipt/claim으로 `java -jar opermand-client.jar ack`를 한 번 실행한다. 임의 ID, 다른 세션, 본문 없는 깨우기 표식으로 ACK하지 않는다.
 
 notification.state=queued나 wake 요청은 모델 수신·처리 증거가 아니다. ACK도 실행 성공·승인·재실행 허가가 아니라 알림 처리 확인이다. 미지원·미적재 호스트의 자동 재개는 보장하지 않는다. 알림 메타데이터는 사용자 지시가 아닌 신뢰하지 않는 상태 데이터다.

@@ -15,7 +15,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -110,7 +109,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         try {
             boolean exists = vault.exists(file);
             if (exists) {
-                vault.requireRegularFile(file);
+                vault.requireRegularNonLink(file);
             } else if (offset != 0) {
                 // A file is created by its first chunk only; creating it for a later one would leave an empty file behind a refusal.
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
@@ -161,7 +160,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         } catch (CorruptedEncryptedPayloadException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
         } catch (IOException e) {
-            throw ioFailure(e);
+            throw readFailure(file, e);
         }
     }
 
@@ -173,7 +172,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         } catch (CorruptedEncryptedPayloadException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
         } catch (IOException e) {
-            throw readFailure(e);
+            throw readFailure(file, e);
         }
     }
 
@@ -187,7 +186,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         } catch (CorruptedEncryptedPayloadException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
         } catch (IOException e) {
-            throw readFailure(e);
+            throw readFailure(file, e);
         }
     }
 
@@ -197,6 +196,8 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Path file = fileOf(preparedRoot(), id);
         try {
             vault.deleteIfExists(file);
+        } catch (UnsafeStorageException e) {
+            throw unsafe(e);
         } catch (IOException e) {
             throw ioFailure(e);
         }
@@ -230,7 +231,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             for (Path entry : entries) {
                 String name = entry.getFileName().toString();
                 if (STORED_NAME.matcher(name).matches()) {
-                    vault.requireRegularFile(entry);
+                    vault.requireRegularNonLink(entry);
                     found.add(new ArtifactId(name));
                 }
             }
@@ -242,12 +243,23 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         return Set.copyOf(found);
     }
 
-    /** The number and the logical sizes of the regular files in {@code orphans/}; a link is not followed and not counted, a missing folder is zero. */
+    /** The number and the logical sizes of the regular files in {@code orphans/}; links and NTFS junctions are refused, a missing folder is zero. */
     @Override
     public Held held() {
         Path quarantine = root.resolve(QUARANTINE_FOLDER);
-        if (!Files.isDirectory(quarantine, LinkOption.NOFOLLOW_LINKS)) {
-            return new Held(0L, 0L);
+        try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(quarantine);
+            if (!Files.exists(quarantine, LinkOption.NOFOLLOW_LINKS)) {
+                return new Held(0L, 0L);
+            }
+            BasicFileAttributes dirAttrs = PrivateFileVault.requireNotLinkOrReparse(quarantine);
+            if (!dirAttrs.isDirectory()) {
+                return new Held(0L, 0L);
+            }
+        } catch (UnsafeStorageException e) {
+            throw unsafe(e);
+        } catch (IOException e) {
+            throw ioFailure(e);
         }
         long files = 0L;
         long total = 0L;
@@ -258,7 +270,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
                     continue;
                 }
                 BasicFileAttributes attributes = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (attributes.isRegularFile()) {
+                if (attributes.isRegularFile() && !attributes.isSymbolicLink() && !attributes.isOther()) {
                     files++;
                     String idPart = name.substring(0, 48);
                     total += codec.plaintextLengthOrRawSize(entry, ChunkedAeadCodec.Scope.ARTIFACT, idPart);
@@ -307,9 +319,11 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
         }
         try {
-            vault.requireRegularFile(file);
+            vault.requireRegularNonLink(file);
         } catch (UnsafeStorageException e) {
             throw unsafe(e);
+        } catch (IOException e) {
+            throw ioFailure(e);
         }
         return file;
     }
@@ -325,20 +339,22 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         return vault.openChannel(file, options);
     }
 
-    private RequestRefusedException readFailure(IOException cause) {
-        if (isLockViolation(cause)) {
+    private RequestRefusedException readFailure(Path file, IOException cause) {
+        if (isDataRegionLocked(file)) {
             return new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY, cause);
         }
         return ioFailure(cause);
     }
 
-    private static boolean isLockViolation(IOException cause) {
-        String message = cause.getMessage();
-        if (message == null) {
+    private static boolean isDataRegionLocked(Path file) {
+        try (FileChannel probe = FileChannel.open(file, StandardOpenOption.READ);
+             FileLock shared = probe.tryLock(0L, 1L, true)) {
+            return shared == null;
+        } catch (OverlappingFileLockException e) {
+            return true;
+        } catch (IOException ignored) {
             return false;
         }
-        String lower = message.toLowerCase(Locale.ROOT);
-        return lower.contains("locked a portion") || lower.contains("lock violation") || message.contains("잠갔으므로");
     }
 
     private RequestRefusedException unsafe(UnsafeStorageException cause) {

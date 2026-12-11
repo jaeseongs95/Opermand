@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.web.mcp.tool;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-download-link}. */
@@ -33,6 +36,7 @@ public final class UiDownloadLinkMcpTool implements McpTool {
     private final OperationJournal journal;
     private final DirectTransferService directTransfers;
     private final UiTicketSigner ticketSigner;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     public UiDownloadLinkMcpTool(
         McpEnvelopeFormatter formatter,
@@ -73,7 +77,7 @@ public final class UiDownloadLinkMcpTool implements McpTool {
             Map<String, Object> args = support.safeArgs(request);
             OperationId opId = new OperationId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, UiApprovalJobPresenter.SCOPE_DOWNLOAD, opId.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.APPROVAL_DOWNLOAD, opId.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             ArtifactRecord rec;
@@ -84,7 +88,9 @@ public final class UiDownloadLinkMcpTool implements McpTool {
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             }
-            String nonce = sha256.hex().substring(0, 32);
+            byte[] nonceBytes = new byte[16];
+            secureRandom.nextBytes(nonceBytes);
+            String nonce = HexFormat.of().formatHex(nonceBytes);
             Operation op = journal.find(opId).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
             if (!callerOwner.equals(op.owner())) {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);

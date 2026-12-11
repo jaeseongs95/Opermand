@@ -63,6 +63,7 @@ class DesktopLeaseServiceTest {
         private final Map<RequestKey, DesktopLeaseRecord> byKey = new LinkedHashMap<>();
         boolean forceDuplicateOnInsert;
         boolean raceExpireOnClose;
+        boolean failExpireCas;
 
         @Override
         public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
@@ -103,6 +104,9 @@ class DesktopLeaseServiceTest {
 
         @Override
         public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+            if (failExpireCas) {
+                return false;
+            }
             DesktopLeaseRecord cur = bySession.get(sessionId);
             if (cur == null || cur.state() != DesktopLeaseState.OPEN || cur.version() != expectedVersion) {
                 return false;
@@ -211,5 +215,38 @@ class DesktopLeaseServiceTest {
         store.forceDuplicateOnInsert = true;
         assertThatThrownBy(() -> service.open(new RequestKey("desk-lease-dup-001"), TARGET, REV, DesktopLeaseBackend.XVNC))
             .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    @DisplayName("expireIfOpen handles null id, missing session, non-open state, active transition, and CAS loss")
+    void expireIfOpenHandlesBoundaryAndRaceCases() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T00:00:00Z"));
+        MemoryLeaseStore store = new MemoryLeaseStore();
+        DesktopLeaseService service = new DesktopLeaseService(store, new Sha256Digester(), clock);
+
+        assertThatThrownBy(() -> service.expireIfOpen(null)).isInstanceOf(NullPointerException.class);
+        assertThat(service.expireIfOpen("missing-session")).isFalse();
+
+        DesktopLeaseRecord closedLease = service.open(new RequestKey("desk-expire-closed-1"), TARGET, REV, DesktopLeaseBackend.XVNC);
+        service.close(closedLease.sessionId(), 1L);
+        assertThat(service.expireIfOpen(closedLease.sessionId())).isFalse();
+        assertThat(service.findBySessionId(closedLease.sessionId())).get()
+            .extracting(DesktopLeaseRecord::state).isEqualTo(DesktopLeaseState.CLOSED);
+
+        DesktopLeaseRecord activeLease = service.open(new RequestKey("desk-expire-active-1"), TARGET, REV, DesktopLeaseBackend.XVNC);
+        clock.advance(Duration.ofSeconds(30));
+        assertThat(service.expireIfOpen(activeLease.sessionId())).isTrue();
+        assertThat(service.findBySessionId(activeLease.sessionId())).get().satisfies(rec -> {
+            assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED);
+            assertThat(rec.closedAt()).isEqualTo(clock.instant());
+        });
+        assertThat(service.countOpen()).isZero();
+        assertThat(service.expireIfOpen(activeLease.sessionId())).isFalse();
+
+        DesktopLeaseRecord raceLease = service.open(new RequestKey("desk-expire-race-001"), TARGET, REV, DesktopLeaseBackend.XVNC);
+        store.failExpireCas = true;
+        assertThat(service.expireIfOpen(raceLease.sessionId())).isFalse();
+        assertThat(service.findBySessionId(raceLease.sessionId())).get()
+            .extracting(DesktopLeaseRecord::state).isEqualTo(DesktopLeaseState.OPEN);
     }
 }

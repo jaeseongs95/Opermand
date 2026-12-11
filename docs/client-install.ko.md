@@ -1,6 +1,6 @@
 # 클라이언트 설치 및 호스트 등록
 
-[English](client-install.md) · [README](../README.ko.md)
+[English](client-install.md) | **한국어** · [README](../README.ko.md)
 
 `opermand-client.jar`와 Java 25 런타임만으로 호스트 hook(Claude Code, Codex, Antigravity)과 로컬 완료 수신함을 구성할 수 있습니다. Python·Node·npm 설치는 필요하지 않습니다.
 
@@ -12,7 +12,7 @@
 
 Codex는 `~/.codex/hooks.json`에 `java -jar ... opermand-client.jar --host codex` handler를 등록하고(`codex-plugin.json`은 `extensions["com.openai"].hooks` 사용) 같은 그룹의 다른 handler를 보존하며, 완료 공지가 기록되면 워처 또는 상주 데몬이 `codex queue --thread <session> --message <marker> --resume`으로 유휴 세션을 불투명 마커로 깨웁니다. Antigravity는 [공식 Native hook 경로](https://antigravity.google/docs/hooks)인 `~/.gemini/config/hooks.json`의 `ssh-completion-inbox` 항목에 `java -jar ... opermand-client.jar --host antigravity --event ...`를 등록하며, `PostToolUse`는 `matcher`(`call_mcp_tool|mcp[:_].*(ssh|opermand).*`)와 `hooks` 그룹 구조를, `SessionStart`·`PreInvocation`·`PostInvocation`·`Stop`은 평탄 배열을 사용합니다. Antigravity에서 `PostToolUse`는 camelCase `conversationId`와 `toolCall.args`(`submit`·`observe` 및 `files` `copy`/`move`의 `operationKey`)를 읽어 실행 중인 상주 데몬에 감시를 등록하거나(미실행 시 유한 백그라운드 워처로 폴백) `{}`를 반환하며, 작업 완료 후 기록되면 `PreInvocation`이 `injectSteps`(`systemMessage`)로 완료 알림을 주입합니다(`Stop`은 `continuationActive`·종료 사유 가드 아래 1회 `{"decision":"continue","reason":"..."}` 반환). Antigravity 데스크톱 앱의 유휴 대화를 다음 사용자 입력 없이 즉시 깨우려면 선택적 Pattern S1 App Sidecar 릴레이(`hooks/antigravity-sidecar.json`)를 활성화합니다. 이 릴레이는 Antigravity 앱이 주입하는 `ANTIGRAVITY_AGENTAPI_EXE`·`ANTIGRAVITY_LS_ADDRESS`·`ANTIGRAVITY_CSRF_TOKEN` 환경 안에서만 동작하며, Opermand 토큰과 외부 네트워크 소켓을 전혀 보유하지 않은 채 로컬 상주 데몬에서 깨우기 임대를 받아 `agentapi send-message`로 불투명 마커를 전달합니다. Claude Code는 `claude-plugin.json` / `hooks/claude-code.json`의 `java -jar ... opermand-client.jar --host claude-code [--wait]` 구성을 사용하며, `SessionStart`와 `PostToolUse`가 세션당 단일 유한 `asyncRewake` 대기 프로세스를 유지합니다(상주 데몬 실행 시 단조 증가 `afterSeq` 커서를 사용해 미ACK 건의 무한 재깨우기를 방지).
 
-Claude Code는 기존 marketplace identity `ssh-mcp-client-local`을 사용해 버전 디렉터리의 로컬 wrapper를 등록합니다. [공식 marketplace 등록](https://code.claude.com/docs/en/plugin-marketplaces)과 qualified plugin 명령을 사용합니다. 같은 marketplace 이름의 source 변경에는 `install --marketplace NEW`가 충돌할 수 있으므로 삭제 없이 공식 `marketplace add NEW --scope user`로 source를 추가·교체하고 기존 user 설치에는 `update`, 새 설치에는 `install`을 실행합니다. 이 경로는 TEST Claude Code 2.1.314에서 실측했습니다. 기존 플러그인 권한과 조직 정책을 우회하지 않습니다.
+Claude Code는 기존 marketplace identity `ssh-mcp-client-local`을 사용해 버전 디렉터리의 로컬 wrapper를 등록합니다. [공식 marketplace 등록](https://code.claude.com/docs/en/plugin-marketplaces)과 qualified plugin 명령을 사용합니다. 같은 marketplace 이름의 source 변경에는 `install --marketplace NEW`가 충돌할 수 있으므로 삭제 없이 공식 `marketplace add NEW --scope user`로 source를 추가·교체하고 기존 user 설치에는 `update`, 새 설치에는 `install`을 실행합니다. 기존 플러그인 권한과 조직 정책을 우회하지 않습니다.
 
 ```sh
 claude plugin marketplace add /installed/VERSION/.claude-marketplace --scope user --json
@@ -29,11 +29,11 @@ source를 교체하기 전 기존 directory source가 같은 설치 루트의 `<
 
 ## 확인 및 재적재
 
-적용 결과는 설치 파일과 hook JSON을 다시 읽어 검증합니다. Claude는 공식 명령 exit0 이후에도 inventory를 다시 조회해 기대 version·folderVersion(제공되는 경우)·source·user scope·기존 enabled 상태·무관한 plugin 메타데이터 보존을 전부 확인해야 설치 성공을 보고합니다. 일치하지 않으면 `CLAUDE_POST_INSTALL_MISMATCH`로 실패합니다. 이 inventory 확인은 실제 hook 실행 성공과 구별합니다. `claude plugin details ssh-completion-client@ssh-mcp-client-local`과 실제 호스트에서 completion hook을 확인합니다. TEST와 PROD 각각 생성된 launcher로 `doctor`를 실행해 기존 owner 인증을 확인합니다. 설치기는 로그인이나 비밀 변경을 대신 수행하지 않습니다.
+적용 결과는 설치 파일과 hook JSON을 다시 읽어 검증합니다. Claude는 공식 명령 exit0 이후에도 inventory를 다시 조회해 기대 version·folderVersion(제공되는 경우)·source·user scope·기존 enabled 상태·무관한 plugin 메타데이터 보존을 전부 확인해야 설치 성공을 보고합니다. 일치하지 않으면 `CLAUDE_POST_INSTALL_MISMATCH`로 실패합니다. 이 inventory 확인은 실제 hook 실행 성공과 구별합니다. `claude plugin details ssh-completion-client@ssh-mcp-client-local`과 실제 호스트에서 completion hook을 확인합니다. 구성된 각 route 또는 생성된 launcher로 `doctor`를 실행해 기존 owner 인증을 확인합니다. 설치기는 로그인이나 비밀 변경을 대신 수행하지 않습니다.
 
 Codex는 새 세션에서 확인합니다. Claude Code의 열린 세션은 `/reload-plugins` 또는 새 세션에서 확인합니다. Antigravity Native는 앱을 재적재하거나 새 세션에서 Settings > Customizations > Hooks를 확인합니다. 호스트의 hook enable·trust 요구는 그대로 유지하며 자동 재시작·권한 우회는 하지 않습니다.
 
-TEST/PROD origin을 지정한 설치는 `completion-watch.json`을 만들고 기존 hook 명령에 `--watch-config`(또는 `OPERMAND_WATCH_CONFIG` 환경 변수)로 연결합니다. 도구 완료 경계에서 같은 작업의 완료 관찰을 자동 시작하므로 에이전트에게 별도 watcher 실행을 요구하지 않습니다. 기본 MCP 별칭과 다른 연결 이름이면 각 route의 `servers`와 `tools` 배열에 실제 서버·도구 이름을 지정합니다. 응답 본문과 리터럴 자격 증명은 구성에 저장하지 않으며(`token`, `bearerToken`, `secret` 키는 거부), 각 route는 소유자 전용 `tokenFile` 경로 또는 환경 변수 이름(`tokenEnv`, `^[A-Z][A-Z0-9_]{1,63}$`)만 참조합니다. route에 `tokenFile`이나 `tokenEnv`가 명시된 경우 전역 토큰 환경 변수로 폴백하지 않아 오리진 간 자격 혼선을 차단합니다. 설정의 origin은 관리자 HTTPS origin이며 MCP endpoint URL이 아닙니다. 기본 동작은 상주 서비스 없이 작업별 유한 백그라운드 워처를 사용하며, 다중 작업 일괄 감시와 유휴 세션 깨우기가 필요하면 아래의 선택적 상주 데몬(`daemon`)과 Antigravity App Sidecar 릴레이(`relay`)를 실행할 수 있습니다.
+다중 오리진 설치는 `completion-watch.json`을 만들고 기존 hook 명령에 `--watch-config`(또는 `OPERMAND_WATCH_CONFIG` 환경 변수)로 연결합니다. 도구 완료 경계에서 같은 작업의 완료 관찰을 자동 시작하므로 에이전트에게 별도 watcher 실행을 요구하지 않습니다. 기본 MCP 별칭과 다른 연결 이름이면 각 route의 `servers`와 `tools` 배열에 실제 서버·도구 이름을 지정합니다. 응답 본문과 리터럴 자격 증명은 구성에 저장하지 않으며(`token`, `bearerToken`, `secret` 키는 거부), 각 route는 소유자 전용 `tokenFile` 경로 또는 환경 변수 이름(`tokenEnv`, `^[A-Z][A-Z0-9_]{1,63}$`)만 참조합니다. route에 `tokenFile`이나 `tokenEnv`가 명시된 경우 전역 토큰 환경 변수로 폴백하지 않아 오리진 간 자격 혼선을 차단합니다. 설정의 origin은 관리자 HTTPS origin이며 MCP endpoint URL이 아닙니다. 기본 동작은 상주 서비스 없이 작업별 유한 백그라운드 워처를 사용하며, 다중 작업 일괄 감시와 유휴 세션 깨우기가 필요하면 아래의 선택적 상주 데몬(`daemon`)과 Antigravity App Sidecar 릴레이(`relay`)를 실행할 수 있습니다.
 
 `completion-watch.json` 예시:
 
@@ -43,20 +43,20 @@ TEST/PROD origin을 지정한 설치는 `completion-watch.json`을 만들고 기
   "cloudflared": "/path/to/cloudflared",
   "routes": [
     {
-      "name": "test",
-      "origin": "https://test-approve.example.test",
-      "tokenFile": "/path/to/owner-only/tokens/test.tok",
-      "tokenEnv": "OPERMAND_TEST_DEVICE_TOKEN",
-      "servers": ["test_server_mcp", "ssh-test"],
-      "tools": ["ssh-test_submit", "ssh-test_observe", "mcp__ssh-test__submit"]
+      "name": "staging",
+      "origin": "https://staging-approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/staging.tok",
+      "tokenEnv": "OPERMAND_STAGING_DEVICE_TOKEN",
+      "servers": ["opermand-staging", "my-staging-ssh"],
+      "tools": ["opermand-staging_submit", "opermand-staging_observe", "mcp__opermand-staging__submit"]
     },
     {
-      "name": "prod",
-      "origin": "https://prod-approve.example.test",
-      "tokenFile": "/path/to/owner-only/tokens/prod.tok",
+      "name": "production",
+      "origin": "https://approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/production.tok",
       "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN",
-      "servers": ["prod_server_mcp", "ssh-approval-bridge"],
-      "tools": ["ssh-approval-bridge_submit", "mcp__ssh-approval-bridge__submit"]
+      "servers": ["opermand", "my-ssh-server"],
+      "tools": ["opermand_submit", "mcp__opermand__submit"]
     }
   ]
 }
@@ -73,7 +73,7 @@ java -jar opermand-client.jar --watch-config /path/to/completion-watch.json doct
 수동 감시 실행 시 특정 route를 명시해 지정할 수도 있습니다:
 
 ```sh
-java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --route prod --host claude-code --session <session-id> watch <request-id>
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --route production --host claude-code --session <session-id> watch <request-id>
 ```
 
 ## 상주 데몬 및 Antigravity App Sidecar (선택 기능)

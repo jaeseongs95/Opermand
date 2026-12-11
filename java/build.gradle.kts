@@ -28,6 +28,10 @@ sonar {
         property("sonar.sourceEncoding", "UTF-8")
         property("sonar.verbose", "false")
         property("sonar.log.level", "INFO")
+        property(
+            "sonar.javascript.lcov.reportPaths",
+            layout.buildDirectory.file("reports/js/lcov.info").get().asFile.absolutePath
+        )
     }
 }
 
@@ -159,6 +163,15 @@ subprojects {
     dependencies {
         "implementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
         "testImplementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
+        constraints {
+            "implementation"("org.apache.tomcat.embed:tomcat-embed-core:11.0.29")
+            "implementation"("org.apache.tomcat.embed:tomcat-embed-el:11.0.29")
+            "implementation"("org.apache.tomcat.embed:tomcat-embed-websocket:11.0.29")
+            "implementation"("ch.qos.logback:logback-classic:1.6.8")
+            "implementation"("ch.qos.logback:logback-core:1.6.8")
+            "implementation"("net.minidev:json-smart:2.6.1")
+            "implementation"("org.apache.commons:commons-lang3:3.20.0")
+        }
         "testImplementation"("org.junit.jupiter:junit-jupiter")
         "testImplementation"("org.assertj:assertj-core")
         "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")

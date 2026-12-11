@@ -1148,6 +1148,16 @@ tbody tr:hover {
   overflow: auto;
 }
 
+.desktop-canvas-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.desktop-shortcuts {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
 .desktop-frame {
   display: block;
   max-width: 100%;
@@ -1567,7 +1577,7 @@ tbody tr:hover {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: var(--ink-soft);
+  color: var(--muted);
   font-size: 13.5px;
 }
 
@@ -1880,10 +1890,24 @@ tbody tr:hover {
     flex: 1 1 0;
   }
 
-  .pending-card-actions .btn {
+  .pending-card-actions .btn,
+  .card-feedback .btn,
+  .card-feedback input,
+  .step-up-prompt .btn,
+  .step-up-prompt input,
+  .sidebar nav a,
+  .tab-btn,
+  #topbar-lang,
+  .btn,
+  .btn.small,
+  select,
+  input:not([type="checkbox"]):not([type="radio"]) {
     min-height: 44px;
     padding: 10px 14px;
     font-size: 14px;
+  }
+
+  .pending-card-actions .btn {
     flex: 1 1 calc(50% - 4px);
   }
 
@@ -1946,6 +1970,15 @@ tbody tr:hover {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+}
+
+.step-up-error {
+  margin-top: 8px;
+}
+
+.capacity-live-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .advanced-box > summary {

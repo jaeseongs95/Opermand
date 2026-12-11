@@ -14,6 +14,7 @@ import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import java.io.PrintWriter;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,6 +23,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.DisplayName;
@@ -53,6 +55,37 @@ class ServerAssemblyHealthAndLifecycleTest {
         DataSource h2 = h2DataSource("jdbc:h2:mem:health_check_unit;DB_CLOSE_DELAY=-1");
         StorageHealthIndicator healthy = new StorageHealthIndicator(h2, existingSettings);
         assertThat(healthy.health().getStatus()).isEqualTo(Status.UP);
+
+        // Uses standard JDBC 4 Connection.isValid(5) without issuing vendor-specific SQL queries
+        AtomicBoolean isValidResult = new AtomicBoolean(true);
+        AtomicInteger seenTimeout = new AtomicInteger(-1);
+        DataSource jdbc4Only = (DataSource) Proxy.newProxyInstance(
+            DataSource.class.getClassLoader(),
+            new Class<?>[] { DataSource.class },
+            (proxy, method, args) -> {
+                if ("getConnection".equals(method.getName())) {
+                    return Proxy.newProxyInstance(
+                        Connection.class.getClassLoader(),
+                        new Class<?>[] { Connection.class },
+                        (cProxy, cMethod, cArgs) -> switch (cMethod.getName()) {
+                            case "isValid" -> {
+                                seenTimeout.set((Integer) cArgs[0]);
+                                yield isValidResult.get();
+                            }
+                            case "close" -> null;
+                            default -> throw new SQLException("Vendor query should not run: " + cMethod.getName());
+                        }
+                    );
+                }
+                return null;
+            }
+        );
+        StorageHealthIndicator jdbc4Indicator = new StorageHealthIndicator(jdbc4Only, existingSettings);
+        assertThat(jdbc4Indicator.health().getStatus()).isEqualTo(Status.UP);
+        assertThat(seenTimeout.get()).isEqualTo(5);
+
+        isValidResult.set(false);
+        assertThat(jdbc4Indicator.health().getStatus()).isEqualTo(Status.DOWN);
     }
 
     @Test
@@ -119,9 +152,9 @@ class ServerAssemblyHealthAndLifecycleTest {
         assertThat(guard.markerPath().getParent()).isEqualTo(tempDir.toAbsolutePath().normalize());
 
         // Forward headers strategy: framework and native
-        WebSecuritySettings fw = assembly.webSecuritySettings(propsNoData, new MockEnvironment().withProperty("server.forward-headers-strategy", "framework"));
+        WebSecuritySettings fw = assembly.webSecuritySettings(propsNoData, new MockEnvironment().withProperty("server.forward-headers-strategy", "framework"), null);
         assertThat(fw.trustProxy()).isTrue();
-        WebSecuritySettings nat = assembly.webSecuritySettings(propsNoData, new MockEnvironment().withProperty("server.forward-headers-strategy", "native"));
+        WebSecuritySettings nat = assembly.webSecuritySettings(propsNoData, new MockEnvironment().withProperty("server.forward-headers-strategy", "native"), null);
         assertThat(nat.trustProxy()).isTrue();
 
         // EmptyPolicyStore via ObjectProvider

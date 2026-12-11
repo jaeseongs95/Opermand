@@ -77,7 +77,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
         };
     }
 
-    private ForwardOpenResult openOn(ForwardRequest request, ExecutionControl control, ChannelLease lease) {
+    ForwardOpenResult openOn(ForwardRequest request, ExecutionControl control, ChannelLease lease) {
         ServerSocket listener = null;
         ChannelDirectTcpip channel = null;
         boolean handedOver = false;
@@ -174,7 +174,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
         return new ForwardOpenResult.Refused(cause);
     }
 
-    private static void closeQuietly(ServerSocket listener) {
+    static void closeQuietly(ServerSocket listener) {
         if (listener == null) {
             return;
         }

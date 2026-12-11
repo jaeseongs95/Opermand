@@ -59,10 +59,11 @@ class GracefulShutdownDrainTest {
         assertThat(running.count()).isEqualTo(1);
         assertThat(running.awaitEmpty(Duration.ofMillis(20))).isFalse();
 
+        Thread callerThread = Thread.currentThread();
         CountDownLatch released = new CountDownLatch(1);
         Thread releaser = new Thread(() -> {
             try {
-                Thread.sleep(40);
+                awaitWaiting(callerThread);
                 running.release(OP_2);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
@@ -79,7 +80,7 @@ class GracefulShutdownDrainTest {
 
     @Test
     @DisplayName("ExecutionDispatcher stops claiming new work on shutdown and drains active executions before transport teardown")
-    void dispatcherClosesAdmissionAndDrainsActiveExecutions() {
+    void dispatcherClosesAdmissionAndDrainsActiveExecutions() throws InterruptedException {
         RunningExecutions running = new RunningExecutions();
         OperationScheduler scheduler = mock(OperationScheduler.class);
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Idle());
@@ -130,17 +131,20 @@ class GracefulShutdownDrainTest {
         assertThat(dispatcher.isOpen()).isTrue();
         clearInvocations(executor);
 
+        Thread testThread = Thread.currentThread();
         running.register(OP_1);
-        new Thread(() -> {
+        Thread drainReleaser = new Thread(() -> {
             try {
-                Thread.sleep(40);
+                awaitWaiting(testThread);
                 running.release(OP_1);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
-        }).start();
+        });
+        drainReleaser.start();
 
         dispatcher.onApplicationEvent(new ContextClosedEvent(rootCtx));
+        drainReleaser.join(2000);
         assertThat(dispatcher.isOpen()).isFalse();
         assertThat(running.count()).isZero();
 
@@ -161,6 +165,18 @@ class GracefulShutdownDrainTest {
         // New wakes after shutdown must not submit drain tasks to the executor.
         dispatcher.wake();
         verify(executor, never()).execute(any());
+    }
+
+    private static void awaitWaiting(Thread target) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Thread.State state = target.getState();
+            if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING) {
+                return;
+            }
+            Thread.onSpinWait();
+        }
+        throw new IllegalStateException("Target thread did not enter waiting state cleanly");
     }
 
     @Test
@@ -282,12 +298,13 @@ class GracefulShutdownDrainTest {
         };
 
         ClaimStore blockingClaims = mock(ClaimStore.class);
-        when(blockingClaims.claim(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+        when(blockingClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
             claimEntered.countDown();
             if (!allowClaimProceed.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError("allowClaimProceed latch timed out");
             }
-            return new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed(claimedOp);
+            return (java.util.function.Supplier<io.github.jaeseongs95.opermand.app.journal.ClaimResult>) () ->
+                new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed(claimedOp);
         });
 
         TaskExecutor asyncExecutor = task -> {
@@ -345,10 +362,10 @@ class GracefulShutdownDrainTest {
         CountDownLatch stuckClaimEntered = new CountDownLatch(1);
         CountDownLatch releaseStuckClaim = new CountDownLatch(1);
         ClaimStore stuckClaims = mock(ClaimStore.class);
-        when(stuckClaims.claim(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+        when(stuckClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
             stuckClaimEntered.countDown();
             releaseStuckClaim.await(5, TimeUnit.SECONDS);
-            return new io.github.jaeseongs95.opermand.app.journal.ClaimResult.Contended();
+            return (java.util.function.Supplier<io.github.jaeseongs95.opermand.app.journal.ClaimResult>) io.github.jaeseongs95.opermand.app.journal.ClaimResult.Contended::new;
         });
         OperationScheduler oneClaimScheduler = mock(OperationScheduler.class);
         when(oneClaimScheduler.select(any()))

@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,8 @@ import org.springframework.stereotype.Component;
 public final class PosixPrivateStorage implements PrivateStorage {
 
     private static final String POSIX_VIEW = "posix";
+    private static final String UNIX_UID_ATTR = "unix:uid";
+    private static final Path PROC_SELF = Path.of("/proc/self");
     private static final Set<PosixFilePermission> GROUP_AND_OTHERS = Set.of(PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE, PosixFilePermission.GROUP_EXECUTE,
         PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE);
     private static final FileAttribute<Set<PosixFilePermission>> FOLDER_MODE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
@@ -46,13 +49,27 @@ public final class PosixPrivateStorage implements PrivateStorage {
         Set<PosixFilePermission> permissionsOf(Path path) throws IOException;
     }
 
+    /** Reads the POSIX UID of a path (abstraction for testing UID mismatch on any OS). */
+    @FunctionalInterface
+    public interface UidReader {
+
+        Object uidOf(Path path) throws IOException;
+    }
+
     private final PermissionReader reader;
     private final PermissionReader existingFileReader;
+    private final UidReader uidReader;
+    private final UidReader processUidReader;
 
     /** The rule of the product: the permissions are what the file store reports. */
     @Autowired
     public PosixPrivateStorage() {
-        this(path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS), Files::getPosixFilePermissions);
+        this(
+            path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS),
+            path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS),
+            path -> Files.getAttribute(path, UNIX_UID_ATTR, LinkOption.NOFOLLOW_LINKS),
+            PosixPrivateStorage::readCurrentProcessUid
+        );
     }
 
     /**
@@ -60,12 +77,22 @@ public final class PosixPrivateStorage implements PrivateStorage {
      * or to exercise POSIX private-key verification cleanly on non-POSIX hosts.
      */
     public PosixPrivateStorage(PermissionReader reader) {
-        this(reader, reader);
+        this(reader, reader, path -> Files.getAttribute(path, UNIX_UID_ATTR, LinkOption.NOFOLLOW_LINKS), PosixPrivateStorage::readCurrentProcessUid);
     }
 
-    private PosixPrivateStorage(PermissionReader reader, PermissionReader existingFileReader) {
-        this.reader = reader;
-        this.existingFileReader = existingFileReader;
+    public PosixPrivateStorage(PermissionReader reader, UidReader uidReader) {
+        this(reader, reader, uidReader, PosixPrivateStorage::readCurrentProcessUid);
+    }
+
+    public PosixPrivateStorage(PermissionReader reader, UidReader uidReader, UidReader processUidReader) {
+        this(reader, reader, uidReader, processUidReader);
+    }
+
+    private PosixPrivateStorage(PermissionReader reader, PermissionReader existingFileReader, UidReader uidReader, UidReader processUidReader) {
+        this.reader = Objects.requireNonNull(reader, "reader");
+        this.existingFileReader = Objects.requireNonNull(existingFileReader, "existingFileReader");
+        this.uidReader = Objects.requireNonNull(uidReader, "uidReader");
+        this.processUidReader = Objects.requireNonNull(processUidReader, "processUidReader");
     }
 
     @Override
@@ -84,7 +111,7 @@ public final class PosixPrivateStorage implements PrivateStorage {
             try {
                 Files.createDirectory(path, FOLDER_MODE);
             } catch (FileAlreadyExistsException | AccessDeniedException notCreated) {
-                if (Files.isDirectory(path)) {
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                     continue;
                 }
                 throw notCreated;
@@ -105,28 +132,85 @@ public final class PosixPrivateStorage implements PrivateStorage {
             return channel;
         }
         try {
-            requireOwnerOnly(file, List.of(file));
+            requireOwnerOnly(file, List.of());
         } catch (UnsafeStorageException e) {
             try {
                 channel.close();
             } catch (IOException closing) {
                 e.addSuppressed(closing);
             }
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException cleanup) {
+                e.addSuppressed(cleanup);
+                throw new UnsafeStorageException(
+                    file.toString(),
+                    e.getMessage() + "; [" + file + "] could not be removed again and is left with its wide rights",
+                    e
+                );
+            }
             throw e;
         }
         return channel;
     }
 
-    /** Enforces strict owner-only permissions (0600/0400: no group, other, or execute bits) on existing private key files. */
+    /** Enforces strict owner-only permissions (0600/0400: no group, other, or execute bits) and process-owner UID match on existing private key files. */
     @Override
     public void verifyOwnerOnly(Path file) throws IOException {
-        if (!Files.isRegularFile(file)) {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new UnsafeStorageException(file.toString(), "not a regular file");
         }
         Set<PosixFilePermission> permissions = existingFileReader.permissionsOf(file);
         if (!Collections.disjoint(permissions, GROUP_AND_OTHERS) || permissions.contains(PosixFilePermission.OWNER_EXECUTE)) {
             throw new UnsafeStorageException(file.toString(),
                 "private file permissions " + PosixFilePermissions.toString(permissions) + " are not restricted to owner read/write (0600 or 0400)");
+        }
+        verifyProcessOwnsPath(file, file.getParent(), "private file");
+    }
+
+    /** Enforces strict owner-only permissions (0700 or narrower, no group/other bits) and process-owner UID match on existing private directories. */
+    @Override
+    public void verifyOwnerOnlyDirectory(Path directory) throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UnsafeStorageException(directory.toString(), "not a directory");
+        }
+        Set<PosixFilePermission> permissions = existingFileReader.permissionsOf(directory);
+        if (!Collections.disjoint(permissions, GROUP_AND_OTHERS)) {
+            throw new UnsafeStorageException(directory.toString(),
+                "private directory permissions " + PosixFilePermissions.toString(permissions) + " are not restricted to owner only (0700)");
+        }
+        verifyProcessOwnsPath(directory, directory, "private directory");
+    }
+
+    private void verifyProcessOwnsPath(Path target, Path probeDir, String label) throws IOException {
+        try {
+            Object targetUid = uidReader.uidOf(target);
+            Object procUid = processUidReader.uidOf(probeDir);
+            if (targetUid == null || procUid == null) {
+                verifyOwnerNameMatchesProcess(target, label);
+                return;
+            }
+            if (!targetUid.equals(procUid)) {
+                throw new UnsafeStorageException(target.toString(),
+                    label + " owner uid " + targetUid + " does not match current process uid " + procUid);
+            }
+        } catch (UnsupportedOperationException ignored) {
+            verifyOwnerNameMatchesProcess(target, label);
+        }
+    }
+
+    private static Object readCurrentProcessUid(Path ignoredProbeDir) throws IOException {
+        return Files.isDirectory(PROC_SELF) ? Files.getAttribute(PROC_SELF, UNIX_UID_ATTR) : null;
+    }
+
+    private static void verifyOwnerNameMatchesProcess(Path target, String label) throws IOException {
+        String procUser = ProcessHandle.current().info().user().orElse(null);
+        if (procUser != null && !procUser.isBlank()) {
+            String owner = Files.getOwner(target, LinkOption.NOFOLLOW_LINKS).getName();
+            if (!AclPrivateStorage.principalMatchesProcessUser(owner, procUser)) {
+                throw new UnsafeStorageException(target.toString(),
+                    label + " owner " + owner + " does not match current process user " + procUser);
+            }
         }
     }
 

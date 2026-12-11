@@ -40,20 +40,48 @@ public class JdbcMaintenanceStore implements MaintenanceStore {
     }
 
     @Override
+    public Optional<Reservation> reservation() {
+        return reservations.findById(THE_ROW)
+            .map(r -> new Reservation(r.reservedAt(), r.ownerId(), r.baselineCapturedAt(), r.baselineCountsJson()));
+    }
+
+    @Override
     public void reserve(Instant reservedAt) {
+        reserve(reservedAt, null);
+    }
+
+    @Override
+    public void reserve(Instant reservedAt, String ownerId) {
         Objects.requireNonNull(reservedAt, "reservedAt");
         try {
-            aggregates.insert(new MaintenanceReservationRow(THE_ROW, reservedAt));
+            aggregates.insert(new MaintenanceReservationRow(THE_ROW, reservedAt, ownerId, null, null));
         } catch (DuplicateKeyException e) {
             throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE, e);
         }
     }
 
     @Override
-    public void release() {
-        if (!reservations.existsById(THE_ROW)) {
+    public void saveBaseline(String ownerId, Instant capturedAt, String countsJson) {
+        Objects.requireNonNull(ownerId, "ownerId");
+        Objects.requireNonNull(capturedAt, "capturedAt");
+        Objects.requireNonNull(countsJson, "countsJson");
+        if (reservations.saveBaseline(ownerId, capturedAt, countsJson) != 1) {
             throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
         }
-        reservations.deleteById(THE_ROW);
+    }
+
+    @Override
+    public void release() {
+        if (reservations.deleteActive() == 0) {
+            throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+        }
+    }
+
+    @Override
+    public void release(String ownerId) {
+        Objects.requireNonNull(ownerId, "ownerId");
+        if (reservations.deleteOwned(ownerId) == 0) {
+            throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+        }
     }
 }

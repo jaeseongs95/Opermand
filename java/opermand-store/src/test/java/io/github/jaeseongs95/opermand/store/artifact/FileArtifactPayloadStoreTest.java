@@ -145,6 +145,8 @@ class FileArtifactPayloadStoreTest {
         }
         ArtifactId id = ids.next();
         store.append(id, 0, new byte[] {1, 2, 3, 4});
+        TestStorage.assertOwnerOnly(root);
+        TestStorage.assertOwnerOnly(root.resolve(id.value()));
         if (Files.getFileStore(root).supportsFileAttributeView(POSIX_VIEW)) {
             assertThat(Files.getPosixFilePermissions(root)).isEqualTo(PosixFilePermissions.fromString("rwx------"));
             assertThat(Files.getPosixFilePermissions(root.resolve(id.value()))).isEqualTo(PosixFilePermissions.fromString("rw-------"));
@@ -166,47 +168,45 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("a symbolic link as the root folder is followed and stays a link (runs where the file store allows symbolic links)")
-    void aSymbolicLinkAsRootIsFollowed(@TempDir Path dir) throws IOException {
+    @DisplayName("a symbolic link as the root folder is refused with ARTIFACT_STORAGE_UNSAFE without touching the target (runs where the file store allows symbolic links)")
+    void aSymbolicLinkAsRootIsRefused(@TempDir Path dir) throws IOException {
         Path real = Files.createDirectory(dir.resolve("real"));
+        Path sentinel = Files.writeString(real.resolve("keep.txt"), "untouched", StandardCharsets.UTF_8);
         Path root = dir.resolve("artifacts");
         TestStorage.requireOrSkip("links", canLink(dir, root, real), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
 
-        assertThat(store.append(id, 0, new byte[] {1, 2}).storedBytes()).isEqualTo(2);
-
+        assertRefused(store::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> store.append(id, 0, new byte[] {1, 2}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertThat(Files.isSymbolicLink(root)).isTrue();
-        byte[] rawOnDisk = Files.readAllBytes(real.resolve(id.value()));
-        assertThat(new String(rawOnDisk, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
-        assertThat(read(store, id)).isEqualTo(new byte[] {1, 2});
-        assertThat(store.stored()).containsExactly(id);
+        assertThat(Files.readString(sentinel, StandardCharsets.UTF_8)).isEqualTo("untouched");
     }
 
     @Test
     @Tag("fs-links")
-    @DisplayName("a symbolic link in place of a payload is followed by every operation, the target is the payload, and deleting removes the link only (runs where the file store allows symbolic links)")
-    void aSymbolicLinkPayloadIsFollowed(@TempDir Path dir) throws IOException {
+    @DisplayName("a symbolic link in place of a payload is refused by read/write/list operations without touching the target, and delete removes only the link (runs where the file store allows symbolic links)")
+    void aSymbolicLinkPayloadIsRefused(@TempDir Path dir) throws IOException {
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
         store.append(id, 0, new byte[] {9, 9, 9});
         Path link = dir.resolve("artifacts").resolve(id.value());
         Path target = dir.resolve("target.bin");
         Files.move(link, target);
+        byte[] before = Files.readAllBytes(target);
         TestStorage.requireOrSkip("links", canLink(dir, link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
-        assertThat(store.stored()).containsExactly(id);
-        assertThat(store.length(id)).isEqualTo(3);
-        assertThat(read(store, id)).isEqualTo(new byte[] {9, 9, 9});
-        assertThat(store.append(id, 3, new byte[] {1}).storedBytes()).isEqualTo(4);
-        store.truncate(id, 2);
-        assertThat(read(store, id)).isEqualTo(new byte[] {9, 9});
-        byte[] afterTruncate = Files.readAllBytes(target);
-        assertThat(new String(afterTruncate, 0, 4, StandardCharsets.UTF_8)).isEqualTo("PAE1");
+        assertRefused(store::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> store.length(id), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> read(store, id), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> store.append(id, 3, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> store.truncate(id, 2), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertThat(Files.isSymbolicLink(link)).isTrue();
+        assertThat(Files.readAllBytes(target)).isEqualTo(before);
 
         store.delete(id);
         assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).isFalse();
-        assertThat(Files.readAllBytes(target)).isEqualTo(afterTruncate);
+        assertThat(Files.readAllBytes(target)).isEqualTo(before);
     }
 
     @Test
@@ -346,7 +346,6 @@ class FileArtifactPayloadStoreTest {
             walk.filter(path -> !path.equals(root)).forEach(files::add);
         }
         assertThat(files).hasSize(3);
-        boolean posix = Files.getFileStore(root).supportsFileAttributeView(POSIX_VIEW);
         boolean counted = Files.getFileStore(root).supportsFileAttributeView(UNIX_VIEW);
         for (Path path : files) {
             assertThat(Files.isSymbolicLink(path)).isFalse();
@@ -354,10 +353,7 @@ class FileArtifactPayloadStoreTest {
                 if (counted) {
                     assertThat(Files.getAttribute(path, "unix:nlink", LinkOption.NOFOLLOW_LINKS)).isEqualTo(1);
                 }
-                if (posix) {
-                    assertThat(Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).stream().map(Enum::name).filter(name -> !name.startsWith("OWNER")).toList())
-                        .isEmpty();
-                }
+                TestStorage.assertOwnerOnly(path);
             } else {
                 assertThat(path.getFileName().toString()).isEqualTo("orphans");
             }
@@ -520,6 +516,64 @@ class FileArtifactPayloadStoreTest {
         ArtifactId failId = ids.next();
         alwaysDenied.append(failId, 0, new byte[] {7, 8});
         assertRefused(() -> alwaysDenied.quarantine(failId), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("an unprivileged Windows NTFS junction (mklink /J) as artifacts root or payload entry is refused with ARTIFACT_STORAGE_UNSAFE")
+    void ntfsJunctionRootAndEntryAreRefused(@TempDir Path dir) throws Exception {
+        Path realRoot = Files.createDirectory(dir.resolve("real-root"));
+        Path junctionRoot = dir.resolve("artifacts");
+        Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionRoot.toString(), realRoot.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p1.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p1.exitValue()).isZero();
+
+        FileArtifactPayloadStore junctionRootStore = storeIn(dir);
+        assertRefused(junctionRootStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> junctionRootStore.append(ids.next(), 0, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+
+        Path cleanDir = Files.createDirectory(dir.resolve("clean"));
+        FileArtifactPayloadStore cleanStore = storeIn(cleanDir);
+        cleanStore.stored();
+        Path outside = Files.createDirectory(cleanDir.resolve("outside"));
+        ArtifactId jId = ids.next();
+        Path junctionEntry = cleanDir.resolve("artifacts").resolve(jId.value());
+        Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionEntry.toString(), outside.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p2.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p2.exitValue()).isZero();
+
+        assertRefused(cleanStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> cleanStore.open(jId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+    }
+
+    @Test
+    @DisplayName("held() refuses a linked orphans directory (NTFS junction on Windows, symlink on POSIX) without reading external files")
+    void heldRefusesLinkedOrphansDirectory(@TempDir Path dir) throws Exception {
+        FileArtifactPayloadStore store = storeIn(dir);
+        store.stored();
+        Path externalOrphans = Files.createDirectories(dir.resolve("external-orphans"));
+        ArtifactId externalId = ids.next();
+        Files.writeString(externalOrphans.resolve(externalId.value()), "outside-orphan-payload", StandardCharsets.UTF_8);
+
+        Path orphansLink = dir.resolve("artifacts").resolve("orphans");
+        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", orphansLink.toAbsolutePath().toString(), externalOrphans.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).isZero();
+        } else {
+            Files.createSymbolicLink(orphansLink, externalOrphans);
+        }
+        try {
+            assertRefused(store::held, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        } finally {
+            Files.deleteIfExists(orphansLink);
+        }
     }
 
     private FileArtifactPayloadStore storeIn(Path dir) {

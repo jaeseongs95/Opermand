@@ -32,7 +32,7 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 })
 public class AdminApiConfiguration {
 
-    public static final String CURRENT_VERSION = "4.3.4";
+    public static final String CURRENT_VERSION = "4.4.0";
 
     /** Baseline unavailable fallback for {@code GET /api/version} until a live release checker bean is registered. */
     @Bean
@@ -42,7 +42,7 @@ public class AdminApiConfiguration {
             CURRENT_VERSION,
             null,
             false,
-            "unavailable",
+            ReleaseCheckStatus.UNAVAILABLE,
             ReleaseCheckPort.DEFAULT_RELEASE_URL,
             null,
             clock.instant().toEpochMilli()

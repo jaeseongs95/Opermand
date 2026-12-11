@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.client.watch;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +18,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 
 class CompletionWakerTest {
@@ -50,6 +52,14 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.deferred("CLAUDE_NATIVE_HOOK_WAITING"));
         assertThat(waker.wake("generic", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("HOST_WAKE_UNSUPPORTED"));
+        assertThat(waker.wake(HostKind.CLAUDE_CODE, SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.deferred("CLAUDE_NATIVE_HOOK_WAITING"));
+        assertThat(waker.wake(HostKind.CODEX, "not-a-uuid", RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("INVALID_WAKE_TARGET"));
+        assertThat(waker.wake(HostKind.ANTIGRAVITY, SESSION_UUID, null, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("INVALID_WAKE_TARGET"));
+        assertThatThrownBy(() -> waker.wake((HostKind) null, SESSION_UUID, RECEIPT_UUID, null))
+            .isInstanceOf(NullPointerException.class);
     }
 
     @Test
@@ -239,8 +249,10 @@ class CompletionWakerTest {
 
         // Additional cross-platform boundaries: null/blank inputs, partial Antigravity LS env, directory-as-exe, colon PATH, managed root without node/codex.js, null error message/stderr
         CompletionWaker emptyWaker = new CompletionWaker(envOf(Map.of()), JSON, fixedRun(new CommandRunner.CommandResult(0, "", "")));
-        assertThat(emptyWaker.wake(null, SESSION_UUID, RECEIPT_UUID, null))
+        assertThat(emptyWaker.wake((String) null, SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("HOST_WAKE_UNSUPPORTED"));
+        assertThatThrownBy(() -> emptyWaker.wake((HostKind) null, SESSION_UUID, RECEIPT_UUID, null))
+            .isInstanceOf(NullPointerException.class);
         assertThat(emptyWaker.wake("codex", null, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("INVALID_WAKE_TARGET"));
         assertThat(emptyWaker.wake("codex", SESSION_UUID, null, null))

@@ -8,6 +8,8 @@ import com.tngtech.archunit.core.domain.JavaFieldAccess;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.JavaParameter;
+import com.tngtech.archunit.core.domain.JavaParameterizedType;
+import com.tngtech.archunit.core.domain.JavaType;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -39,7 +41,10 @@ final class PortalRules {
     );
 
     /** Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason. Empty: nothing in the skeleton qualifies yet. */
-    static final Set<String> UTILITY_ALLOWED = Set.of();
+    static final Set<String> UTILITY_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.app.oauth.OAuthTokens",
+        "io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat"
+    );
 
     private static final String VALUE = "org.springframework.beans.factory.annotation.Value";
     private static final Set<String> JSON_MAPPER_TYPES = Set.of("com.fasterxml.jackson.databind.ObjectMapper", "com.fasterxml.jackson.databind.json.JsonMapper",
@@ -176,6 +181,30 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses().that().resideOutsideOfPackage(table.packageOf("ssh") + "..")
             .should().dependOnClassesThat().resideInAnyPackage("org.apache.sshd..")
             .as("A-MINA: only opermand-ssh uses org.apache.sshd (stage 3 design 2.1; Principles 3.2)"));
+    }
+
+    /**
+     * A-RFB-ISOLATION: only {@code opermand-desktop.rfb} may access {@code com.shinyhut.vernacular..};
+     * all callers outside that package must use desktop port abstractions.
+     */
+    static List<ArchRule> rfb(ModuleTable table) {
+        return List.of(ArchRuleDefinition.noClasses()
+            .that().resideOutsideOfPackage(table.packageOf("desktop") + ".rfb..")
+            .should().dependOnClassesThat().resideInAnyPackage("com.shinyhut.vernacular..")
+            .as("A-RFB-ISOLATION: only opermand-desktop.rfb uses com.shinyhut.vernacular"));
+    }
+
+    /**
+     * A-STARTUP-SEQUENCE: only {@code StartupSequence} may implement {@code SmartInitializingSingleton}
+     * so startup execution order stays deterministic via {@code StartupStep} ordering.
+     */
+    static List<ArchRule> startupSequence(ModuleTable table) {
+        String allowed = table.packageOf("app") + ".lifecycle.StartupSequence";
+        return List.of(ArchRuleDefinition.noClasses()
+            .that(notIn(Set.of(allowed)))
+            .should().implement("org.springframework.beans.factory.SmartInitializingSingleton")
+            .allowEmptyShould(true)
+            .as("A-STARTUP-SEQUENCE: only StartupSequence implements SmartInitializingSingleton"));
     }
 
     /**
@@ -369,13 +398,32 @@ final class PortalRules {
         ArchCondition<JavaMethod> looseResponse = new ArchCondition<>("not answer with a Map, a JSON tree or byte[]") {
             @Override
             public void check(JavaMethod method, ConditionEvents events) {
-                JavaClass type = method.getRawReturnType();
                 boolean mapped = method.isMetaAnnotatedWith("org.springframework.web.bind.annotation.RequestMapping")
                     || method.isAnnotatedWith("org.springframework.web.bind.annotation.RequestMapping");
-                if (mapped && (type.isAssignableTo(java.util.Map.class) || type.isEquivalentTo(byte[].class)
-                    || type.isAssignableTo("tools.jackson.databind.JsonNode") || type.isAssignableTo("com.fasterxml.jackson.databind.JsonNode"))) {
-                    events.add(SimpleConditionEvent.violated(method, method.getFullName() + " answers with " + type.getName() + " instead of a record"));
+                if (!mapped) {
+                    return;
                 }
+                JavaClass type = method.getRawReturnType();
+                if (isLooseResponseType(type)) {
+                    events.add(SimpleConditionEvent.violated(method, method.getFullName() + " answers with " + type.getName() + " instead of a record"));
+                    return;
+                }
+                if (type.isAssignableTo("org.springframework.http.ResponseEntity")
+                    && method.getReturnType() instanceof JavaParameterizedType paramType) {
+                    for (JavaType arg : paramType.getActualTypeArguments()) {
+                        JavaClass rawArg = arg.toErasure();
+                        if (isLooseResponseType(rawArg)) {
+                            events.add(SimpleConditionEvent.violated(method, method.getFullName() + " wraps " + rawArg.getName() + " in ResponseEntity instead of a record"));
+                        }
+                    }
+                }
+            }
+
+            private boolean isLooseResponseType(JavaClass candidate) {
+                return candidate.isAssignableTo(java.util.Map.class)
+                    || candidate.isEquivalentTo(byte[].class)
+                    || candidate.isAssignableTo("tools.jackson.databind.JsonNode")
+                    || candidate.isAssignableTo("com.fasterxml.jackson.databind.JsonNode");
             }
         };
         return List.of(
@@ -593,19 +641,56 @@ final class PortalRules {
             .should(noFileIoCall)
             .allowEmptyShould(true)
             .as("A-TX-NO-FILE-IO: no @Transactional method performs direct file I/O inside a DB transaction (Principles 4.4)"));
+        Set<String> txCallbacks = Set.of(
+            "org.springframework.transaction.support.TransactionOperations",
+            "org.springframework.transaction.support.TransactionTemplate");
+        rules.add(ArchRuleDefinition.classes()
+            .should(new ArchCondition<JavaClass>("not perform direct file I/O inside a programmatic transaction callback") {
+                @Override
+                public void check(JavaClass javaClass, ConditionEvents events) {
+                    for (JavaMethod method : javaClass.getMethods()) {
+                        boolean takesTxStatus = method.getRawParameterTypes().stream()
+                            .anyMatch(p -> "org.springframework.transaction.TransactionStatus".equals(p.getName()));
+                        boolean invokesTxTemplate = method.getCallsFromSelf().stream()
+                            .anyMatch(c -> txCallbacks.contains(c.getTargetOwner().getName())
+                                && ("execute".equals(c.getTarget().getName()) || "executeWithoutResult".equals(c.getTarget().getName())));
+                        if (!takesTxStatus && !invokesTxTemplate) {
+                            continue;
+                        }
+                        for (JavaCall<?> call : method.getCallsFromSelf()) {
+                            if (callsFileIo.test(call) && (takesTxStatus || call.isDeclaredInLambda())) {
+                                events.add(SimpleConditionEvent.violated(javaClass,
+                                    method.getFullName() + " calls " + call.getTargetOwner().getSimpleName() + "." + call.getTarget().getName() + " inside programmatic transaction callback"));
+                            }
+                        }
+                    }
+                }
+            })
+            .allowEmptyShould(true)
+            .as("A-TX-NO-FILE-IO: no programmatic transaction callback performs direct file I/O inside a DB transaction (Principles 4.4)"));
         return List.copyOf(rules);
     }
 
     /**
      * A-MCP-TOOL: every {@code McpTool} implementation lives in {@code web.mcp.tool}, is {@code final}, and ends with {@code McpTool};
-     * only {@code PublicToolDefinitions} and {@code UiToolDefinitions} may call {@code SyncToolSpecification.builder()} so no MCP tool can bypass the per-tool SHA-256 description gate.
+     * only {@code PublicToolDefinitions} and {@code UiToolDefinitions} may construct or build {@code SyncToolSpecification} or {@code AsyncToolSpecification}
+     * (stateful or stateless) so no MCP tool can bypass the per-tool SHA-256 description gate.
      */
     static List<ArchRule> mcpTools(ModuleTable table) {
         String mcpPkg = table.packageOf("web") + ".mcp";
         String mcpToolInterface = mcpPkg + ".McpTool";
         String mcpToolImplPkg = mcpPkg + ".tool";
         Set<String> specRegistrars = Set.of(mcpPkg + ".PublicToolDefinitions", mcpPkg + ".UiToolDefinitions");
-        String syncToolSpec = "io.modelcontextprotocol.server.McpServerFeatures$SyncToolSpecification";
+        Set<String> toolSpecOwners = Set.of(
+            "io.modelcontextprotocol.server.McpServerFeatures$SyncToolSpecification",
+            "io.modelcontextprotocol.server.McpServerFeatures$SyncToolSpecification$Builder",
+            "io.modelcontextprotocol.server.McpServerFeatures$AsyncToolSpecification",
+            "io.modelcontextprotocol.server.McpServerFeatures$AsyncToolSpecification$Builder",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$SyncToolSpecification",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$SyncToolSpecification$Builder",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$AsyncToolSpecification",
+            "io.modelcontextprotocol.server.McpStatelessServerFeatures$AsyncToolSpecification$Builder"
+        );
         return List.of(
             ArchRuleDefinition.classes()
                 .that().implement(mcpToolInterface)
@@ -616,10 +701,17 @@ final class PortalRules {
                 .as("A-MCP-TOOL: every McpTool implementation is final, named *McpTool, and resides in web.mcp.tool"),
             ArchRuleDefinition.noClasses()
                 .that(notIn(specRegistrars))
-                .should().callCodeUnitWhere(call("builds a SyncToolSpecification outside tool definitions",
-                    c -> syncToolSpec.equals(c.getTargetOwner().getName()) && "builder".equals(c.getTarget().getName())))
+                .should().callCodeUnitWhere(call("constructs or builds an MCP tool specification outside tool definitions", c -> {
+                    String owner = c.getTargetOwner().getName();
+                    if (!toolSpecOwners.contains(owner)) {
+                        return false;
+                    }
+                    String name = c.getTarget().getName();
+                    return "<init>".equals(name) || "builder".equals(name)
+                        || c.getTarget().resolveMember().map(m -> m.getModifiers().contains(JavaModifier.STATIC)).orElse(false);
+                }))
                 .allowEmptyShould(true)
-                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions call SyncToolSpecification.builder()"));
+                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions construct or build MCP tool specifications"));
     }
 
     private static DescribedPredicate<JavaCall<?>> call(String description, Predicate<JavaCall<?>> predicate) {

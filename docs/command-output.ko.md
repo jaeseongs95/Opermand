@@ -1,5 +1,7 @@
 # SSH 실행 결과 보관과 필요할 때 읽기
 
+[English](command-output.md) | **한국어** · [README](../README.ko.md)
+
 > 이 문서는 1.x의 계약과 검증 기록입니다. 2.0.0에서는 [공개 MCP 도구 계약](mcp-tools.ko.md), [에이전트 연결](agent-clients.ko.md), [PC 파일 전송 클라이언트](client-files.ko.md)를 사용하세요. 아래의 예전 도구 이름과 한도를 2.0.0 호출에 적용하지 마세요.
 
 명령 실행 응답과 상태 조회에는 원문 대신 `output` 참조가 들어갑니다. 원문이 필요하면 `read-command-output`을 호출합니다. 같은 참조를 다시 읽어도 SSH 명령은 실행하지 않습니다. 만료되거나 파일이 없어져도 명령을 자동으로 재실행하지 마세요.

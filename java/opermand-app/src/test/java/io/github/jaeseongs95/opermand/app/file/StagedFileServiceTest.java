@@ -205,6 +205,40 @@ class StagedFileServiceTest {
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
+
+        // Cross-purpose collision: an existing TRANSFER artifact sharing (owner, operationKey, fileName, sizeBytes, expectedSha256)
+        // must be refused with OPERATION_KEY_CONFLICT rather than failing with ClassCastException.
+        ArtifactSpec transferSpec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 5L,
+            new ArtifactOrigin.Transfer(OWNER, new RequestKey(OP_KEY)),
+            new ArtifactDestination.Assigned(REMOTE_PATH, TARGET.target().id(), TARGET.revision(),
+                io.github.jaeseongs95.opermand.app.artifact.BindingKind.BOUND),
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE,
+            Duration.ofMinutes(15), PAYLOAD_DIGEST);
+        ArtifactRecord transferRow = new ArtifactRecord(COPY_ID, transferSpec, ArtifactState.STAGING, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(),
+            new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
+        when(registry.findStagedByKey(OWNER, OP_KEY)).thenReturn(Optional.of(transferRow));
+        assertThatThrownBy(() -> service.begin(OWNER, OP_KEY, FILE_NAME, 5L, PAYLOAD_DIGEST))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
+
+        // Concurrent reserve conflict: when reserve hits OPERATION_KEY_CONFLICT, re-read resolves matching staged retry
+        // or rejects cross-purpose transfer / missing staged record cleanly with OPERATION_KEY_CONFLICT.
+        when(registry.findStagedByKey(OWNER, OP_KEY))
+            .thenReturn(Optional.empty())
+            .thenReturn(Optional.of(staging));
+        when(registry.reserve(any(), any(), any())).thenThrow(new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT));
+        assertThat(service.begin(OWNER, OP_KEY, FILE_NAME, 5L, PAYLOAD_DIGEST))
+            .isEqualTo(new StagedBegin.Begun(ART_UUID));
+
+        when(registry.findStagedByKey(OWNER, OP_KEY))
+            .thenReturn(Optional.empty())
+            .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.begin(OWNER, OP_KEY, FILE_NAME, 5L, PAYLOAD_DIGEST))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
     }
 
     @Test
@@ -561,6 +595,53 @@ class StagedFileServiceTest {
         when(registry.find(ART_ID)).thenReturn(Optional.of(unsealed));
         service.operationSettled(OP_ID, OperationState.COMPLETED, new CompletionEvidence.FilePublished(NOW, PAYLOAD_DIGEST));
         verify(registry, org.mockito.Mockito.times(2)).updateAction(ART_ID, OP_KEY, StagedActionState.SETTLED);
+    }
+
+    @Test
+    @DisplayName("append rejects negative sequence early and compensates payload file (delete, truncate, and suppressed cleanup failure) when registry commit throws")
+    void appendRejectsNegativeSequenceAndCompensatesPayloadOnRegistryCommitFailure() {
+        byte[] chunk = "hello".getBytes(StandardCharsets.UTF_8);
+
+        // Negative sequence rejected before digest check or any registry/payload interaction
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, -1, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
+        org.mockito.Mockito.verifyNoInteractions(payloads);
+
+        // Chunk 0 (previousBytes == 0): DB commit failure triggers payloads.delete(ART_ID)
+        ArtifactRecord stagingZero = stagedRecord(OWNER, ArtifactState.STAGING, 10L, 0L, 0, new ContentDigest.Pending(),
+            new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
+        when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(stagingZero));
+        when(registry.appendIdempotent(eq(ART_ID), eq(0), any(), any()))
+            .thenThrow(new IllegalStateException("commit failed on chunk 0"));
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 0, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("commit failed on chunk 0");
+        verify(payloads).append(ART_ID, 0L, chunk);
+        verify(payloads).delete(ART_ID);
+
+        // Chunk 1 (previousBytes == 5): DB commit failure triggers payloads.truncate(ART_ID, 5L)
+        ArtifactRecord stagingOne = stagedRecord(OWNER, ArtifactState.STAGING, 10L, 5L, 1, new ContentDigest.Pending(),
+            new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
+        when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(stagingOne));
+        when(registry.appendIdempotent(eq(ART_ID), eq(1), any(), any()))
+            .thenThrow(new IllegalStateException("commit failed on chunk 1"));
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 1, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("commit failed on chunk 1");
+        verify(payloads).append(ART_ID, 5L, chunk);
+        verify(payloads).truncate(ART_ID, 5L);
+
+        // Cleanup failure during compensation is attached as suppressed exception while original DB failure propagates
+        doThrow(new IllegalStateException("truncate io failed")).when(payloads).truncate(ART_ID, 5L);
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 1, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("commit failed on chunk 1")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).hasMessage("truncate io failed");
+            });
     }
 
     private ArtifactRecord readyRecord(OwnerId owner, long sizeBytes) {

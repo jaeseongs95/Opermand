@@ -29,6 +29,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.CRC32C;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,7 +55,6 @@ public final class DaemonStateStore implements Closeable {
     private static final Pattern TARGET_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
     private static final Pattern ROUTE_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
     private static final Pattern SESSION_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
-    private static final Set<String> ALLOWED_HOSTS = Set.of("claude-code", "codex", "antigravity");
     private static final Set<String> TERMINAL_OUTCOMES = Set.of("COMPLETED", "FAILED", "DENIED", "CANCELLED", "EXPIRED", "UNKNOWN");
 
     private final Path stateDir;
@@ -95,6 +96,13 @@ public final class DaemonStateStore implements Closeable {
             closeQuietly(this.walChannel, ex);
             this.walChannel = null;
             throw ex;
+        }
+    }
+
+    /** Test seam allowing deterministic simulation of partial WAL write I/O failures. */
+    void wrapWalChannelForTest(java.util.function.UnaryOperator<FileChannel> wrapper) {
+        synchronized (monitor) {
+            this.walChannel = wrapper.apply(this.walChannel);
         }
     }
 
@@ -197,7 +205,7 @@ public final class DaemonStateStore implements Closeable {
                 normKey,
                 normTarget,
                 0L,
-                "ACTIVE",
+                WatchState.ACTIVE.wireValue(),
                 now.toString(),
                 now.toString(),
                 now.plusSeconds(DEFAULT_WATCH_TTL_SECONDS).toString()
@@ -215,6 +223,19 @@ public final class DaemonStateStore implements Closeable {
         String observedTarget,
         long observedVersion,
         String nextStatus
+    ) {
+        WatchState parsedStatus = nextStatus == null ? null : WatchState.requireWireValue(nextStatus);
+        return updateWatchProgress(watchId, observedRequestId, observedOperationKey, observedTarget, observedVersion, parsedStatus);
+    }
+
+    /** Updates observed {@code requestId}, {@code target}, {@code lastSeenVersion}, and typed status of a watch. */
+    public WatchEntry updateWatchProgress(
+        String watchId,
+        String observedRequestId,
+        String observedOperationKey,
+        String observedTarget,
+        long observedVersion,
+        WatchState nextStatus
     ) {
         synchronized (monitor) {
             if (closed) {
@@ -237,7 +258,7 @@ public final class DaemonStateStore implements Closeable {
                 mergedKey,
                 mergedTarget,
                 mergedVersion,
-                nextStatus != null ? nextStatus : current.status(),
+                nextStatus != null ? nextStatus.wireValue() : current.status(),
                 current.createdAt(),
                 clock.instant().toString(),
                 current.expiresAt()
@@ -251,7 +272,7 @@ public final class DaemonStateStore implements Closeable {
     public List<WatchEntry> activeWatches() {
         synchronized (monitor) {
             return watchesById.values().stream()
-                .filter(w -> "ACTIVE".equals(w.status()))
+                .filter(DaemonStateStore::isActiveWatch)
                 .toList();
         }
     }
@@ -259,7 +280,7 @@ public final class DaemonStateStore implements Closeable {
     public boolean hasActiveWatchesForSession(String host, String sessionId) {
         synchronized (monitor) {
             return watchesById.values().stream()
-                .anyMatch(w -> "ACTIVE".equals(w.status()) && w.host().equals(host) && w.sessionId().equals(sessionId));
+                .anyMatch(w -> isActiveWatch(w) && w.host().equals(host) && w.sessionId().equals(sessionId));
         }
     }
 
@@ -309,7 +330,7 @@ public final class DaemonStateStore implements Closeable {
                 exitCode,
                 true,
                 clock.instant().toString(),
-                "PENDING",
+                WakeState.PENDING.wireValue(),
                 null,
                 0,
                 null,
@@ -379,8 +400,13 @@ public final class DaemonStateStore implements Closeable {
      * Atomically claims at most one pending wake notice for {@code host}, transitioning
      * {@code PENDING -> DISPATCHING} (or reclaiming an expired {@code DISPATCHING} lease) to prevent double-wakeups.
      */
-    public Optional<NoticeEntry> claimNextWake(String host, long leaseMs) {
+    public Optional<NoticeEntry> claimNextWake(HostKind host, long leaseMs) {
+        Objects.requireNonNull(host, "host");
         return claimNextWake(host, leaseMs, 0L);
+    }
+
+    public Optional<NoticeEntry> claimNextWake(String host, long leaseMs) {
+        return claimNextWake(validateHost(host), leaseMs, 0L);
     }
 
     /**
@@ -389,7 +415,12 @@ public final class DaemonStateStore implements Closeable {
      * or {@code releaseWakeLease}).
      */
     public Optional<NoticeEntry> claimNextWake(String host, long leaseMs, long waitMs) {
-        validateHost(host);
+        return claimNextWake(validateHost(host), leaseMs, waitMs);
+    }
+
+    public Optional<NoticeEntry> claimNextWake(HostKind host, long leaseMs, long waitMs) {
+        Objects.requireNonNull(host, "host");
+        String hostWire = host.wireValue();
         long clampedLeaseMs = Math.clamp(leaseMs, 1_000L, 120_000L);
         long clampedWaitMs = Math.clamp(waitMs, 0L, 60_000L);
         long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(clampedWaitMs);
@@ -401,22 +432,23 @@ public final class DaemonStateStore implements Closeable {
                 Instant now = clock.instant();
                 long nearestExpiryWaitMs = 1_000L;
                 for (NoticeEntry n : noticesByReceipt.values()) {
-                    if (n.ackedAt() != null || !n.host().equals(host)) {
+                    if (n.ackedAt() != null || !n.host().equals(hostWire)) {
                         continue;
                     }
-                    boolean claimable = "PENDING".equals(n.wakeState())
-                        || ("DISPATCHING".equals(n.wakeState()) && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && isLeaseExpired(n.wakeLeaseUntil(), now));
+                    WakeState currentWakeState = WakeState.fromWireValue(n.wakeState()).orElse(null);
+                    boolean claimable = currentWakeState == WakeState.PENDING
+                        || (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && isLeaseExpired(n.wakeLeaseUntil(), now));
                     if (claimable) {
                         NoticeEntry claimed = new NoticeEntry(
                             n.seq(), n.receipt(), n.claim(), n.routeName(), n.host(), n.sessionId(),
                             n.requestId(), n.operationKey(), n.target(), n.outcome(), n.exitCode(), n.terminal(),
-                            n.createdAt(), "DISPATCHING", now.plusMillis(clampedLeaseMs).toString(),
+                            n.createdAt(), WakeState.DISPATCHING.wireValue(), now.plusMillis(clampedLeaseMs).toString(),
                             n.wakeAttempts() + 1, n.wakeReason(), n.ackedAt()
                         );
                         applyAndPersistLocked("UPSERT_NOTICE", claimed);
                         return Optional.of(claimed);
                     }
-                    if ("DISPATCHING".equals(n.wakeState()) && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && n.wakeLeaseUntil() != null) {
+                    if (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && n.wakeLeaseUntil() != null) {
                         try {
                             long untilMs = Math.max(1L, Instant.parse(n.wakeLeaseUntil()).toEpochMilli() - now.toEpochMilli());
                             nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
@@ -456,25 +488,26 @@ public final class DaemonStateStore implements Closeable {
                 return Optional.empty();
             }
             NoticeEntry current = noticesByReceipt.get(receipt);
-            if (current == null || current.ackedAt() != null || !"DISPATCHING".equals(current.wakeState())) {
+            if (current == null || current.ackedAt() != null
+                || WakeState.fromWireValue(current.wakeState()).orElse(null) != WakeState.DISPATCHING) {
                 return Optional.empty();
             }
             if (current.wakeAttempts() >= MAX_WAKE_ATTEMPTS) {
                 NoticeEntry exhausted = new NoticeEntry(
                     current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
                     current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
-                    current.createdAt(), "FAILED", null, current.wakeAttempts(), reason, current.ackedAt()
+                    current.createdAt(), WakeState.FAILED.wireValue(), null, current.wakeAttempts(), reason, current.ackedAt()
                 );
                 applyAndPersistLocked("UPSERT_NOTICE", exhausted);
                 return Optional.of(exhausted);
             }
             Instant retryAt = clock.instant().plusMillis(boundedDelayMs);
-            String nextState = boundedDelayMs == 0L ? "PENDING" : "DISPATCHING";
+            WakeState nextState = boundedDelayMs == 0L ? WakeState.PENDING : WakeState.DISPATCHING;
             String nextLease = boundedDelayMs == 0L ? null : retryAt.toString();
             NoticeEntry updated = new NoticeEntry(
                 current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
                 current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
-                current.createdAt(), nextState, nextLease, current.wakeAttempts(), reason, current.ackedAt()
+                current.createdAt(), nextState.wireValue(), nextLease, current.wakeAttempts(), reason, current.ackedAt()
             );
             applyAndPersistLocked("UPSERT_NOTICE", updated);
             monitor.notifyAll();
@@ -484,8 +517,13 @@ public final class DaemonStateStore implements Closeable {
 
     /** Records final wake dispatch result ({@code REQUESTED | DEFERRED | UNAVAILABLE | FAILED}) for {@code receipt}. */
     public Optional<NoticeEntry> reportWakeResult(String receipt, String wakeState, String reason) {
+        return reportWakeResult(receipt, WakeState.requireReportableWireValue(wakeState), reason);
+    }
+
+    /** Records final typed wake dispatch result for {@code receipt}. */
+    public Optional<NoticeEntry> reportWakeResult(String receipt, WakeState wakeState, String reason) {
         Objects.requireNonNull(receipt, "receipt");
-        if (!Set.of("REQUESTED", "DEFERRED", "UNAVAILABLE", "FAILED").contains(wakeState)) {
+        if (wakeState == null || !wakeState.isReportable()) {
             throw new IllegalArgumentException("Unsupported wakeState: " + wakeState);
         }
         synchronized (monitor) {
@@ -499,7 +537,7 @@ public final class DaemonStateStore implements Closeable {
             NoticeEntry updated = new NoticeEntry(
                 current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
                 current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
-                current.createdAt(), wakeState, null, current.wakeAttempts(), reason, current.ackedAt()
+                current.createdAt(), wakeState.wireValue(), null, current.wakeAttempts(), reason, current.ackedAt()
             );
             applyAndPersistLocked("UPSERT_NOTICE", updated);
             return Optional.of(updated);
@@ -723,10 +761,21 @@ public final class DaemonStateStore implements Closeable {
         frame.put(bytes);
         frame.flip();
         try {
-            while (frame.hasRemaining()) {
-                walChannel.write(frame);
+            long prePos = walChannel.position();
+            try {
+                while (frame.hasRemaining()) {
+                    walChannel.write(frame);
+                }
+                walChannel.force(true);
+            } catch (IOException ex) {
+                try {
+                    walChannel.truncate(prePos);
+                    walChannel.position(prePos);
+                } catch (IOException rollbackEx) {
+                    ex.addSuppressed(rollbackEx);
+                }
+                throw ex;
             }
-            walChannel.force(true);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed appending to daemon WAL", ex);
         }
@@ -748,7 +797,7 @@ public final class DaemonStateStore implements Closeable {
         for (NoticeEntry n : noticesByReceipt.values()) {
             naturalNoticeKeyToReceipt.put(naturalNoticeKey(n.host(), n.sessionId(), n.routeName(), n.requestId(), n.outcome()), n.receipt());
         }
-        watchesById.values().removeIf(w -> !"ACTIVE".equals(w.status()) && parseInstantOrNull(w.updatedAt(), cutoff).isBefore(cutoff));
+        watchesById.values().removeIf(w -> !isActiveWatch(w) && parseInstantOrNull(w.updatedAt(), cutoff).isBefore(cutoff));
 
         long nextGen = generation + 1L;
         Path nextSnap = stateDir.resolve("state." + nextGen + ".snap");
@@ -780,7 +829,7 @@ public final class DaemonStateStore implements Closeable {
 
     private WatchEntry findMatchingWatchLocked(String routeName, String host, String sessionId, String requestId, String operationKey) {
         for (WatchEntry w : watchesById.values()) {
-            if (!"ACTIVE".equals(w.status())) {
+            if (!isActiveWatch(w)) {
                 continue;
             }
             if (!w.routeName().equals(routeName) || !w.host().equals(host) || !w.sessionId().equals(sessionId)) {
@@ -850,10 +899,12 @@ public final class DaemonStateStore implements Closeable {
         return host + "|" + sessionId + "|" + routeName + "|" + requestId + "|" + outcome;
     }
 
-    private static void validateHost(String host) {
-        if (host == null || !ALLOWED_HOSTS.contains(host)) {
-            throw new IllegalArgumentException("Unsupported host: " + host);
-        }
+    private static boolean isActiveWatch(WatchEntry watch) {
+        return WatchState.fromWireValue(watch.status()).orElse(null) == WatchState.ACTIVE;
+    }
+
+    private static HostKind validateHost(String host) {
+        return HostKind.requireWireValue(host, "Unsupported host");
     }
 
     private static void validateSessionId(String sessionId) {

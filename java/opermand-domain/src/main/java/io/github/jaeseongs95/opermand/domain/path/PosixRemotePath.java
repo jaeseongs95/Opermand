@@ -25,6 +25,9 @@ public record PosixRemotePath(String value) implements RemotePath {
                 throw new IllegalArgumentException("Use an absolute regular-file path without dot segments or hidden characters");
             }
         }
+        if (parts(value).isEmpty()) {
+            throw new IllegalArgumentException("Use an absolute regular-file path without dot segments or hidden characters");
+        }
     }
 
     @Override
@@ -44,7 +47,7 @@ public record PosixRemotePath(String value) implements RemotePath {
         }
         List<String> own = parts(value);
         List<String> prefix = parts(posixRoot.value);
-        return own.size() >= prefix.size() && own.subList(0, prefix.size()).equals(prefix);
+        return !prefix.isEmpty() && own.size() >= prefix.size() && own.subList(0, prefix.size()).equals(prefix);
     }
 
     @Override

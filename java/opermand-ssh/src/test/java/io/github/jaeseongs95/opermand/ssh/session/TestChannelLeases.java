@@ -12,13 +12,17 @@ public final class TestChannelLeases {
     }
 
     public static Handle create(ClientSession session, boolean tty, int rejectionLimit, Clock clock) {
+        return create(session, tty, 8, rejectionLimit, clock);
+    }
+
+    public static Handle create(ClientSession session, boolean tty, int permits, int rejectionLimit, Clock clock) {
         AtomicInteger unfitCount = new AtomicInteger();
         SshClient dummyClient = new SshClient() {
             @Override
             public void stop() {
             }
         };
-        PooledSession pooled = new PooledSession(session, dummyClient, tty, 8, rejectionLimit, clock, p -> unfitCount.incrementAndGet());
+        PooledSession pooled = new PooledSession(session, dummyClient, tty, permits, rejectionLimit, clock, p -> unfitCount.incrementAndGet());
         pooled.tryAcquirePermit();
         return new Handle(new ChannelLease(pooled), pooled, unfitCount);
     }

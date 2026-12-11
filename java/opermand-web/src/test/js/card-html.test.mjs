@@ -13,6 +13,10 @@ const scriptCode = match[1];
 function harness() {
   const listeners = {};
   const parentMessages = [];
+  const docListeners = [];
+  let intervalSeq = 1;
+  const intervals = new Map();
+  let clearIntervalCalls = 0;
   const parentWin = {
     postMessage(msg, origin) {
       parentMessages.push({ msg, origin });
@@ -25,9 +29,13 @@ function harness() {
       (listeners[type] ||= []).push(fn);
     }
   };
-  const makeEl = () => {
+  const makeEl = (tag = 'div') => {
     const attrs = {};
+    const elemListeners = {};
     return {
+      tagName: tag.toUpperCase(),
+      style: {},
+      files: [],
       textContent: '',
       innerHTML: '',
       className: '',
@@ -45,15 +53,33 @@ function harness() {
         this.children = kids;
       },
       classList: { add() {}, remove() {}, toggle() {} },
-      addEventListener() {},
+      addEventListener(type, fn) {
+        (elemListeners[type] ||= []).push(fn);
+      },
+      async trigger(type, ev = {}) {
+        for (const fn of elemListeners[type] || []) {
+          await fn(ev);
+        }
+      },
       setAttribute(k, v) {
         attrs[k] = String(v);
+        if (k === 'id') this.id = String(v);
       },
       getAttribute(k) {
         return attrs[k];
       },
       removeAttribute(k) {
         delete attrs[k];
+      },
+      queryAll(pred) {
+        const out = [];
+        const walk = node => {
+          if (!node || typeof node !== 'object') return;
+          if (pred(node)) out.push(node);
+          for (const ch of node.children || []) walk(ch);
+        };
+        walk(this);
+        return out;
       },
       closest: () => null
     };
@@ -63,20 +89,31 @@ function harness() {
     window: fakeWindow,
     parent: parentWin,
     document: {
+      hidden: false,
       documentElement: { setAttribute() {}, lang: 'en' },
       getElementById: id => {
         if (!elements.has(id)) elements.set(id, makeEl());
         return elements.get(id);
       },
-      createElement: () => makeEl(),
+      createElement: tag => makeEl(tag),
       createTextNode: text => ({ text })
     },
     navigator: { language: 'en-US' },
+    crypto: globalThis.crypto,
+    Uint8Array,
+    btoa: globalThis.btoa,
     URLSearchParams,
     setTimeout: () => 1,
     clearTimeout: () => {},
-    setInterval: () => 1,
-    clearInterval: () => {},
+    setInterval: fn => {
+      const id = intervalSeq++;
+      intervals.set(id, fn);
+      return id;
+    },
+    clearInterval: id => {
+      clearIntervalCalls += 1;
+      intervals.delete(id);
+    },
     Math,
     Date,
     Object,
@@ -88,7 +125,15 @@ function harness() {
   vm.runInContext(scriptCode, context);
   const onMessage = listeners.message?.[0];
   assert.ok(typeof onMessage === 'function', 'window message listener must be registered');
-  return { onMessage, parentWin, parentMessages, elements };
+  return {
+    onMessage,
+    parentWin,
+    parentMessages,
+    elements,
+    intervals,
+    getClearIntervalCalls: () => clearIntervalCalls,
+    docListeners,
+  };
 }
 
 test('card.html postMessage ignores non-parent sources and non-JSON-RPC messages', () => {
@@ -139,4 +184,135 @@ test('card.html postMessage ignores non-parent sources and non-JSON-RPC messages
   assert.equal(elements.get('status').getAttribute('data-state'), 'completed');
   assert.equal(elements.get('details').children.length, 1);
   assert.notEqual(elements.get('title').textContent, initialTitle);
+});
+
+test('card.html ensurePoll updates jobId on job switch, guards overlapping ticks, and calls clearInterval on RPC error', async () => {
+  const { onMessage, parentWin, parentMessages, intervals, getClearIntervalCalls } = harness();
+
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-1', kind: 'command', state: 'running', target: 'alpha' }, _meta: { sshApproval: {} } }
+    }
+  });
+  assert.equal(intervals.size, 1);
+
+  // Switch to job-2 while active -> restarts interval targeting job-2
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-2', kind: 'command', state: 'running', target: 'alpha' }, _meta: { sshApproval: {} } }
+    }
+  });
+  assert.equal(intervals.size, 1);
+  const activeTick = [...intervals.values()][0];
+  const tick1 = activeTick();
+  // Second overlapping tick must skip while RPC is in flight
+  await activeTick();
+  const pollCalls = parentMessages.filter(m => m.msg?.method === 'tools/call' && m.msg?.params?.name === 'show-approval');
+  assert.equal(pollCalls.length, 1);
+  assert.equal(pollCalls[0].msg.params.arguments.id, 'job-2');
+
+  // RPC error triggers stopPoll() -> clearInterval called cleanly
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: pollCalls[0].msg.id,
+      error: { message: 'expired' }
+    }
+  });
+  await tick1;
+  assert.ok(getClearIntervalCalls() >= 2);
+  assert.equal(intervals.size, 0);
+});
+
+test('card.html handles 0-byte upload without chunks, connects file label for/id, and localizes format aria-label', async () => {
+  const { onMessage, parentWin, parentMessages, elements } = harness();
+
+  // Localized format aria-label on output panel
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-out', kind: 'command', state: 'completed', target: 'alpha', result: { structuredContent: { output: { id: 'out-1' } } } },
+        _meta: { sshApproval: {} }
+      }
+    }
+  });
+  const formatSelect = elements.get('output-panel').queryAll(n => n.tagName === 'SELECT')[0];
+  assert.equal(formatSelect.getAttribute('aria-label'), 'Output format');
+
+  // Transfer upload mode: connected label[for=upload-file-input] + 0-byte upload skips ui-upload-chunk
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/empty.txt', elevate: false, overwrite: true }
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-1' } }
+      }
+    }
+  });
+
+  const controls = elements.get('controls');
+  const label = controls.queryAll(n => n.tagName === 'LABEL')[0];
+  const fileInput = controls.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  const uploadBtn = controls.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0];
+  assert.ok(label && fileInput && uploadBtn);
+  assert.equal(label.getAttribute('for'), 'upload-file-input');
+  assert.equal(fileInput.getAttribute('id'), 'upload-file-input');
+
+  fileInput.files = [{
+    name: 'empty.txt',
+    size: 0,
+    async arrayBuffer() { return new ArrayBuffer(0); }
+  }];
+  const uploadPromise = uploadBtn.trigger('click');
+
+  // Drive show-file-transfer -> ui-upload-begin -> ui-upload-finish RPC responses
+  for (let i = 0; i < 6; i++) {
+    await new Promise(r => setTimeout(r, 5));
+    const pendingCall = parentMessages.at(-1)?.msg;
+    if (!pendingCall || pendingCall.method !== 'tools/call') continue;
+    const name = pendingCall.params.name;
+    if (name === 'show-file-transfer') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { uiEnabled: true }, _meta: { sshApproval: { bootstrapTicket: 'boot-2' } } } } });
+    } else if (name === 'ui-upload-begin') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { transferId: 'tr-0' }, _meta: { sshApproval: { uploadTicket: 'up-tk' } } } } });
+    } else if (name === 'ui-upload-finish') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { id: 'job-up', kind: 'upload', state: 'pending', target: 'alpha' } } } });
+      break;
+    }
+  }
+  await uploadPromise;
+
+  const toolNames = parentMessages.filter(m => m.msg?.method === 'tools/call').map(m => m.msg.params.name);
+  assert.equal(toolNames.includes('ui-upload-chunk'), false, '0-byte upload must never call ui-upload-chunk');
+  assert.equal(toolNames.includes('ui-upload-finish'), true);
+});
+
+test('card.html dynamically localizes #lang-toggle aria-label across English and Korean without static English markup', async () => {
+  assert.equal(html.includes('aria-label="Language"'), false, 'Static HTML must not hardcode English aria-label="Language"');
+  const { elements } = harness();
+  const langToggle = elements.get('lang-toggle');
+  assert.ok(langToggle);
+  assert.equal(langToggle.getAttribute('aria-label'), 'Language');
+
+  await langToggle.trigger('click');
+  assert.equal(langToggle.getAttribute('aria-label'), '언어');
+
+  await langToggle.trigger('click');
+  assert.equal(langToggle.getAttribute('aria-label'), 'Language');
 });

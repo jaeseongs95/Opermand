@@ -491,6 +491,30 @@ class DispatchStartGuardTest {
         assertThat(audits).as("no outcome was stored, so none is audited").isEmpty();
     }
 
+    @Test
+    @DisplayName("settle retries CAS on concurrent cancel bumping STARTING to TERMINATING so no TERMINATING zombie or active slot remains")
+    void settleRetriesCasWhenConcurrentCancelMovesToTerminating() {
+        OperationId opId = journal.enqueueOwnerApproved(spec(WRITE_PROFILE, new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text(""))));
+        OperationRunner runner = new OperationRunner() {
+            @Override
+            public io.github.jaeseongs95.opermand.domain.operation.OperationKind kind() {
+                return io.github.jaeseongs95.opermand.domain.operation.OperationKind.COMMAND;
+            }
+
+            @Override
+            public ExecutionReport run(Operation operation, io.github.jaeseongs95.opermand.app.remote.ExecutionControl control) {
+                // Simulate concurrent OperationsService.cancel() bumping version to TERMINATING before settle() stores
+                Operation latest = journal.require(operation.id());
+                journal.save(latest.requestCancel(CLOCK.instant()), latest.version());
+                return new ExecutionReport(ExecutionOutcome.exited(0, List.of("ok")), ExecutionTimeline.empty());
+            }
+        };
+        dispatcher(List.of(runner)).open();
+        Operation settled = journal.require(opId);
+        assertThat(settled.state()).isEqualTo(OperationState.COMPLETED);
+        assertThat(journal.schedulingView(ConcurrencyLimits.defaults(), CLOCK.instant(), 10).activeTotal()).isZero();
+    }
+
     private ExecutionDispatcher dispatcher(List<OperationRunner> runners) {
         OperationEvents events = new OperationEvents(event -> { });
         AuditGate auditGate = new AuditGate(audits::add);

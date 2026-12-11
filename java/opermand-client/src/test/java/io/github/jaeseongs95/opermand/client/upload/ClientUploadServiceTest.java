@@ -148,6 +148,43 @@ class ClientUploadServiceTest {
         } finally {
             badJsonServer.stop(0);
         }
+        // Upload rejects POSIX symlinks, NTFS junctions, and mixed-slash UNC paths, and times out on stalled servers
+        Path targetDir = Files.createDirectories(tempDir.resolve("real-upload-dir"));
+        Path realFile = targetDir.resolve("payload.bin");
+        Files.writeString(realFile, "payload", StandardCharsets.UTF_8);
+        boolean isWin = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        Path linkOrJunction = tempDir.resolve(isWin ? "upload-junction" : "upload-symlink");
+        if (isWin) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkOrJunction.toString(), targetDir.toString())
+                .redirectErrorStream(true).start();
+            assertThat(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).isZero();
+            assertThatThrownBy(() -> new ClientUploadService(notReady, digester)
+                .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0007"), linkOrJunction.resolve("payload.bin")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link or reparse point");
+        } else {
+            Files.createSymbolicLink(linkOrJunction, realFile);
+            assertThatThrownBy(() -> new ClientUploadService(notReady, digester)
+                .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0007"), linkOrJunction))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link or reparse point");
+        }
+        assertThatThrownBy(() -> new ClientUploadService(notReady, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0008"), Path.of("\\/server/share/file.bin")))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        try (java.net.ServerSocket stalled = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            HttpUploadTransport shortTimeoutTransport = new HttpUploadTransport(
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                mapper,
+                origin -> Map.of(),
+                Duration.ofMillis(150)
+            );
+            URI stalledOrigin = URI.create("http://127.0.0.1:" + stalled.getLocalPort());
+            assertThatThrownBy(() -> shortTimeoutTransport.stat(stalledOrigin, "Bearer t", uuid))
+                .isInstanceOf(UncheckedIOException.class);
+        }
     }
 
     private static void handleArtifactExchange(

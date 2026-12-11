@@ -29,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -1257,11 +1258,11 @@ class ResidentDaemonAndRelayTest {
             @Override public Instant instant() { return clockRef.get(); }
         };
 
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("legacy-daemon-");
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, legacyObserver,
             new CompletionWaker(env, JSON, wakeRunner),
-            null, env, mutableClock, new SafeFilesystem(), exec, JSON
+            null, env, mutableClock, new SafeFilesystem(), pool::execute, JSON
         ).orElseThrow()) {
             DaemonIpcClient ipc = new DaemonIpcClient(stateDir, JSON, new SafeFilesystem());
 
@@ -1323,6 +1324,9 @@ class ResidentDaemonAndRelayTest {
             assertThat(emptyClaim.path("hasNotice").asBoolean()).isFalse();
             assertThat(ipc.send("report_wake", Map.of("receipt", "missing-rcpt", "wakeState", "REQUESTED")).orElseThrow().path("ok").asBoolean()).isTrue();
             assertThat(ipc.send("release_wake", Map.of("receipt", "missing-rcpt", "retryAfterMs", 500)).orElseThrow().path("ok").asBoolean()).isTrue();
+        } finally {
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -1919,6 +1923,221 @@ class ResidentDaemonAndRelayTest {
     }
 
     @Test
+    @DisplayName("DaemonIpcServer rolls back bound socket and endpoint file when 1st acceptLoop submit throws, and survives client dispatch RuntimeException")
+    void daemonIpcServerRollsBackInitFailureAndSurvivesDispatchRejection(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        Clock clock = Clock.systemUTC();
+        StandardEnvironment env = envOf(Map.of());
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(), null);
+        CommandRunner noopRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
+        };
+        OperationObserver noopObs = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        // 1. Rejection on 1st execute (DaemonIpcServer acceptLoop) must close bound ServerSocketChannel, delete daemon.endpoint & d.sock, and release daemon.lock.
+        Path firstFailDir = dir.resolve("init-fail-first-execute");
+        org.springframework.core.task.TaskExecutor failFirstExec = task -> {
+            throw new java.util.concurrent.RejectedExecutionException("simulated acceptLoop rejection");
+        };
+        assertThatThrownBy(() -> ResidentDaemon.tryStart(
+            firstFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failFirstExec, JSON
+        )).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+        assertThat(Files.exists(firstFailDir.resolve("daemon.endpoint"))).isFalse();
+        assertThat(Files.exists(firstFailDir.resolve("d.sock"))).isFalse();
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(firstFailDir, JSON, clock, fs).orElseThrow()) {
+            assertThat(reopened.currentSeq()).isZero();
+        }
+
+        // 2. Transient RuntimeException in acceptLoop executor.execute(clientHandler) must close client socket, release permit idempotently, and keep acceptLoop alive.
+        Path surviveDir = dir.resolve("survive-dispatch-reject");
+        java.util.concurrent.ExecutorService realPool = java.util.concurrent.Executors.newCachedThreadPool();
+        AtomicInteger callIndex = new AtomicInteger();
+        org.springframework.core.task.TaskExecutor rejectSecondTaskExec = task -> {
+            int n = callIndex.incrementAndGet();
+            if (n == 2) {
+                throw new java.util.concurrent.RejectedExecutionException("simulated transient client handler rejection");
+            }
+            if (n == 3) {
+                task.run();
+                throw new IllegalStateException("simulated post-execution throw to verify idempotent permit release");
+            }
+            realPool.execute(task);
+        };
+        try (DaemonIpcServer ipc = new DaemonIpcServer(
+            surviveDir,
+            JSON,
+            fs,
+            rejectSecondTaskExec,
+            req -> Map.of("ok", true, "echo", req.path("command").asString(""))
+        )) {
+            assertThat(Files.isRegularFile(ipc.endpointFile())).isTrue();
+            DaemonIpcClient client = new DaemonIpcClient(surviveDir, JSON, fs);
+            // First client request triggers n==2 rejection -> returns empty without crashing acceptLoop or leaking permit.
+            assertThat(client.send("ping", Map.of())).isEmpty();
+            // Subsequent requests (including n==3 post-run throw) succeed cleanly without acceptLoop death or permit corruption.
+            for (int i = 0; i < 4; i++) {
+                Optional<JsonNode> reply = client.send("ping", Map.of());
+                assertThat(reply).isPresent();
+                assertThat(reply.orElseThrow().path("ok").asBoolean()).isTrue();
+                assertThat(reply.orElseThrow().path("echo").asString()).isEqualTo("ping");
+            }
+            assertThat(callIndex.get()).isGreaterThanOrEqualTo(6);
+        } finally {
+            realPool.shutdown();
+            assertThat(realPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+
+        // 3. Hostile directory occupying AF_UNIX d.sock path is never deleted and safely falls back to hardened loopback.
+        Path shortFallbackDir = Files.createTempDirectory("op-ipc-fb-");
+        java.util.concurrent.ExecutorService fbPool = java.util.concurrent.Executors.newCachedThreadPool();
+        try {
+            Path hostileSockDir = shortFallbackDir.resolve("d.sock");
+            Files.createDirectories(hostileSockDir);
+            try (DaemonIpcServer fbIpc = new DaemonIpcServer(
+                shortFallbackDir,
+                JSON,
+                fs,
+                fbPool::execute,
+                req -> Map.of("ok", true)
+            )) {
+                assertThat(fbIpc.transport()).isEqualTo("loopback");
+                assertThat(Files.isDirectory(hostileSockDir)).isTrue();
+                assertThat(new DaemonIpcClient(shortFallbackDir, JSON, fs).send("ping", Map.of())).isPresent();
+            }
+        } finally {
+            fbPool.shutdown();
+            assertThat(fbPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            Files.deleteIfExists(shortFallbackDir.resolve("daemon.endpoint"));
+            Files.deleteIfExists(shortFallbackDir.resolve("d.sock"));
+            Files.deleteIfExists(shortFallbackDir);
+        }
+    }
+
+    @Test
+    @DisplayName("ClientCommand watch honors --watcher-lock deduplication and writes last-wake.json atomically with owner-only permissions")
+    void watchCommandHonorsAliveLockAndWritesLastWakeAtomically(@TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("state/inbox.jsonl");
+        Path lockFile = dir.resolve("state/watchers/watch-dedupe.alive");
+        StandardEnvironment env = envOf(Map.of("OPERMAND_DEVICE_TOKEN", "dev-tok-1"));
+        CommandRunner wakeRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "ok", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
+        };
+        OperationObserver terminalObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                return new ObservedOperation(id, null, "srv", "COMPLETED", true, "COMPLETED", 0, true);
+            }
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                return new ObservedOperation("a".repeat(48), k, "srv", "COMPLETED", true, "COMPLETED", 0, true);
+            }
+        };
+
+        // Holding the watcher alive lock causes a duplicate watch invocation to exit 0 immediately without polling.
+        try (io.github.jaeseongs95.opermand.client.autostart.HookLauncher.WatcherLock heldLock =
+                 io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile).orElseThrow()) {
+            assertThat(heldLock).isNotNull();
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+            ClientCommand dupCmd = new ClientCommand(
+                env, JSON, Clock.systemUTC(),
+                new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+                java.io.InputStream.nullInputStream(),
+                nullUploadTransport(),
+                terminalObserver,
+                new Sha256Digester(),
+                wakeRunner,
+                Thread::sleep
+            );
+            int code = dupCmd.run(new String[] {
+                "watch", "a".repeat(48),
+                "--host", "claude-code",
+                "--session", CLAUDE_SESSION,
+                "--origin", "https://example.test",
+                "--inbox", inboxFile.toString(),
+                "--watcher-lock", lockFile.toString()
+            });
+            assertThat(code).isZero();
+            assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"alreadyWatching\":true");
+        }
+
+        // After releasing the lock, watch runs to terminal, writes last-wake.json atomically, and releases lock cleanly.
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        ClientCommand watchCmd = new ClientCommand(
+            env, JSON, Clock.systemUTC(),
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            java.io.InputStream.nullInputStream(),
+            nullUploadTransport(),
+            terminalObserver,
+            new Sha256Digester(),
+            wakeRunner,
+            Thread::sleep
+        );
+        int code = watchCmd.run(new String[] {
+            "watch", "--operation-key", "watch_lock_op_key_01",
+            "--host", "claude-code",
+            "--session", CLAUDE_SESSION,
+            "--origin", "https://example.test",
+            "--inbox", inboxFile.toString(),
+            "--watcher-lock", lockFile.toString()
+        });
+        assertThat(code).isZero();
+        assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"operationKey\":\"watch_lock_op_key_01\"");
+        Path lastWake = dir.resolve("state/watchers/last-wake.json");
+        assertThat(Files.isRegularFile(lastWake, java.nio.file.LinkOption.NOFOLLOW_LINKS)).isTrue();
+        JsonNode wakeNode = JSON.readTree(Files.readString(lastWake, StandardCharsets.UTF_8));
+        assertThat(wakeNode.path("requestId").asString()).isEqualTo("a".repeat(48));
+        // Lock must have been released on exit.
+        Optional<io.github.jaeseongs95.opermand.client.autostart.HookLauncher.WatcherLock> reacquired =
+            io.github.jaeseongs95.opermand.client.autostart.HookLauncher.tryAcquireWatcherAliveLock(lockFile);
+        assertThat(reacquired).isPresent();
+        reacquired.orElseThrow().close();
+
+        // Unwritable last-wake.json (occupied by directory) is best-effort and must not break watch exit 0.
+        Files.deleteIfExists(lastWake);
+        Files.createDirectories(lastWake);
+        ByteArrayOutputStream outBuf2 = new ByteArrayOutputStream();
+        ClientCommand bestEffortWatch = new ClientCommand(
+            env, JSON, Clock.systemUTC(),
+            new PrintStream(outBuf2, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            java.io.InputStream.nullInputStream(),
+            nullUploadTransport(),
+            terminalObserver,
+            new Sha256Digester(),
+            wakeRunner,
+            Thread::sleep
+        );
+        int code2 = bestEffortWatch.run(new String[] {
+            "watch", "b".repeat(48),
+            "--host", "claude-code",
+            "--session", CLAUDE_SESSION,
+            "--origin", "https://example.test",
+            "--inbox", inboxFile.toString(),
+            "--watcher-lock", "   "
+        });
+        assertThat(code2).isZero();
+        assertThat(Files.isDirectory(lastWake)).isTrue();
+    }
+
+    private static UploadTransport nullUploadTransport() {
+        return new UploadTransport() {
+            @Override public io.github.jaeseongs95.opermand.domain.id.ArtifactUuid begin(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.RequestKey operationKey, io.github.jaeseongs95.opermand.domain.file.FileName fileName, long size, io.github.jaeseongs95.opermand.domain.id.Digest sha256) { throw new AssertionError(); }
+            @Override public ChunkAck putChunk(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.ArtifactUuid uuid, int sequence, byte[] bytes, io.github.jaeseongs95.opermand.domain.id.Digest chunkSha256) { throw new AssertionError(); }
+            @Override public io.github.jaeseongs95.opermand.domain.id.ArtifactUuid complete(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.ArtifactUuid uuid) { throw new AssertionError(); }
+            @Override public StagedStatus stat(URI origin, String authHeader, io.github.jaeseongs95.opermand.domain.id.ArtifactUuid uuid) { throw new AssertionError(); }
+        };
+    }
+
+    @Test
     @DisplayName("waitForPendingAfter returns immediately on sequence inversion instead of blocking the full timeout slice")
     void waitForPendingAfterReturnsImmediatelyOnSequenceInversion(@TempDir Path dir) throws Exception {
         SafeFilesystem fs = new SafeFilesystem();
@@ -1984,6 +2203,94 @@ class ResidentDaemonAndRelayTest {
             daemon.store().registerWatch("junc-route", "claude-code", CLAUDE_SESSION, "c".repeat(48), null, "srv");
             daemon.pollOnce(20L);
             assertThat(observedHeaders).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon joins batch watch results by ID/key rather than position and honors per-route observer overrides")
+    void batchResultsJoinByIdAndPerRouteObserverOverrides(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("batch-id-state");
+        Path tok = dir.resolve("r.tok");
+        Files.writeString(tok, "tok-value", StandardCharsets.UTF_8);
+        Path cfgFile = dir.resolve("watch.json");
+        Files.writeString(cfgFile, """
+            {
+              "routes": [
+                {"name": "routeA", "origin": "https://a.opermand.test", "tokenFile": "%s"},
+                {"name": "routeB", "origin": "https://b.opermand.test", "tokenFile": "%s"}
+              ]
+            }
+            """.formatted(tok.toString().replace("\\", "\\\\"), tok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
+        WatchRouteConfig cfg = WatchRouteConfig.load(cfgFile, JSON);
+        Clock clock = Clock.fixed(Instant.parse("2026-12-04T06:00:00Z"), ZoneOffset.UTC);
+        SafeFilesystem fs = new SafeFilesystem();
+        CompletionInbox inbox = new CompletionInbox(stateDir.resolve("inbox.jsonl"), JSON, clock);
+        StandardEnvironment env = envOf(Map.of());
+        CommandRunner noop = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) { return 1L; }
+        };
+
+        String id1 = "1".repeat(48);
+        String id2 = "2".repeat(48);
+        AtomicInteger routeAObsCalls = new AtomicInteger();
+        AtomicInteger routeBObsCalls = new AtomicInteger();
+
+        OperationObserver obsA = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String auth, List<BatchWatchTarget> targets, long waitMs) {
+                routeAObsCalls.incrementAndGet();
+                // Return in REVERSED order + one unknown spurious ID that must be ignored.
+                return new BatchWatchResult(true, List.of(
+                    new BatchWatchItemResult("9".repeat(48), null, "CHANGED", 9L,
+                        new ObservedOperation("9".repeat(48), null, "srv", "COMPLETED", false, null, 0, false)),
+                    new BatchWatchItemResult(id2, "k2-0123456789abcdef", "CHANGED", 5L,
+                        new ObservedOperation(id2, "k2-0123456789abcdef", "srv", "FAILED", false, null, 2, true)),
+                    new BatchWatchItemResult(id1, "k1-0123456789abcdef", "UNCHANGED", 3L, null)
+                ), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        OperationObserver obsB = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String auth, List<BatchWatchTarget> targets, long waitMs) {
+                routeBObsCalls.incrementAndGet();
+                return new BatchWatchResult(true, List.of(), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("batch-id-");
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir,
+            cfg,
+            obsA,
+            route -> "routeB".equals(route.name()) ? obsB : obsA,
+            new CompletionWaker(env, JSON, noop),
+            inbox,
+            env,
+            clock,
+            fs,
+            exec,
+            JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("routeA", "claude-code", CLAUDE_SESSION, id1, "k1-0123456789abcdef", "srv");
+            daemon.store().registerWatch("routeA", "claude-code", CLAUDE_SESSION, id2, "k2-0123456789abcdef", "srv");
+            daemon.store().registerWatch("routeB", "claude-code", CLAUDE_SESSION, "3".repeat(48), "k3-0123456789abcdef", "srv");
+
+            daemon.pollOnce(10L);
+
+            assertThat(routeAObsCalls.get()).isGreaterThanOrEqualTo(1);
+            assertThat(routeBObsCalls.get()).isGreaterThanOrEqualTo(1);
+            List<DaemonStateStore.NoticeEntry> notices = daemon.store().listPending("claude-code", CLAUDE_SESSION, 0L);
+            assertThat(notices).hasSize(1);
+            assertThat(notices.getFirst().requestId()).isEqualTo(id2);
+            assertThat(notices.getFirst().outcome()).isEqualTo("FAILED");
+            assertThat(notices.getFirst().exitCode()).isEqualTo(2);
+            assertThat(daemon.store().activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId)
+                .containsExactlyInAnyOrder(id1, "3".repeat(48));
         }
     }
 

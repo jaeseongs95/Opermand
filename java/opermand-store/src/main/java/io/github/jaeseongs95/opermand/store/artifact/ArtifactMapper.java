@@ -10,6 +10,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactOrigin;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactProvenance;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactSpec;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactState;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactSubmission;
@@ -53,11 +54,16 @@ public class ArtifactMapper {
             case ArtifactOrigin.Staged staged -> staged.publicUuid().text();
         };
         String ownerId = switch (spec.origin()) {
-            case ArtifactOrigin.Transfer transfer -> transfer.owner() == null ? null : transfer.owner().value();
+            case ArtifactOrigin.Transfer transfer -> {
+                if (transfer.owner() != null) {
+                    yield transfer.owner().value();
+                }
+                yield transfer.operationKey() != null ? ArtifactRegistry.ANONYMOUS_TRANSFER_KEY_OWNER.value() : null;
+            }
             case ArtifactOrigin.Staged staged -> staged.owner().value();
         };
         String operationKey = switch (spec.origin()) {
-            case ArtifactOrigin.Transfer transfer -> null;
+            case ArtifactOrigin.Transfer transfer -> transfer.operationKey() == null ? null : checkedKey(transfer.operationKey().value());
             case ArtifactOrigin.Staged staged -> checkedKey(staged.operationKey());
         };
         String remotePath = switch (spec.destination()) {
@@ -134,7 +140,13 @@ public class ArtifactMapper {
 
     private ArtifactOrigin toOrigin(ArtifactRow row) {
         return switch (row.purpose()) {
-            case TRANSFER -> new ArtifactOrigin.Transfer(row.ownerId() == null ? null : new OwnerId(row.ownerId()));
+            case TRANSFER -> {
+                OwnerId owner = row.ownerId() == null || ArtifactRegistry.ANONYMOUS_TRANSFER_KEY_OWNER.value().equals(row.ownerId())
+                    ? null
+                    : new OwnerId(row.ownerId());
+                RequestKey key = row.operationKey() == null ? null : new RequestKey(row.operationKey());
+                yield new ArtifactOrigin.Transfer(owner, key);
+            }
             case STAGED -> new ArtifactOrigin.Staged(ArtifactUuid.parse(row.publicUuid()), new OwnerId(row.ownerId()), row.operationKey());
         };
     }

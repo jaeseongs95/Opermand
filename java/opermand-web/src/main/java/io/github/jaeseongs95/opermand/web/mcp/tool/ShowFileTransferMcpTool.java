@@ -18,6 +18,7 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code show-file-transfer}. */
@@ -65,10 +66,9 @@ public final class ShowFileTransferMcpTool implements McpTool {
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executeUi(() -> {
             Map<String, Object> args = support.safeArgs(request);
-            String direction = support.requireString(args, "direction", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!"upload".equals(direction) && !"download".equals(direction)) {
-                throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
-            }
+            TransferDirection direction = TransferDirection.fromWireValue(
+                support.requireString(args, "direction", RequestErrorCode.INVALID_OPERATION_INPUT)
+            ).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT));
             String remotePath = support.requireString(args, "remotePath", RequestErrorCode.INVALID_OPERATION_INPUT);
             boolean elevate = Boolean.TRUE.equals(args.get("elevate"));
             boolean overwrite = Boolean.TRUE.equals(args.get("overwrite"));
@@ -79,12 +79,12 @@ public final class ShowFileTransferMcpTool implements McpTool {
             }
             boolean enabled = jobPresenter.isUiInteractiveEnabled();
             String subject = jobPresenter.transferSubject(direction, remotePath, elevate, overwrite, targetName);
-            String ticket = enabled ? ticketSigner.signCardTicket("transfer", subject, UiApprovalJobPresenter.CARD_TICKET_TTL) : null;
+            String ticket = enabled ? ticketSigner.signCardTicket(CardTicketScope.TRANSFER, subject, UiApprovalJobPresenter.CARD_TICKET_TTL) : null;
             Map<String, Object> transfer = new LinkedHashMap<>();
             if (targetName != null) {
                 transfer.put("target", targetName);
             }
-            transfer.put("direction", direction);
+            transfer.put("direction", direction.wireValue());
             transfer.put("remotePath", remotePath);
             transfer.put("elevate", elevate);
             transfer.put("overwrite", overwrite);
@@ -94,7 +94,7 @@ public final class ShowFileTransferMcpTool implements McpTool {
             payload.put("maxBytes", UploadInput.MAX_BYTES);
             Map<String, Object> cardMeta = jobPresenter.baseCardMeta(subject, ticket, enabled);
             if (ticket != null) {
-                cardMeta.put("bootstrapTicket", ticket);
+                cardMeta.put(CardTicketScope.TRANSFER.cardMetaField(), ticket);
             }
             cardMeta.put("maxBytes", UploadInput.MAX_BYTES);
             return new UiResult(payload, Map.of("sshApproval", cardMeta));

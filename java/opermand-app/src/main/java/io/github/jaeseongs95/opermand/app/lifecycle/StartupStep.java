@@ -10,10 +10,16 @@ package io.github.jaeseongs95.opermand.app.lifecycle;
  */
 public interface StartupStep {
 
+    /** Managed target catalog seeding and live registry publication before file-store and recovery steps. */
+    int TARGETS = 50;
+    /** Persisted runtime capacity overrides loaded into memory after targets and before journal recovery. */
+    int CAPACITY = 75;
     /** The guard of the file stores: a folder that cannot be protected stops the start before a file is read. */
     int PROTECTION = 100;
     /** The file stores against their rows: quarantine, unacknowledged tails, finished deletions, pending outputs. */
     int STORAGE = 200;
+    /** OAuth 2.1 signing key directory check, key bootstrap (file I/O before DB sync), and key-ring publication. */
+    int OAUTH = 250;
     /** The journal after a restart, the settlement of what the last run left half done, and the opening of the dispatcher. It is the last: nothing is dispatched before it. */
     int JOURNAL = 300;
 

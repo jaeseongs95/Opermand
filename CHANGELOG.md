@@ -8,6 +8,24 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-11
+
+> Detailed EN/KO release notes for `v4.4.0` are available in [docs/releases/v4.4.0.md](docs/releases/v4.4.0.md) ([한국어](docs/releases/v4.4.0.ko.md)).
+
+### Security
+- **Command-Grammar Allowlists, Filesystem Non-Link Guards & Key Zeroization**: Enforced explicit read-only allowlists across POSIX utilities and Windows PowerShell cmdlets, tightened URI/path normalization and sensitive-path boundaries, validated local-only non-link paths (blocking symbolic links and Windows NTFS junctions) across private key directories, secret stores, stored artifacts, restore streams, service installers, and `opermand-client` lock/WAL paths, and zeroized in-memory cryptographic key and credential buffers.
+- **OAuth 2.1 Token Binding, Transport Bounds & Supply-Chain Verification**: Enforced audience-bound Ed25519 `at+jwt` tokens, rotating refresh-token replay revocation, and browser-bound `__Host-portal-oauth-handoff` consent cookies; bounded MCP HTTP request body sizes and parsed IP literals without DNS lookups; enforced sticky-bit X11 preflight checks and non-downgrade RFB authentication; and enabled Gradle PGP dependency signature verification with pinned FreeRDP `3.32.2` and container digests.
+
+### Added
+- **Built-In OAuth 2.1 Remote MCP Server & `/oauth` Admin Console (`V20`)**: Added opt-in OAuth 2.1 endpoints (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/.well-known/jwks.json`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, and optional `/oauth/register`), portable `V20__oauth_server.sql` schema persistence, owner consent handoff with step-up re-authentication, confidential/public client registration, active connection revocation, Ed25519 key rotation/retirement, and live runtime management for seven operational OAuth policy keys alongside static `BRIDGE_MCP_TOKEN` compatibility.
+- **Remote Desktop Status, Canvas Keyboard Input & Active-Session Locks**: Added `GET /api/desktop/status`, direct canvas keyboard and shortcut forwarding with explicit focus-exit controls, and target/language switch locks during active desktop sessions.
+
+### Changed
+- **Desktop Coordinator Decomposition, Shared Domain Enums & Node 24 Build Integration**: Decomposed remote desktop coordination and framed RFB readers, extracted strongly typed domain/web enums, wired Node 24 Admin UI JS unit tests (`jsTest`) and LCOV reporting into Gradle `check`, and updated bilingual (`EN`/`KO`) guides for Java 25 and OAuth 2.1.
+
+### Fixed
+- **Desktop Close vs. Expiry Accounting, Streaming Restores & Cross-Platform Lock Cleanup**: Separated explicit desktop closure from lease-expiry accounting with tear-free snapshots and route-leave cleanup, streamed rollback database restores safely, guaranteed watcher lock channel and daemon IPC cleanup across Windows NTFS and POSIX filesystems, and used static SQL row limits in OAuth maintenance queries.
+
 ## [4.3.4] - 2026-12-07
 
 > Detailed EN/KO release notes for `v4.3.4` are available in [docs/releases/v4.3.4.md](docs/releases/v4.3.4.md) ([한국어](docs/releases/v4.3.4.ko.md)).
@@ -435,7 +453,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...develop
+[4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0
+[4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4
+[4.3.3]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...v4.3.3
 [4.3.2]: https://github.com/jaeseongs95/Opermand/compare/v4.3.1...v4.3.2
 [4.3.1]: https://github.com/jaeseongs95/Opermand/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/jaeseongs95/Opermand/compare/v4.2.2...v4.3.0

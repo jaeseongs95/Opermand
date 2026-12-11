@@ -20,6 +20,8 @@ interface DesktopLeaseRowRepository extends CrudRepository<DesktopLeaseRow, Stri
 
     long countByState(DesktopLeaseState state);
 
+    long countByTargetIdAndState(String targetId, DesktopLeaseState state);
+
     @Modifying
     @Query("UPDATE desktop_lease SET state = :nextState, closed_at = :closedAt, version = version + 1 "
         + "WHERE session_id = :sessionId AND state = 'OPEN' AND version = :expectedVersion")

@@ -3,13 +3,18 @@ package io.github.jaeseongs95.opermand.server.config;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
@@ -20,6 +25,7 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -165,7 +171,7 @@ class RuntimeEnvOverrideLoaderTest {
 
     @Test
     @DisplayName("RuntimeEnvOverrideLoader rejects directory, oversized file, and world-readable permissions")
-    void rejectsUnsafeOverrideFiles(@TempDir Path dataDir) throws IOException {
+    void rejectsUnsafeOverrideFiles(@TempDir Path dataDir) throws Exception {
         RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
 
         Path dirAsFile = dataDir.resolve("dir-override");
@@ -179,7 +185,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThatThrownBy(() -> loader.loadInto(env, bigFile))
             .hasMessageContaining("Failed to read runtime override file");
 
-        if (Files.getFileStore(dataDir).supportsFileAttributeView("posix")) {
+        if (Files.getFileAttributeView(dataDir, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS) != null) {
             Path loose = dataDir.resolve("loose-override.env");
             Files.writeString(loose, "BRIDGE_DISPLAY_NAME=Loose\n", StandardCharsets.UTF_8);
             Files.setPosixFilePermissions(loose, Set.of(
@@ -190,6 +196,73 @@ class RuntimeEnvOverrideLoaderTest {
             assertThatThrownBy(() -> loader.loadInto(env, loose))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("owner-only");
+        } else if (Files.getFileAttributeView(dataDir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS) != null) {
+            Path loose = writeOwnerOnlyOverride(dataDir, "BRIDGE_DISPLAY_NAME=LooseAcl\n");
+            grantEveryoneReadAcl(loose);
+            assertThatThrownBy(() -> loader.loadInto(env, loose))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("owner-only");
+        } else {
+            throw new AssertionError("Neither POSIX nor ACL attribute view supported on test filesystem");
         }
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
+    void rejectsWindowsNtfsJunctionAncestor(@TempDir Path root) throws Exception {
+        Path realDir = Files.createDirectories(root.resolve("real-data"));
+        writeOwnerOnlyOverride(realDir, "BRIDGE_DISPLAY_NAME=InsideJunction\n");
+        Path junction = root.resolve("junction-data");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, junction.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME)))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("unsafe");
+    }
+
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device BRIDGE_DATA_DIR values before any OS I/O")
+    void rejectsUncMixedSlashAndDeviceDataDirsBeforeIo() {
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        for (String unsafeDir : List.of(
+            "\\\\127.0.0.1\\nonexistent-opermand-share",
+            "//127.0.0.1/nonexistent-opermand-share",
+            "\\/127.0.0.1/nonexistent-opermand-share",
+            "/\\127.0.0.1/nonexistent-opermand-share",
+            "\\\\.\\pipe\\opermand",
+            "\\\\?\\UNC\\127.0.0.1\\share",
+            "C:relative\\data",
+            "C:\\temp\\CON"
+        )) {
+            StandardEnvironment env = new StandardEnvironment();
+            env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", unsafeDir)));
+            assertThatThrownBy(() -> RuntimeEnvOverrideLoader.resolveDataDir(env))
+                .as("resolveDataDir for %s", unsafeDir)
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> loader.postProcessEnvironment(env, new SpringApplication()))
+                .as("postProcessEnvironment for %s", unsafeDir)
+                .isInstanceOf(UnsafeStorageException.class);
+        }
+
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, Path.of("\\\\127.0.0.1\\nonexistent-opermand-share\\opermand-overrides.env")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+    }
+
+    private static void grantEveryoneReadAcl(Path file) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder("icacls.exe", file.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
+            .redirectErrorStream(true)
+            .start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).as("icacls grant *S-1-1-0:R output: %s", out).isZero();
     }
 }

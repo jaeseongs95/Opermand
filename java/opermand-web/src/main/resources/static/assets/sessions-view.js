@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, setCsrfToken } from './api.js';
+import { apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -7,6 +7,7 @@ import {
   el,
   makePageHeader,
   makeStatusPill,
+  mountLiveStepUp,
   runLocked,
   showToast,
 } from './dom.js';
@@ -92,7 +93,7 @@ function isMeaningfulTimestamp(iso) {
   return Number.isFinite(parsed) && parsed > 0;
 }
 
-export async function renderSessionsView(root, { session = null, onSessionUpdated = null, isStale = () => false } = {}) {
+export async function renderSessionsView(root, { session = null, onSessionUpdated = null, isStale = () => false, signal = undefined } = {}) {
   const activeLang = getLang();
   const feedbackSlot = el('div', { id: 'session-feedback', 'aria-live': 'polite' });
   const policyBody = el('div', {}, createLoadingState());
@@ -112,6 +113,12 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
     },
   });
 
+  function reportSessionError(message) {
+    feedbackSlot.replaceChildren(alertBox('error', message));
+    feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    showToast(message, 'error', 4500);
+  }
+
   async function executeRevokeAll() {
     try {
       const res = await apiRequest('/api/session/revoke-all', { method: 'POST', body: {} });
@@ -126,8 +133,11 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       revokeCancelBtn.hidden = true;
       feedbackSlot.replaceChildren(alertBox('success', t('sessionRevokeAllSuccess', {}, activeLang)));
     } catch (err) {
-      if (!isStale()) {
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+      if (isStale()) return;
+      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+        await showStepUpForSession(executeRevokeAll);
+      } else {
+        reportSessionError(err.message);
       }
     }
   }
@@ -183,7 +193,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
   let policyUnavailable = false;
 
   try {
-    const policy = await apiRequest('/api/session/policy');
+    const policy = await apiRequest('/api/session/policy', { signal });
     if (isStale()) return;
     if (policy) {
       activeTtlMinutes = Number(policy.ttlMinutes) || activeTtlMinutes;
@@ -192,55 +202,22 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       if (policy.csrfToken) setCsrfToken(policy.csrfToken);
       if (Array.isArray(policy.activeSessions)) activeSessions = policy.activeSessions;
     }
-  } catch {
-    if (isStale()) return;
+  } catch (err) {
+    if (isAbortError(err) || isStale()) return;
     policyUnavailable = true;
     feedbackSlot.replaceChildren(alertBox('info', t('sessionPolicyUnavailable', {}, activeLang)));
   }
 
-  function showStepUpForSession(retryFn) {
-    const authMode = session?.mode || 'token';
-    showToast(t('stepUpToast', {}, activeLang), 'warn', 4500);
-    if (authMode === 'oidc') {
-      feedbackSlot.replaceChildren(
-        el('div', { className: 'alert error', role: 'alert' },
-          el('p', { textContent: t('stepUpOidcHint', {}, activeLang) }),
-          el('a', { className: 'btn small', href: '/oauth2/authorization/oidc?stepUp=1', textContent: t('stepUpOidcAction', {}, activeLang) })
-        )
-      );
-      feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-      return;
-    }
-    const tokenInput = el('input', {
-      type: 'password',
-      placeholder: t('stepUpTokenPlaceholder', {}, activeLang),
-      'aria-label': t('stepUpTokenPlaceholder', {}, activeLang),
+  async function showStepUpForSession(retryFn) {
+    await mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
+      retryFn,
+      isStale,
+      lang: activeLang,
     });
-    const verifyBtn = el('button', {
-      type: 'button',
-      className: 'btn small',
-      textContent: t('stepUpVerifyBtn', {}, activeLang),
-    });
-    const runVerify = () => void runLocked(verifyBtn, async () => {
-      try {
-        const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token: tokenInput.value } });
-        if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-        await retryFn();
-      } catch (reauthErr) {
-        if (!isStale()) {
-          feedbackSlot.replaceChildren(alertBox('error', reauthErr.message));
-        }
-      }
-    });
-    verifyBtn.addEventListener('click', runVerify);
-    attachImeSafeEnter(tokenInput, runVerify);
-    feedbackSlot.replaceChildren(
-      el('div', { className: 'alert error', role: 'alert' },
-        el('p', { textContent: t('stepUpRequiredHint', {}, activeLang) }),
-        el('div', { className: 'actions inline-controls' }, tokenInput, verifyBtn)
-      )
-    );
-    feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }
 
   const metaSlot = el('div', { id: 'session-policy-meta', className: 'session-policy-meta' });
@@ -324,26 +301,32 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
         textContent: t('sessionRevokeBtn', {}, activeLang),
         'aria-label': `${t('sessionRevokeBtn', {}, activeLang)} ${displayId}`,
         onClick: () => void runLocked(revokeRowBtn, async () => {
-          try {
-            const res = await apiRequest('/api/session/revoke', {
-              method: 'POST',
-              body: { familyId: item.familyId },
-            });
-            if (isStale()) return;
-            if (res?.revokedCurrent) {
-              globalThis.location.assign('/signed-out');
-              return;
-            }
-            activeSessions = Array.isArray(res?.activeSessions) ? res.activeSessions : [];
-            renderActiveSessionsTable(activeSessions);
-            const revokedMsg = t('sessionRevokedMsg', {}, activeLang);
-            feedbackSlot.replaceChildren(alertBox('success', revokedMsg));
-            showToast(revokedMsg, 'success');
-          } catch (err) {
-            if (!isStale()) {
-              feedbackSlot.replaceChildren(alertBox('error', err.message));
+          async function performRevokeRow() {
+            try {
+              const res = await apiRequest('/api/session/revoke', {
+                method: 'POST',
+                body: { familyId: item.familyId },
+              });
+              if (isStale()) return;
+              if (res?.revokedCurrent) {
+                globalThis.location.assign('/signed-out');
+                return;
+              }
+              activeSessions = Array.isArray(res?.activeSessions) ? res.activeSessions : [];
+              renderActiveSessionsTable(activeSessions);
+              const revokedMsg = t('sessionRevokedMsg', {}, activeLang);
+              feedbackSlot.replaceChildren(alertBox('success', revokedMsg));
+              showToast(revokedMsg, 'success');
+            } catch (err) {
+              if (isStale()) return;
+              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+                await showStepUpForSession(performRevokeRow);
+              } else {
+                reportSessionError(err.message);
+              }
             }
           }
+          await performRevokeRow();
         }),
       });
       const sessionChip = el('code', { className: 'session-id-chip', textContent: displayId });
@@ -386,7 +369,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
   async function savePolicy() {
     const ttlMinutes = toTtlMinutes(ttlValueInput.value, unitSelect.value);
     if (ttlMinutes === null) {
-      feedbackSlot.replaceChildren(alertBox('error', t('sessionValidationError', {}, activeLang)));
+      reportSessionError(t('sessionValidationError', {}, activeLang));
       ttlValueInput.focus?.();
       return;
     }
@@ -420,9 +403,9 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
     } catch (err) {
       if (isStale()) return;
       if (err.code === 'OWNER_REAUTH_REQUIRED') {
-        showStepUpForSession(savePolicy);
+        await showStepUpForSession(savePolicy);
       } else {
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        reportSessionError(err.message);
       }
     }
   }

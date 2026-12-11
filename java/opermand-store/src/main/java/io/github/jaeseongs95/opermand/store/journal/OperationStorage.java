@@ -4,10 +4,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -55,6 +57,7 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 class OperationStorage {
 
     private static final Logger LOG = LoggerFactory.getLogger(OperationStorage.class);
+    private static final int BATCH_CHUNK_SIZE = 500;
 
     /** Masked sentinel shown in read-only history views when an attachment file is missing, corrupted, or undecryptable (stage 4 design B-15). */
     static final String MASKED_BODY = "본문을 읽을 수 없음";
@@ -146,6 +149,129 @@ class OperationStorage {
         OperationReconciliationRow reconciliation = reconciliations.findById(id).orElse(null);
         Map<AttachmentId, AttachmentMetadata> metadata = attachments.findMetadata(attachmentIds);
         return new LoadedOperation(row, command, source, upload, download, decision, result, reconciliation, metadata);
+    }
+
+    /** Reads only SQL rows and attachment metadata for a batch of operations in constant query count (zero file/crypto I/O). */
+    List<LoadedOperation> fetchRawBatch(List<OperationRow> rows) {
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        List<String> allIds = new ArrayList<>(rows.size());
+        List<String> cmdIds = new ArrayList<>();
+        List<String> srcIds = new ArrayList<>();
+        List<String> upIds = new ArrayList<>();
+        List<String> dlIds = new ArrayList<>();
+        List<String> settledIds = new ArrayList<>();
+        for (OperationRow row : rows) {
+            String id = row.id();
+            allIds.add(id);
+            switch (row.kind()) {
+                case COMMAND -> cmdIds.add(id);
+                case SOURCE -> srcIds.add(id);
+                case UPLOAD -> upIds.add(id);
+                case DOWNLOAD -> dlIds.add(id);
+            }
+            if (row.outcomeCertainty() != null) {
+                settledIds.add(id);
+            }
+        }
+        Map<String, OperationCommandRow> cmdMap = findMap(cmdIds, commands::findAllById, OperationCommandRow::operationId);
+        Map<String, OperationSourceRow> srcMap = findMap(srcIds, sources::findAllById, OperationSourceRow::operationId);
+        Map<String, OperationUploadRow> upMap = findMap(upIds, uploads::findAllById, OperationUploadRow::operationId);
+        Map<String, OperationDownloadRow> dlMap = findMap(dlIds, downloads::findAllById, OperationDownloadRow::operationId);
+        Map<String, OperationDecisionRow> decisionMap = findMap(allIds, decisions::findAllById, OperationDecisionRow::operationId);
+        Map<String, OperationResultRow> resultMap = findMap(settledIds, results::findAllById, OperationResultRow::operationId);
+        Map<String, OperationReconciliationRow> reconciliationMap = findMap(allIds, reconciliations::findAllById, OperationReconciliationRow::operationId);
+
+        List<AttachmentId> attachmentIds = new ArrayList<>(rows.size() * 4);
+        for (OperationRow row : rows) {
+            String id = row.id();
+            switch (row.kind()) {
+                case COMMAND -> {
+                    OperationCommandRow c = requireChild(cmdMap.get(id));
+                    addAttachmentId(attachmentIds, c.commandTextAttachmentId());
+                    addAttachmentId(attachmentIds, c.callerContextAttachmentId());
+                    addAttachmentId(attachmentIds, c.displayContextAttachmentId());
+                }
+                case SOURCE -> {
+                    OperationSourceRow s = requireChild(srcMap.get(id));
+                    addAttachmentId(attachmentIds, s.launcherCommandAttachmentId());
+                    addAttachmentId(attachmentIds, s.argvJsonAttachmentId());
+                    addAttachmentId(attachmentIds, s.callerContextAttachmentId());
+                    addAttachmentId(attachmentIds, s.displayContextAttachmentId());
+                }
+                case UPLOAD -> requireChild(upMap.get(id));
+                case DOWNLOAD -> {
+                    OperationDownloadRow d = requireChild(dlMap.get(id));
+                    addAttachmentId(attachmentIds, d.callerContextAttachmentId());
+                    addAttachmentId(attachmentIds, d.displayContextAttachmentId());
+                }
+            }
+            OperationResultRow res = resultMap.get(id);
+            if (res != null) {
+                addAttachmentId(attachmentIds, res.resultTextsAttachmentId());
+            }
+        }
+        Map<AttachmentId, AttachmentMetadata> metadata = attachments.findMetadata(attachmentIds);
+        List<LoadedOperation> loaded = new ArrayList<>(rows.size());
+        for (OperationRow row : rows) {
+            String id = row.id();
+            loaded.add(new LoadedOperation(
+                row,
+                cmdMap.get(id),
+                srcMap.get(id),
+                upMap.get(id),
+                dlMap.get(id),
+                decisionMap.get(id),
+                resultMap.get(id),
+                reconciliationMap.get(id),
+                metadata
+            ));
+        }
+        return loaded;
+    }
+
+    private static <T> T requireChild(T value) {
+        if (value == null) {
+            throw brokenRecord();
+        }
+        return value;
+    }
+
+    private static <T> Map<String, T> findMap(List<String> ids, Function<List<String>, Iterable<T>> fetcher, Function<T, String> keyFn) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, T> map = new HashMap<>(ids.size() * 2);
+        for (int start = 0; start < ids.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> slice = ids.subList(start, Math.min(start + BATCH_CHUNK_SIZE, ids.size()));
+            for (T item : fetcher.apply(slice)) {
+                map.put(keyFn.apply(item), item);
+            }
+        }
+        return map;
+    }
+
+    /** Advances a queued operation to {@code STARTING} in SQL only without hydrating encrypted body attachments. */
+    OperationRow persistClaim(OperationRow before, Instant effective, long expectedVersion) {
+        if (before.state() != OperationState.QUEUED) {
+            throw new IllegalStateException("Operation " + before.id() + " cannot claim from state " + before.state());
+        }
+        long nextVersion = expectedVersion + 1;
+        if (operations.bumpVersion(before.id(), expectedVersion, nextVersion) != 1) {
+            throw new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT);
+        }
+        OperationRow updated = new OperationRow(
+            before.id(), before.requestKey(), before.ownerId(), before.targetId(), before.targetRevision(),
+            before.kind(), OperationState.STARTING, nextVersion, before.approvalMode(), before.profile(),
+            before.inputDigest(), before.contractDigest(), before.conflictKey(), before.readySequence(),
+            before.createdAt(), effective, before.expiresAt(), before.readyAt(), effective,
+            before.finishedAt(), before.cancellationRequestedAt(), before.outcomeCertainty(),
+            before.reconciliation(), before.recoveryReason(), before.auditFailure()
+        );
+        aggregates.update(updated);
+        aggregates.insert(new OperationEventRow(before.id(), nextVersion, OperationState.STARTING, effective));
+        return updated;
     }
 
     /** Decrypts and verifies all body attachments (fail-closed) outside any DB transaction. */

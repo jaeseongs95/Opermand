@@ -59,18 +59,23 @@ public class DownloadCapabilityController {
         @RequestParam(name = "ticket", required = false) String ticket
     ) {
         DirectTransferService.VerifiedDownload verified = openAndVerify(id, nonce, ticket, true);
-        HttpHeaders headers = downloadHeaders(verified.artifact());
-        InputStream stream = new FilterInputStream(Channels.newInputStream(verified.payload().channel())) {
-            @Override
-            public void close() throws IOException {
-                try {
-                    super.close();
-                } finally {
-                    verified.close();
+        try {
+            HttpHeaders headers = downloadHeaders(verified.artifact());
+            InputStream stream = new FilterInputStream(Channels.newInputStream(verified.payload().channel())) {
+                @Override
+                public void close() throws IOException {
+                    try {
+                        super.close();
+                    } finally {
+                        verified.close();
+                    }
                 }
-            }
-        };
-        return ResponseEntity.ok().headers(headers).body(new InputStreamResource(stream));
+            };
+            return ResponseEntity.ok().headers(headers).body(new InputStreamResource(stream));
+        } catch (RuntimeException | Error ex) {
+            closeQuietly(verified, ex);
+            throw ex;
+        }
     }
 
     @RequestMapping(path = "/downloads/{id:[a-f0-9]{48}}/{nonce:[a-f0-9]{32}}", method = RequestMethod.HEAD)
@@ -87,30 +92,30 @@ public class DownloadCapabilityController {
     }
 
     private DirectTransferService.VerifiedDownload openAndVerify(String id, String nonce, String ticket, boolean consume) {
-        DirectTransferService.VerifiedDownload verified = directTransfer.requireVerifiedDownload(new OperationId(id));
+        if (!ticketSigner.isValidUnexpiredDownloadTicketFormat(ticket)) {
+            throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
         try {
-            ArtifactRecord artifact = verified.artifact();
-            if (!(artifact.spec().destination() instanceof ArtifactDestination.Assigned assigned)) {
-                closeQuietly(verified);
-                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
-            }
-            boolean valid = ticketSigner.verifyDownloadTicket(
-                ticket,
-                artifact.id().value(),
-                verified.sha256().hex(),
-                nonce,
-                assigned.targetId().value(),
-                assigned.targetRevision().hex(),
-                consume
-            );
-            if (!valid) {
-                closeQuietly(verified);
-                throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
-            }
-            return verified;
-        } catch (RuntimeException ex) {
-            closeQuietly(verified);
-            throw ex;
+            return directTransfer.requireVerifiedDownload(new OperationId(id), (artifact, sha256) -> {
+                if (!(artifact.spec().destination() instanceof ArtifactDestination.Assigned assigned)) {
+                    throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+                }
+                boolean valid = ticketSigner.verifyDownloadTicket(
+                    ticket,
+                    artifact.id().value(),
+                    sha256.hex(),
+                    nonce,
+                    assigned.targetId().value(),
+                    assigned.targetRevision().hex(),
+                    consume
+                );
+                if (!valid) {
+                    throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+                }
+                return true;
+            });
+        } catch (RequestRefusedException | IllegalArgumentException ex) {
+            throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
         }
     }
 
@@ -127,10 +132,11 @@ public class DownloadCapabilityController {
         return headers;
     }
 
-    private static void closeQuietly(DirectTransferService.VerifiedDownload verified) {
+    private static void closeQuietly(DirectTransferService.VerifiedDownload verified, Throwable primary) {
         try {
             verified.close();
         } catch (IOException ex) {
+            primary.addSuppressed(ex);
             LOG.debug("Best-effort close of verified download stream failed", ex);
         }
     }

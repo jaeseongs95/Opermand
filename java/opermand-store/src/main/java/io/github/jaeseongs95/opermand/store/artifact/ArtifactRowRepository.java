@@ -74,4 +74,8 @@ interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
 
     /** Every row except the consumed ones (their bytes are gone). */
     List<ArtifactRow> findByStateNot(ArtifactState state);
+
+    /** Counts artifacts currently in active transfer states ({@code STAGING} or {@code CONSUMING}). */
+    @Query("SELECT COUNT(*) FROM artifact WHERE state IN ('STAGING', 'CONSUMING')")
+    long countActiveTransfers();
 }

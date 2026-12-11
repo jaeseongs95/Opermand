@@ -30,10 +30,11 @@ public final class TransferWatch implements AutoCloseable {
     private final Clock clock;
     private final Instant deadlineAt;
     private final CancelToken cancel;
+    private final Object stateLock = new Object();
     private final AtomicReference<TransferFailureCause> fired = new AtomicReference<>();
     private final ScheduledFuture<?> deadlineTask;
-    private volatile Runnable interrupt = () -> { };
-    private volatile boolean armed = true;
+    private Runnable interrupt = () -> { };
+    private boolean armed = true;
 
     public TransferWatch(TaskScheduler scheduler, Clock clock, Duration deadline, CancelToken cancel) {
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
@@ -70,9 +71,12 @@ public final class TransferWatch implements AutoCloseable {
 
     /** What to do when the transfer is stopped from outside; runs at once when it already was. */
     public void interruptWith(Runnable action) {
-        this.interrupt = Objects.requireNonNull(action, "action");
-        if (fired.get() != null && armed) {
-            action.run();
+        Objects.requireNonNull(action, "action");
+        synchronized (stateLock) {
+            this.interrupt = action;
+            if (armed && fired.get() != null) {
+                action.run();
+            }
         }
     }
 
@@ -95,7 +99,11 @@ public final class TransferWatch implements AutoCloseable {
 
     /** The checkpoint of a loop: the cause when the transfer was stopped, also when the cancel was requested a moment ago and the event has not run yet. */
     public Optional<TransferFailureCause> stopRequested() {
-        if (armed && fired.get() == null && cancel.requested()) {
+        boolean shouldFire;
+        synchronized (stateLock) {
+            shouldFire = armed && fired.get() == null;
+        }
+        if (shouldFire && cancel.requested()) {
             fire(TransferFailureCause.CANCELLED);
         }
         return fired();
@@ -106,10 +114,24 @@ public final class TransferWatch implements AutoCloseable {
         return stopRequested().<StopState>map(StopState.Stopped::new).orElseGet(StopState.Running::new);
     }
 
-    /** From now on nothing stops the transfer from outside. */
+    /** From now on nothing stops the transfer from outside; waits for any in-flight interrupt callback to complete. */
     public void disarm() {
-        armed = false;
-        deadlineTask.cancel(false);
+        synchronized (stateLock) {
+            armed = false;
+            deadlineTask.cancel(false);
+        }
+    }
+
+    /** Atomically disarms and reports any preceding fire or cancellation observed prior to disarming. */
+    public Optional<TransferFailureCause> disarmAndCheckFired() {
+        synchronized (stateLock) {
+            if (armed && fired.get() == null && cancel.requested()) {
+                fired.compareAndSet(null, TransferFailureCause.CANCELLED);
+            }
+            armed = false;
+            deadlineTask.cancel(false);
+            return Optional.ofNullable(fired.get());
+        }
     }
 
     @Override
@@ -118,8 +140,10 @@ public final class TransferWatch implements AutoCloseable {
     }
 
     private void fire(TransferFailureCause cause) {
-        if (armed && fired.compareAndSet(null, cause)) {
-            interrupt.run();
+        synchronized (stateLock) {
+            if (armed && fired.compareAndSet(null, cause)) {
+                interrupt.run();
+            }
         }
     }
 }

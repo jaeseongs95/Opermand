@@ -115,6 +115,18 @@ public class PrivateStorages {
         ruleFor(file).verifyOwnerOnly(file);
     }
 
+    /**
+     * Verifies that an existing private directory is not a symlink, sits on a permission-enforcing file store,
+     * and is restricted to its owner only.
+     */
+    public void requireOwnerOnlyDirectory(Path directory) throws IOException {
+        Objects.requireNonNull(directory, "directory");
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UnsafeStorageException(directory.toString(), "not a directory");
+        }
+        ruleFor(directory).verifyOwnerOnlyDirectory(directory);
+    }
+
     /** Inspects the file store backing {@code path} and returns an explicit capability diagnostic. */
     public StoreCapability inspectStore(Path path) throws IOException {
         Objects.requireNonNull(path, "path");

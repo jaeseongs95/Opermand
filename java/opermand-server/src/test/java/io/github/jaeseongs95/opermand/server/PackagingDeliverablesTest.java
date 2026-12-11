@@ -179,10 +179,18 @@ class PackagingDeliverablesTest {
     void windowsInstallersUseProcrunSafePathsAndLocaleIndependentSidsOnly() throws IOException {
         String installPs1 = readRepoFile("packaging/windows/install-service.ps1");
         assertThat(installPs1).contains("prunsrv");
+        assertThat(installPs1).contains("'--StartParams=--opermand.windows-service=true'");
         assertThat(installPs1).contains("'--JvmOptions=--enable-native-access=ALL-UNNAMED'");
         assertThat(installPs1).doesNotContain("--JvmOptions=\"");
         assertThat(installPs1).doesNotContain("if (Test-Path -LiteralPath $current)");
         assertThat(installPs1).contains("//IS//");
+        assertThat(installPs1).contains("//US//");
+        assertThat(installPs1).contains("NT AUTHORITY\\LocalService");
+        assertThat(installPs1).contains("SetAccessRuleProtection");
+        assertThat(installPs1).contains("-Dopermand.secret-env-file=");
+        assertThat(installPs1).contains("-Dopermand.env.file=");
+        assertThat(installPs1).contains("'--StopParams=0'");
+        assertThat(installPs1).contains("ExpectedJarSha256");
         assertThat(installPs1).contains("ProgramData");
         assertThat(installPs1).contains("GetFullPath");
         assertThat(installPs1).contains("IsUnc");
@@ -191,6 +199,7 @@ class PackagingDeliverablesTest {
         assertThat(installPs1).contains("/inheritance:r");
         assertThat(installPs1).contains("*S-1-5-18:(OI)(CI)F");
         assertThat(installPs1).contains("*S-1-5-32-544:(OI)(CI)F");
+        assertThat(installPs1).contains("*S-1-5-19");
         assertThat(installPs1).contains("*S-1-1-0");
         assertThat(installPs1).contains("*S-1-5-11");
         assertThat(installPs1).contains("*S-1-5-32-545");
@@ -208,6 +217,8 @@ class PackagingDeliverablesTest {
         assertThat(uninstallPs1).contains("IsUnc");
         assertThat(uninstallPs1).contains("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]");
         assertThat(uninstallPs1).doesNotContain("if (Test-Path -LiteralPath $current)");
+        assertThat(uninstallPs1).contains("Assert-SafePurgeTarget");
+        assertThat(uninstallPs1).contains("Assert-NoNestedReparsePoints");
 
         String installSh = readRepoFile("packaging/linux/install-server.sh");
         assertThat(installSh).startsWith("#!/usr/bin/env bash\n");
@@ -217,11 +228,24 @@ class PackagingDeliverablesTest {
         assertThat(installSh).contains("install -d -m 0750 -o root -g \"$SERVICE_GROUP\" \"$ENV_DIR\"");
         assertThat(installSh).contains("chown -h root:root \"$ENV_FILE\"");
         assertThat(installSh).contains("JAR_STAGE_DIR=$(mktemp -d /usr/lib/.opermand-stage.XXXXXX)");
-        assertThat(installSh).contains("mv -f \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
+        assertThat(installSh).contains("install -m 0640 -o \"$SERVICE_USER\" -g \"$SERVICE_GROUP\" -- \"$JAR_SRC\" \"$JAR_STAGE_DIR/opermand.jar\"");
+        assertThat(installSh).contains("sha256sum -- \"$JAR_STAGE_DIR/opermand.jar\"");
+        assertThat(installSh).contains("mv -f -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
+        int stageIdx = installSh.indexOf("install -m 0640 -o \"$SERVICE_USER\" -g \"$SERVICE_GROUP\" -- \"$JAR_SRC\" \"$JAR_STAGE_DIR/opermand.jar\"");
+        int shaIdx = installSh.indexOf("sha256sum -- \"$JAR_STAGE_DIR/opermand.jar\"");
+        int mvIdx = installSh.indexOf("mv -f -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
+        assertThat(stageIdx).isPositive();
+        assertThat(shaIdx).isGreaterThan(stageIdx);
+        assertThat(mvIdx).isGreaterThan(shaIdx);
         assertThat(installSh).doesNotContain("chown -R");
         assertThat(installSh).contains("SHA256_EXPECTED");
         assertThat(installSh).contains("JAVA_MAJOR");
         assertThat(installSh).doesNotContain("JDK 21+");
+
+        String dockerfileJava = readRepoFile("docker/Dockerfile.java");
+        assertThat(dockerfileJava).contains("eclipse-temurin:25-jdk-jammy@sha256:");
+        assertThat(dockerfileJava).contains("eclipse-temurin:25-jre-jammy@sha256:");
+        assertThat(dockerfileJava).contains("--chown=0:0 --chmod=0444");
     }
 
     @Test
@@ -284,6 +308,36 @@ class PackagingDeliverablesTest {
             .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(dummyJar), psLiteral(danglingJunction.resolve("sub").toString())));
         assertThat(installEnsureDirJunction.exitCode()).isNotZero();
         assertThat(installEnsureDirJunction.output()).contains("Refusing reparse point");
+
+        CommandResult installHashDelim = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -DataRoot '%s'"
+            .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(dummyJar), psLiteral(tempDir.resolve("bad#dir").toString())));
+        assertThat(installHashDelim.exitCode()).isNotZero();
+        assertThat(installHashDelim.output()).contains("must not contain '#'");
+
+        CommandResult installBadSha = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -InstallDir '%s' -DataRoot '%s' -ExpectedJarSha256 '%s'"
+            .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(dummyJar),
+                psLiteral(tempDir.resolve("inst-sha").toString()), psLiteral(tempDir.resolve("data-sha").toString()), "0".repeat(64)));
+        assertThat(installBadSha.exitCode()).isNotZero();
+        assertThat(installBadSha.output()).contains("SHA-256 verification failed");
+
+        CommandResult uninstallDriveRoot = runPowershell("& '%s' -PrunsrvPath '%s' -PurgeData -DataRoot 'C:\\'"
+            .formatted(psLiteral(uninstallScript.toString()), psLiteral(dummyPrunsrv)));
+        assertThat(uninstallDriveRoot.exitCode()).isNotZero();
+        assertThat(uninstallDriveRoot.output()).contains("drive root");
+
+        Path purgeRoot = Files.createDirectory(tempDir.resolve("purge-root"));
+        Path realPurgeTarget = Files.createDirectory(tempDir.resolve("keep-me-intact"));
+        Path sentinelFile = Files.writeString(realPurgeTarget.resolve("keep.txt"), "safe", StandardCharsets.UTF_8);
+        Process nestedJunc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", purgeRoot.resolve("nested-junc").toString(), realPurgeTarget.toString())
+            .redirectErrorStream(true).start();
+        assertThat(nestedJunc.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(nestedJunc.exitValue()).isZero();
+
+        CommandResult uninstallNestedJunction = runPowershell("& '%s' -PrunsrvPath '%s' -PurgeData -DataRoot '%s'"
+            .formatted(psLiteral(uninstallScript.toString()), psLiteral(dummyPrunsrv), psLiteral(purgeRoot.toString())));
+        assertThat(uninstallNestedJunction.exitCode()).isNotZero();
+        assertThat(uninstallNestedJunction.output()).contains("Refusing reparse point");
+        assertThat(Files.exists(sentinelFile)).isTrue();
     }
 
     private static String psLiteral(String value) {

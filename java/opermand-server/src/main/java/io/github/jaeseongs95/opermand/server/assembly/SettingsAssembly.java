@@ -27,11 +27,17 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
+import tools.jackson.databind.json.JsonMapper;
 
-import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
+import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
+import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
 import io.github.jaeseongs95.opermand.app.policy.ConfiguredFilePathPolicy;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
@@ -190,6 +196,23 @@ public class SettingsAssembly {
     }
 
     @Bean
+    @Primary
+    public io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource concurrencyLimitsSource(
+        ConcurrencyLimits baseLimits,
+        ObjectProvider<io.github.jaeseongs95.opermand.app.capacity.CapacityService> capacityServiceProvider,
+        io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets configuredTargets
+    ) {
+        io.github.jaeseongs95.opermand.app.capacity.CapacityService service = capacityServiceProvider.getIfAvailable();
+        if (service != null) {
+            service.bindBaseLimits(baseLimits);
+            return service::currentLimits;
+        }
+        return () -> io.github.jaeseongs95.opermand.app.capacity.CapacityService.mergeTargetOverrides(
+            baseLimits, configuredTargets.entries()
+        );
+    }
+
+    @Bean
     public AdmissionLimits admissionLimits() {
         return AdmissionLimits.defaults();
     }
@@ -264,6 +287,7 @@ public class SettingsAssembly {
     }
 
     @Bean
+    @org.springframework.core.annotation.Order(io.github.jaeseongs95.opermand.app.lifecycle.StartupStep.TARGETS)
     @ConditionalOnMissingBean(io.github.jaeseongs95.opermand.app.target.TargetManagementPort.class)
     public TargetManagementService targetManagementService(
         LiveTargetRegistry targetSource,
@@ -340,12 +364,17 @@ public class SettingsAssembly {
     }
 
     @Bean
-    public VaultSecretStore vaultSecretStore(BridgeProperties properties, LocalFileSecretStore localFileSecretStore) {
+    public VaultSecretStore vaultSecretStore(
+        BridgeProperties properties,
+        LocalFileSecretStore localFileSecretStore,
+        ObjectProvider<JsonMapper> jsonMapperProvider
+    ) {
         return new VaultSecretStore(
             properties.vault().url(),
             properties.vault().mount(),
             properties.vault().token().ref(),
-            localFileSecretStore
+            localFileSecretStore,
+            jsonMapperProvider.getIfAvailable()
         );
     }
 
@@ -366,6 +395,54 @@ public class SettingsAssembly {
             @Override
             public boolean isBusy() {
                 return maintenanceStore.occupied();
+            }
+        };
+    }
+
+    @Bean
+    public RestartBlocker operationsRestartBlocker(OperationQueueView queueView) {
+        Objects.requireNonNull(queueView, "queueView");
+        return new RestartBlocker() {
+            @Override
+            public String blockerName() {
+                return "operations";
+            }
+
+            @Override
+            public boolean isBusy() {
+                return queueView.counts().open() > 0;
+            }
+        };
+    }
+
+    @Bean
+    public RestartBlocker desktopLeasesRestartBlocker(DesktopLeaseStore leaseStore) {
+        Objects.requireNonNull(leaseStore, "leaseStore");
+        return new RestartBlocker() {
+            @Override
+            public String blockerName() {
+                return "desktop_leases";
+            }
+
+            @Override
+            public boolean isBusy() {
+                return leaseStore.countOpen() > 0L;
+            }
+        };
+    }
+
+    @Bean
+    public RestartBlocker artifactsRestartBlocker(ArtifactRegistry artifactRegistry) {
+        Objects.requireNonNull(artifactRegistry, "artifactRegistry");
+        return new RestartBlocker() {
+            @Override
+            public String blockerName() {
+                return "artifacts";
+            }
+
+            @Override
+            public boolean isBusy() {
+                return artifactRegistry.hasActiveTransfers();
             }
         };
     }
@@ -408,8 +485,15 @@ public class SettingsAssembly {
     }
 
     @Bean
-    public WebSecuritySettings webSecuritySettings(BridgeProperties properties, Environment environment) {
-        boolean multiTarget = properties.targets().targets().size() > 1;
+    public WebSecuritySettings webSecuritySettings(
+        BridgeProperties properties,
+        Environment environment,
+        ObjectProvider<ConfiguredTargets> configuredTargetsProvider
+    ) {
+        ConfiguredTargets configuredTargets = configuredTargetsProvider != null ? configuredTargetsProvider.getIfAvailable() : null;
+        boolean multiTarget = configuredTargets != null
+            ? configuredTargets.entries().size() > 1
+            : properties.targets().targets().size() > 1;
         String forwardStrategy = environment.getProperty("server.forward-headers-strategy", "").trim();
         boolean trustProxy = Boolean.parseBoolean(environment.getProperty("opermand.admin.trust-proxy", "false"))
             || "framework".equalsIgnoreCase(forwardStrategy)
@@ -478,5 +562,32 @@ public class SettingsAssembly {
             }
             expandDef.setDependsOn(dependsOn.toArray(String[]::new));
         };
+    }
+
+    @Bean
+    public OAuthServerSettings oauthServerSettings(BridgeProperties properties, ObjectProvider<StorageRoots> storageRootsProvider) {
+        StorageRoots roots = storageRootsProvider.getIfAvailable();
+        Path configuredDir = properties.oauth().key().directory();
+        Path keyDir = configuredDir != null
+            ? configuredDir
+            : (roots != null ? roots.keyring().resolve("oauth") : null);
+        return new OAuthServerSettings(
+            properties.oauth().enabled(),
+            properties.admin().oauth().enabled(),
+            properties.oauth().publicUrl().url(),
+            properties.oauth().authorization().url(),
+            properties.admin().oauth().mcp().resource().url(),
+            keyDir
+        );
+    }
+
+    @Bean
+    public OAuthServerSettings.RuntimePolicyHolder oauthRuntimePolicyHolder(BridgeProperties properties) {
+        return new OAuthServerSettings.RuntimePolicyHolder(properties.oauth().toRuntimePolicy());
+    }
+
+    @Bean
+    public OAuthServerSettings.KeyRingHolder oauthKeyRingHolder() {
+        return new OAuthServerSettings.KeyRingHolder();
     }
 }

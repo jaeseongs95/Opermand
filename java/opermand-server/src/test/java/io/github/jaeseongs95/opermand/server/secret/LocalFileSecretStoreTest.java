@@ -13,11 +13,11 @@ import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -177,19 +177,17 @@ class LocalFileSecretStoreTest {
         if (filePosix != null) {
             filePosix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
         } else {
-            AclFileAttributeView parentAcl = Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-            AclFileAttributeView wideFileAcl = Files.getFileAttributeView(wideFile, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-            if (parentAcl != null && wideFileAcl != null) {
-                wideFileAcl.setAcl(parentAcl.getAcl());
-            }
+            Process icacls = new ProcessBuilder("icacls.exe", wideFile.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
+                .redirectErrorStream(true)
+                .start();
+            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(icacls.exitValue()).isZero();
         }
         LocalFileSecretStore strictDirStore = new LocalFileSecretStore(strictDir);
-        if (filePosix != null) {
-            assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/wide-file")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("owner-only")
-                .hasMessageNotContaining("wide-secret-value");
-        }
+        assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/wide-file")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("owner-only")
+            .hasMessageNotContaining("wide-secret-value");
 
         PrivateStorage rejectingRule = new PrivateStorage() {
             @Override
@@ -230,5 +228,137 @@ class LocalFileSecretStoreTest {
         assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/subdir-entry")))
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("regular file");
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) without leaking secret target contents")
+    void rejectsWindowsJunctionWithoutLeaking(@TempDir Path dir) throws Exception {
+        Path realSecrets = createPrivateDir(dir);
+        Path secretFile = realSecrets.resolve("api-token");
+        writePrivateSecret(secretFile, "valid-win-secret");
+
+        Path junctionDir = dir.resolve("junction-secrets");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realSecrets.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+
+        LocalFileSecretStore junctionStore = new LocalFileSecretStore(junctionDir);
+        assertThatThrownBy(() -> junctionStore.resolve(SecretReference.parse("secret://file/api-token")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("NTFS junctions")
+            .hasMessageNotContaining("valid-win-secret");
+    }
+
+    @Test
+    @DisplayName("rejects double-dot secret names, allows exact MAX_SECRET_BYTES, strips mixed line endings, and handles TOCTOU read I/O failure")
+    void coversTraversalExactMaxSizeLineEndingsAndToctouReadFailure(@TempDir Path dir) throws Exception {
+        Path secretDir = createPrivateDir(dir);
+        LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
+
+        // 1. SecretReference allows dots in names, so LocalFileSecretStore must explicitly reject '..' segments
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/a..b")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("traversal");
+
+        // 2. Exact MAX_SECRET_BYTES boundary succeeds
+        String exactMax = "S".repeat(LocalFileSecretStore.MAX_SECRET_BYTES);
+        writePrivateSecret(secretDir.resolve("exact-max"), exactMax);
+        assertThat(store.resolve(SecretReference.parse("secret://file/exact-max")))
+            .isEqualTo(SecretValue.of(exactMax));
+
+        // 3. Mixed trailing CR/LF and no-trailing-newline values
+        writePrivateSecret(secretDir.resolve("cr-only"), "val-cr\r\r");
+        assertThat(store.resolve(SecretReference.parse("secret://file/cr-only")))
+            .isEqualTo(SecretValue.of("val-cr"));
+        writePrivateSecret(secretDir.resolve("no-eol"), "val-plain");
+        assertThat(store.resolve(SecretReference.parse("secret://file/no-eol")))
+            .isEqualTo(SecretValue.of("val-plain"));
+
+        // 4. TOCTOU race where file is replaced by a directory between verifyOwnerOnly and readBoundedUtf8
+        Path swapped = secretDir.resolve("toctou-swap");
+        writePrivateSecret(swapped, "ephemeral-secret");
+        PrivateStorage swappingRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore fileStore) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) {
+                // No-op in stub.
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) throws IOException {
+                Files.delete(file);
+                Files.createDirectory(file);
+            }
+        };
+        LocalFileSecretStore toctouStore = new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(swappingRule)));
+        assertThatThrownBy(() -> toctouStore.resolve(SecretReference.parse("secret://file/toctou-swap")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Failed to read secret file")
+            .hasMessageNotContaining("ephemeral-secret");
+
+        // 5. Cross-platform link rejection: linked ancestor directory (storeDir itself is real dir under linked parent) and linked entry inside secretDir
+        Path realOuter = Files.createDirectories(dir.resolve("real-outer"));
+        Path innerSecrets = createPrivateDir(realOuter);
+        writePrivateSecret(innerSecrets.resolve("nested-secret"), "nested-secret-value");
+        Path linkedOuter = dir.resolve("linked-outer");
+        Path outsideTarget = Files.createDirectories(dir.resolve("outside-entry-target"));
+        Path linkedEntry = secretDir.resolve("linked-entry");
+        boolean isWin = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        if (isWin) {
+            Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedOuter.toString(), realOuter.toString()).redirectErrorStream(true).start();
+            assertThat(p1.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p1.exitValue()).isZero();
+            Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedEntry.toString(), outsideTarget.toString()).redirectErrorStream(true).start();
+            assertThat(p2.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(p2.exitValue()).isZero();
+        } else {
+            Files.createSymbolicLink(linkedOuter, realOuter);
+            Files.createSymbolicLink(linkedEntry, outsideTarget);
+        }
+        try {
+            LocalFileSecretStore linkedAncestorStore = new LocalFileSecretStore(linkedOuter.resolve(innerSecrets.getFileName()));
+            assertThatThrownBy(() -> linkedAncestorStore.resolve(SecretReference.parse("secret://file/nested-secret")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("not permitted")
+                .hasMessageNotContaining("nested-secret-value");
+            assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/linked-entry")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("not permitted");
+        } finally {
+            Files.deleteIfExists(linkedEntry);
+            Files.deleteIfExists(linkedOuter);
+        }
+    }
+
+    @Test
+    @DisplayName("rejects UNC, mixed-slash UNC, Win32 device, and reserved device store directories before any OS I/O")
+    void rejectsUncAndDeviceStoreDirsBeforeIo(@TempDir Path dir) {
+        for (Path unsafeDir : List.of(
+            Path.of("\\\\127.0.0.1\\share\\secrets"),
+            Path.of("\\/127.0.0.1/share/secrets"),
+            Path.of("/\\127.0.0.1/share/secrets"),
+            Path.of("\\\\.\\pipe\\secrets"),
+            Path.of("\\\\?\\UNC\\127.0.0.1\\share\\secrets"),
+            dir.resolve("CON"),
+            dir.resolve("nul.txt")
+        )) {
+            LocalFileSecretStore store = new LocalFileSecretStore(unsafeDir);
+            assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/token")))
+                .as("resolve for %s", unsafeDir)
+                .isInstanceOf(SecretResolutionException.class)
+                .hasCauseInstanceOf(UnsafeStorageException.class);
+        }
     }
 }

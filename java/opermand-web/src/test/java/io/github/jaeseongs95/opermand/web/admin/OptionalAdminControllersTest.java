@@ -139,6 +139,14 @@ class OptionalAdminControllersTest {
                 .content("{}"))
             .andExpect(status().isUnsupportedMediaType())
             .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
+
+        DesktopAdminController directController = new DesktopAdminController(stubPort, digester, helper);
+        org.springframework.mock.web.MockHttpServletRequest badActionReq = new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/desktop/unknown");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> directController.handleDesktop("unknown", badActionReq, auth))
+            .isInstanceOfSatisfying(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class, ex -> {
+                assertThat(ex.status()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST);
+                assertThat(ex.code()).isEqualTo("DESKTOP_INVALID_INPUT");
+            });
     }
 
     @Test
@@ -204,7 +212,7 @@ class OptionalAdminControllersTest {
             .andExpect(jsonPath("$.restartRequested").value(true));
 
         assertThat(new AdminApiConfiguration().defaultReleaseCheckPort(java.time.Clock.systemUTC()).check(false).currentVersion())
-            .isEqualTo("4.3.4");
+            .isEqualTo("4.4.0");
     }
 
     private AdminRequestHelper minimalHelper() {

@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
+import java.util.Objects;
+
 /**
  * Extension port for {@code GET /api/version}. When no concrete release checker bean is registered,
  * {@link AdminApiConfiguration} supplies the baseline unavailable fallback defined in {@code admin-routes.json}.
@@ -14,18 +16,22 @@ public interface ReleaseCheckPort {
         String currentVersion,
         String latestVersion,
         boolean updateAvailable,
-        String status,
+        ReleaseCheckStatus status,
         String releaseUrl,
         String publishedAt,
         long checkedAt,
         boolean selfUpdateSupported,
         String selfUpdateReason
     ) {
+        public ReleaseStatusView {
+            Objects.requireNonNull(status, "status");
+        }
+
         public ReleaseStatusView(
             String currentVersion,
             String latestVersion,
             boolean updateAvailable,
-            String status,
+            ReleaseCheckStatus status,
             String releaseUrl,
             String publishedAt,
             long checkedAt

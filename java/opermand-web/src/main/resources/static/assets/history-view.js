@@ -1,4 +1,4 @@
-import { apiRequest } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import {
   alertBox,
@@ -36,7 +36,7 @@ function previewSummary(op) {
   return '—';
 }
 
-export async function renderHistoryView(root, { navigate, registerCleanup, isStale = () => false } = {}) {
+export async function renderHistoryView(root, { navigate, registerCleanup, isStale = () => false, signal = undefined } = {}) {
   const statusSlot = el('div', { 'aria-live': 'polite' });
   const metricsSlot = el('div', { className: 'metrics-row' });
   const resultsSlot = el('div', {}, createLoadingState());
@@ -62,14 +62,23 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
   const clearBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('clearFilters') });
 
   let historySeq = 0;
+  let historyAbort = null;
   let metricsSeq = 0;
+  let metricsAbort = null;
   let inspectSeq = 0;
+  let inspectAbort = null;
   let closeInspector = null;
   let cursorStack = [];
   let currentCursor = '';
 
   registerCleanup?.(() => {
     inspectSeq++;
+    historyAbort?.controller.abort();
+    historyAbort = null;
+    metricsAbort?.controller.abort();
+    metricsAbort = null;
+    inspectAbort?.controller.abort();
+    inspectAbort = null;
     closeInspector?.();
     closeInspector = null;
   });
@@ -133,6 +142,9 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
 
   async function inspectOperation(op, triggerEl) {
     const seq = ++inspectSeq;
+    inspectAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    inspectAbort = linked;
     let dismissedByUser = false;
     let replacingPanel = false;
     closeInspector?.();
@@ -144,12 +156,13 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       onClose: () => {
         if (!replacingPanel) {
           dismissedByUser = true;
+          linked.controller.abort();
           closeInspector = null;
         }
       },
     });
     try {
-      const full = await apiRequest(`/api/${op.id}`);
+      const full = await apiRequest(`/api/${op.id}`, { signal: linked.signal });
       if (isStale() || dismissedByUser || seq !== inspectSeq) return;
       const outputSlot = el('div');
       const downloadSlot = el('div');
@@ -174,7 +187,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       async function loadDownloadLink() {
         const curDlSeq = ++dlSeq;
         try {
-          const dl = await apiRequest(`/api/${full.id}/download`, { method: 'POST' });
+          const dl = await apiRequest(`/api/${full.id}/download`, { method: 'POST', signal: linked.signal });
           if (isStale() || dismissedByUser || seq !== inspectSeq || curDlSeq !== dlSeq) return;
           const label = full.fileName || dl.downloadUrl;
           downloadSlot.replaceChildren(
@@ -185,7 +198,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
             )
           );
         } catch (err) {
-          if (!isStale() && !dismissedByUser && seq === inspectSeq && curDlSeq === dlSeq) {
+          if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq && curDlSeq === dlSeq) {
             downloadSlot.replaceChildren(alertBox('error', err.message));
           }
         }
@@ -195,18 +208,22 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       let offset = 0;
       let text = '';
       let outSeq = 0;
+      let outAbort = null;
 
       async function loadOutput(reset) {
         const curOutSeq = ++outSeq;
+        outAbort?.controller.abort();
+        const outLinked = createLinkedAbortController(linked.signal);
+        outAbort = outLinked;
         if (reset) {
           offset = 0;
           text = '';
         }
         try {
-          const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`);
+          const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`, { signal: outLinked.signal });
           if (isStale() || dismissedByUser || seq !== inspectSeq || curOutSeq !== outSeq) return;
           text = reset ? (page.text || '') : (text + (page.text || ''));
-          offset = Number(page.nextCursor ?? text.length);
+          offset = Number(page.nextOffset ?? offset);
           const fmtSelect = el('select', { 'aria-label': t('outputFormatLabel') },
             el('option', { value: 'text', textContent: t('outputFormatText') }),
             el('option', { value: 'json', textContent: t('outputFormatJson') })
@@ -234,9 +251,11 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
             el('pre', { className: 'code-block', textContent: text || t('outputEmpty') })
           );
         } catch (err) {
-          if (!isStale() && !dismissedByUser && seq === inspectSeq && curOutSeq === outSeq) {
+          if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq && curOutSeq === outSeq) {
             outputSlot.replaceChildren(alertBox('error', err.message));
           }
+        } finally {
+          outLinked.dispose();
         }
       }
 
@@ -279,11 +298,12 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         triggerEl,
         onClose: () => {
           dismissedByUser = true;
+          linked.controller.abort();
           closeInspector = null;
         },
       });
     } catch (err) {
-      if (!isStale() && !dismissedByUser && seq === inspectSeq) {
+      if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq) {
         closeInspector?.();
         closeInspector = null;
         detailSlot.replaceChildren(alertBox('error', err.message));
@@ -293,9 +313,12 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
 
   async function loadMetrics() {
     const seq = ++metricsSeq;
+    metricsAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    metricsAbort = linked;
     try {
       const qs = targetSelect.value ? `?target=${encodeURIComponent(targetSelect.value)}` : '';
-      const metrics = await apiRequest(`/api/automation-metrics${qs}`);
+      const metrics = await apiRequest(`/api/automation-metrics${qs}`, { signal: linked.signal });
       if (isStale() || seq !== metricsSeq) return;
       metricsSlot.replaceChildren(
         metricBox(t('metricPending'), formatNumber(metrics.pending), 'warn'),
@@ -306,18 +329,24 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         metricBox(t('metricDenied'), formatNumber(metrics.denied), 'danger'),
         metricBox(t('metricUnknown'), formatNumber(metrics.unknown), 'danger')
       );
-    } catch {
-      if (!isStale() && seq === metricsSeq) {
+    } catch (err) {
+      if (!isAbortError(err) && !isStale() && seq === metricsSeq) {
         metricsSlot.replaceChildren(alertBox('info', t('metricsLoadFailed')));
       }
+    } finally {
+      linked.dispose();
     }
   }
 
   async function loadHistory(cursor = '') {
     const seq = ++historySeq;
+    historyAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    historyAbort = linked;
     statusSlot.replaceChildren();
 
     if (fromDateInput.value && toDateInput.value && fromDateInput.value > toDateInput.value) {
+      linked.dispose();
       statusSlot.replaceChildren(alertBox('error', t('invalidDateRange')));
       return;
     }
@@ -336,13 +365,41 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     resultsSlot.replaceChildren(createLoadingState());
 
     try {
-      const page = await apiRequest(`/api/history${qs ? `?${qs}` : ''}`);
+      const page = await apiRequest(`/api/history${qs ? `?${qs}` : ''}`, { signal: linked.signal });
       if (isStale() || seq !== historySeq) return;
+      const prevBtn = cursorStack.length > 0 ? el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('prevPage'),
+        onClick: () => {
+          const prevCursor = cursorStack.pop() ?? '';
+          currentCursor = prevCursor;
+          void runLocked(prevBtn, () => loadHistory(prevCursor));
+        },
+      }) : null;
+      const nextBtn = page?.nextCursor ? el('button', {
+        type: 'button',
+        className: 'btn secondary small',
+        textContent: t('loadNextPage'),
+        onClick: () => {
+          cursorStack.push(currentCursor);
+          currentCursor = page.nextCursor;
+          void runLocked(nextBtn, () => loadHistory(page.nextCursor));
+        },
+      }) : null;
+      const paginationBar = (prevBtn || nextBtn)
+        ? el('div', { className: 'row actions pagination-bar' },
+          el('span', { className: 'muted small-meta', textContent: t('pageIndicator', { page: cursorStack.length + 1 }) }),
+          el('div', { className: 'actions inline-controls' }, prevBtn, nextBtn)
+        )
+        : null;
+
       if (!page?.entries?.length) {
-        resultsSlot.replaceChildren(createEmptyState({
+        const empty = createEmptyState({
           title: t('noMatchingHistory'),
           description: t('noMatchingHistoryHint'),
-        }));
+        });
+        resultsSlot.replaceChildren(...(paginationBar ? [empty, paginationBar] : [empty]));
         return;
       }
       const table = el('table', { className: 'responsive-table', 'aria-label': t('historyTitle') },
@@ -376,41 +433,13 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         }))
       );
       const wrap = el('div', { className: 'table-wrap' }, table);
-
-      const prevBtn = cursorStack.length > 0 ? el('button', {
-        type: 'button',
-        className: 'btn secondary small',
-        textContent: t('prevPage'),
-        onClick: () => {
-          const prevCursor = cursorStack.pop() ?? '';
-          currentCursor = prevCursor;
-          void runLocked(prevBtn, () => loadHistory(prevCursor));
-        },
-      }) : null;
-      const nextBtn = page.nextCursor ? el('button', {
-        type: 'button',
-        className: 'btn secondary small',
-        textContent: t('loadNextPage'),
-        onClick: () => {
-          cursorStack.push(currentCursor);
-          currentCursor = page.nextCursor;
-          void runLocked(nextBtn, () => loadHistory(page.nextCursor));
-        },
-      }) : null;
-
-      if (prevBtn || nextBtn) {
-        const paginationBar = el('div', { className: 'row actions pagination-bar' },
-          el('span', { className: 'muted small-meta', textContent: t('pageIndicator', { page: cursorStack.length + 1 }) }),
-          el('div', { className: 'actions inline-controls' }, prevBtn, nextBtn)
-        );
-        resultsSlot.replaceChildren(wrap, paginationBar);
-      } else {
-        resultsSlot.replaceChildren(wrap);
-      }
+      resultsSlot.replaceChildren(...(paginationBar ? [wrap, paginationBar] : [wrap]));
     } catch (err) {
-      if (!isStale() && seq === historySeq) {
+      if (!isAbortError(err) && !isStale() && seq === historySeq) {
         resultsSlot.replaceChildren(alertBox('error', err.message));
       }
+    } finally {
+      linked.dispose();
     }
   }
 
@@ -419,7 +448,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
   }
 
   try {
-    const targetsData = await apiRequest('/api/targets');
+    const targetsData = await apiRequest('/api/targets', { signal });
     if (isStale()) return;
     const items = targetsData?.targets ?? [];
     targetSelect.replaceChildren(

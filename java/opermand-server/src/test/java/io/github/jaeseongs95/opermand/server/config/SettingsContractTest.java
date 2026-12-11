@@ -44,7 +44,7 @@ class SettingsContractTest {
 
         List<String> expectedAllowed = new ArrayList<>();
         contract.path("allowedKeys").forEach(n -> expectedAllowed.add(n.asString()));
-        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(38);
+        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(51);
 
         Map<String, String> expectedDefaults = new LinkedHashMap<>();
         contract.path("defaults").properties().forEach(e -> expectedDefaults.put(e.getKey(), e.getValue().asString()));
@@ -98,6 +98,19 @@ class SettingsContractTest {
         env.put("BRIDGE_VAULT_MOUNT", "kv");
         env.put("BRIDGE_VAULT_TOKEN_REF", "secret://file/vault-token");
         env.put("BRIDGE_SOURCE_URL", "https://github.com/jaeseongs95/Opermand");
+        env.put("BRIDGE_OAUTH_ENABLED", "true");
+        env.put("BRIDGE_ADMIN_OAUTH_ENABLED", "true");
+        env.put("BRIDGE_OAUTH_PUBLIC_URL", "https://mcp.example/mcp");
+        env.put("BRIDGE_OAUTH_AUTHORIZATION_URL", "https://admin.example/oauth/authorize");
+        env.put("BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL", "https://mcp.example/mcp");
+        env.put("BRIDGE_OAUTH_KEY_DIRECTORY", "/var/lib/opermand/oauth-keys");
+        env.put("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", "600");
+        env.put("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", "86400");
+        env.put("BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS", "90");
+        env.put("BRIDGE_OAUTH_HANDOFF_TTL_SECONDS", "240");
+        env.put("BRIDGE_OAUTH_DCR_ENABLED", "true");
+        env.put("BRIDGE_OAUTH_DCR_MAX_CLIENTS", "50");
+        env.put("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", "86400");
 
         assertThat(env.keySet()).containsExactlyInAnyOrderElementsOf(catalog.allowedKeys());
 
@@ -137,5 +150,18 @@ class SettingsContractTest {
         assertThat(props.vault().mount()).isEqualTo("kv");
         assertThat(props.vault().token().ref()).isEqualTo("secret://file/vault-token");
         assertThat(props.source().url()).isEqualTo("https://github.com/jaeseongs95/Opermand");
+        assertThat(props.oauth().enabled()).isTrue();
+        assertThat(props.admin().oauth().enabled()).isTrue();
+        assertThat(props.oauth().publicUrl().url()).isEqualTo("https://mcp.example/mcp");
+        assertThat(props.oauth().authorization().url()).isEqualTo("https://admin.example/oauth/authorize");
+        assertThat(props.admin().oauth().mcp().resource().url()).isEqualTo("https://mcp.example/mcp");
+        assertThat(props.oauth().key().directory()).isEqualTo(Path.of("/var/lib/opermand/oauth-keys"));
+        assertThat(props.oauth().access().token().ttl().seconds()).isEqualTo(600L);
+        assertThat(props.oauth().refresh().token().ttl().seconds()).isEqualTo(86_400L);
+        assertThat(props.oauth().auth().code().ttl().seconds()).isEqualTo(90L);
+        assertThat(props.oauth().handoff().ttl().seconds()).isEqualTo(240L);
+        assertThat(props.oauth().dcr().enabled()).isTrue();
+        assertThat(props.oauth().dcr().max().clients()).isEqualTo(50);
+        assertThat(props.oauth().prune().retention().seconds()).isEqualTo(86_400L);
     }
 }

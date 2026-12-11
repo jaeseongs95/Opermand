@@ -7,4 +7,4 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     libkrb5-dev libicu-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /work
-ENTRYPOINT ["python3", "/repo/scripts/build-freerdp-input.py"]
+ENTRYPOINT ["python3", "/repo/native/freerdp-input/build_freerdp_input.py"]

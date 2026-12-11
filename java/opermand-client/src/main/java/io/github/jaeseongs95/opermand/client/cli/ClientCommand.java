@@ -27,16 +27,20 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.autostart.AutostartConfig;
 import io.github.jaeseongs95.opermand.client.autostart.ClientAutostartManager;
@@ -46,8 +50,9 @@ import io.github.jaeseongs95.opermand.client.autostart.HookLauncher;
 import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
 import io.github.jaeseongs95.opermand.client.daemon.AntigravitySidecarRelay;
 import io.github.jaeseongs95.opermand.client.daemon.DaemonIpcClient;
+import io.github.jaeseongs95.opermand.client.daemon.DaemonIpcCommand;
 import io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon;
-import io.github.jaeseongs95.opermand.client.daemon.SafeFilesystem;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.upload.ClientUploadService;
@@ -86,7 +91,6 @@ public final class ClientCommand {
     );
     private static final java.util.regex.Pattern HEX48_ID = java.util.regex.Pattern.compile("^[a-f0-9]{48}$");
     private static final java.util.regex.Pattern OPERATION_KEY_ID = java.util.regex.Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
-    private static final Set<String> SUPPORTED_HOSTS = Set.of("claude-code", "codex", "antigravity");
     private static final Set<String> ANTIGRAVITY_NON_CONTINUABLE_STOP_REASONS = Set.of(
         "USER_CANCELED",
         "ERROR",
@@ -121,6 +125,7 @@ public final class ClientCommand {
         "--exit-code",
         "--terminal",
         "--wake-executable",
+        "--watcher-lock",
         "--platform",
         "--name",
         "--executable",
@@ -145,6 +150,8 @@ public final class ClientCommand {
     private final long daemonWaitSliceMs;
     private final LongSupplier nanoClock;
     private final TerminalOperationStates terminalStates = new TerminalOperationStates();
+    private final SafeFilesystem safeFs = new SafeFilesystem();
+    private static final SafeFilesystem SHARED_SAFE_FS = new SafeFilesystem();
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -335,7 +342,8 @@ public final class ClientCommand {
         if (parsed.tokenStdin) {
             throw new IllegalArgumentException("--token-stdin cannot be combined with hook mode stdin");
         }
-        String host = validateHost(parsed.host);
+        HostKind hostKind = validateHost(parsed.host);
+        String host = hostKind.wireValue();
         HookContext context = readHookContext();
         String sessionId = firstNonBlank(parsed.sessionId, context.sessionId);
         String event = firstNonBlank(parsed.event, context.event);
@@ -344,7 +352,7 @@ public final class ClientCommand {
             : null;
         boolean matchedOpermandTool = isOpermandToolName(context.toolName, context.mcpServerName, context.mcpToolName)
             || (routeConfig != null && routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).isPresent());
-        if ("claude-code".equals(host) && "PostToolUse".equals(event)
+        if (hostKind == HostKind.CLAUDE_CODE && "PostToolUse".equals(event)
             && context.toolName != null && !matchedOpermandTool) {
             return 0;
         }
@@ -378,7 +386,7 @@ public final class ClientCommand {
             } finally {
                 releaseWaiterSlot(waiterSlot);
             }
-            if ("claude-code".equals(host) && !pending.isEmpty()) {
+            if (hostKind == HostKind.CLAUDE_CODE && !pending.isEmpty()) {
                 Map<String, Object> wake = new LinkedHashMap<>();
                 wake.put("notice", "[Opermand completion notice]");
                 wake.put("host", host);
@@ -395,7 +403,7 @@ public final class ClientCommand {
                 .orElseGet(() -> inbox.listPending(host, sessionId));
         }
 
-        if ("antigravity".equals(host)) {
+        if (hostKind == HostKind.ANTIGRAVITY) {
             writeAntigravityHookOutput(event, context.stopBlocked(), pending);
             return 0;
         }
@@ -481,21 +489,17 @@ public final class ClientCommand {
             Path parent = inbox.inboxFile().getParent();
             Path workDir = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
             Path statusFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("last-wake.json"));
-            Path dir = statusFile.getParent();
-            if (dir != null) {
-                Files.createDirectories(dir);
-            }
             Map<String, Object> record = new LinkedHashMap<>();
             record.put("recordedAt", Instant.now(clock).toString());
             record.put("host", host);
             record.put("sessionId", sessionId);
             record.put("requestId", requestId);
-            record.put("state", wakeResult.state());
+            record.put("state", wakeResult.state().wireValue());
             if (wakeResult.reasonCode() != null) {
                 record.put("reasonCode", wakeResult.reasonCode());
             }
-            Files.writeString(statusFile, writeJson(record) + "\n", StandardCharsets.UTF_8);
-        } catch (IOException | RuntimeException ex) {
+            new SafeFilesystem().writeAtomicFsync(statusFile, writeJson(record) + "\n");
+        } catch (RuntimeException ex) {
             writeError("WAKE_STATUS_WRITE_FAILED", ex.getMessage());
         }
     }
@@ -634,6 +638,9 @@ public final class ClientCommand {
             String dedupeKey = hasId ? op.id() : "key:" + op.operationKey();
             String pidHash = digester.digestUtf8(host + "|" + sessionId + "|" + dedupeKey).hex().substring(0, 24);
             Path pidFile = CompletionInbox.validateSafePath(workDir.resolve("watchers").resolve("watch-" + pidHash + ".pid"));
+            Path aliveLock = HookLauncher.aliveLockPath(pidFile);
+            args.add("--watcher-lock");
+            args.add(aliveLock.toString());
             AutostartConfig config = new AutostartConfig("opermand-watch-" + pidHash, javaExe, List.copyOf(args), workDir, workDir);
             new HookLauncher(commandRunner).ensureResident(config, pidFile, CLIENT_DAEMON_PRESERVED_ENV_KEYS);
         } catch (RuntimeException ex) {
@@ -759,9 +766,9 @@ public final class ClientCommand {
 
     private static String readOptionalTokenFile(Path tokenPath) {
         try {
-            String content = Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
+            String content = SHARED_SAFE_FS.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
             return content.isEmpty() ? null : content;
-        } catch (IOException ex) {
+        } catch (RuntimeException ex) {
             return null;
         }
     }
@@ -834,8 +841,7 @@ public final class ClientCommand {
             return null;
         }
         if (base.getParent() == null) {
-            String raw = base.toString();
-            return (raw.startsWith("\\\\") || raw.startsWith("//")) ? null : base;
+            return CompletionInbox.isUnsafeUncOrDriveRelative(base.toString()) ? null : base;
         }
         Path safeBase = validateSafeExecutableFile(base.toString());
         if (safeBase == null) {
@@ -857,8 +863,7 @@ public final class ClientCommand {
             return null;
         }
         try {
-            Path safe = CompletionInbox.validateSafePath(rawPath.trim());
-            return Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS) ? safe : null;
+            return SHARED_SAFE_FS.validateExecutableFile(rawPath.trim());
         } catch (RuntimeException ex) {
             return null;
         }
@@ -870,7 +875,7 @@ public final class ClientCommand {
             Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
             SafeFilesystem fs = new SafeFilesystem();
             DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
-            Optional<JsonNode> status = ipcClient.send("status", Map.of());
+            Optional<JsonNode> status = ipcClient.send(DaemonIpcCommand.STATUS, Map.of());
             if (status.isPresent() && status.orElseThrow().path("ok").asBoolean(false)) {
                 return;
             }
@@ -923,7 +928,7 @@ public final class ClientCommand {
         report.put("ok", true);
         report.put("inbox", inboxPath.toString());
         if (parsed.host != null) {
-            report.put("host", validateHost(parsed.host));
+            report.put("host", validateHost(parsed.host).wireValue());
         }
         if (normalizedOrigin != null) {
             report.put("origin", normalizedOrigin);
@@ -951,7 +956,7 @@ public final class ClientCommand {
             report.put("cloudflaredConfigured", true);
         }
         Path stateDir = resolveStateDir(parsed, inboxPath);
-        Optional<JsonNode> daemonStatus = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem()).send("status", Map.of());
+        Optional<JsonNode> daemonStatus = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem()).send(DaemonIpcCommand.STATUS, Map.of());
         if (daemonStatus.isPresent() && daemonStatus.orElseThrow().path("ok").asBoolean(false)) {
             JsonNode ds = daemonStatus.orElseThrow();
             report.put("daemonRunning", true);
@@ -972,7 +977,7 @@ public final class ClientCommand {
         if (parsed.stop) {
             SafeFilesystem fs = new SafeFilesystem();
             DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
-            Optional<JsonNode> stopped = ipcClient.send("shutdown", Map.of());
+            Optional<JsonNode> stopped = ipcClient.send(DaemonIpcCommand.SHUTDOWN, Map.of());
             boolean wasRunning = stopped.isPresent() && stopped.orElseThrow().path("ok").asBoolean(false);
             if (!wasRunning) {
                 out.println(writeJson(Map.of("ok", true, "stopped", false, "stateDir", stateDir.toString())));
@@ -994,17 +999,27 @@ public final class ClientCommand {
         }
         String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
         WatchRouteConfig routeConfig = watchConfigRaw != null
-            ? WatchRouteConfig.load(CompletionInbox.validateSafePath(watchConfigRaw), jsonMapper)
+            ? WatchRouteConfig.load(safeFs.validateSafePath(watchConfigRaw), jsonMapper)
             : new WatchRouteConfig(List.of(), null);
-        OperationObserver observer = resolveOperationObserver(parsed, routeConfig.defaultCloudflared());
+        OperationObserver defaultObserver = resolveOperationObserver(parsed, routeConfig.defaultCloudflared());
+        Map<String, OperationObserver> perRouteObservers = new ConcurrentHashMap<>();
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver = route -> {
+            if (customOperationObserver) {
+                return operationObserver;
+            }
+            String effectiveCf = firstNonBlank(route.cloudflared(), routeConfig.defaultCloudflared());
+            if (Objects.equals(effectiveCf, routeConfig.defaultCloudflared())) {
+                return defaultObserver;
+            }
+            return perRouteObservers.computeIfAbsent(route.name(), ignored -> resolveOperationObserver(parsed, effectiveCf));
+        };
         CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
         CompletionInbox inbox = new CompletionInbox(inboxPath, jsonMapper, clock);
-        SafeFilesystem fs = new SafeFilesystem();
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-daemon-");
         exec.setVirtualThreads(true);
 
         Optional<ResidentDaemon> started = ResidentDaemon.tryStart(
-            stateDir, routeConfig, observer, waker, inbox, environment, clock, fs, exec, jsonMapper
+            stateDir, routeConfig, defaultObserver, routeObserverResolver, waker, inbox, environment, clock, safeFs, exec, jsonMapper
         );
         if (started.isEmpty()) {
             out.println(writeJson(Map.of("ok", true, "alreadyRunning", true, "stateDir", stateDir.toString())));
@@ -1017,7 +1032,7 @@ public final class ClientCommand {
                 "stateDir", stateDir.toString(),
                 "transport", daemon.transport()
             )));
-            daemon.awaitShutdown(new CountDownLatch(1));
+            runWithShutdownHook(stopLatch -> daemon.awaitShutdown(stopLatch), daemon::close);
             return 0;
         } catch (IOException ex) {
             writeError("DAEMON_IO_ERROR", ex.getMessage());
@@ -1026,25 +1041,72 @@ public final class ClientCommand {
     }
 
     private int runRelay(ParsedArgs parsed) {
-        String host = validateHost(parsed.host != null ? parsed.host : "antigravity");
-        if (!"antigravity".equals(host)) {
-            throw new IllegalArgumentException("relay currently supports --host antigravity only");
+        HostKind host = parsed.host != null ? validateHost(parsed.host) : HostKind.ANTIGRAVITY;
+        if (host != HostKind.ANTIGRAVITY) {
+            throw new IllegalArgumentException("relay currently supports --host " + HostKind.ANTIGRAVITY.wireValue() + " only");
         }
         Path inboxPath = resolveInboxPath(parsed.inbox);
         Path stateDir = resolveStateDir(parsed, inboxPath);
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs);
         CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
         AntigravitySidecarRelay relay = new AntigravitySidecarRelay(ipcClient, waker, parsed.wakeExecutable);
         long pollMs = parsed.pollWaitMs != null ? parsed.pollWaitMs : 15_000L;
-        relay.runUntilStopped(new CountDownLatch(1), pollMs);
+        runWithShutdownHook(stopLatch -> relay.runUntilStopped(stopLatch, pollMs), null);
         return 0;
+    }
+
+    @FunctionalInterface
+    private interface StoppableClose {
+        void close() throws IOException;
+    }
+
+    private void runWithShutdownHook(java.util.function.Consumer<CountDownLatch> runner, StoppableClose onStop) {
+        CountDownLatch stopLatch = new CountDownLatch(1);
+        CountDownLatch finishedLatch = new CountDownLatch(1);
+        Thread hook = new CustomizableThreadFactory("opermand-client-shutdown-").newThread(() -> {
+            stopLatch.countDown();
+            if (onStop != null) {
+                try {
+                    onStop.close();
+                } catch (IOException ex) {
+                    writeError("SHUTDOWN_CLOSE_ERROR", ex.getMessage());
+                }
+            }
+            try {
+                if (!finishedLatch.await(DAEMON_STOP_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    Thread.currentThread().interrupt();
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        boolean hookRegistered = false;
+        try {
+            Runtime.getRuntime().addShutdownHook(hook);
+            hookRegistered = true;
+        } catch (IllegalStateException shutdownInProgress) {
+            stopLatch.countDown();
+            Objects.requireNonNull(shutdownInProgress);
+        }
+        try {
+            runner.accept(stopLatch);
+        } finally {
+            finishedLatch.countDown();
+            if (hookRegistered) {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook);
+                } catch (IllegalStateException shutdownInProgress) {
+                    Objects.requireNonNull(shutdownInProgress);
+                }
+            }
+        }
     }
 
     private boolean awaitDaemonStopped(Path stateDir, DaemonIpcClient ipcClient, long daemonPid) {
         long startNanos = nanoClock.getAsLong();
         long selfPid = ProcessHandle.current().pid();
         while (true) {
-            boolean ipcDown = ipcClient.send("status", Map.of()).isEmpty();
+            boolean ipcDown = ipcClient.send(DaemonIpcCommand.STATUS, Map.of()).isEmpty();
             boolean processGone = daemonPid <= 0L
                 || daemonPid == selfPid
                 || !ProcessHandle.of(daemonPid).map(ProcessHandle::isAlive).orElse(false);
@@ -1120,7 +1182,7 @@ public final class ClientCommand {
         if (op.targetId() != null && !op.targetId().isBlank()) {
             payload.put("target", op.targetId());
         }
-        Optional<JsonNode> reply = ipcClient.send("register_watch", payload);
+        Optional<JsonNode> reply = ipcClient.send(DaemonIpcCommand.REGISTER_WATCH, payload);
         return reply.isPresent() && reply.orElseThrow().path("ok").asBoolean(false);
     }
 
@@ -1152,7 +1214,7 @@ public final class ClientCommand {
             req.put("sessionId", sessionId);
             req.put("afterSeq", afterSeq);
             req.put("timeoutMs", sliceMs);
-            Optional<JsonNode> reply = ipcClient.send("wait_next", req);
+            Optional<JsonNode> reply = ipcClient.send(DaemonIpcCommand.WAIT_NEXT, req);
             if (reply.isEmpty() || !reply.orElseThrow().path("ok").asBoolean(false)) {
                 return Optional.empty();
             }
@@ -1193,7 +1255,7 @@ public final class ClientCommand {
         req.put("host", host);
         req.put("sessionId", sessionId);
         req.put("afterSeq", 0L);
-        Optional<JsonNode> reply = ipcClient.send("list_pending", req);
+        Optional<JsonNode> reply = ipcClient.send(DaemonIpcCommand.LIST_PENDING, req);
         if (reply.isEmpty() || !reply.orElseThrow().path("ok").asBoolean(false)) {
             return Optional.empty();
         }
@@ -1283,7 +1345,7 @@ public final class ClientCommand {
         String authHeader = requireBearerHeader(parsed);
         String fileRaw = requireOption(parsed.file, "--file");
         String keyRaw = requireOption(parsed.operationKey, "--operation-key");
-        Path file = Path.of(fileRaw);
+        Path file = safeFs.validateSafePath(fileRaw);
         RequestKey operationKey = new RequestKey(keyRaw);
 
         ClientUploadService service = new ClientUploadService(resolveUploadTransport(parsed), digester);
@@ -1298,7 +1360,7 @@ public final class ClientCommand {
     private int runStatus(ParsedArgs parsed) {
         URI origin = requireOrigin(parsed);
         String authHeader = requireBearerHeader(parsed);
-        String uuidRaw = firstNonBlank(parsed.uuid, parsed.positional.isEmpty() ? null : parsed.positional.get(0));
+        String uuidRaw = firstNonBlank(parsed.uuid, parsed.positional.isEmpty() ? null : parsed.positional.getFirst());
         ArtifactUuid uuid = ArtifactUuid.parse(requireOption(uuidRaw, "--uuid"));
 
         UploadTransport.StagedStatus status = resolveUploadTransport(parsed).stat(origin, authHeader, uuid);
@@ -1313,7 +1375,7 @@ public final class ClientCommand {
 
     private int runRecord(ParsedArgs parsed) {
         CompletionInbox inbox = openInbox(parsed.inbox);
-        String host = validateHost(requireOption(parsed.host, "--host"));
+        String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
         String sessionId = requireOption(parsed.sessionId, "--session");
         String requestId = requireOption(parsed.requestId, "--request-id");
         String receipt = firstNonBlank(parsed.receipt, UUID.randomUUID().toString());
@@ -1347,12 +1409,33 @@ public final class ClientCommand {
     }
 
     private int runWatch(ParsedArgs parsed) {
-        String requestId = firstNonBlank(parsed.requestId, parsed.positional.isEmpty() ? null : parsed.positional.get(0));
+        if (parsed.watcherLock != null && !parsed.watcherLock.isBlank()) {
+            Path lockPath = CompletionInbox.validateSafePath(parsed.watcherLock.trim());
+            Optional<HookLauncher.WatcherLock> acquired = HookLauncher.tryAcquireWatcherAliveLock(lockPath);
+            if (acquired.isEmpty()) {
+                String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
+                String sessionId = requireOption(parsed.sessionId, "--session");
+                out.println(writeJson(Map.of("mode", "server", "alreadyWatching", true, "host", host, "sessionId", sessionId)));
+                return 0;
+            }
+            HookLauncher.WatcherLock watcherLock = acquired.orElseThrow();
+            try {
+                return executeWatch(parsed);
+            } finally {
+                watcherLock.close();
+            }
+        }
+        return executeWatch(parsed);
+    }
+
+    private int executeWatch(ParsedArgs parsed) {
+        String requestId = firstNonBlank(parsed.requestId, parsed.positional.isEmpty() ? null : parsed.positional.getFirst());
         String operationKey = firstNonBlank(parsed.operationKey, null);
         if (requestId == null && operationKey == null) {
             throw new IllegalArgumentException("Missing required option: <requestId> or --operation-key");
         }
-        String host = validateHost(requireOption(parsed.host, "--host"));
+        HostKind hostKind = validateHost(requireOption(parsed.host, "--host"));
+        String host = hostKind.wireValue();
         String sessionId = requireOption(parsed.sessionId, "--session");
         CompletionInbox inbox = openInbox(parsed.inbox);
 
@@ -1409,7 +1492,7 @@ public final class ClientCommand {
             CompletionWaker.WakeResult wakeResult = null;
             if (outcome.reachedTerminal() && outcome.notice() != null) {
                 CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
-                wakeResult = waker.wake(host, sessionId, outcome.notice().receipt(), parsed.wakeExecutable);
+                wakeResult = waker.wake(hostKind, sessionId, outcome.notice().receipt(), parsed.wakeExecutable);
                 recordLastWakeStatus(inbox, host, sessionId, outcome.notice().requestId(), wakeResult);
             }
             List<CompletionNotice> pending = inbox.listPending(host, sessionId);
@@ -1428,7 +1511,7 @@ public final class ClientCommand {
             }
             if (wakeResult != null) {
                 Map<String, Object> wakeMap = new LinkedHashMap<>();
-                wakeMap.put("state", wakeResult.state());
+                wakeMap.put("state", wakeResult.state().wireValue());
                 if (wakeResult.reasonCode() != null) {
                     wakeMap.put("reasonCode", wakeResult.reasonCode());
                 }
@@ -1476,7 +1559,7 @@ public final class ClientCommand {
 
     private int runAck(ParsedArgs parsed) {
         CompletionInbox inbox = openInbox(parsed.inbox);
-        String host = validateHost(requireOption(parsed.host, "--host"));
+        String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
         String sessionId = requireOption(parsed.sessionId, "--session");
         String receipt = requireOption(parsed.receipt, "--receipt");
         String claim = requireOption(parsed.claim, "--claim");
@@ -1488,7 +1571,7 @@ public final class ClientCommand {
         req.put("sessionId", sessionId);
         req.put("receipt", receipt);
         req.put("claim", claim);
-        Optional<JsonNode> daemonAck = ipcClient.send("ack", req);
+        Optional<JsonNode> daemonAck = ipcClient.send(DaemonIpcCommand.ACK, req);
         if (daemonAck.isPresent() && daemonAck.orElseThrow().path("ok").asBoolean(false)) {
             JsonNode ackNode = daemonAck.orElseThrow();
             try {
@@ -1515,7 +1598,7 @@ public final class ClientCommand {
     }
 
     private int runAutostart(ParsedArgs parsed) {
-        String action = parsed.positional.isEmpty() ? null : parsed.positional.get(0);
+        String action = parsed.positional.isEmpty() ? null : parsed.positional.getFirst();
         if (!"register".equals(action) && !"unregister".equals(action)) {
             throw new IllegalArgumentException("autostart requires action 'register' or 'unregister'");
         }
@@ -1527,15 +1610,19 @@ public final class ClientCommand {
         };
         String entryName = firstNonBlank(parsed.autostartName, "opermand-watch");
         String exeRaw = requireOption(parsed.executable, "--executable");
-        Path exePath = Path.of(exeRaw);
+        Path exePath = safeFs.validateSafePath(exeRaw);
+        safeFs.rejectForbiddenScriptExtension(exePath);
+        if (Files.exists(exePath, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(exePath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Autostart executable must be a regular file: " + exePath);
+        }
         Path workDir = parsed.workdir != null && !parsed.workdir.isBlank()
-            ? Path.of(parsed.workdir)
+            ? safeFs.validateSafePath(parsed.workdir)
             : (exePath.getParent() != null ? exePath.getParent() : Path.of(".").toAbsolutePath().normalize());
         String homeRaw = firstNonBlank(parsed.home, firstNonBlank(environment.getProperty("HOME"), environment.getProperty("USERPROFILE")));
-        Path homeDir = homeRaw != null ? Path.of(homeRaw) : workDir;
+        Path homeDir = homeRaw != null ? safeFs.validateSafePath(homeRaw) : workDir;
 
         AutostartConfig config = new AutostartConfig(entryName, exePath, parsed.autostartArgs, homeDir, workDir);
-        ClientAutostartManager manager = new ClientAutostartManager(commandRunner);
+        ClientAutostartManager manager = new ClientAutostartManager(commandRunner, environment.getProperty("SystemRoot"));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("action", action);
         body.put("platform", platform.name().toLowerCase(Locale.ROOT));
@@ -1977,15 +2064,15 @@ public final class ClientCommand {
 
     private String resolveOptionalToken(ParsedArgs parsed) {
         if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
-            Path tokenPath = CompletionInbox.validateSafePath(parsed.tokenFile.trim());
+            Path tokenPath = safeFs.validateSafePath(parsed.tokenFile.trim());
             try {
-                String content = Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
+                String content = safeFs.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
                 if (content.isEmpty()) {
                     throw new IllegalArgumentException("Token file is empty: " + tokenPath);
                 }
                 return content;
-            } catch (IOException ex) {
-                throw new IllegalStateException("Failed reading token file: " + tokenPath, ex);
+            } catch (UncheckedIOException ex) {
+                throw new IllegalStateException("Failed reading token file: " + tokenPath, ex.getCause());
             }
         }
         if (parsed.tokenStdin) {
@@ -2042,11 +2129,8 @@ public final class ClientCommand {
         return resolveOptionalToken(parsed);
     }
 
-    private static String validateHost(String host) {
-        if (host == null || !SUPPORTED_HOSTS.contains(host)) {
-            throw new IllegalArgumentException("Unsupported hook host: " + host);
-        }
-        return host;
+    private static HostKind validateHost(String host) {
+        return HostKind.requireWireValue(host, "Unsupported hook host");
     }
 
     private static String requireOption(String value, String flagName) {
@@ -2190,6 +2274,7 @@ public final class ClientCommand {
             case "--home" -> parsed.home = value;
             case "--arg" -> parsed.autostartArgs.add(value);
             case "--wake-executable" -> parsed.wakeExecutable = value;
+            case "--watcher-lock" -> parsed.watcherLock = value;
             default -> throw new IllegalArgumentException("Unknown flag: " + flag);
         }
     }
@@ -2230,6 +2315,7 @@ public final class ClientCommand {
         String routeName;
         String cloudflared;
         String wakeExecutable;
+        String watcherLock;
         String tokenFile;
         String tokenEnv;
         String file;

@@ -4,21 +4,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.CopyOption;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 
@@ -108,5 +117,280 @@ class PrivateFileVaultTest {
         assertThatThrownBy(() -> vault.requireRegularFile(notAFile)).isInstanceOf(UnsafeStorageException.class);
         assertThat(vault.deleteIfExists(q1)).isTrue();
         assertThat(vault.deleteIfExists(q1)).isFalse();
+    }
+
+    @Test
+    @DisplayName("createNewOwnerOnly, readBoundedRegularFile, and storages() enforce creation exclusivity and byte bounds")
+    void createNewOwnerOnlyReadBoundedAndStoragesEnforceContracts(@TempDir Path dir) throws IOException {
+        PrivateStorages rules = TestStorage.rules();
+        PrivateFileVault vault = new PrivateFileVault(rules);
+        assertThat(vault.storages()).isSameAs(rules);
+        assertThat(PrivateFileVault.defaultVault().storages()).isNotNull();
+
+        Path nestedFile = dir.resolve("nested").resolve("secret.bin");
+        byte[] payload = "bounded-payload".getBytes(StandardCharsets.UTF_8);
+        Path created = vault.createNewOwnerOnly(nestedFile, payload);
+        assertThat(created).isEqualTo(nestedFile.toAbsolutePath());
+        TestStorage.assertOwnerOnly(nestedFile.getParent());
+        TestStorage.assertOwnerOnly(nestedFile);
+
+        // Existing path must be rejected with FileAlreadyExistsException without modifying contents
+        assertThatThrownBy(() -> vault.createNewOwnerOnly(nestedFile, "overwrite".getBytes(StandardCharsets.UTF_8)))
+            .isInstanceOf(FileAlreadyExistsException.class);
+        assertThat(vault.readBoundedRegularFile(nestedFile, payload.length)).isEqualTo(payload);
+        assertThat(vault.readBoundedRegularFileIo(nestedFile, payload.length)).isEqualTo(payload);
+
+        // Oversized file is rejected fail-closed
+        assertThatThrownBy(() -> vault.readBoundedRegularFile(nestedFile, payload.length - 1))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("exceeds maximum allowed size");
+
+        // Empty file reads cleanly with maxBytes=0
+        Path emptyFile = vault.createNewOwnerOnly(dir.resolve("empty.bin"), new byte[0]);
+        assertThat(vault.readBoundedRegularFile(emptyFile, 0)).isEmpty();
+
+        // Missing file and directory rejected as UnsafeStorageException (and translated to IOException by *Io)
+        Path missing = dir.resolve("missing.bin");
+        assertThatThrownBy(() -> vault.readBoundedRegularFile(missing, 64)).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.readBoundedRegularFileIo(missing, 64))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.readBoundedRegularFile(nestedFile.getParent(), 64)).isInstanceOf(UnsafeStorageException.class);
+
+        // Directory check accepts missing/real folders and translates regular-file collision to IOException
+        vault.requireDirectoryNonLinkIo(dir.resolve("not-yet-created"));
+        vault.requireDirectoryNonLinkIo(nestedFile.getParent());
+        assertThatThrownBy(() -> vault.requireDirectoryNonLinkIo(nestedFile))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+    }
+
+    @Test
+    @DisplayName("createPrivateFolderIo and openPrivateIo translate storage policy refusals to IOException and transient retry rethrows after max attempts")
+    void ioWrappersTranslateUnsafeStorageAndRetryExhaustionRethrows(@TempDir Path dir) throws IOException {
+        PrivateFileVault noRules = new PrivateFileVault(new PrivateStorages(List.of()));
+        assertThatThrownBy(() -> noRules.createPrivateFolderIo(dir.resolve("blocked-dir")))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> noRules.openPrivateIo(dir.resolve("blocked-file"), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path folder = dir.resolve("private-io");
+        vault.createPrivateFolderIo(folder);
+        TestStorage.assertOwnerOnly(folder);
+
+        Path opened = folder.resolve("item.bin");
+        try (FileChannel ch = vault.openPrivateIo(opened, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap("ok".getBytes(StandardCharsets.UTF_8)));
+        }
+        assertThat(Files.readString(opened, StandardCharsets.UTF_8)).isEqualTo("ok");
+        assertThatThrownBy(() -> vault.requireDirectoryNonLinkIo(opened))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+
+        List<Long> delays = new ArrayList<>();
+        PrivateFileVault retrying = new PrivateFileVault(TestStorage.rules(), Files::move, d -> { }, delays::add);
+        assertThatThrownBy(() -> retrying.moveWithTransientRetry(() -> {
+            throw new AccessDeniedException("locked");
+        })).isInstanceOf(AccessDeniedException.class);
+        assertThat(delays).containsExactly(10L, 20L, 40L, 80L);
+    }
+
+    @Test
+    @DisplayName("Rejects directory links and ancestor links (NTFS junction on Windows, symlink on POSIX) across vault validation and bounded reads")
+    void rejectsDirectoryLinksAndAncestorLinksAcrossVaultChecks(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path realTarget = Files.createDirectories(dir.resolve("real-dir"));
+        Path realFile = Files.writeString(realTarget.resolve("data.txt"), "secret", StandardCharsets.UTF_8);
+        Path linkedDir = createDirectoryLink(dir.resolve("linked-dir"), realTarget);
+        try {
+            Path fileThroughLink = linkedDir.resolve("data.txt");
+            assertThatThrownBy(() -> PrivateFileVault.requireNoLinkOrReparseInChain(linkedDir))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> PrivateFileVault.requireNotLinkOrReparse(linkedDir))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.requireDirectoryNonLink(linkedDir))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.requireDirectoryNonLinkIo(linkedDir))
+                .isInstanceOf(IOException.class)
+                .hasCauseInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.requireRegularNonLink(fileThroughLink))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.readBoundedRegularFile(fileThroughLink, 1024))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.readBoundedRegularFileIo(fileThroughLink, 1024))
+                .isInstanceOf(IOException.class)
+                .hasCauseInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.readString(realFile, StandardCharsets.UTF_8)).isEqualTo("secret");
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+    }
+
+    @Test
+    @DisplayName("ensureDirectory rejects regular-file ancestors and creates nested owner-only directories step-by-step")
+    void ensureDirectoryRejectsRegularFileAncestorsAndCreatesNestedFolders(@TempDir Path dir) throws IOException {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path regular = Files.writeString(dir.resolve("blocker.txt"), "not-a-dir", StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> vault.ensureDirectory(regular)).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.ensureDirectory(regular.resolve("child"))).isInstanceOf(UnsafeStorageException.class);
+
+        Path nested = dir.resolve("level-one").resolve("level-two");
+        assertThat(vault.ensureDirectory(nested)).isEqualTo(nested);
+        TestStorage.assertOwnerOnly(dir.resolve("level-one"));
+        TestStorage.assertOwnerOnly(nested);
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("ensureDirectory refuses Windows NTFS junction ancestors before creating any child folder inside the external target")
+    void ensureDirectoryRefusesNtfsJunctionWithoutSideEffects(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path externalTarget = Files.createDirectories(dir.resolve("external-target"));
+        Path junction = dir.resolve("junction-ancestor");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), externalTarget.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(p.waitFor()).as("mklink /J output: %s", out).isZero();
+        try {
+            assertThatThrownBy(() -> vault.ensureDirectory(junction.resolve("child")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("child"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            assertThatThrownBy(() -> vault.ensureDirectory(junction.resolve("deep").resolve("grandchild")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("deep"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            assertThatThrownBy(() -> vault.createPrivateFolderIo(junction.resolve("via-io")))
+                .isInstanceOf(IOException.class)
+                .hasCauseInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("via-io"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(junction);
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("ensureDirectory refuses POSIX symbolic-link ancestors before creating any child folder inside the external target")
+    void ensureDirectoryRefusesSymlinkWithoutSideEffects(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path externalTarget = Files.createDirectories(dir.resolve("external-target"));
+        Path symlink = Files.createSymbolicLink(dir.resolve("symlink-ancestor"), externalTarget);
+        try {
+            assertThatThrownBy(() -> vault.ensureDirectory(symlink.resolve("child")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("child"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            assertThatThrownBy(() -> vault.ensureDirectory(symlink.resolve("deep").resolve("grandchild")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.exists(externalTarget.resolve("deep"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+        } finally {
+            Files.deleteIfExists(symlink);
+        }
+    }
+
+    @Test
+    @DisplayName("rejects Windows UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device paths before any OS I/O")
+    void rejectsUncMixedSlashAndDevicePathsBeforeIo(@TempDir Path dir) {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        for (String unsafeRaw : List.of(
+            "\\\\127.0.0.1\\share\\opermand",
+            "//127.0.0.1/share/opermand",
+            "\\/127.0.0.1/share/opermand",
+            "/\\127.0.0.1/share/opermand",
+            "\\\\.\\pipe\\opermand",
+            "\\\\?\\UNC\\127.0.0.1\\share\\opermand",
+            "\\\\?\\C:\\temp\\opermand",
+            "C:relative\\path",
+            "C:",
+            "C:\\temp\\CON",
+            "C:\\temp\\nul.txt",
+            "/tmp/COM1/sub",
+            "/tmp/LPT9.log"
+        )) {
+            assertThat(PrivateFileVault.isUncOrDevicePath(unsafeRaw)).as("raw=%s", unsafeRaw).isTrue();
+            assertThatThrownBy(() -> PrivateFileVault.requireLocalPath(unsafeRaw))
+                .as("requireLocalPath(String) for %s", unsafeRaw)
+                .isInstanceOf(UnsafeStorageException.class);
+        }
+        assertThat(PrivateFileVault.isUncOrDevicePath(dir.toString())).isFalse();
+        assertThat(PrivateFileVault.isUncOrDevicePath("/tmp/console/common")).isFalse();
+
+        for (Path unsafePath : List.of(
+            Path.of("\\\\127.0.0.1\\share\\opermand"),
+            Path.of("\\\\.\\pipe\\opermand"),
+            Path.of("\\\\?\\UNC\\127.0.0.1\\share\\opermand"),
+            dir.resolve("CON"),
+            dir.resolve("nul.txt")
+        )) {
+            assertThatThrownBy(() -> PrivateFileVault.requireLocalPath(unsafePath)).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> PrivateFileVault.requireNoLinkOrReparseInChain(unsafePath)).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.ensureDirectory(unsafePath)).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.exists(unsafePath)).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.readBoundedRegularFile(unsafePath, 1024)).isInstanceOf(UnsafeStorageException.class);
+        }
+    }
+
+    @Test
+    @DisplayName("openPrivate and requireRegularFile reject directory links without following or modifying targets")
+    void openPrivateAndRequireRegularFileRejectDirectoryLinks(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path externalDir = Files.createDirectories(dir.resolve("external"));
+        Path externalFile = Files.writeString(externalDir.resolve("payload"), "original", StandardCharsets.UTF_8);
+        Path linkedDir = createDirectoryLink(dir.resolve("linked"), externalDir);
+        try {
+            assertThatThrownBy(() -> vault.requireRegularFile(linkedDir.resolve("payload")))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.openPrivate(
+                linkedDir,
+                linkedDir.resolve("payload"),
+                Set.of(StandardOpenOption.WRITE),
+                Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+            )).isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.readString(externalFile, StandardCharsets.UTF_8)).isEqualTo("original");
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("openPrivate and requireRegularFile reject file symbolic links without truncating or overwriting target")
+    void openPrivateRejectsFileSymlink(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path folder = vault.ensureDirectory(dir.resolve("vault"));
+        Path external = Files.writeString(dir.resolve("outside.txt"), "keep-me", StandardCharsets.UTF_8);
+        Path symlink = Files.createSymbolicLink(folder.resolve("entry"), external);
+        try {
+            assertThatThrownBy(() -> vault.requireRegularFile(symlink))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> vault.openPrivate(
+                folder,
+                symlink,
+                Set.of(StandardOpenOption.WRITE),
+                Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+            )).isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.readString(external, StandardCharsets.UTF_8)).isEqualTo("keep-me");
+        } finally {
+            Files.deleteIfExists(symlink);
+        }
+    }
+
+    private static Path createDirectoryLink(Path link, Path target) throws Exception {
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(p.waitFor()).as("mklink /J output: %s", out).isZero();
+        } else {
+            Files.createSymbolicLink(link, target);
+        }
+        return link;
     }
 }

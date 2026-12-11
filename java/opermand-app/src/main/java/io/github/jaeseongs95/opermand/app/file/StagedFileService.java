@@ -179,6 +179,9 @@ public class StagedFileService {
     }
 
     private StagedBegin sameBegin(ArtifactRecord existing, FileName fileName, long sizeBytes, Digest expectedSha256) {
+        if (!(existing.spec().origin() instanceof ArtifactOrigin.Staged staged)) {
+            throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
+        }
         if (!existing.spec().fileName().equals(fileName) || existing.spec().sizeBytes() != sizeBytes) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
         }
@@ -194,7 +197,7 @@ public class StagedFileService {
         } else if (existing.spec().expectedSha256() != null) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
         }
-        return new StagedBegin.Begun(((ArtifactOrigin.Staged) existing.spec().origin()).publicUuid());
+        return new StagedBegin.Begun(staged.publicUuid());
     }
 
     private StagedBegin reserve(OwnerId owner, RequestKey key, FileName fileName, long sizeBytes, Digest expectedSha256) {
@@ -203,7 +206,18 @@ public class StagedFileService {
             new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE,
             times.upload(), expectedSha256);
         DiskCheck disk = DiskCheck.measure(payloads::usable);
-        ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+        ArtifactReservation reservation;
+        try {
+            reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+        } catch (RequestRefusedException conflict) {
+            if (conflict.code() == RequestErrorCode.OPERATION_KEY_CONFLICT) {
+                ArtifactRecord winner = readTx.execute(status -> registry.findStagedByKey(owner, key.value()).orElse(null));
+                if (winner != null) {
+                    return sameBegin(winner, fileName, sizeBytes, expectedSha256);
+                }
+            }
+            throw conflict;
+        }
         if (reservation instanceof ArtifactReservation.Reserved) {
             return new StagedBegin.Begun(uuid);
         }
@@ -217,6 +231,12 @@ public class StagedFileService {
     public void append(OwnerId owner, ArtifactUuid uuid, int sequence, byte[] bytes, Digest claimed) {
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(claimed, "claimed");
+        if (sequence < 0) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
+        }
+        if (bytes.length < 1 || bytes.length > ChunkDigest.MAX_CHUNK_BYTES) {
+            throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
+        }
         Digest actual = digester.digest(bytes);
         if (!actual.equals(claimed)) {
             throw new RequestRefusedException(ArtifactErrorCode.CHUNK_HASH_MISMATCH);
@@ -225,9 +245,6 @@ public class StagedFileService {
             requireOpen();
             return owned(owner, uuid);
         }), "record");
-        if (bytes.length < 1 || bytes.length > ChunkDigest.MAX_CHUNK_BYTES) {
-            throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
-        }
         if (record.state() != ArtifactState.STAGING) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
         }
@@ -247,8 +264,22 @@ public class StagedFileService {
         if (record.receivedBytes() + bytes.length > record.spec().sizeBytes()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
         }
-        payloads.append(record.id(), record.receivedBytes(), bytes);
-        writeTx.executeWithoutResult(status -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
+        long previousBytes = record.receivedBytes();
+        payloads.append(record.id(), previousBytes, bytes);
+        try {
+            writeTx.executeWithoutResult(status -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
+        } catch (RuntimeException ex) {
+            try {
+                if (previousBytes == 0L) {
+                    payloads.delete(record.id());
+                } else {
+                    payloads.truncate(record.id(), previousBytes);
+                }
+            } catch (RuntimeException cleanupEx) {
+                ex.addSuppressed(cleanupEx);
+            }
+            throw ex;
+        }
     }
 
     /** Ends the upload: every byte must be there; the whole file is hashed outside any transaction and marked {@code READY} in a short write transaction. */

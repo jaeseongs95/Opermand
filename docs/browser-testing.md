@@ -1,20 +1,19 @@
 # Browser Compatibility Testing
 
-[한국어](browser-testing.ko.md) · [README](../README.md)
+**English** | [한국어](browser-testing.ko.md) · [README](../README.md)
 
-Uses the existing Playwright 1.62.1 and the Node test runner without adding dependencies. Runs the same browser checks across Chromium, Firefox, and WebKit against a loopback fixture without modifying product code or server settings.
+Uses Java Playwright integration tests (`:opermand-server:uiPlaywrightTest`) and Node 24 Admin UI JS unit tests (`.nvmrc`) without adding runtime dependencies. Runs browser UI verification against local fixtures and live server endpoints without altering production configuration.
 
-Specify the directory where browser engines are installed via `PLAYWRIGHT_BROWSERS_PATH`. Windows PowerShell example:
+Specify the directory where Playwright browser binaries are cached via `PLAYWRIGHT_BROWSERS_PATH`:
 
 ```powershell
 $env:PLAYWRIGHT_BROWSERS_PATH = '<engine-install-dir>'
-node node_modules/playwright/cli.js install firefox webkit
-$env:SOLID_CHROMIUM_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
-$env:UI_TEST_RESULTS = '<test-results-dir>'
-node test/browser/run.mjs all
+node --test java/opermand-web/src/test/js/*.mjs
+cd java
+.\gradlew.bat --no-daemon :opermand-server:uiPlaywrightTest
 ```
 
-To run a single engine, specify `chromium`, `firefox`, or `webkit` instead of `all`. The existing `npm run test:browser` retains Chromium as default and also lets you choose an engine via `UI_TEST_BROWSER`. If a specified engine fails to launch or run, it is recorded as a failure rather than falling back to another engine. The results directory records per-engine version, executable path, exit code, test totals, raw logs, and screenshots.
+If an explicitly configured browser binary fails to launch, the suite fails closed rather than silently substituting another engine. Admin UI localization, DOM controls, mobile card actions, responsive viewports, pagination, and date-range filters are verified continuously in `:opermand-web:test` and `AdminUiPlaywrightTest`.
 
 Tests cover approval, history, command management, and ENV UI regressions across 7 viewport sizes, pagination, lists, long commands, and output scrolling. Boundaries using synthetic requests, models, and ENV responses are distinct from real server and real authentication verification.
 

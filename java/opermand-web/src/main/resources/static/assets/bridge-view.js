@@ -1,4 +1,4 @@
-import { apiRequest, probeSession, setCsrfToken } from './api.js';
+import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -7,8 +7,9 @@ import {
   el,
   makePageHeader,
   makeStatusPill,
-  mountStepUpPrompt,
+  mountLiveStepUp,
   runLocked,
+  showErrorFeedback,
   showToast,
 } from './dom.js';
 import { t } from './i18n.js';
@@ -20,6 +21,7 @@ const HIDDEN_DUPLICATE_KEYS = new Set([
 const ENV_GROUP_ORDER = [
   { id: 'general', titleKey: 'envGroupGeneral' },
   { id: 'security', titleKey: 'envGroupSecurity' },
+  { id: 'oauth', titleKey: 'envGroupOAuth' },
   { id: 'transfer', titleKey: 'envGroupTransfer' },
   { id: 'capacity', titleKey: 'envGroupCapacity' },
   { id: 'other', titleKey: 'envGroupOther' },
@@ -36,6 +38,14 @@ const ENV_FIELD_META = {
   BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: 'strict' },
   BRIDGE_STEP_UP_WINDOW_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '900' },
   BRIDGE_ADMIN_SESSION_IDLE_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '1800' },
+
+  BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '900' },
+  BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '2592000' },
+  BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '120' },
+  BRIDGE_OAUTH_HANDOFF_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '300' },
+  BRIDGE_OAUTH_DCR_ENABLED: { group: 'oauth', kind: 'bool', defaultVal: 'false' },
+  BRIDGE_OAUTH_DCR_MAX_CLIENTS: { group: 'oauth', kind: 'int', defaultVal: '100' },
+  BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '604800' },
 
   BRIDGE_TRANSFER_MAX_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '67108864' },
   BRIDGE_TRANSFER_BUDGET_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '536870912' },
@@ -108,19 +118,26 @@ function defaultPlaceholder(meta) {
 
 export async function renderBridgeView(
   root,
-  { registerCleanup, isStale = () => false, session = null, initialTab = null } = {}
+  { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const editorSlot = el('div', {}, createLoadingState());
   let activeTabKey = initialTab || 'general';
+  let loadSeq = 0;
+  let loadAbort = null;
   const poller = createReadinessPoller({
     root,
     feedbackSlot,
     probeSession,
     onOnline: () => loadEnv(),
+    onError: msg => showErrorFeedback(feedbackSlot, msg),
     isStale,
   });
-  registerCleanup?.(poller.stop);
+  registerCleanup?.(() => {
+    loadAbort?.controller.abort();
+    loadAbort = null;
+    poller.stop();
+  });
 
   root.replaceChildren(
     el('section', { className: 'card' },
@@ -130,14 +147,14 @@ export async function renderBridgeView(
     editorSlot
   );
 
-  function showStepUpPrompt(retryFn) {
-    mountStepUpPrompt(feedbackSlot, {
-      authMode: session?.mode || 'token',
-      reauth: async token => {
-        const reauthRes = await apiRequest('/api/session/reauth', { method: 'POST', body: { token } });
-        if (reauthRes?.csrfToken) setCsrfToken(reauthRes.csrfToken);
-      },
+  function showStepUpPrompt(retryFn, lockButtons = []) {
+    return mountLiveStepUp(feedbackSlot, {
+      session,
+      onSessionUpdated,
+      probeSession,
+      reauth: reauthWithToken,
       retryFn,
+      lockButtons,
       isStale,
     });
   }
@@ -182,9 +199,13 @@ export async function renderBridgeView(
   }
 
   async function loadEnv() {
+    const seq = ++loadSeq;
+    loadAbort?.controller.abort();
+    const linked = createLinkedAbortController(signal);
+    loadAbort = linked;
     try {
-      const state = await apiRequest('/api/environment');
-      if (isStale()) return;
+      const state = await apiRequest('/api/environment', { signal: linked.signal });
+      if (isStale() || seq !== loadSeq) return;
 
       const inputs = new Map();
       const groupedEntries = new Map(ENV_GROUP_ORDER.map(g => [g.id, []]));
@@ -529,9 +550,9 @@ export async function renderBridgeView(
         } catch (err) {
           if (isStale()) return;
           if (err.code === 'OWNER_REAUTH_REQUIRED') {
-            showStepUpPrompt(performRestart);
+            await showStepUpPrompt(performRestart, [restartBtn, saveBtn]);
           } else {
-            feedbackSlot.replaceChildren(alertBox('error', err.message));
+            showErrorFeedback(feedbackSlot, err.message);
           }
         }
       }
@@ -561,9 +582,9 @@ export async function renderBridgeView(
         } catch (err) {
           if (isStale()) return;
           if (err.code === 'OWNER_REAUTH_REQUIRED') {
-            showStepUpPrompt(() => performSave(changes));
+            await showStepUpPrompt(() => performSave(changes), [saveBtn, restartBtn]);
           } else {
-            feedbackSlot.replaceChildren(alertBox('error', err.message));
+            showErrorFeedback(feedbackSlot, err.message);
           }
         }
       }
@@ -609,12 +630,14 @@ export async function renderBridgeView(
         el('section', { className: 'card env-editor-card' }, form)
       );
     } catch (err) {
-      if (isStale()) return;
+      if (isAbortError(err) || isStale() || seq !== loadSeq) return;
       if (err.status === 404) {
         editorSlot.replaceChildren(el('section', { className: 'card' }, alertBox('info', t('envUnavailable'))));
       } else {
         feedbackSlot.replaceChildren(alertBox('error', err.message));
       }
+    } finally {
+      linked.dispose();
     }
   }
 

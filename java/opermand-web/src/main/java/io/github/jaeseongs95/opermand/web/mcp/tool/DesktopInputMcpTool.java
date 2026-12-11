@@ -12,6 +12,7 @@ import io.github.jaeseongs95.opermand.domain.contract.Envelope;
 import io.github.jaeseongs95.opermand.domain.contract.InputReceipt;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
+import io.github.jaeseongs95.opermand.domain.desktop.DesktopInputAction;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -98,9 +99,11 @@ public final class DesktopInputMcpTool implements McpTool {
         if (!(rawType instanceof String type)) {
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
         }
+        DesktopInputAction action = DesktopInputAction.fromWire(type)
+            .orElseThrow(() -> new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT));
         try {
-            return switch (type) {
-                case "key" -> {
+            return switch (action) {
+                case KEY -> {
                     if (actionMap.size() != 3) {
                         throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
                     }
@@ -108,7 +111,7 @@ public final class DesktopInputMcpTool implements McpTool {
                     boolean down = support.requireBooleanField(actionMap, "down", DesktopErrorCode.DESKTOP_INVALID_INPUT);
                     yield new DesktopAction.KeyAction(keysym, down);
                 }
-                case "pointer" -> {
+                case POINTER -> {
                     if (actionMap.size() != 4) {
                         throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
                     }
@@ -117,7 +120,7 @@ public final class DesktopInputMcpTool implements McpTool {
                     int buttons = support.requireIntField(actionMap, "buttons", DesktopErrorCode.DESKTOP_INVALID_INPUT);
                     yield new DesktopAction.PointerAction(x, y, buttons);
                 }
-                case "text" -> {
+                case TEXT -> {
                     if (actionMap.size() != 2) {
                         throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
                     }
@@ -127,7 +130,6 @@ public final class DesktopInputMcpTool implements McpTool {
                     }
                     yield new DesktopAction.TextAction(text);
                 }
-                default -> throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT);
             };
         } catch (IllegalArgumentException ex) {
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_INVALID_INPUT, ex);

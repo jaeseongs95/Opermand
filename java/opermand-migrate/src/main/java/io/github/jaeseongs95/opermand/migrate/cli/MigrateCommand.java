@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.migrate.cli;
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 
@@ -28,6 +27,7 @@ import io.github.jaeseongs95.opermand.migrate.source.SourceUnusableException;
 import io.github.jaeseongs95.opermand.migrate.target.EmptyHistory;
 import io.github.jaeseongs95.opermand.migrate.target.ReadOnlyTargetConfiguration;
 import io.github.jaeseongs95.opermand.migrate.target.WritableTargetConfiguration;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * The migration command: reads the 2.x data and checks it without any 3.0 store, and only then, if there is something to check or write, starts the store's context and lets
@@ -89,6 +89,9 @@ public final class MigrateCommand {
             report.error("--target is required when importing operation history with --spring.datasource.url (3.0 stores encrypted operation bodies and the attachment keyring under --target)");
             return;
         }
+        if (options.target() != null) {
+            PrivateFileVault.defaultVault().requireDirectoryNonLinkIo(options.target());
+        }
         Map<String, String> fingerprints = directory.fingerprints();
         fingerprints.forEach(report::fingerprint);
         LegacyTranslator translator = new LegacyTranslator(JsonParserFactory.getJsonParser(), new Sha256Digester());
@@ -110,7 +113,7 @@ public final class MigrateCommand {
             }
         }
         if (!options.dryRun() && options.target() != null) {
-            Files.createDirectories(options.target());
+            PrivateFileVault.defaultVault().createPrivateFolderIo(options.target());
         }
         runInStoreContext(options, input, args);
     }

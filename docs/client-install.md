@@ -1,6 +1,6 @@
 # Client Installation and Host Registration
 
-[한국어](client-install.ko.md) · [README](../README.md)
+**English** | [한국어](client-install.ko.md) · [README](../README.md)
 
 With only `opermand-client.jar` and a Java 25 runtime, you can set up host hooks (Claude Code, Codex, Antigravity) and the local completion inbox. Python, Node, and npm are not required.
 
@@ -12,7 +12,7 @@ Host hooks are wired based on the embedded manifests (`hooks/claude-code.json`, 
 
 For Codex, it registers the `java -jar ... opermand-client.jar --host codex` handler in `~/.codex/hooks.json` (and `extensions["com.openai"].hooks` in `codex-plugin.json`) while preserving other handlers in the same group; after a terminal notice is committed, the watcher or resident daemon wakes an idle Codex session with an opaque marker via `codex queue --thread <session> --message <marker> --resume`. For Antigravity, it registers `java -jar ... opermand-client.jar --host antigravity --event ...` under the `ssh-completion-inbox` entry in the [official Native hook path](https://antigravity.google/docs/hooks) `~/.gemini/config/hooks.json`, using a grouped `matcher` (`call_mcp_tool|mcp[:_].*(ssh|opermand).*`) and `hooks` array for `PostToolUse` and flat arrays for `SessionStart`, `PreInvocation`, `PostInvocation`, and `Stop`. On Antigravity, `PostToolUse` reads camelCase `conversationId` and `toolCall.args` (`operationKey` from `submit`, `observe`, or `files` `copy`/`move`) to register watching with the running resident daemon (or fall back to a bounded background watcher) and returns `{}`; once the operation finishes and is committed, `PreInvocation` injects the completion notice via `injectSteps` (`systemMessage`) and `Stop` emits `{"decision":"continue","reason":"..."}` once (guarded by `continuationActive` and stop reasons). To wake an idle Antigravity Desktop App conversation immediately without waiting for the next user turn, enable the opt-in Pattern S1 App Sidecar relay (`hooks/antigravity-sidecar.json`), which runs inside the Antigravity App sidecar environment (`ANTIGRAVITY_AGENTAPI_EXE`, `ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`), leases wakes from the local resident daemon, and calls `agentapi send-message` with an opaque marker while holding zero Opermand tokens and zero outbound network sockets. Claude Code uses the `java -jar ... opermand-client.jar --host claude-code [--wait]` configuration from `claude-plugin.json` / `hooks/claude-code.json`, where `SessionStart` and `PostToolUse` keep a single bounded `asyncRewake` waiter active per session (using monotonic `afterSeq` cursor tracking when the resident daemon is running so un-ACKed notices never loop).
 
-Claude Code registers the local wrapper in the version directory using the existing marketplace identity `ssh-mcp-client-local`. It uses [official marketplace registration](https://code.claude.com/docs/en/plugin-marketplaces) and qualified plugin commands. Because `install --marketplace NEW` can conflict when changing the source of an existing marketplace name, it adds/replaces the source without deletion via `marketplace add NEW --scope user`, then runs `update` for existing user installations or `install` for new installations. This path was measured on TEST Claude Code 2.1.314. Existing plugin permissions and organization policies are not bypassed.
+Claude Code registers the local wrapper in the version directory using the existing marketplace identity `ssh-mcp-client-local`. It uses [official marketplace registration](https://code.claude.com/docs/en/plugin-marketplaces) and qualified plugin commands. Because `install --marketplace NEW` can conflict when changing the source of an existing marketplace name, it adds/replaces the source without deletion via `marketplace add NEW --scope user`, then runs `update` for existing user installations or `install` for new installations. Existing plugin permissions and organization policies are not bypassed.
 
 ```sh
 claude plugin marketplace add /installed/VERSION/.claude-marketplace --scope user --json
@@ -29,11 +29,11 @@ If existing installed files of the same version match exactly, they are reused w
 
 ## Verification and reload
 
-Applied results are verified by re-reading installed files and hook JSON. For Claude, even after official commands exit 0, installation success is reported only after re-querying the inventory and confirming expected `version`, `folderVersion` (when provided), `source`, user scope, prior `enabled` state, and preservation of unrelated plugin metadata. Any mismatch fails with `CLAUDE_POST_INSTALL_MISMATCH`. This inventory check is distinct from actual hook execution success. Verify with `claude plugin details ssh-completion-client@ssh-mcp-client-local` and an actual completion hook on the host. Run `doctor` with each generated launcher for TEST and PROD to verify existing owner authentication. The installer never performs sign-in or secret changes on the user's behalf.
+Applied results are verified by re-reading installed files and hook JSON. For Claude, even after official commands exit 0, installation success is reported only after re-querying the inventory and confirming expected `version`, `folderVersion` (when provided), `source`, user scope, prior `enabled` state, and preservation of unrelated plugin metadata. Any mismatch fails with `CLAUDE_POST_INSTALL_MISMATCH`. This inventory check is distinct from actual hook execution success. Verify with `claude plugin details ssh-completion-client@ssh-mcp-client-local` and an actual completion hook on the host. Run `doctor` with each configured route or generated launcher to verify existing owner authentication. The installer never performs sign-in or secret changes on the user's behalf.
 
 Verify Codex in a new session. In an open Claude Code session, use `/reload-plugins` or verify in a new session. For Antigravity Native, reload the app or check Settings > Customizations > Hooks in a new session. Host hook enable/trust requirements remain in place without automatic restarts or permission bypasses.
 
-Installations given TEST/PROD origins create `completion-watch.json` and wire it into existing hook commands via `--watch-config` (or the `OPERMAND_WATCH_CONFIG` environment variable). Because completion watching for the same operation starts automatically at tool-completion boundaries, agents are not required to invoke a separate watcher. If connection names differ from the default MCP aliases, list the actual server/tool names under each route's `servers` and `tools` arrays in `completion-watch.json`. Response bodies and literal credentials are never stored in configuration (`token`, `bearerToken`, and `secret` keys are rejected); each route references only an owner-readable `tokenFile` path or an environment variable name (`tokenEnv`, matching `^[A-Z][A-Z0-9_]{1,63}$`). When a route declares `tokenFile` or `tokenEnv`, the client never falls back to global token variables so credentials cannot cross origins. Configured origins are administrator HTTPS origins, not MCP endpoint URLs. By default, hooks use bounded per-operation background watchers without installing resident services; you can optionally run the single OS-resident daemon (`daemon`) and Antigravity App Sidecar relay (`relay`) described below for multiplexed server watching and idle-session wakeups.
+Multi-origin installations create `completion-watch.json` and wire it into existing hook commands via `--watch-config` (or the `OPERMAND_WATCH_CONFIG` environment variable). Because completion watching for the same operation starts automatically at tool-completion boundaries, agents are not required to invoke a separate watcher. If connection names differ from the default MCP aliases, list the actual server/tool names under each route's `servers` and `tools` arrays in `completion-watch.json`. Response bodies and literal credentials are never stored in configuration (`token`, `bearerToken`, and `secret` keys are rejected); each route references only an owner-readable `tokenFile` path or an environment variable name (`tokenEnv`, matching `^[A-Z][A-Z0-9_]{1,63}$`). When a route declares `tokenFile` or `tokenEnv`, the client never falls back to global token variables so credentials cannot cross origins. Configured origins are administrator HTTPS origins, not MCP endpoint URLs. By default, hooks use bounded per-operation background watchers without installing resident services; you can optionally run the single OS-resident daemon (`daemon`) and Antigravity App Sidecar relay (`relay`) described below for multiplexed server watching and idle-session wakeups.
 
 Example `completion-watch.json`:
 
@@ -43,20 +43,20 @@ Example `completion-watch.json`:
   "cloudflared": "/path/to/cloudflared",
   "routes": [
     {
-      "name": "test",
-      "origin": "https://test-approve.example.test",
-      "tokenFile": "/path/to/owner-only/tokens/test.tok",
-      "tokenEnv": "OPERMAND_TEST_DEVICE_TOKEN",
-      "servers": ["test_server_mcp", "ssh-test"],
-      "tools": ["ssh-test_submit", "ssh-test_observe", "mcp__ssh-test__submit"]
+      "name": "staging",
+      "origin": "https://staging-approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/staging.tok",
+      "tokenEnv": "OPERMAND_STAGING_DEVICE_TOKEN",
+      "servers": ["opermand-staging", "my-staging-ssh"],
+      "tools": ["opermand-staging_submit", "opermand-staging_observe", "mcp__opermand-staging__submit"]
     },
     {
-      "name": "prod",
-      "origin": "https://prod-approve.example.test",
-      "tokenFile": "/path/to/owner-only/tokens/prod.tok",
+      "name": "production",
+      "origin": "https://approve.example.test",
+      "tokenFile": "/path/to/owner-only/tokens/production.tok",
       "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN",
-      "servers": ["prod_server_mcp", "ssh-approval-bridge"],
-      "tools": ["ssh-approval-bridge_submit", "mcp__ssh-approval-bridge__submit"]
+      "servers": ["opermand", "my-ssh-server"],
+      "tools": ["opermand_submit", "mcp__opermand__submit"]
     }
   ]
 }
@@ -73,7 +73,7 @@ java -jar opermand-client.jar --watch-config /path/to/completion-watch.json doct
 You can also target a named route explicitly when running manual watches:
 
 ```sh
-java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --route prod --host claude-code --session <session-id> watch <request-id>
+java -jar opermand-client.jar --watch-config /path/to/completion-watch.json --route production --host claude-code --session <session-id> watch <request-id>
 ```
 
 ## Resident daemon and Antigravity App Sidecar (opt-in)

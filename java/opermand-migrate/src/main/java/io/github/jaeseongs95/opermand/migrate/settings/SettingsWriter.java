@@ -4,8 +4,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
+
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Writes the settings file of a plan, once and never over something that is there. A file that holds exactly the text is what an earlier run wrote (a rerun leaves it as it is); a
@@ -14,6 +17,7 @@ import java.util.Arrays;
 public final class SettingsWriter {
 
     private final OwnerOnlyFile files = new OwnerOnlyFile();
+    private final PrivateFileVault vault = PrivateFileVault.defaultVault();
 
     /** What the write did. */
     public enum Result {
@@ -36,15 +40,21 @@ public final class SettingsWriter {
             files.createNew(out, content);
             return Result.WRITTEN;
         } catch (FileAlreadyExistsException there) {
-            return Arrays.equals(Files.readAllBytes(out), content) ? Result.ALREADY_THERE : Result.LEFT_AS_IT_IS;
+            return Arrays.equals(readExistingBounded(out), content) ? Result.ALREADY_THERE : Result.LEFT_AS_IT_IS;
         }
     }
 
     /** What {@link #write} would do, without writing: a dry run says what a real run would find. */
     public Result probe(SettingsPlan plan) throws IOException {
-        if (!Files.exists(plan.out())) {
+        if (!Files.exists(plan.out(), LinkOption.NOFOLLOW_LINKS)) {
             return Result.WRITTEN;
         }
-        return Arrays.equals(Files.readAllBytes(plan.out()), plan.text().getBytes(StandardCharsets.UTF_8)) ? Result.ALREADY_THERE : Result.LEFT_AS_IT_IS;
+        return Arrays.equals(readExistingBounded(plan.out()), plan.text().getBytes(StandardCharsets.UTF_8))
+            ? Result.ALREADY_THERE
+            : Result.LEFT_AS_IT_IS;
+    }
+
+    private byte[] readExistingBounded(Path file) throws IOException {
+        return vault.readBoundedRegularFileIo(file, EnvText.MAX_BYTES);
     }
 }

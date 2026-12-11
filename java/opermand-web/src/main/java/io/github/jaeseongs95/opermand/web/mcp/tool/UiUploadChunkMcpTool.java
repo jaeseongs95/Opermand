@@ -19,6 +19,7 @@ import io.github.jaeseongs95.opermand.web.mcp.ArtifactChunkCodec;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
+import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-upload-chunk}. */
@@ -70,7 +71,7 @@ public final class UiUploadChunkMcpTool implements McpTool {
             Map<String, Object> args = support.safeArgs(request);
             ArtifactId id = new ArtifactId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, "upload", id.value())) {
+            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.UPLOAD, id.value())) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
             int sequence = support.requireUiExactInt(args, "sequence", 0, Integer.MAX_VALUE);

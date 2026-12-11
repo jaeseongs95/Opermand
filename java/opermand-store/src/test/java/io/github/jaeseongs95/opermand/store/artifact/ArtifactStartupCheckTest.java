@@ -366,19 +366,45 @@ class ArtifactStartupCheckTest {
 
     @Test
     @Tag("fs-links")
-    @DisplayName("a symbolic link in place of a payload without metadata does not refuse the start: the link is moved to quarantine and the link's target is not touched (runs where the file store allows symbolic links)")
-    void aSymbolicLinkPayloadDoesNotRefuseTheStart() throws IOException {
+    @DisplayName("a symbolic link in place of a payload is refused at start with ARTIFACT_STORAGE_UNSAFE without touching the target (runs where the file store allows symbolic links)")
+    void aSymbolicLinkPayloadIsRefusedAtStart() throws IOException {
         payloads.stored();
         Path target = Files.write(roots.artifacts().getParent().resolve("symlink-target.bin"), new byte[] {9, 9});
         ArtifactId id = new ArtifactId("e".repeat(48));
-        TestStorage.requireOrSkip("links", canLink(roots.artifacts().resolve(id.value()), target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
+        Path link = roots.artifacts().resolve(id.value());
+        TestStorage.requireOrSkip("links", canLink(link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
-        ArtifactReconciliation report = startup.reconcile();
+        try {
+            assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+            assertThat(Files.isSymbolicLink(link)).isTrue();
+            assertThat(Files.readAllBytes(target)).isEqualTo(new byte[] {9, 9});
+        } finally {
+            Files.deleteIfExists(link);
+            Files.deleteIfExists(target);
+        }
+    }
 
-        assertThat(report.quarantined()).containsExactly(id);
-        assertThat(payloads.stored()).isEmpty();
-        assertThat(Files.readAllBytes(target)).isEqualTo(new byte[] {9, 9});
-        Files.delete(target);
+    @Test
+    @Tag("windows-only")
+    @DisplayName("an unprivileged Windows NTFS junction (mklink /J) inside artifacts is refused without touching the target")
+    void aWindowsNtfsJunctionInsideArtifactsIsRefusedWithoutFollowing() throws Exception {
+        payloads.stored();
+        Path outside = Files.createDirectory(roots.artifacts().getParent().resolve("junction-outside"));
+        Path outsideFile = Files.write(outside.resolve("keep.bin"), new byte[] {42});
+        ArtifactId id = new ArtifactId("f".repeat(48));
+        Path junction = roots.artifacts().resolve(id.value());
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), outside.toString())
+            .redirectErrorStream(true)
+            .start();
+        assertThat(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).isZero();
+        try {
+            assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+            assertThat(Files.readAllBytes(outsideFile)).isEqualTo(new byte[] {42});
+        } finally {
+            Files.deleteIfExists(junction);
+            FileSystemUtils.deleteRecursively(outside);
+        }
     }
 
     private ArtifactId readyWithFile(ArtifactSpec spec, byte[] bytes) {

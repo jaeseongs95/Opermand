@@ -155,9 +155,23 @@ class SecurityUnitsTest {
         clock.advance(Duration.ofMinutes(11));
         assertThat(signer.verifyDownloadTicket(expiring, "a".repeat(48), "b".repeat(64), "e".repeat(32), "prod", "d".repeat(64), false)).isFalse();
 
-        String card = signer.signCardTicket("approval", "op-1", Duration.ofMinutes(5));
-        assertThat(signer.verifyCardTicket(card, "approval", "op-1")).isTrue();
-        assertThat(signer.verifyCardTicket(card, "approval", "op-2")).isFalse();
+        String card = signer.signCardTicket(CardTicketScope.APPROVAL_DECIDE, "op-1", Duration.ofMinutes(5));
+        assertThat(signer.verifyCardTicket(card, CardTicketScope.APPROVAL_DECIDE, "op-1")).isTrue();
+        assertThat(signer.verifyCardTicket(card, CardTicketScope.APPROVAL_DECIDE, "op-2")).isFalse();
+        assertThat(signer.verifyCardTicket(card, CardTicketScope.APPROVAL_OUTPUT, "op-1")).isFalse();
+
+        // Fast format pre-validation: rejects wrong signature lengths, non-base64url chars, and out-of-range epoch seconds
+        long futureExp = clock.instant().plusSeconds(120).getEpochSecond();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + ".short")).isFalse();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "+")).isFalse();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "/")).isFalse();
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "Az09-_".repeat(7) + "X")).isTrue();
+
+        for (String overflowTicket : List.of("999999999999999999." + "A".repeat(43), "-999999999999999999." + "A".repeat(43))) {
+            assertThat(signer.isValidUnexpiredDownloadTicketFormat(overflowTicket)).isFalse();
+            assertThat(signer.verifyDownloadTicket(overflowTicket, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+            assertThat(signer.verifyCardTicket(overflowTicket, CardTicketScope.APPROVAL_DECIDE, "op-1")).isFalse();
+        }
     }
 
     @Test
@@ -220,9 +234,9 @@ class SecurityUnitsTest {
         assertThat(SourceAddressKey.fromRequest(namedPeer).value()).isEqualTo("proxy.internal");
         assertThat(SourceAddressKey.fromRequest(namedPeer, true).value()).isEqualTo("proxy.internal");
 
-        // IPv4-mapped IPv6 address (Inet4Address), unresolvable colon string, blank remoteAddr, blank XFF,
-        // unquoted/short/portless Forwarded values, overly long IP literal, and malformed IPv6 literal.
-        assertThat(SourceAddressKey.fromRemoteAddr("::ffff:192.0.2.1").value()).isEqualTo("::ffff:192.0.2.1");
+        // IPv4-mapped IPv6 address normalizes to canonical dotted-quad IPv4, while malformed literals fall back cleanly.
+        assertThat(SourceAddressKey.fromRemoteAddr("::ffff:192.0.2.1").value()).isEqualTo("192.0.2.1");
+        assertThat(SourceAddressKey.fromRemoteAddr("0:0:0:0:0:ffff:c000:0201").value()).isEqualTo("192.0.2.1");
         assertThat(SourceAddressKey.fromRemoteAddr("bad:host:literal").value()).isEqualTo("bad:host:literal");
 
         MockHttpServletRequest blankRemote = new MockHttpServletRequest();
@@ -400,15 +414,15 @@ class SecurityUnitsTest {
         clock.advance(Duration.ofSeconds(120));
         assertThat(ephemeralSigner.verifyDownloadTicket(laterDl, "a".repeat(48), "b".repeat(64), "f".repeat(32), "prod", "d".repeat(64), false)).isTrue();
 
-        assertThat(ephemeralSigner.verifyCardTicket(null, "s", "id")).isFalse();
-        assertThat(ephemeralSigner.verifyCardTicket(" ", "s", "id")).isFalse();
-        assertThat(ephemeralSigner.verifyCardTicket("nodot", "s", "id")).isFalse();
-        assertThat(ephemeralSigner.verifyCardTicket(".sig", "s", "id")).isFalse();
-        assertThat(ephemeralSigner.verifyCardTicket("1.2.3", "s", "id")).isFalse();
-        assertThat(ephemeralSigner.verifyCardTicket("notnum.sig", "s", "id")).isFalse();
-        String card = ephemeralSigner.signCardTicket("s", "id", Duration.ofSeconds(30));
+        assertThat(ephemeralSigner.verifyCardTicket(null, CardTicketScope.TRANSFER, "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket(" ", CardTicketScope.TRANSFER, "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket("nodot", CardTicketScope.TRANSFER, "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket(".sig", CardTicketScope.TRANSFER, "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket("1.2.3", CardTicketScope.TRANSFER, "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket("notnum.sig", CardTicketScope.TRANSFER, "id")).isFalse();
+        String card = ephemeralSigner.signCardTicket(CardTicketScope.TRANSFER, "id", Duration.ofSeconds(30));
         clock.advance(Duration.ofSeconds(60));
-        assertThat(ephemeralSigner.verifyCardTicket(card, "s", "id")).isFalse();
+        assertThat(ephemeralSigner.verifyCardTicket(card, CardTicketScope.TRANSFER, "id")).isFalse();
 
         // LoginThrottle expiry reset + eviction above 4096 entries
         LoginThrottle throttle = new LoginThrottle(clock);
@@ -555,6 +569,106 @@ class SecurityUnitsTest {
         filter.doFilter(okLogin, okResp, new org.springframework.mock.web.MockFilterChain());
         assertThat(okResp.getStatus()).isEqualTo(302);
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    @DisplayName("SourceAddressKey rejects hex hostnames and non-canonical IPv4 literals without DNS and preserves throttling")
+    void sourceAddressKeyRejectsHexHostnamesAndNonCanonicalIpv4WithoutDns() {
+        List<String> rejectedLiterals = List.of(
+            "cafe.de",
+            "dead.beef",
+            "ab.cd",
+            "0001.beef.de",
+            "example.com",
+            "0177.0.0.1",
+            "192.0.2.01",
+            "2130706433",
+            "1.2.3",
+            "127.1",
+            "100.200.300",
+            "1.2.3.4.5",
+            "1.2.3.",
+            ".1.2.3",
+            "999.0.0.1",
+            "192.0.2.1%eth0",
+            "::ffff:0177.0.0.1",
+            "::ffff:192.0.2.01",
+            "[::1]",
+            "%a:b"
+        );
+        for (String rejected : rejectedLiterals) {
+            MockHttpServletRequest xffReq = new MockHttpServletRequest();
+            xffReq.setRemoteAddr("127.0.0.1");
+            xffReq.addHeader("X-Forwarded-For", "198.51.100.25, " + rejected);
+            assertThat(SourceAddressKey.fromRequest(xffReq, true).value())
+                .as("X-Forwarded-For entry %s must be skipped in favor of rightmost valid IP literal", rejected)
+                .isEqualTo("198.51.100.25");
+
+            MockHttpServletRequest xffOnlyBad = new MockHttpServletRequest();
+            xffOnlyBad.setRemoteAddr("127.0.0.1");
+            xffOnlyBad.addHeader("X-Forwarded-For", rejected);
+            assertThat(SourceAddressKey.fromRequest(xffOnlyBad, true).value())
+                .as("Invalid X-Forwarded-For literal %s must fall back to loopback peer", rejected)
+                .isEqualTo("127.0.0.1");
+        }
+
+        // Loopback detection accepts canonical IPv4, IPv6, and IPv4-mapped IPv6 loopback, and rejects non-canonical/host forms.
+        MockHttpServletRequest mappedLoopback = new MockHttpServletRequest();
+        mappedLoopback.setRemoteAddr("::ffff:127.0.0.1");
+        mappedLoopback.addHeader("X-Forwarded-For", "203.0.113.19");
+        assertThat(SourceAddressKey.fromRequest(mappedLoopback, true).value()).isEqualTo("203.0.113.19");
+
+        for (String nonLoopbackRemote : List.of("127.1", "0177.0.0.1", "2130706433", "cafe.de", "localhost")) {
+            MockHttpServletRequest nonLoopbackReq = new MockHttpServletRequest();
+            nonLoopbackReq.setRemoteAddr(nonLoopbackRemote);
+            nonLoopbackReq.addHeader("X-Forwarded-For", "203.0.113.44");
+            assertThat(SourceAddressKey.fromRequest(nonLoopbackReq, true).value())
+                .as("Non-canonical or hostname remoteAddr %s must not be trusted as loopback", nonLoopbackRemote)
+                .isEqualTo(nonLoopbackRemote);
+        }
+
+        // IPv4 dotted-quad boundary and IPv6 /64 normalization
+        assertThat(SourceAddressKey.fromRemoteAddr("0.0.0.0").value()).isEqualTo("0.0.0.0");
+        assertThat(SourceAddressKey.fromRemoteAddr("255.255.255.255").value()).isEqualTo("255.255.255.255");
+        assertThat(SourceAddressKey.fromRemoteAddr("2001:db8:abcd:0012:1111:2222:3333:4444").value())
+            .isEqualTo("2001:db8:abcd:12:0:0:0:0/64");
+
+        // Rotating hex hostnames or non-canonical IPv4 in X-Forwarded-For cannot evade LoginThrottle
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T00:00:00Z"));
+        LoginThrottle throttle = new LoginThrottle(clock);
+        List<String> rotatingInjections = List.of("cafe.de", "dead.beef", "ab.cd", "0177.0.0.1", "2130706433");
+        long retryAfter = 0L;
+        for (String injected : rotatingInjections) {
+            MockHttpServletRequest req = new MockHttpServletRequest();
+            req.setRemoteAddr("127.0.0.1");
+            req.addHeader("X-Forwarded-For", "198.51.100.77, " + injected);
+            retryAfter = throttle.recordFailure(SourceAddressKey.fromRequest(req, true));
+        }
+        assertThat(retryAfter).isEqualTo(15L);
+        assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("198.51.100.77"))).isPositive();
+    }
+
+    @Test
+    @DisplayName("CardTicketScope round-trips every wire value, exposes card metadata fields, and rejects unknown values")
+    void cardTicketScopeWireValuesAndMetadataFields() {
+        for (CardTicketScope scope : CardTicketScope.values()) {
+            assertThat(CardTicketScope.fromWireValue(scope.wireValue())).contains(scope);
+            assertThat(scope.cardMetaField()).isNotBlank();
+        }
+        assertThat(CardTicketScope.APPROVAL_DECIDE.wireValue()).isEqualTo("approval:decide");
+        assertThat(CardTicketScope.APPROVAL_DECIDE.cardMetaField()).isEqualTo("decisionTicket");
+        assertThat(CardTicketScope.APPROVAL_DOWNLOAD.wireValue()).isEqualTo("approval:download");
+        assertThat(CardTicketScope.APPROVAL_DOWNLOAD.cardMetaField()).isEqualTo("downloadTicket");
+        assertThat(CardTicketScope.APPROVAL_OUTPUT.wireValue()).isEqualTo("approval:output");
+        assertThat(CardTicketScope.APPROVAL_OUTPUT.cardMetaField()).isEqualTo("outputTicket");
+        assertThat(CardTicketScope.TRANSFER.wireValue()).isEqualTo("transfer");
+        assertThat(CardTicketScope.TRANSFER.cardMetaField()).isEqualTo("bootstrapTicket");
+        assertThat(CardTicketScope.UPLOAD.wireValue()).isEqualTo("upload");
+        assertThat(CardTicketScope.UPLOAD.cardMetaField()).isEqualTo("uploadTicket");
+        assertThat(CardTicketScope.fromWireValue(null)).isEmpty();
+        assertThat(CardTicketScope.fromWireValue("")).isEmpty();
+        assertThat(CardTicketScope.fromWireValue("approval")).isEmpty();
+        assertThat(CardTicketScope.fromWireValue("TRANSFER")).isEmpty();
     }
 
     private static final class MutableClock extends Clock {

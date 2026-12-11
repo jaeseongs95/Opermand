@@ -1,0 +1,829 @@
+package io.github.jaeseongs95.opermand.client.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+
+import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
+import io.github.jaeseongs95.opermand.client.daemon.DaemonIpcClient;
+import io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer;
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
+import io.github.jaeseongs95.opermand.client.upload.UploadTransport;
+import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
+import io.github.jaeseongs95.opermand.domain.file.FileName;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
+import io.github.jaeseongs95.opermand.domain.id.Digest;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class ClientCommandBoundaryTest {
+
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneOffset.UTC);
+
+    @Test
+    @DisplayName("CLI entrypoint handles null args, blank host, -h help, null-host http origin, broken token stdin, and route token boundaries")
+    void cliEntrypointOriginAndRouteTokenBoundaries(@TempDir Path tempDir) throws Exception {
+        StandardEnvironment emptyEnv = envOf(Map.of());
+
+        // Null args and blank --host print usage and exit 1; -h prints usage and exits 0.
+        CliResult nullArgs = runWith(emptyEnv, InputStream.nullInputStream(), noopObserver(), noopRunner(), (String[]) null);
+        assertThat(nullArgs.exitCode()).isEqualTo(1);
+        assertThat(nullArgs.out()).contains("Usage: opermand-client");
+
+        CliResult blankHost = runWith(emptyEnv, InputStream.nullInputStream(), noopObserver(), noopRunner(), "--host", "   ");
+        assertThat(blankHost.exitCode()).isEqualTo(1);
+        assertThat(blankHost.out()).contains("Usage: opermand-client");
+
+        CliResult shortHelp = runWith(emptyEnv, InputStream.nullInputStream(), noopObserver(), noopRunner(), "-h");
+        assertThat(shortHelp.exitCode()).isZero();
+        assertThat(shortHelp.out()).contains("Usage: opermand-client");
+
+        // http origin with null host hits isLoopbackHost(null) -> rejected with exit 1.
+        Path inboxFile = tempDir.resolve("inbox.jsonl");
+        CliResult noHostHttp = runWith(emptyEnv, InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "http:///no-host");
+        assertThat(noHostHttp.exitCode()).isEqualTo(1);
+        assertThat(noHostHttp.err()).contains("INVALID_REQUEST");
+
+        // Broken InputStream on --token-stdin returns exit 1 with JSON error.
+        Path sampleFile = Files.writeString(tempDir.resolve("payload.txt"), "hello", StandardCharsets.UTF_8);
+        InputStream failingStdin = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("stdin-io-broken");
+            }
+        };
+        CliResult brokenTokenStdin = runWith(emptyEnv, failingStdin, noopObserver(), noopRunner(),
+            "upload", "--origin", "https://approve.example.test", "--token-stdin",
+            "--file", sampleFile.toString(), "--operation-key", "op-key-1234567890");
+        assertThat(brokenTokenStdin.exitCode()).isEqualTo(1);
+        assertThat(brokenTokenStdin.err()).contains("Failed reading token from stdin");
+
+        // Doctor evaluates routes with oversized tokenFile, empty tokenFile, no-token fallback, and PORTAL_CLOUDFLARED env.
+        Path oversizedTok = Files.writeString(tempDir.resolve("huge.tok"), "z".repeat(SafeFilesystem.MAX_TOKEN_FILE_BYTES + 1), StandardCharsets.UTF_8);
+        Path emptyTok = Files.writeString(tempDir.resolve("empty.tok"), "   \n", StandardCharsets.UTF_8);
+        Path fakeCf = Files.writeString(tempDir.resolve("cloudflared"), "bin", StandardCharsets.UTF_8);
+        Path watchCfg = Files.writeString(tempDir.resolve("doctor-routes.json"), """
+            {
+              "routes": [
+                {"name": "oversized", "origin": "https://over.example.test", "tokenFile": "%s"},
+                {"name": "empty-tok", "origin": "https://empty.example.test", "tokenFile": "%s"},
+                {"name": "no-global", "origin": "https://noglob.example.test"}
+              ]
+            }
+            """.formatted(escapeJson(oversizedTok), escapeJson(emptyTok)), StandardCharsets.UTF_8);
+
+        StandardEnvironment cfEnv = envOf(Map.of(
+            "OPERMAND_WATCH_CONFIG", watchCfg.toString(),
+            "PORTAL_CLOUDFLARED", fakeCf.toString()
+        ));
+        CliResult doc = runWith(cfEnv, InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "doctor", "--inbox", inboxFile.toString());
+        assertThat(doc.exitCode()).isZero();
+        JsonNode docJson = JSON.readTree(doc.out());
+        assertThat(docJson.path("cloudflaredConfigured").asBoolean()).isTrue();
+        assertThat(docJson.path("routes")).hasSize(3);
+        assertThat(docJson.path("routes").get(0).path("tokenConfigured").asBoolean()).isFalse();
+        assertThat(docJson.path("routes").get(1).path("tokenConfigured").asBoolean()).isFalse();
+        assertThat(docJson.path("routes").get(2).path("tokenConfigured").asBoolean()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Foreground daemon subcommand starts with default and configured watch routes, serves IPC status, and exits 0 on IPC shutdown")
+    void foregroundDaemonSubcommandStartAndShutdownLifecycle(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+
+        // 1. Six-arg public constructor (customOperationObserver=false) with watch-config + default cloudflared + shutdown via IPC.
+        Path stateDir1 = dir.resolve("fg-daemon-1");
+        Path inbox1 = stateDir1.resolve("inbox.jsonl");
+        Path fakeCf = Files.writeString(dir.resolve("cloudflared-bin"), "bin", StandardCharsets.UTF_8);
+        Path watchCfg = Files.writeString(dir.resolve("fg-watch.json"), """
+            {
+              "cloudflared": "%s",
+              "routes": [
+                {"name": "prod", "origin": "https://prod.example.test", "tokenEnv": "PROD_TOK"}
+              ]
+            }
+            """.formatted(escapeJson(fakeCf)), StandardCharsets.UTF_8);
+
+        ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+        ByteArrayOutputStream err1 = new ByteArrayOutputStream();
+        ClientCommand fgCmd1 = new ClientCommand(
+            envOf(Map.of("PROD_TOK", "tok-1")),
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(out1, true, StandardCharsets.UTF_8),
+            new PrintStream(err1, true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream()
+        );
+        CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> fgCmd1.run(new String[] {
+            "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
+        }));
+
+        DaemonIpcClient ipc1 = new DaemonIpcClient(stateDir1, JSON, fs);
+        JsonNode liveStatus = awaitDaemonStatus(ipc1);
+        assertThat(liveStatus.path("ok").asBoolean()).isTrue();
+
+        Optional<JsonNode> shut1 = ipc1.send("shutdown", Map.of());
+        assertThat(shut1).isPresent();
+        assertThat(shut1.orElseThrow().path("stopping").asBoolean()).isTrue();
+        assertThat(exit1.get(5, TimeUnit.SECONDS)).isZero();
+
+        JsonNode startedJson = JSON.readTree(out1.toString(StandardCharsets.UTF_8));
+        assertThat(startedJson.path("ok").asBoolean()).isTrue();
+        assertThat(startedJson.path("started").asBoolean()).isTrue();
+        assertThat(startedJson.path("transport").asString()).isIn("unix", "loopback");
+
+        // 2. Foreground daemon without --watch-config (empty WatchRouteConfig) via custom observer constructor.
+        Path stateDir2 = dir.resolve("fg-daemon-2");
+        Path inbox2 = stateDir2.resolve("inbox.jsonl");
+        ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+        ByteArrayOutputStream err2 = new ByteArrayOutputStream();
+        ClientCommand fgCmd2 = new ClientCommand(
+            envOf(Map.of()),
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(out2, true, StandardCharsets.UTF_8),
+            new PrintStream(err2, true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(),
+            stubUploadTransport(),
+            noopObserver(),
+            new Sha256Digester(),
+            noopRunner(),
+            ms -> {}
+        );
+        CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> fgCmd2.run(new String[] {
+            "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString()
+        }));
+
+        DaemonIpcClient ipc2 = new DaemonIpcClient(stateDir2, JSON, fs);
+        assertThat(awaitDaemonStatus(ipc2).path("ok").asBoolean()).isTrue();
+        assertThat(ipc2.send("shutdown", Map.of())).isPresent();
+        assertThat(exit2.get(5, TimeUnit.SECONDS)).isZero();
+        assertThat(out2.toString(StandardCharsets.UTF_8)).contains("\"started\":true");
+    }
+
+    @Test
+    @DisplayName("Foreground daemon resolves default, per-route cloudflared override, and custom OperationObserver on live registered watches")
+    void foregroundDaemonRoutesWatchObserversForDefaultOverrideAndCustomObserver(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        String reqDefaultId = "a".repeat(48);
+        String reqOverrideId = "b".repeat(48);
+        String reqCustomId = "c".repeat(48);
+
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/operations/watch", ex -> {
+            byte[] reqBytes = ex.getRequestBody().readAllBytes();
+            JsonNode reqJson = JSON.readTree(new String(reqBytes, StandardCharsets.UTF_8));
+            List<Map<String, Object>> outItems = new ArrayList<>();
+            for (JsonNode item : reqJson.path("items")) {
+                String id = item.path("id").asString("");
+                Map<String, Object> op = Map.of(
+                    "id", id,
+                    "targetId", "srv-loop",
+                    "state", "COMPLETED",
+                    "failed", false,
+                    "exitCode", 0
+                );
+                outItems.add(Map.of(
+                    "id", id,
+                    "status", "CHANGED",
+                    "version", 2,
+                    "operation", op
+                ));
+            }
+            byte[] respBytes = JSON.writeValueAsString(Map.of(
+                "ok", true,
+                "data", Map.of("timedOut", false, "items", outItems)
+            )).getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, respBytes.length);
+            try (java.io.OutputStream os = ex.getResponseBody()) {
+                os.write(respBytes);
+            }
+        });
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+            Path fakeCfDefault = Files.writeString(dir.resolve("cf-default"), "bin", StandardCharsets.UTF_8);
+            Path fakeCfOverride = Files.writeString(dir.resolve("cf-override"), "bin", StandardCharsets.UTF_8);
+            Path watchCfg = Files.writeString(dir.resolve("route-observers.json"), """
+                {
+                  "cloudflared": "%s",
+                  "routes": [
+                    {"name": "default-cf", "origin": "%s", "tokenEnv": "PROD_TOK"},
+                    {"name": "override-cf", "origin": "%s", "tokenEnv": "PROD_TOK", "cloudflared": "%s"}
+                  ]
+                }
+                """.formatted(escapeJson(fakeCfDefault), origin, origin, escapeJson(fakeCfOverride)), StandardCharsets.UTF_8);
+
+            // 1. Default 6-arg constructor (customOperationObserver=false) resolves defaultObserver and per-route override observer
+            Path stateDir1 = dir.resolve("obs-daemon-1");
+            Path inbox1 = stateDir1.resolve("inbox.jsonl");
+            ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+            ByteArrayOutputStream err1 = new ByteArrayOutputStream();
+            ClientCommand cmd1 = new ClientCommand(
+                envOf(Map.of("PROD_TOK", "tok-1")),
+                JSON,
+                FIXED_CLOCK,
+                new PrintStream(out1, true, StandardCharsets.UTF_8),
+                new PrintStream(err1, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream()
+            );
+            CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> cmd1.run(new String[] {
+                "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
+            }));
+            DaemonIpcClient ipc1 = new DaemonIpcClient(stateDir1, JSON, fs);
+            try {
+                assertThat(awaitDaemonStatus(ipc1).path("ok").asBoolean()).isTrue();
+                assertThat(ipc1.send("register_watch", Map.of(
+                    "routeName", "default-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqDefaultId
+                )).orElseThrow().path("ok").asBoolean()).isTrue();
+                assertThat(ipc1.send("register_watch", Map.of(
+                    "routeName", "override-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqOverrideId
+                )).orElseThrow().path("ok").asBoolean()).isTrue();
+
+                JsonNode pending1 = awaitPendingCount(ipc1, "codex", "s-obs", 2);
+                assertThat(pending1.path("pending")).hasSize(2);
+            } finally {
+                ipc1.send("shutdown", Map.of());
+            }
+            assertThat(exit1.get(5, TimeUnit.SECONDS)).isZero();
+
+            // 2. Custom observer constructor (customOperationObserver=true) routes directly to injected OperationObserver
+            Path stateDir2 = dir.resolve("obs-daemon-2");
+            Path inbox2 = stateDir2.resolve("inbox.jsonl");
+            ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+            ByteArrayOutputStream err2 = new ByteArrayOutputStream();
+            OperationObserver customObserver = new OperationObserver() {
+                @Override
+                public ObservedOperation observeById(URI o, String a, String id, long w) {
+                    return new ObservedOperation(id, null, "srv-custom", "COMPLETED", false, null, 0, false);
+                }
+
+                @Override
+                public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                    throw new AssertionError();
+                }
+            };
+            ClientCommand cmd2 = new ClientCommand(
+                envOf(Map.of("PROD_TOK", "tok-2")),
+                JSON,
+                FIXED_CLOCK,
+                new PrintStream(out2, true, StandardCharsets.UTF_8),
+                new PrintStream(err2, true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(),
+                stubUploadTransport(),
+                customObserver,
+                new Sha256Digester(),
+                noopRunner(),
+                ms -> {}
+            );
+            CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> cmd2.run(new String[] {
+                "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString(), "--watch-config", watchCfg.toString()
+            }));
+            DaemonIpcClient ipc2 = new DaemonIpcClient(stateDir2, JSON, fs);
+            try {
+                assertThat(awaitDaemonStatus(ipc2).path("ok").asBoolean()).isTrue();
+                assertThat(ipc2.send("register_watch", Map.of(
+                    "routeName", "default-cf", "host", "codex", "sessionId", "s-custom", "requestId", reqCustomId
+                )).orElseThrow().path("ok").asBoolean()).isTrue();
+
+                JsonNode pending2 = awaitPendingCount(ipc2, "codex", "s-custom", 1);
+                assertThat(pending2.path("pending")).hasSize(1);
+                assertThat(pending2.path("pending").get(0).path("requestId").asString()).isEqualTo(reqCustomId);
+            } finally {
+                ipc2.send("shutdown", Map.of());
+            }
+            assertThat(exit2.get(5, TimeUnit.SECONDS)).isZero();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static JsonNode awaitPendingCount(DaemonIpcClient ipc, String host, String sessionId, int expectedCount) throws InterruptedException {
+        for (int i = 0; i < 200; i++) {
+            Optional<JsonNode> reply = ipc.send("list_pending", Map.of("host", host, "sessionId", sessionId, "afterSeq", 0L));
+            if (reply.isPresent() && reply.orElseThrow().path("pending").size() >= expectedCount) {
+                return reply.orElseThrow();
+            }
+            boolean signaled = new CountDownLatch(1).await(25L, TimeUnit.MILLISECONDS);
+            assertThat(signaled).isFalse();
+        }
+        throw new AssertionError("Timed out waiting for " + expectedCount + " pending completion notice(s)");
+    }
+
+    @Test
+    @DisplayName("Hook mode handles whitespace/non-object stdin, event formatting, Stop guards, control-char sanitization, invalid watch-config, and SessionStart cloudflared autostart")
+    void hookStdinEventFormattingSanitizationAndSessionStartBoundaries(@TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("hook-inbox.jsonl");
+        StandardEnvironment env = envOf(Map.of());
+
+        // Whitespace-only stdin -> empty HookContext, exit 0; JSON array stdin -> exit 1.
+        CliResult blankStdin = runWith(env, streamOf("   \n"), noopObserver(), noopRunner(),
+            "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(blankStdin.exitCode()).isZero();
+        assertThat(blankStdin.out()).isBlank();
+
+        CliResult arrayStdin = runWith(env, streamOf("[1,2,3]"), noopObserver(), noopRunner(),
+            "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(arrayStdin.exitCode()).isEqualTo(1);
+        assertThat(arrayStdin.err()).contains("must be a JSON object");
+
+        // Record two notices: one without target/operationKey and one with control characters in target.
+        assertThat(runWith(env, InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-fmt",
+            "--request-id", "a".repeat(48), "--receipt", "r-null-meta", "--claim", "c-null-meta"
+        ).exitCode()).isZero();
+        assertThat(runWith(env, InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-ctrl",
+            "--request-id", "b".repeat(48), "--target", "srv\r\n\u0007\u007F1",
+            "--receipt", "r-ctrl", "--claim", "c-ctrl"
+        ).exitCode()).isZero();
+
+        // Standard host output with event == null omits "event" key.
+        CliResult noEventOut = runWith(env, streamOf("{\"session_id\":\"s-fmt\"}"), noopObserver(), noopRunner(),
+            "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(noEventOut.exitCode()).isZero();
+        JsonNode noEventJson = JSON.readTree(noEventOut.out());
+        assertThat(noEventJson.has("event")).isFalse();
+        assertThat(noEventJson.path("notices")).hasSize(1);
+
+        // UserPromptSubmit and SessionStart emit hookSpecificOutput and sanitize control characters to single line.
+        CliResult promptOut = runWith(env, streamOf("{\"session_id\":\"s-ctrl\",\"hook_event_name\":\"UserPromptSubmit\"}"),
+            noopObserver(), noopRunner(), "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(promptOut.exitCode()).isZero();
+        String addCtx = JSON.readTree(promptOut.out()).path("hookSpecificOutput").path("additionalContext").asString();
+        assertThat(addCtx).contains("srv    1").doesNotContain("\r").doesNotContain("\u0007").doesNotContain("\u007F");
+
+        CliResult sessionStartOut = runWith(env, streamOf("{\"session_id\":\"s-fmt\",\"hook_event_name\":\"SessionStart\"}"),
+            noopObserver(), noopRunner(), "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(sessionStartOut.exitCode()).isZero();
+        assertThat(sessionStartOut.out()).contains("\"hookEventName\":\"SessionStart\"");
+
+        // Stop with stop_hook_active=true suppresses output; Stop with non-blocking flags emits decision=block.
+        CliResult stopActive = runWith(env,
+            streamOf("{\"session_id\":\"s-fmt\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":true}"),
+            noopObserver(), noopRunner(), "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(stopActive.exitCode()).isZero();
+        assertThat(stopActive.out()).isBlank();
+
+        CliResult stopAllowed = runWith(env,
+            streamOf("{\"session_id\":\"s-fmt\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":false,\"continuationActive\":\"not-bool\",\"fullyIdle\":true,\"terminationReason\":\"NORMAL\"}"),
+            noopObserver(), noopRunner(), "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(stopAllowed.exitCode()).isZero();
+        assertThat(stopAllowed.out()).contains("\"decision\":\"block\"");
+
+        // Malformed --watch-config in PostToolUse emits WATCH_CONFIG_INVALID without failing the hook.
+        Path badCfg = Files.writeString(dir.resolve("bad-watch.json"), "{corrupt", StandardCharsets.UTF_8);
+        CliResult badCfgHook = runWith(env,
+            streamOf("{\"session_id\":\"s-fmt\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\"}"),
+            noopObserver(), noopRunner(), "--inbox", inboxFile.toString(), "--host", "codex", "--watch-config", badCfg.toString());
+        assertThat(badCfgHook.exitCode()).isZero();
+        assertThat(badCfgHook.err()).contains("WATCH_CONFIG_INVALID");
+
+        // SessionStart via OPERMAND_WATCH_CONFIG + --cloudflared spawns detached daemon with --cloudflared argument.
+        Path fakeJar = Files.writeString(dir.resolve("client.jar"), "jar", StandardCharsets.UTF_8);
+        Path fakeCf = Files.writeString(dir.resolve("cloudflared"), "bin", StandardCharsets.UTF_8);
+        Path validCfg = Files.writeString(dir.resolve("valid-watch.json"),
+            "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"PROD_TOK\"}]}",
+            StandardCharsets.UTF_8);
+        List<List<String>> spawned = new ArrayList<>();
+        CommandRunner recordingRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                spawned.add(List.copyOf(command));
+                return 1234L;
+            }
+        };
+        StandardEnvironment startEnv = envOf(Map.of(
+            "OPERMAND_WATCH_CONFIG", validCfg.toString(),
+            "OPERMAND_CLIENT_JAR", fakeJar.toString()
+        ));
+        CliResult autoStart = runWith(startEnv, streamOf("{\"session_id\":\"s-auto\",\"hook_event_name\":\"SessionStart\"}"),
+            noopObserver(), recordingRunner, "--inbox", inboxFile.toString(),
+            "--state-dir", dir.resolve("autostart-state").toString(), "--cloudflared", fakeCf.toString(), "--host", "codex");
+        assertThat(autoStart.exitCode()).isZero();
+        assertThat(spawned).hasSize(1);
+        assertThat(spawned.getFirst()).contains("--cloudflared", fakeCf.toAbsolutePath().normalize().toString(), "daemon");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"submit", "a-submit", "a:submit", "a.submit", "a/submit"})
+    @DisplayName("PostToolUse recognizes all submit tool delimiter variants via stringified tool_input")
+    void postToolUseRecognizesSubmitToolDelimiterVariants(String toolName, @TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("inbox.jsonl");
+        Path fakeJar = Files.writeString(dir.resolve("client.jar"), "jar", StandardCharsets.UTF_8);
+        StandardEnvironment env = envOf(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok"
+        ));
+        List<List<String>> spawned = new ArrayList<>();
+        CommandRunner spy = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                spawned.add(List.copyOf(command));
+                return 9001L;
+            }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory, java.util.Set<String> preservedEnvKeys) {
+                spawned.add(List.copyOf(command));
+                return 9001L;
+            }
+        };
+
+        String stdin = """
+            {"session_id":"s-sub","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool","tool_input":{"ServerName":"opermand","ToolName":"%s","Arguments":"{\\"operationKey\\":\\"submit_variant_key_0001\\"}"}}
+            """.formatted(toolName);
+        CliResult res = runWith(env, streamOf(stdin), noopObserver(), spy,
+            "--inbox", inboxFile.toString(), "--host", "codex");
+        assertThat(res.exitCode()).isZero();
+        assertThat(spawned).hasSize(1);
+        assertThat(spawned.getFirst()).contains("--operation-key", "submit_variant_key_0001");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"files", "a-files", "a:files", "a.files", "a/files"})
+    @DisplayName("PostToolUse spawns watcher for files(action=move) across delimiter variants and ignores files(action=list)")
+    void postToolUseFilesToolVariantsAndActions(String toolName, @TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("inbox.jsonl");
+        Path fakeJar = Files.writeString(dir.resolve("client.jar"), "jar", StandardCharsets.UTF_8);
+        StandardEnvironment env = envOf(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok"
+        ));
+        List<List<String>> spawned = new ArrayList<>();
+        CommandRunner spy = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                spawned.add(List.copyOf(command));
+                return 9002L;
+            }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory, java.util.Set<String> preservedEnvKeys) {
+                spawned.add(List.copyOf(command));
+                return 9002L;
+            }
+        };
+
+        // action=list must be ignored
+        String listStdin = """
+            {"session_id":"s-files","hook_event_name":"PostToolUse","toolCall":{"name":"call_mcp_tool","args":{"ServerName":"opermand","ToolName":"%s","Arguments":"{\\"action\\":\\"list\\",\\"operationKey\\":\\"files_list_ignored_0001\\"}"}}}
+            """.formatted(toolName);
+        assertThat(runWith(env, streamOf(listStdin), noopObserver(), spy,
+            "--inbox", inboxFile.toString(), "--host", "codex").exitCode()).isZero();
+        assertThat(spawned).isEmpty();
+
+        // action=move must spawn watcher
+        String moveStdin = """
+            {"session_id":"s-files","hook_event_name":"PostToolUse","toolCall":{"name":"call_mcp_tool","args":{"ServerName":"opermand","ToolName":"%s","Arguments":"{\\"action\\":\\"move\\",\\"operationKey\\":\\"files_move_spawned_0001\\"}"}}}
+            """.formatted(toolName);
+        assertThat(runWith(env, streamOf(moveStdin), noopObserver(), spy,
+            "--inbox", inboxFile.toString(), "--host", "codex").exitCode()).isZero();
+        assertThat(spawned).hasSize(1);
+        assertThat(spawned.getFirst()).contains("--operation-key", "files_move_spawned_0001");
+    }
+
+    @Test
+    @DisplayName("PostToolUse handles malformed tool responses, blank tool names, missing JAR, and propagates route tokenFile/tokenEnv/cloudflared")
+    void postToolUseMalformedEnvelopesMissingJarAndRouteArgs(@TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("inbox.jsonl");
+        Path fakeJar = Files.writeString(dir.resolve("client.jar"), "jar", StandardCharsets.UTF_8);
+        Path fakeCf = Files.writeString(dir.resolve("cloudflared"), "bin", StandardCharsets.UTF_8);
+        Path tokFile = Files.writeString(dir.resolve("route.tok"), "route-file-secret\n", StandardCharsets.UTF_8);
+        Path watchCfg = Files.writeString(dir.resolve("spawn-routes.json"), """
+            {
+              "routes": [
+                {"name": "file-route", "origin": "https://file.example.test", "tokenFile": "%s", "cloudflared": "%s", "servers": ["file_srv"]},
+                {"name": "env-route", "origin": "https://env.example.test", "tokenEnv": "ENV_ROUTE_TOK", "servers": ["env_srv"]}
+              ]
+            }
+            """.formatted(escapeJson(tokFile), escapeJson(fakeCf)), StandardCharsets.UTF_8);
+
+        List<List<String>> spawned = new ArrayList<>();
+        CommandRunner spy = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                spawned.add(List.copyOf(command));
+                return 9003L;
+            }
+        };
+
+        StandardEnvironment env = envOf(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok",
+            "ENV_ROUTE_TOK", "env-route-secret"
+        ));
+
+        // Ignored payloads: non-object data, content array with non-text / blank / array / bad JSON, missing state, blank tool_name, non-object Arguments, invalid operationKey.
+        List<String> ignoredPayloads = List.of(
+            "{\"session_id\":\"s-bad\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":\"not-object\"}}",
+            "{\"session_id\":\"s-bad\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"content\":[{\"type\":\"image\",\"data\":\"x\"},{\"type\":\"text\",\"text\":\"   \"},{\"type\":\"text\",\"text\":\"[1,2]\"},{\"type\":\"text\",\"text\":\"{bad\"}]}}",
+            "{\"session_id\":\"s-bad\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\",\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "a".repeat(48) + "\"}}}",
+            "{\"session_id\":\"s-bad\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"   \",\"tool_input\":{\"operationKey\":\"blank_tool_ignored_0001\"}}",
+            "{\"session_id\":\"s-bad\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"submit\",\"tool_input\":{\"Arguments\":[1,2]}}",
+            "{\"session_id\":\"s-bad\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"submit\",\"tool_input\":{\"Arguments\":\"{bad\"}}",
+            "{\"session_id\":\"s-bad\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"submit\",\"tool_input\":{\"operationKey\":\"short\"}}"
+        );
+        for (String payload : ignoredPayloads) {
+            assertThat(runWith(env, streamOf(payload), noopObserver(), spy,
+                "--inbox", inboxFile.toString(), "--host", "codex").exitCode()).isZero();
+        }
+        assertThat(spawned).isEmpty();
+
+        // Null tool_name on claude-code with pending tool_response still spawns when JAR is present, and skips cleanly when JAR is absent.
+        String nullToolPending = "{\"session_id\":\"s-null-tool\",\"hook_event_name\":\"PostToolUse\","
+            + "\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "a".repeat(48) + "\",\"state\":\"pending\"}}}";
+        StandardEnvironment noJarEnv = envOf(Map.of(
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok",
+            "java.class.path", dir.resolve("classes").toString()
+        ));
+        assertThat(runWith(noJarEnv, streamOf(nullToolPending), noopObserver(), spy,
+            "--inbox", inboxFile.toString(), "--host", "claude-code").exitCode()).isZero();
+        assertThat(spawned).isEmpty();
+
+        // Route with tokenFile + cloudflared propagates both flags to detached watcher.
+        String fileRouteHook = """
+            {"session_id":"s-route","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool",
+             "tool_input":{"ServerName":"file_srv","ToolName":"submit","Arguments":{"operationKey":"file_route_spawn_key_01"}}}
+            """;
+        assertThat(runWith(env, streamOf(fileRouteHook), noopObserver(), spy,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--watch-config", watchCfg.toString()).exitCode()).isZero();
+        assertThat(spawned).hasSize(1);
+        assertThat(spawned.getFirst()).contains("--token-file", tokFile.toAbsolutePath().normalize().toString(), "--cloudflared", fakeCf.toAbsolutePath().normalize().toString());
+
+        // Route with tokenEnv propagates --token-env to detached watcher.
+        String envRouteHook = """
+            {"session_id":"s-route","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool",
+             "tool_input":{"ServerName":"env_srv","ToolName":"submit","Arguments":{"operationKey":"env_route_spawn_key_02"}}}
+            """;
+        assertThat(runWith(env, streamOf(envRouteHook), noopObserver(), spy,
+            "--inbox", inboxFile.toString(), "--host", "antigravity", "--watch-config", watchCfg.toString()).exitCode()).isZero();
+        assertThat(spawned).hasSize(2);
+        assertThat(spawned.get(1)).contains("--token-env", "ENV_ROUTE_TOK");
+    }
+
+    @Test
+    @DisplayName("ClientCommand handles corrupt wait cursors, malformed daemon pending arrays, server/local watch outcomes, and autostart directory/env boundaries")
+    void waitCursorMalformedDaemonPendingWatchOutcomesAndAutostartBoundaries(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        Path stateDir = dir.resolve("ipc-cursor-state");
+        Path inboxFile = stateDir.resolve("inbox.jsonl");
+        String hash = new Sha256Digester().digestUtf8("claude-code|s-cur").hex().substring(0, 24);
+        Path cursorFile = stateDir.resolve("waiters").resolve("cursor-" + hash + ".seq");
+        Files.createDirectories(cursorFile.getParent());
+
+        AtomicInteger waitCall = new AtomicInteger();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("cli-cur-");
+        exec.setVirtualThreads(true);
+        try (DaemonIpcServer mockServer = new DaemonIpcServer(stateDir, JSON, fs, exec, req -> {
+            if ("wait_next".equals(req.path("command").asString(""))) {
+                int c = waitCall.incrementAndGet();
+                if (c == 1) {
+                    return Map.of("ok", true, "currentSeq", 0L, "pending", "not-an-array");
+                }
+                return Map.of("ok", true, "currentSeq", 2L, "pending", List.of(
+                    "skip-non-object",
+                    Map.ofEntries(
+                        Map.entry("seq", 2L),
+                        Map.entry("receipt", "11111111-1111-4111-8111-111111111111"),
+                        Map.entry("claim", "22222222-2222-4222-8222-222222222222"),
+                        Map.entry("host", "claude-code"),
+                        Map.entry("sessionId", "s-cur"),
+                        Map.entry("requestId", "d".repeat(48)),
+                        Map.entry("outcome", "COMPLETED"),
+                        Map.entry("exitCode", 0),
+                        Map.entry("terminal", true),
+                        Map.entry("createdAt", "2026-12-06T10:00:00Z")
+                    )
+                ));
+            }
+            return Map.of("ok", true);
+        })) {
+            assertThat(mockServer.endpointFile()).isRegularFile();
+
+            // 1. Blank cursor file -> treated as 0; non-array pending -> empty notice list, exit 0.
+            Files.writeString(cursorFile, "   \n", StandardCharsets.UTF_8);
+            CliResult res1 = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+                "--host", "claude-code", "--session", "s-cur", "--wait", "--wait-timeout-ms", "0",
+                "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString());
+            assertThat(res1.exitCode()).isZero();
+
+            // 2. Non-numeric cursor file -> treated as 0; non-object element skipped and valid notice delivered (exit 2).
+            Files.writeString(cursorFile, "corrupt-seq", StandardCharsets.UTF_8);
+            CliResult res2 = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+                "--host", "claude-code", "--session", "s-cur", "--wait", "--wait-timeout-ms", "0",
+                "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString());
+            assertThat(res2.exitCode()).isEqualTo(2);
+            assertThat(res2.err()).contains("d".repeat(48));
+
+            // 3. Cursor file occupied by directory -> writeWaitCursor emits WAIT_CURSOR_WRITE_FAILED without aborting exit 2.
+            Files.deleteIfExists(cursorFile);
+            Files.createDirectory(cursorFile);
+            CliResult res3 = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+                "--host", "claude-code", "--session", "s-cur", "--wait", "--wait-timeout-ms", "0",
+                "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString());
+            assertThat(res3.exitCode()).isEqualTo(2);
+            assertThat(res3.err()).contains("WAIT_CURSOR_WRITE_FAILED");
+        }
+
+        // Server watch mode: TIMEOUT -> exit 0 (no wake field); non-retryable ERROR -> exit 1; route global fallback & route tokenEnv.
+        Path watchInbox = dir.resolve("watch-outcomes.jsonl");
+        OperationObserver timeoutObserver = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
+                return new ObservedOperation(id, null, "srv", "RUNNING", null, null, null, true);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        StandardEnvironment watchEnv = envOf(Map.of(
+            "OPERMAND_DEVICE_TOKEN", "global-dev-tok",
+            "ROUTE_ENV_TOK", "route-env-secret"
+        ));
+        CliResult timedOut = runWith(watchEnv, InputStream.nullInputStream(), timeoutObserver, noopRunner(),
+            "watch", "a".repeat(48), "--host", "codex", "--session", "s-to",
+            "--origin", "https://portal.example.test", "--inbox", watchInbox.toString(), "--wait-timeout-ms", "0");
+        assertThat(timedOut.exitCode()).isZero();
+        JsonNode toJson = JSON.readTree(timedOut.out());
+        assertThat(toJson.path("reachedTerminal").asBoolean()).isFalse();
+        assertThat(toJson.path("stopReason").asString()).isEqualTo("TIMEOUT");
+        assertThat(toJson.path("lastState").asString()).isEqualTo("RUNNING");
+        assertThat(toJson.has("wake")).isFalse();
+
+        OperationObserver fatalObserver = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
+                throw new OperationObserveException(401, "UNAUTHORIZED", false, "invalid token");
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        CliResult errored = runWith(watchEnv, InputStream.nullInputStream(), fatalObserver, noopRunner(),
+            "watch", "b".repeat(48), "--host", "codex", "--session", "s-err",
+            "--origin", "https://portal.example.test", "--inbox", watchInbox.toString(), "--wait-timeout-ms", "100");
+        assertThat(errored.exitCode()).isEqualTo(1);
+        assertThat(JSON.readTree(errored.out()).path("stopReason").asString()).isEqualTo("UNAUTHORIZED");
+
+        // watch --route with global fallback (no tokenFile/tokenEnv on route) and with route tokenEnv.
+        Path routesFile = Files.writeString(dir.resolve("watch-routes.json"), """
+            {
+              "routes": [
+                {"name": "global-fb", "origin": "https://fb.example.test"},
+                {"name": "env-only", "origin": "https://env.example.test", "tokenEnv": "ROUTE_ENV_TOK"}
+              ]
+            }
+            """, StandardCharsets.UTF_8);
+        OperationObserver terminalObs = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
+                return new ObservedOperation(id, null, "srv", "COMPLETED", false, null, 0, false);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        CliResult fbWatch = runWith(watchEnv, InputStream.nullInputStream(), terminalObs, noopRunner(),
+            "watch", "c".repeat(48), "--host", "claude-code", "--session", "s-fb",
+            "--watch-config", routesFile.toString(), "--route", "global-fb", "--inbox", watchInbox.toString());
+        assertThat(fbWatch.exitCode()).isZero();
+        assertThat(JSON.readTree(fbWatch.out()).path("reachedTerminal").asBoolean()).isTrue();
+
+        CliResult envWatch = runWith(watchEnv, InputStream.nullInputStream(), terminalObs, noopRunner(),
+            "watch", "d".repeat(48), "--host", "claude-code", "--session", "s-env",
+            "--watch-config", routesFile.toString(), "--route", "env-only", "--inbox", watchInbox.toString());
+        assertThat(envWatch.exitCode()).isZero();
+        assertThat(JSON.readTree(envWatch.out()).path("reachedTerminal").asBoolean()).isTrue();
+
+        // Local synthetic watch with --notify-hook, --exit-code, and --wait.
+        CliResult localWait = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "watch", "e".repeat(48), "--host", "codex", "--session", "s-local",
+            "--inbox", watchInbox.toString(), "--notify-hook", "--exit-code", "7", "--wait", "--wait-timeout-ms", "50");
+        assertThat(localWait.exitCode()).isZero();
+        assertThat(localWait.out()).contains("\"pendingCount\":1", "\"exitCode\":7");
+
+        // Autostart boundaries: missing action, directory as executable, and empty env home/workdir fallback.
+        assertThat(runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "autostart").exitCode()).isEqualTo(1);
+
+        Path dirAsExe = Files.createDirectory(dir.resolve("dir-as-exe"));
+        CliResult dirExeRes = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "autostart", "register", "--platform", "linux", "--executable", dirAsExe.toString());
+        assertThat(dirExeRes.exitCode()).isEqualTo(1);
+        assertThat(dirExeRes.err()).contains("regular file");
+
+        Path validBin = Files.writeString(dir.resolve("opermand-bin"), "bin", StandardCharsets.UTF_8);
+        CliResult bareEnvAuto = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "autostart", "register", "--platform", "linux", "--executable", validBin.toString());
+        assertThat(bareEnvAuto.exitCode()).isZero();
+        assertThat(bareEnvAuto.out()).contains("\"registered\":true");
+    }
+
+    private static JsonNode awaitDaemonStatus(DaemonIpcClient ipc) throws InterruptedException {
+        for (int i = 0; i < 150; i++) {
+            Optional<JsonNode> status = ipc.send("status", Map.of());
+            if (status.isPresent() && status.orElseThrow().path("ok").asBoolean(false)) {
+                return status.orElseThrow();
+            }
+            boolean signaled = new CountDownLatch(1).await(20L, TimeUnit.MILLISECONDS);
+            assertThat(signaled).isFalse();
+        }
+        throw new AssertionError("Timed out waiting for foreground daemon IPC status");
+    }
+
+    private static CliResult runWith(
+        Environment env,
+        InputStream in,
+        OperationObserver observer,
+        CommandRunner runner,
+        String... args
+    ) {
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        ClientCommand cmd = new ClientCommand(
+            env,
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            in,
+            stubUploadTransport(),
+            observer,
+            new Sha256Digester(),
+            runner,
+            ms -> {}
+        );
+        int code = cmd.run(args);
+        return new CliResult(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
+    }
+
+    private static InputStream streamOf(String text) {
+        return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String escapeJson(Path path) {
+        return path.toString().replace("\\", "\\\\");
+    }
+
+    private static StandardEnvironment envOf(Map<String, Object> props) {
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().addFirst(new MapPropertySource("test", props));
+        return env;
+    }
+
+    private static CommandRunner noopRunner() {
+        return new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 1L; }
+        };
+    }
+
+    private static OperationObserver noopObserver() {
+        return new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+    }
+
+    private static UploadTransport stubUploadTransport() {
+        ArtifactUuid fixedUuid = ArtifactUuid.parse("12345678-1234-4234-8234-123456789abc");
+        return new UploadTransport() {
+            @Override public ArtifactUuid begin(URI origin, String auth, RequestKey key, FileName name, long size, Digest sha256) { return fixedUuid; }
+            @Override public ChunkAck putChunk(URI origin, String auth, ArtifactUuid uuid, int seq, byte[] bytes, Digest chunkSha256) { return new ChunkAck(uuid, 1, bytes.length); }
+            @Override public ArtifactUuid complete(URI origin, String auth, ArtifactUuid uuid) { return uuid; }
+            @Override public StagedStatus stat(URI origin, String auth, ArtifactUuid uuid) { return new StagedStatus(uuid, "READY", 0L, 0L, null); }
+        };
+    }
+
+    private record CliResult(int exitCode, String out, String err) {
+    }
+}

@@ -28,6 +28,10 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OutcomeCertainty;
 import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
 
 /**
@@ -111,6 +115,16 @@ class SchemaChecksTest {
             + " VALUES ('alpha_rw', 'alpha', 'MANAGED', '10.0.0.1', 22, 'ops', 'KEY', 'READ_WRITE', 'NO_TTY', 0, " + STAMP + ")");
         jdbc.update("INSERT INTO managed_target (id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag, os,"
             + " desktop_backend, desktop_enabled, updated_at) VALUES ('alpha', 'Alpha', 'MANAGED', 'alpha_ro', 'alpha_rw', 'v1', 1, 'LINUX', 'NONE', 0, " + STAMP + ")");
+        jdbc.update("INSERT INTO oauth_client (client_id, client_name, redirect_uris_json, reg_kind, auth_method, created_at, created_by)"
+            + " VALUES ('oc_schema_1', 'Schema Client', '[\"https://client.example/cb\"]', 'MANUAL', 'NONE', " + STAMP + ", 'owner')");
+        jdbc.update("INSERT INTO oauth_signing_key (key_id, public_key, key_state, active_flag, created_at)"
+            + " VALUES ('ok_schema_1', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'ACTIVE', 1, " + STAMP + ")");
+        jdbc.update("INSERT INTO oauth_token_family (family_id, client_id, owner_id, resource_uri, granted_scopes, approved_by, created_at, expires_at, revocation_reason)"
+            + " VALUES ('11111111-1111-4111-8111-111111111111', 'oc_schema_1', 'oauth:schema', 'https://mcp.example/mcp', 'mcp:tools', 'owner', " + STAMP + ", " + STAMP + ", 'OWNER_REVOKED')");
+        jdbc.update("INSERT INTO oauth_auth_code (id, handoff_hash, client_id, redirect_uri, code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at)"
+            + " VALUES ('22222222-2222-4222-8222-222222222222', '" + HEX + "', 'oc_schema_1', 'https://client.example/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + STAMP + ", " + STAMP + ")");
+        jdbc.update("INSERT INTO oauth_refresh_token (token_hash, family_id, issued_at)"
+            + " VALUES ('" + HEX + "', '11111111-1111-4111-8111-111111111111', " + STAMP + ")");
     }
 
     /** One enum column of the fixture: the table and the column. */
@@ -144,7 +158,11 @@ class SchemaChecksTest {
             new Column("managed_profile", "origin"), new Column("managed_profile", "auth_method"),
             new Column("managed_profile", "access_mode"), new Column("managed_profile", "tty_mode"),
             new Column("managed_target", "origin"), new Column("managed_target", "os"),
-            new Column("managed_target", "desktop_backend"));
+            new Column("managed_target", "desktop_backend"),
+            new Column("oauth_client", "reg_kind"),
+            new Column("oauth_client", "auth_method"),
+            new Column("oauth_token_family", "revocation_reason"),
+            new Column("oauth_signing_key", "key_state"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -174,6 +192,18 @@ class SchemaChecksTest {
         acceptAll("audit_record", "action", Stream.of(AuditAction.values()).map(Enum::name).toList());
         acceptAll("audit_record", "actor_kind", Stream.of(AuditActorKind.values()).map(Enum::name).toList());
         acceptAll("audit_refusal_streak", "kind", Stream.of(RefusalStreakKind.values()).map(Enum::name).toList());
+        acceptAll("oauth_client", "reg_kind", Stream.of(OAuthRegistrationKind.values()).map(Enum::name).toList());
+        for (OAuthClientAuthMethod authMethod : OAuthClientAuthMethod.values()) {
+            String secretSql = authMethod == OAuthClientAuthMethod.NONE ? "NULL" : "'" + HEX + "'";
+            assertThat(jdbc.update("UPDATE oauth_client SET auth_method = '" + authMethod.name() + "', secret_hash = " + secretSql))
+                .as("oauth_client.auth_method = " + authMethod).isGreaterThanOrEqualTo(1);
+        }
+        acceptAll("oauth_token_family", "revocation_reason", Stream.of(OAuthRevocationReason.values()).map(Enum::name).toList());
+        for (OAuthKeyState keyState : OAuthKeyState.values()) {
+            String activeSql = keyState == OAuthKeyState.ACTIVE ? "1" : "NULL";
+            assertThat(jdbc.update("UPDATE oauth_signing_key SET key_state = '" + keyState.name() + "', active_flag = " + activeSql))
+                .as("oauth_signing_key.key_state = " + keyState).isGreaterThanOrEqualTo(1);
+        }
     }
 
     @Test
@@ -226,7 +256,7 @@ class SchemaChecksTest {
         assertThatThrownBy(() -> inSavepoint("UPDATE managed_profile SET cert_flag = 2")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE managed_target SET enabled_flag = 2")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> inSavepoint("UPDATE managed_target SET read_profile = 'alpha_rw'")).isInstanceOf(DataIntegrityViolationException.class);
-        acceptAll("audit_record", "subject_kind", List.of("OPERATION", "DEVICE", "TARGET"));
+        acceptAll("audit_record", "subject_kind", List.of("OPERATION", "DEVICE", "TARGET", "OAUTH"));
     }
 
     @Test

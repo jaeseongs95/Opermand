@@ -718,8 +718,9 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(elevPerm, ctrl))
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.INVALID_REQUEST));
 
-        // 8. Watch cancelled right after inspect (direct), during elevated open, and during elevated fstat -> NotDispatched(CANCELLED)
+        // 8. Watch cancelled right after inspect (direct), during elevated open, during elevated fstat, and right before elevated disarm -> NotDispatched(CANCELLED)
         CancelSource cancelAfterInspect = new CancelSource();
+        AtomicInteger directSetStatCalls = new AtomicInteger();
         sftpClientRef.set(sftpProxy((p, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 if (((String) a[0]).endsWith("file.txt")) {
@@ -728,10 +729,15 @@ class SftpReplacerAndTransferBoundaryTest {
                 }
                 yield dirAttrs();
             }
+            case "setStat" -> {
+                directSetStatCalls.incrementAndGet();
+                throw new IOException("channel already closed");
+            }
             default -> null;
         }));
         assertThat(transfer.applyPermissions(directPerm, new ExecutionControl(cancelAfterInspect, () -> { })))
             .isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.CANCELLED));
+        assertThat(directSetStatCalls.get()).isZero();
 
         CancelSource cancelInElevOpen = new CancelSource();
         sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
@@ -757,6 +763,25 @@ class SftpReplacerAndTransferBoundaryTest {
         })));
         assertThat(transfer.applyPermissions(elevPerm, new ExecutionControl(cancelInElevStat, () -> { })))
             .isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.CANCELLED));
+
+        CancelSource cancelBeforeElevDisarm = new CancelSource();
+        AtomicInteger elevSetStatCalls = new AtomicInteger();
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+            case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0644) : dirAttrs();
+            case "open" -> dummyHandle("/work/file.txt");
+            case "stat" -> {
+                cancelBeforeElevDisarm.cancel();
+                yield regularAttrs(5, 1000, 0644);
+            }
+            case "setStat" -> {
+                elevSetStatCalls.incrementAndGet();
+                throw new IOException("channel already closed");
+            }
+            default -> null;
+        })));
+        assertThat(transfer.applyPermissions(elevPerm, new ExecutionControl(cancelBeforeElevDisarm, () -> { })))
+            .isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.CANCELLED));
+        assertThat(elevSetStatCalls.get()).isZero();
 
         sudoOpeningRef.set(new SudoSftpChannels.Opening.ChannelFailed(true));
         assertThat(transfer.applyPermissions(elevPerm, ctrl))

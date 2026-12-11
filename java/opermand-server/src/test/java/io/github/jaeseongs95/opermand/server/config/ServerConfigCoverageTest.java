@@ -305,20 +305,36 @@ class ServerConfigCoverageTest {
                 return null;
             }
         };
+        ObjectProvider<tools.jackson.databind.json.JsonMapper> jsonMapperProvider = new ObjectProvider<>() {
+            @Override
+            public tools.jackson.databind.json.JsonMapper getIfAvailable() {
+                return tools.jackson.databind.json.JsonMapper.builder().build();
+            }
+
+            @Override
+            public tools.jackson.databind.json.JsonMapper getIfUnique() {
+                return getIfAvailable();
+            }
+
+            @Override
+            public tools.jackson.databind.json.JsonMapper getObject() {
+                return getIfAvailable();
+            }
+        };
         StandardEnvironment mockEnv = new StandardEnvironment();
         EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(),
-            storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, mockEnv);
+            storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider, mockEnv);
         assertThat(built).isNotNull();
         EnvironmentFileEditor builtExplicitBackup = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(true, tempDir.resolve("opermand.env"), tempDir.resolve("explicit-backups")),
-            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, mockEnv);
+            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider, mockEnv);
         assertThat(builtExplicitBackup).isNotNull();
         // Managed override mode resolves <dataDir>/opermand-overrides.env when explicit file is null
         StandardEnvironment dataDirEnv = new StandardEnvironment();
         dataDirEnv.getPropertySources().addFirst(new MapPropertySource("dataDirOnly", Map.of("BRIDGE_DATA_DIR", tempDir.toString())));
         EnvironmentFileEditor builtManaged = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(null, null, null),
-            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, dataDirEnv);
+            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider, dataDirEnv);
         assertThat(builtManaged).isNotNull();
         assertThatThrownBy(() -> cfg.environmentAdminController(built, null))
             .isInstanceOf(NullPointerException.class);
@@ -356,7 +372,7 @@ class ServerConfigCoverageTest {
         toFormat.put("K6", "a b");
         toFormat.put("K7", "plain");
         String formatted = EnvironmentFileEditor.formatEnv(toFormat);
-        assertThat(formatted).contains("K1=\n", "K2='a#b'\n", "K4='a'\\''b'\n", "K7=plain\n");
+        assertThat(formatted).contains("K1=\n", "K2=\"a#b\"\n", "K4=\"a'b\"\n", "K7=plain\n");
 
         // Save valid changes twice at the exact same clock instant to exercise backup filename collision suffix (-1.env)
         String rev1 = editor.get().revision();
@@ -423,6 +439,28 @@ class ServerConfigCoverageTest {
         assertThatThrownBy(() -> blockedBackupEditor.save(
             "{\"expectedRevision\":\"" + freshRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"true\"}}"))
             .isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    @DisplayName("SystemdEnvCodec handles non-strict invalid keys, null/control/delimiter value formatting, 2-arg unquote, and empty key rejection")
+    void systemdEnvCodecBoundaries() {
+        SystemdEnvCodec codec = new SystemdEnvCodec();
+
+        Map<String, String> lenient = codec.parse("BAD KEY=skip\n   =empty\nGOOD_KEY=ok\n", false);
+        assertThat(lenient).containsExactlyEntriesOf(Map.of("GOOD_KEY", "ok"));
+
+        assertThat(codec.formatValue(null)).isEmpty();
+        assertThat(codec.formatValue("a;b")).isEqualTo("\"a;b\"");
+        assertThat(codec.formatValue("a$b")).isEqualTo("\"a$b\"");
+        assertThat(codec.formatValue("a\rb\nc")).isEqualTo("\"a\\rb\\nc\"");
+
+        assertThat(codec.unquote("\"a\\rb\\nc\"", 1)).isEqualTo("a\rb\nc");
+        assertThatThrownBy(() -> codec.unquote("\"unterminated", 7))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 7");
+
+        assertThat(codec.isSafeEnvKey("")).isFalse();
+        assertThat(codec.isSafeEnvKey("VALID_KEY.1-a")).isTrue();
     }
 
     private static ByteArrayInputStream stream(String text) {

@@ -108,8 +108,9 @@ public final class LiveTargetRegistry implements TargetSource, ConfiguredTargets
             configured.add(target);
             ConnectionProfile reader = requireProfile(immutableProfiles, target.readProfile(), target);
             ConnectionProfile writer = requireProfile(immutableProfiles, target.writeProfile(), target);
-            List<ConnectionProfile> jumps = resolveJumpChain(immutableProfiles, writer);
-            resolved.add(ResolvedTarget.of(target, reader, writer, jumps, digester));
+            List<ConnectionProfile> readJumps = resolveJumpChain(immutableProfiles, reader);
+            List<ConnectionProfile> writeJumps = resolveJumpChain(immutableProfiles, writer);
+            resolved.add(ResolvedTarget.of(target, reader, writer, writeJumps, readJumps, digester));
         }
         return new LiveState(
             snapshot.version(),

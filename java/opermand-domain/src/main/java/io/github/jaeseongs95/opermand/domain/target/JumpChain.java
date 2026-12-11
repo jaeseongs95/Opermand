@@ -51,8 +51,13 @@ final class JumpChain {
 
     /** Writes the whole of every jump profile, in order, for the revision of a target. */
     CanonicalForm describeTo(CanonicalForm form) {
+        return describeTo(form, "jump");
+    }
+
+    /** Writes the whole of every jump profile under {@code prefix}, in order, for the revision of a target. */
+    CanonicalForm describeTo(CanonicalForm form, String prefix) {
         for (int index = 0; index < hops.size(); index++) {
-            hops.get(index).describeTo(form, "jump." + index);
+            hops.get(index).describeTo(form, prefix + "." + index);
         }
         return form;
     }

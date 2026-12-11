@@ -270,7 +270,7 @@
         <p class="intro" id="intro"></p>
       </div>
       <div class="head-tools">
-        <button type="button" id="lang-toggle" class="small" aria-label="Language">KO / EN</button>
+        <button type="button" id="lang-toggle" class="small">KO / EN</button>
         <p id="status" class="status" role="status">Connecting...</p>
       </div>
     </header>
@@ -302,6 +302,8 @@
           deny: 'Deny',
           readOutput: 'Read Output',
           nextPage: 'Next Page',
+          outputFormatLabel: 'Output format',
+          languageLabel: 'Language',
           formatText: 'Text',
           formatJson: 'JSON',
           downloadFile: 'Prepare Download',
@@ -365,6 +367,8 @@
           deny: '거부',
           readOutput: '출력 읽기',
           nextPage: '다음 페이지',
+          outputFormatLabel: '출력 형식',
+          languageLabel: '언어',
           formatText: '텍스트',
           formatJson: 'JSON',
           downloadFile: '다운로드 링크 생성',
@@ -429,6 +433,8 @@
         outputEof: true,
         outputNextOffset: 0,
         pollTimer: null,
+        pollJobId: null,
+        pollInFlight: false,
       };
 
       const $ = id => document.getElementById(id);
@@ -530,6 +536,8 @@
           clearInterval(state.pollTimer);
           state.pollTimer = null;
         }
+        state.pollJobId = null;
+        state.pollInFlight = false;
       }
 
       function applyToolResult(res) {
@@ -555,14 +563,25 @@
       }
 
       function ensurePoll(jobId) {
-        if (state.pollTimer) return;
+        if (!jobId) {
+          stopPoll();
+          return;
+        }
+        if (state.pollTimer && state.pollJobId === jobId) return;
+        stopPoll();
+        state.pollJobId = jobId;
         state.pollTimer = setInterval(async () => {
-          if (document.hidden || state.busy) return;
+          if (document.hidden || state.busy || state.pollInFlight || state.pollJobId !== jobId) return;
+          state.pollInFlight = true;
           try {
             const latest = await callTool('show-approval', { id: jobId });
-            applyToolResult(latest);
+            if (state.pollJobId === jobId) {
+              applyToolResult(latest);
+            }
           } catch {
-            // Stop silently if ticket/host closes
+            stopPoll();
+          } finally {
+            state.pollInFlight = false;
           }
         }, 2000);
       }
@@ -619,7 +638,7 @@
           return;
         }
         panel.hidden = false;
-        const formatSelect = el('select', { 'aria-label': 'Format' },
+        const formatSelect = el('select', { 'aria-label': t('outputFormatLabel') },
           el('option', { value: 'text', textContent: t('formatText') }),
           el('option', { value: 'json', textContent: t('formatJson') })
         );
@@ -667,7 +686,9 @@
       function render() {
         document.documentElement.lang = state.lang;
         $('footer-note').textContent = t('footerNote');
-        $('lang-toggle').textContent = state.lang === 'ko' ? 'EN / 한국어' : 'KO / English';
+        const langToggle = $('lang-toggle');
+        langToggle.textContent = state.lang === 'ko' ? 'EN / 한국어' : 'KO / English';
+        langToggle.setAttribute('aria-label', t('languageLabel'));
         $('eyebrow').textContent = state.meta.bridgeDisplayName || 'Opermand';
         $('meta-origin').textContent = state.meta.targetDisplayName || '';
 
@@ -717,7 +738,7 @@
           ));
 
           if (tr.direction === 'upload' && state.transfer.uiEnabled) {
-            const fileInput = el('input', { type: 'file' });
+            const fileInput = el('input', { id: 'upload-file-input', type: 'file' });
             const fill = el('div', { className: 'progress-fill' });
             const progress = el('div', { className: 'progress-bar', hidden: 'hidden' }, fill);
             const uploadBtn = el('button', {
@@ -729,7 +750,7 @@
             });
             controlsEl.replaceChildren(
               el('div', { className: 'upload-box' },
-                el('label', { textContent: t('chooseFile') }),
+                el('label', { for: 'upload-file-input', textContent: t('chooseFile') }),
                 fileInput,
                 progress
               ),
@@ -865,21 +886,30 @@
           const transferId = begun.structuredContent.transferId;
           const uploadTicket = begun._meta.sshApproval.uploadTicket;
           const chunkBytes = 256 * 1024;
-          const totalChunks = Math.max(1, Math.ceil(file.size / chunkBytes));
+          const totalChunks = file.size === 0 ? 0 : Math.ceil(file.size / chunkBytes);
 
-          for (let seq = 0; seq < totalChunks; seq++) {
-            const slice = new Uint8Array(buf.slice(seq * chunkBytes, Math.min(file.size, (seq + 1) * chunkBytes)));
-            let bin = '';
-            for (let i = 0; i < slice.length; i++) bin += String.fromCharCode(slice[i]);
-            await callTool('ui-upload-chunk', {
-              id: transferId,
-              ticket: uploadTicket,
-              sequence: seq,
-              data: btoa(bin),
-            });
-            const pct = Math.round(((seq + 1) / totalChunks) * 100);
-            fillEl.style.width = pct + '%';
-            showMessage('', t('uploading', { pct }));
+          if (totalChunks === 0) {
+            fillEl.style.width = '100%';
+            showMessage('', t('uploading', { pct: 100 }));
+          } else {
+            for (let seq = 0; seq < totalChunks; seq++) {
+              const start = seq * chunkBytes;
+              const len = Math.min(chunkBytes, file.size - start);
+              const view = new Uint8Array(buf, start, len);
+              const parts = [];
+              for (let i = 0; i < view.length; i += 8192) {
+                parts.push(String.fromCharCode.apply(null, view.subarray(i, i + 8192)));
+              }
+              await callTool('ui-upload-chunk', {
+                id: transferId,
+                ticket: uploadTicket,
+                sequence: seq,
+                data: btoa(parts.join('')),
+              });
+              const pct = Math.round(((seq + 1) / totalChunks) * 100);
+              fillEl.style.width = pct + '%';
+              showMessage('', t('uploading', { pct }));
+            }
           }
 
           const finished = await callTool('ui-upload-finish', { id: transferId, ticket: uploadTicket });
@@ -896,7 +926,7 @@
       render();
       if (window.parent !== window) {
         rpcRequest('ui/initialize', {
-          appInfo: { name: 'Opermand Card', version: '4.3.4' },
+          appInfo: { name: 'Opermand Card', version: '4.4.0' },
           appCapabilities: {},
           protocolVersion: '2026-01-26',
         }).then(init => {

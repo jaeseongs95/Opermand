@@ -33,7 +33,7 @@ final class HopRouting {
     }
 
     Hop target() {
-        return hops.get(hops.size() - 1);
+        return hops.getLast();
     }
 
     /** The hop the session is for, or empty when the session cannot be identified. */

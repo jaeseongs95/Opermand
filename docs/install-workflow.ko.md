@@ -1,10 +1,12 @@
 # Linux 서버 설치 및 운영 안내
 
+[English](install-workflow.md) | **한국어** · [README](../README.ko.md)
+
 Opermand 3.x는 Java 25 기반 실행 JAR, Debian/Ubuntu(`.deb`), RPM(`.rpm`) 패키지 및 systemd 서비스를 통해 설치할 수 있습니다.
 
 ## 1. 사전 요구 사항
 
-- Java Runtime Environment (JDK 21 이상, 권장 JDK 25)
+- Java 런타임 환경 (Java 25 이상 필수)
 - `systemd` 기반 Linux 배포판 (Ubuntu 22.04/24.04, Debian 12, RHEL 9 등)
 - 원격 대상 호스트 키 사전 등록 파일 (`known_hosts`): 기본 호스트 키 정책(`BRIDGE_HOST_KEY_MODE=strict`)을 사용하므로 대상 호스트의 공개 키를 `/var/lib/opermand/known_hosts`에 미리 등록하거나 명시적으로 신뢰 설정을 구성해야 합니다.
 
@@ -38,7 +40,7 @@ DRY_RUN=true bash packaging/linux/install-server.sh java/opermand-server/build/l
 
 설치 스크립트는 다음 보안 구성을 적용합니다.
 - 비권한 시스템 계정(`opermand:opermand`, `/usr/sbin/nologin`) 생성
-- 데이터 디렉터리(`/var/lib/opermand`) 및 설정 디렉터리(`/etc/opermand`)를 소유자 전용(`0700`)으로 생성
+- 데이터 디렉터리(`/var/lib/opermand`)를 소유자 전용(`0700`, `opermand:opermand`)으로, 설정 디렉터리(`/etc/opermand`)를 `0750`(`root:opermand`) 권한으로 생성
 - 환경 변수 파일(`/etc/opermand/opermand.env`)을 소유자 전용(`0600`)으로 생성
 - [systemd 서비스 정의](../packaging/debian/opermand.service)를 `/etc/systemd/system/opermand.service`에 설치 (`NoNewPrivileges=yes`, `ProtectSystem=strict`, `PrivateTmp=yes` 적용)
 

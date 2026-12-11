@@ -2,31 +2,35 @@ package io.github.jaeseongs95.opermand.domain.id;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Incremental cryptographic digest and byte counter for streaming transfers, files, and fingerprints.
- * Each instance owns a single non-thread-safe {@link MessageDigest} and satisfies {@code A-UTIL} / {@code A-DIR}.
+ * Access to the underlying digest state is synchronized so instances are safe even if handed across threads.
  */
 public final class StreamDigest {
 
     private static final int STREAM_BUFFER_BYTES = 65_536;
 
-    private final DigestOutputStream stream;
+    private final String algorithm;
+    private final AtomicReference<MessageDigest> digest;
     private long count;
 
     private StreamDigest(String algorithm) {
+        this.algorithm = algorithm;
+        this.digest = new AtomicReference<>(newDigest(algorithm));
+    }
+
+    private static MessageDigest newDigest(String algorithm) {
         try {
-            this.stream = new DigestOutputStream(OutputStream.nullOutputStream(), MessageDigest.getInstance(algorithm));
+            return MessageDigest.getInstance(algorithm);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(algorithm + " is required of every Java platform", e);
         }
@@ -49,13 +53,10 @@ public final class StreamDigest {
     }
 
     /** Feeds {@code length} bytes of {@code bytes} starting at {@code offset} into this digest. */
-    public StreamDigest update(byte[] bytes, int offset, int length) {
+    public synchronized StreamDigest update(byte[] bytes, int offset, int length) {
         Objects.requireNonNull(bytes, "bytes");
-        try {
-            stream.write(bytes, offset, length);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Updating digest stream", e);
-        }
+        Objects.checkFromIndexSize(offset, length, bytes.length);
+        digest.get().update(bytes, offset, length);
         count += length;
         return this;
     }
@@ -76,7 +77,7 @@ public final class StreamDigest {
     }
 
     /** Total bytes fed into this digest so far. */
-    public long count() {
+    public synchronized long count() {
         return count;
     }
 
@@ -91,7 +92,9 @@ public final class StreamDigest {
     }
 
     /** Finishes and resets this stream, returning raw digest bytes. */
-    public byte[] finish() {
-        return stream.getMessageDigest().digest();
+    public synchronized byte[] finish() {
+        byte[] result = digest.getAndSet(newDigest(algorithm)).digest();
+        count = 0L;
+        return result;
     }
 }

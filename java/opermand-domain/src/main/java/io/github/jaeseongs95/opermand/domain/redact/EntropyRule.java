@@ -17,6 +17,8 @@ final class EntropyRule implements RedactionRule {
 
     /** A text shorter than this has no entropy for the rule (it is 0). */
     private static final int MIN_LENGTH = 20;
+    private static final double INV_LN_2 = 1.0 / Math.log(2.0);
+    private static final int ASCII_TABLE_SIZE = 128;
 
     private final double threshold;
 
@@ -51,15 +53,43 @@ final class EntropyRule implements RedactionRule {
      * which matters for no threshold test that is not a tie.
      */
     double shannonEntropy(String text) {
-        if (text.length() < MIN_LENGTH) {
+        int len = text.length();
+        if (len < MIN_LENGTH) {
             return 0;
         }
+        int[] asciiCounts = new int[ASCII_TABLE_SIZE];
+        int[] uniqueAscii = new int[Math.min(len, ASCII_TABLE_SIZE)];
+        int uniqueCount = 0;
+        for (int i = 0; i < len; i++) {
+            char ch = text.charAt(i);
+            if (ch >= ASCII_TABLE_SIZE) {
+                return shannonEntropyUnicode(text);
+            }
+            if (asciiCounts[ch] == 0) {
+                uniqueAscii[uniqueCount++] = ch;
+            }
+            asciiCounts[ch]++;
+        }
+        double entropy = 0;
+        for (int i = 0; i < uniqueCount; i++) {
+            double p = (double) asciiCounts[uniqueAscii[i]] / len;
+            entropy -= p * Math.log(p) * INV_LN_2;
+        }
+        return entropy;
+    }
+
+    private static double shannonEntropyUnicode(String text) {
         Map<Integer, Integer> frequencies = new LinkedHashMap<>();
-        text.codePoints().forEach(codePoint -> frequencies.merge(codePoint, 1, Integer::sum));
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            int cp = text.codePointAt(i);
+            frequencies.merge(cp, 1, Integer::sum);
+            i += Character.charCount(cp);
+        }
         double entropy = 0;
         for (int count : frequencies.values()) {
-            double p = (double) count / text.length();
-            entropy -= p * (Math.log(p) / Math.log(2));
+            double p = (double) count / len;
+            entropy -= p * Math.log(p) * INV_LN_2;
         }
         return entropy;
     }

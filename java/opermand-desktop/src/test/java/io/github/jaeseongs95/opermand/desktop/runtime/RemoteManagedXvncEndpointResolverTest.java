@@ -445,6 +445,141 @@ class RemoteManagedXvncEndpointResolverTest {
         return caught.get();
     }
 
+    @Test
+    @DisplayName("Enforces remote /tmp symlink check, binds expectedRevision, and releases disabled targets")
+    void enforcesRemoteTmpSafetyExpectedRevisionAndDisabledTeardown(@TempDir Path tmpDir) {
+        ResolvedTarget currentTarget = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
+        List<String> cmds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        RemoteExecutor recordingExecutor = (req, sink, ctrl) -> {
+            cmds.add(req.command().commandLine());
+            sink.accept(new StreamFrame(StreamKind.STDOUT,
+                "RFB_PORT=5930\nXVNC_DISPLAY=30\nXVNC_PID=51000\nXVNC_AUTH_DIR=/tmp/.opermand-vnc-xyz123\n".getBytes(StandardCharsets.UTF_8)));
+            return exitReport(0);
+        };
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+        RemoteManagedXvncEndpointResolver resolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Found(currentTarget), classifier, settings
+        );
+        assertThat(resolver.performsRemoteX11Preflight()).isTrue();
+
+        io.github.jaeseongs95.opermand.domain.target.TargetRevision staleRevision =
+            io.github.jaeseongs95.opermand.domain.target.TargetRevision.of("b".repeat(64));
+        assertThatThrownBy(() -> resolver.resolveEndpoint(currentTarget.target(), staleRevision, "sess-stale", new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_TARGET));
+
+        DesktopSessionCoordinator.ManagedXvncEndpoint ep = resolver.resolveEndpoint(
+            currentTarget.target(), currentTarget.revision(), "sess-ok", new CancelSource()
+        );
+        assertThat(ep.rfbPort()).isEqualTo(5930);
+        String launchScript = cmds.getFirst();
+        assertThat(launchScript)
+            .contains("[ ! -L /tmp ] && [ -d /tmp ] && [ -k /tmp ] && [ -w /tmp ]")
+            .contains("Remote /tmp must be a writable sticky non-symlink directory.")
+            .contains("if [ -L /tmp/.X11-unix ]; then echo \"Remote /tmp/.X11-unix must not be a symbolic link.\" >&2; exit 1; fi;")
+            .contains("if [ -e /tmp/.X11-unix ]; then [ -d /tmp/.X11-unix ] && [ -k /tmp/.X11-unix ] && [ -w /tmp/.X11-unix ]")
+            .contains("\"/tmp/.opermand-vnc-XXXXXX\"")
+            .doesNotContain("${TMPDIR");
+        // /tmp sticky-bit preflight must run strictly before creating temporary auth directories,
+        // and lstat symlink rejection must appear strictly before stat-based existence test (-e) so dangling symlinks cannot bypass it
+        assertThat(launchScript.indexOf("[ -k /tmp ]"))
+            .isLessThan(launchScript.indexOf("mktemp -d \"/tmp/.opermand-vnc-XXXXXX\""));
+        assertThat(launchScript.indexOf("if [ -L /tmp/.X11-unix ]"))
+            .isLessThan(launchScript.indexOf("if [ -e /tmp/.X11-unix ]"));
+
+        // Rejection details for non-sticky/unsafe /tmp and dangling symlink, non-sticky, or non-writable /tmp/.X11-unix propagate as X11 preflight failures
+        for (String expectedStderr : List.of(
+            "Remote /tmp must be a writable sticky non-symlink directory.",
+            "Remote /tmp/.X11-unix must not be a symbolic link.",
+            "Remote /tmp/.X11-unix must be a writable sticky directory."
+        )) {
+            DesktopFailureException preflightFailure = assertError(
+                currentTarget,
+                id -> new TargetLookup.Found(currentTarget),
+                settings,
+                (req, sink, ctrl) -> {
+                    sink.accept(new StreamFrame(StreamKind.STDERR, (expectedStderr + "\n").getBytes(StandardCharsets.UTF_8)));
+                    return exitReport(1);
+                },
+                DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE,
+                "DESKTOP_XVNC_START_FAILED"
+            );
+            assertThat(preflightFailure.diagnosticMessage()).contains(expectedStderr);
+        }
+
+        // Release still executes remote teardown when target is disabled
+        RemoteManagedXvncEndpointResolver disabledRelease = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Disabled(id), classifier, settings
+        );
+        disabledRelease.releaseEndpoint(currentTarget.target(), currentTarget.revision(), ep);
+        assertThat(cmds).hasSize(2);
+        assertThat(cmds.get(1)).contains("kill -TERM 51000").contains("/tmp/.opermand-vnc-xyz123");
+    }
+
+    @Test
+    @DisplayName("Covers 2-arg releaseEndpoint, disabled null-revision fallback, unregistered skip, empty endpoint no-op, and teardown exception isolation")
+    void releaseEndpointHandlesTwoArgOverloadDisabledNullRevisionUnregisteredAndExecutorFailure(@TempDir Path tmpDir) {
+        ResolvedTarget currentTarget = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+        DesktopSessionCoordinator.ManagedXvncEndpoint fullEndpoint = new DesktopSessionCoordinator.ManagedXvncEndpoint(
+            5931, 31, 51001L, io.github.jaeseongs95.opermand.app.remote.SecretValue.of("abc12345"), "/tmp/.opermand-vnc-rel01"
+        );
+        List<RemoteExecution> executions = new java.util.concurrent.CopyOnWriteArrayList<>();
+        RemoteExecutor recordingExecutor = (req, sink, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            executions.add(req);
+            return exitReport(0);
+        };
+
+        // Explicit null expectedRevision is rejected fail-fast
+        RemoteManagedXvncEndpointResolver foundResolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Found(currentTarget), classifier, settings
+        );
+        assertThatThrownBy(() -> foundResolver.resolveEndpoint(currentTarget.target(), null, "sess-null-rev", new CancelSource()))
+            .isInstanceOf(NullPointerException.class);
+
+        // 2-arg releaseEndpoint delegates to 3-arg with null revision and uses Found target's current revision
+        foundResolver.releaseEndpoint(currentTarget.target(), fullEndpoint);
+        assertThat(executions).hasSize(1);
+        assertThat(executions.getFirst().target().revision()).isEqualTo(currentTarget.revision());
+        assertThat(executions.getFirst().command().commandLine())
+            .contains("kill -TERM 51001")
+            .contains("/tmp/.opermand-vnc-rel01");
+
+        // 2-arg releaseEndpoint on Disabled target falls back to zero TargetRevision when targetRevision is null
+        RemoteManagedXvncEndpointResolver disabledResolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, id -> new TargetLookup.Disabled(id), classifier, settings
+        );
+        disabledResolver.releaseEndpoint(currentTarget.target(), fullEndpoint);
+        assertThat(executions).hasSize(2);
+        assertThat(executions.get(1).target().revision().hex()).isEqualTo("0".repeat(64));
+
+        // Unregistered target skips remote teardown cleanly without invoking RemoteExecutor
+        RemoteManagedXvncEndpointResolver unregisteredResolver = new RemoteManagedXvncEndpointResolver(
+            recordingExecutor, TargetLookup.NotRegistered::new, classifier, settings
+        );
+        unregisteredResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), fullEndpoint);
+        assertThat(executions).hasSize(2);
+
+        // Endpoint with neither valid process nor safe authDir returns immediately without remote teardown
+        DesktopSessionCoordinator.ManagedXvncEndpoint emptyEndpoint = new DesktopSessionCoordinator.ManagedXvncEndpoint(
+            5931, -1, -1L, io.github.jaeseongs95.opermand.app.remote.SecretValue.of("abc12345"), "/etc/passwd"
+        );
+        foundResolver.releaseEndpoint(currentTarget.target(), emptyEndpoint);
+        assertThat(executions).hasSize(2);
+
+        // RuntimeException from RemoteExecutor during teardown is caught and does not propagate
+        RemoteManagedXvncEndpointResolver failingTeardownResolver = new RemoteManagedXvncEndpointResolver(
+            (req, sink, ctrl) -> {
+                throw new IllegalStateException("ssh teardown transport lost");
+            },
+            id -> new TargetLookup.Found(currentTarget),
+            classifier,
+            settings
+        );
+        failingTeardownResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), fullEndpoint);
+    }
+
     private static ExecutionReport exitReport(int exitCode) {
         return new ExecutionReport(ExecutionOutcome.exited(exitCode, List.of()), timeline());
     }
