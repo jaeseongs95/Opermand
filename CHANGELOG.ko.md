@@ -8,6 +8,9 @@
 
 ## [미발행]
 
+### 버그 수정
+- **OAuth가 꺼져 있을 때의 MCP 공개 주소**: OAuth를 끄면(또는 MCP OAuth가 꺼진 혼합 상태면) MCP 포트가 `BRIDGE_OAUTH_PUBLIC_URL` 호스트로 온 모든 요청을 `403 ORIGIN_REJECTED`로 거부하던 문제를 고쳤습니다. v4.5.0부터 `/oauth` 탭에서 OAuth를 실행 중에 끌 수 있고 그 선택이 재시작 뒤에도 유지되므로, 한 번의 클릭으로 고정 토큰 클라이언트까지 원격 MCP 접속이 모두 끊겼습니다. 이제 공개 호스트는 모든 모드에서 허용됩니다. OAuth가 꺼져 있으면 문서대로 OAuth 엔드포인트는 `404`로 답하고, 고정 `BRIDGE_MCP_TOKEN`은 계속 동작합니다.
+
 ## [4.5.1] - 2026-12-12
 
 > `v4.5.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.1.ko.md](docs/releases/v4.5.1.ko.md)([English](docs/releases/v4.5.1.md))에서 확인할 수 있습니다.
