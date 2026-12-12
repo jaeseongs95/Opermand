@@ -104,6 +104,7 @@ fi
 %changelog
 * Sat Dec 12 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.1-1
 - Group the OAuth Admin Console page into tabs (On/off & addresses, Token policy, Clients, Connections, Signing keys) with direct /oauth?tab= links, and point the OAuth and environment documentation at the new tab names.
+- Accept static MCP tokens on any MCP host name again, and keep the public MCP address allowed while OAuth is off.
 
 * Sat Dec 12 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.0-1
 - Manage OAuth from the Admin Console: switch On, Paused and Off without a restart, change OAuth addresses while off, disconnect all connections with a reason, clear pending consents and remove unused DCR clients (V21 schema), and harden dynamic client registration with loopback-only redirects by default, consent binding and per-client pending-consent caps.

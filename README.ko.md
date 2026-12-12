@@ -144,7 +144,7 @@ Opermand는 원격 MCP 클라이언트를 위한 내장 OAuth 2.1 인가 서버(
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v4.5.1 릴리즈 노트](docs/releases/v4.5.1.ko.md) | 최신 4.5.1 관리자 콘솔 OAuth 화면 탭 구성과 탭 바로 열기 링크 ([English](docs/releases/v4.5.1.md)) |
+| [v4.5.1 릴리즈 노트](docs/releases/v4.5.1.ko.md) | 최신 4.5.1 어떤 MCP 호스트 이름에서도 동작하는 고정 토큰, OAuth를 꺼도 열려 있는 MCP 공개 주소, 관리자 콘솔 OAuth 화면 탭 구성 ([English](docs/releases/v4.5.1.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
 | [거버넌스](GOVERNANCE.ko.md) | 프로젝트 거버넌스 및 검증 경계 ([English](GOVERNANCE.md)) |
 | [기여 정책](CONTRIBUTING.ko.md) | 단독 저작권 기반 기여 정책 및 유지관리자 검증 명령 ([English](CONTRIBUTING.md)) |

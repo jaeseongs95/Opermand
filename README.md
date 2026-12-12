@@ -144,7 +144,7 @@ Opermand includes an optional built-in OAuth 2.1 authorization server for remote
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v4.5.1 Release Notes](docs/releases/v4.5.1.md) | Latest 4.5.1 OAuth Admin Console page grouped into tabs with direct tab links ([한국어](docs/releases/v4.5.1.ko.md)) |
+| [v4.5.1 Release Notes](docs/releases/v4.5.1.md) | Latest 4.5.1 static MCP tokens on any MCP host name, public MCP address while OAuth is off, and OAuth Admin Console page tabs ([한국어](docs/releases/v4.5.1.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
 | [Governance](GOVERNANCE.md) | Project governance and verification boundaries ([한국어](GOVERNANCE.ko.md)) |
 | [Contributing Policy](CONTRIBUTING.md) | Sole-copyright contribution policy and maintainer verification commands ([한국어](CONTRIBUTING.ko.md)) |
