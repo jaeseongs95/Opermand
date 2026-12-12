@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.5.0}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.5.1}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Sat Dec 12 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.1-1
+- Group the OAuth Admin Console page into tabs (On/off & addresses, Token policy, Clients, Connections, Signing keys) with direct /oauth?tab= links, and point the OAuth and environment documentation at the new tab names.
+
 * Sat Dec 12 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.0-1
 - Manage OAuth from the Admin Console: switch On, Paused and Off without a restart, change OAuth addresses while off, disconnect all connections with a reason, clear pending consents and remove unused DCR clients (V21 schema), and harden dynamic client registration with loopback-only redirects by default, consent binding and per-client pending-consent caps.
 

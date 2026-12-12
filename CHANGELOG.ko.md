@@ -8,8 +8,13 @@
 
 ## [미발행]
 
+## [4.5.1] - 2026-12-12
+
+> `v4.5.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.1.ko.md](docs/releases/v4.5.1.ko.md)([English](docs/releases/v4.5.1.md))에서 확인할 수 있습니다.
+
 ### 변경사항
 - **OAuth 관리 화면 탭 구성**: `/oauth` 화면의 항목을 설정·서버 화면과 같은 알약 탭(켜기·끄기와 주소, 토큰 정책, 클라이언트, 연결, 서명 키)으로 나눴습니다. 대기 중인 동의 요청과 관리자 OAuth 꺼짐 안내는 탭 위에 계속 보이고, 작업 후에도 보던 탭이 유지되며, `/oauth?tab=<이름>`으로 탭을 바로 열 수 있습니다.
+- **문서**: OAuth(OIDC·HTTPS) 안내와 환경변수 편집기 안내가 새 탭 이름과 `/oauth?tab=` 링크를 가리키도록 고쳤고, OAuth 안내에는 내부 설계 결정 번호를 더 이상 적지 않습니다.
 
 ## [4.5.0] - 2026-12-12
 
@@ -474,7 +479,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...develop
+[4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0
 [4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4

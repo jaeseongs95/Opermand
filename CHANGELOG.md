@@ -8,8 +8,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-12
+
+> Detailed EN/KO release notes for `v4.5.1` are available in [docs/releases/v4.5.1.md](docs/releases/v4.5.1.md) ([한국어](docs/releases/v4.5.1.ko.md)).
+
 ### Changed
 - **OAuth Admin Page Tabs**: The `/oauth` page now groups its sections into the same pill tabs as Settings and Servers: On/off & addresses, Token policy, Clients, Connections and Signing keys. A pending consent request and the admin-OAuth-off notice stay above the tabs, the open tab is kept after each action, and `/oauth?tab=<name>` opens a tab directly.
+- **Documentation**: The OAuth (OIDC & HTTPS) and environment editor guides now point to the tab names and `/oauth?tab=` links, and the OAuth guide no longer cites internal decision-record numbers.
 
 ## [4.5.0] - 2026-12-12
 
@@ -474,7 +479,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...develop
+[4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0
 [4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4
