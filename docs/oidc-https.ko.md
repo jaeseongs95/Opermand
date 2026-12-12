@@ -62,7 +62,7 @@ Opermand 포트(`39124` / `39125`)와 OAuth2 Proxy 루프백 포트(`4180`)는 �
 
 ## 런타임 동작 및 검증 경계
 
-- Caddy는 관리자 요청을 루프백 OAuth2 Proxy로 전달하고, 프록시는 검증된 ID 토큰을 `Authorization` 헤더로 Opermand에 전달합니다. MCP 트래픽은 별도로 `39124` 포트로 전달되며 `BRIDGE_MCP_TOKEN`이 계속 필요합니다.
+- Caddy는 관리자 요청을 루프백 OAuth2 Proxy로 전달하고, 프록시는 검증된 ID 토큰을 `Authorization` 헤더로 Opermand에 전달합니다. MCP 트래픽은 별도로 `39124` 포트로 전달되며 `BRIDGE_MCP_TOKEN`이 계속 필요합니다. 유효한 고정 MCP 토큰을 가진 요청은 프록시가 넘기는 `Host`와 관계없이 받고, 토큰이 없는 요청은 루프백, `BRIDGE_ADMIN_ORIGIN` 호스트, `BRIDGE_OAUTH_PUBLIC_URL` 호스트로 와야 하며 그렇지 않으면 `403 ORIGIN_REJECTED`를 받습니다.
 - 상태 변경 POST 요청의 엄격한 `Origin` 검사와 일회성 파일 다운로드 자격 검증은 그대로 유지됩니다.
 - 관리자 콘솔은 SSO로 자동 연결되며 정적 관리자 토큰 입력란을 숨깁니다. 로그아웃 시 `/oauth2/sign_out`으로 이동하므로 실제 IdP 세션 종료 동작을 통합 환경에서 확인하세요.
 - OIDC 인증 활성화만으로 명령·`sudo`·파일 자동승인 정책이 켜지지는 않습니다.

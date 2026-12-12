@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Fixed
+- **Static MCP Tokens on Any MCP Host Name**: Since v4.4.0 the MCP port refused requests whose `Host` was neither loopback, the `BRIDGE_ADMIN_ORIGIN` host nor (with OAuth on) the `BRIDGE_OAUTH_PUBLIC_URL` host with `403 ORIGIN_REJECTED`, before checking the token. A reverse proxy that forwards the public MCP name, as in the documented Caddy setup, therefore broke every static-token client after upgrading from v4.3.x without OAuth. A request that carries a valid `BRIDGE_MCP_TOKEN` or `BRIDGE_MCP_AGENT_TOKENS` value is now accepted on any host, as before v4.4.0. Requests without a token, with a wrong token or with an OAuth access token, and the unauthenticated `/health`, still need an allowed host.
 - **MCP Public Address While OAuth Is Off**: Turning OAuth off (or a Mixed setting with MCP OAuth off) no longer makes the MCP port refuse every request addressed to the `BRIDGE_OAUTH_PUBLIC_URL` host with `403 ORIGIN_REJECTED`. Since v4.5.0 the `/oauth` tab can switch OAuth off at runtime and the choice survives restarts, so one click cut off remote MCP clients, static-token clients included. The public host now stays allowed in every mode: the OAuth endpoints answer `404` while OAuth is off, as documented, and the static `BRIDGE_MCP_TOKEN` keeps working.
 
 ## [4.5.1] - 2026-12-12

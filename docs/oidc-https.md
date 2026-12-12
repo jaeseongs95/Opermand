@@ -62,7 +62,7 @@ Keep Opermand ports (`39124` / `39125`) and the OAuth2 Proxy loopback port (`418
 
 ## Runtime behavior and verification boundaries
 
-- Caddy forwards administrator requests to loopback OAuth2 Proxy, which forwards the verified ID token to Opermand in `Authorization`. MCP traffic forwards separately to port `39124` and still requires `BRIDGE_MCP_TOKEN`.
+- Caddy forwards administrator requests to loopback OAuth2 Proxy, which forwards the verified ID token to Opermand in `Authorization`. MCP traffic forwards separately to port `39124` and still requires `BRIDGE_MCP_TOKEN`. A request with a valid static MCP token is accepted whatever `Host` the proxy forwards; requests without one must arrive on loopback, the `BRIDGE_ADMIN_ORIGIN` host or the `BRIDGE_OAUTH_PUBLIC_URL` host, or they get `403 ORIGIN_REJECTED`.
 - Exact `Origin` checks on state-changing POST requests and single-use download credentials remain enforced.
 - The Admin Console connects automatically via SSO and hides the static administrator token input; signing out redirects to `/oauth2/sign_out`. Verify full IdP session termination in your real identity provider.
 - Enabling OIDC authentication does not enable command, `sudo`, or file auto-approval policies.
