@@ -259,11 +259,19 @@ class SshSpikeTest {
         assertThat(root.resolve("b.txt.tmp")).doesNotExist();
     }
 
+    /**
+     * The verifier the product uses ({@code ObservingKnownHosts}): MINA's {@code strict} flag off. With it on, MINA ignores a {@code known_hosts} file that its group may
+     * write, so under a umask of {@code 0002} the file MINA creates ({@code 664}) reads as empty and these tests would depend on the account that runs them.
+     */
+    private static DefaultKnownHostsServerKeyVerifier knownHostsVerifier(Path knownHosts) {
+        return new DefaultKnownHostsServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE, false, knownHosts);
+    }
+
     @Test
     void s07_theFirstHostKeyIsRecordedAndTheSameKeyIsAcceptedAgain() throws Exception {
         Path knownHosts = root.resolveSibling(root.getFileName() + "-known_hosts");
         client.stop();
-        client = startClient(new DefaultKnownHostsServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE, true, knownHosts));
+        client = startClient(knownHostsVerifier(knownHosts));
         assertThat(knownHosts).doesNotExist();
         try (ClientSession session = open(PASSWORD)) {
             assertThat(session.isOpen()).isTrue();
@@ -281,7 +289,7 @@ class SshSpikeTest {
     void s08_aChangedHostKeyIsRefusedAndTheRecordStaysAsItWas() throws Exception {
         Path knownHosts = root.resolveSibling(root.getFileName() + "-known_hosts-changed");
         client.stop();
-        client = startClient(new DefaultKnownHostsServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE, true, knownHosts));
+        client = startClient(knownHostsVerifier(knownHosts));
         int port = server.getPort();
         try (ClientSession session = open(PASSWORD)) {
             assertThat(session.isOpen()).isTrue();
