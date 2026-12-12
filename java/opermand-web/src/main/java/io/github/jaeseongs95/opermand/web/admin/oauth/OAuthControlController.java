@@ -1,0 +1,231 @@
+package io.github.jaeseongs95.opermand.web.admin.oauth;
+
+import java.util.Objects;
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ChangeResult;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlRefusedException;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlStatus;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthOperatingMode;
+import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
+import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+
+/**
+ * Admin API for the OAuth operating state, its addresses, and the emergency and capacity actions (ADR-0013, ADR-0014).
+ * Unlike the client, connection and key endpoints these work in every state, including OFF, because they are how
+ * the owner turns OAuth on. Every change requires step-up re-authentication and leaves an audit event.
+ */
+@RestController
+public final class OAuthControlController {
+
+    private static final int MAX_BODY_BYTES = 8_192;
+    private static final String CONTENT_TYPE_JSON = "application/json";
+    private static final String ERR_INVALID_INPUT = "INVALID_OPERATION_INPUT";
+    private static final String ERR_JSON_REQUIRED = "JSON_REQUIRED";
+    private static final String ERR_TOO_LARGE = "OPERATION_TOO_LARGE";
+    private static final String ERR_INVALID_JSON = "INVALID_JSON";
+
+    private static final String FIELD_MODE = "mode";
+    private static final String FIELD_PUBLIC_URL = "publicUrl";
+    private static final String FIELD_AUTHORIZATION_URL = "authorizationUrl";
+    private static final String FIELD_ADMIN_MCP_RESOURCE_URL = "adminMcpResourceUrl";
+    private static final String FIELD_REASON = "reason";
+    private static final int MAX_URL_LENGTH = 1000;
+
+    private final OAuthControlService controlService;
+    private final AdminRequestHelper helper;
+
+    public OAuthControlController(OAuthControlService controlService, AdminRequestHelper helper) {
+        this.controlService = Objects.requireNonNull(controlService, "controlService");
+        this.helper = Objects.requireNonNull(helper, "helper");
+    }
+
+    @GetMapping("/api/oauth/control")
+    public ControlView getControl(HttpServletRequest request, Authentication authentication) {
+        helper.requirePrincipal(authentication);
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
+        return toView(controlService.status());
+    }
+
+    @PutMapping("/api/oauth/control/mode")
+    public ChangeView changeMode(HttpServletRequest request, Authentication authentication) {
+        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
+        helper.requireStepUp(request, authentication);
+        JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_MODE), Set.of());
+        OAuthOperatingMode target = parseMode(body.get(FIELD_MODE));
+        try {
+            return toChangeView(controlService.changeMode(target, principal.ownerIdentity()));
+        } catch (ControlRefusedException e) {
+            throw refusal(e);
+        }
+    }
+
+    @PutMapping("/api/oauth/control/urls")
+    public ChangeView updateUrls(HttpServletRequest request, Authentication authentication) {
+        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
+        helper.requireStepUp(request, authentication);
+        JsonNode body = readValidatedJsonBody(
+            request,
+            Set.of(FIELD_PUBLIC_URL, FIELD_AUTHORIZATION_URL, FIELD_ADMIN_MCP_RESOURCE_URL),
+            Set.of()
+        );
+        String publicUrl = readUrl(body.get(FIELD_PUBLIC_URL));
+        String authorizationUrl = readUrl(body.get(FIELD_AUTHORIZATION_URL));
+        String resourceUrl = readUrl(body.get(FIELD_ADMIN_MCP_RESOURCE_URL));
+        try {
+            return toChangeView(controlService.updateUrls(publicUrl, authorizationUrl, resourceUrl, principal.ownerIdentity()));
+        } catch (ControlRefusedException e) {
+            throw refusal(e);
+        }
+    }
+
+    @PostMapping("/api/oauth/control/revoke-all")
+    public RevokeAllView revokeAll(HttpServletRequest request, Authentication authentication) {
+        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
+        helper.requireStepUp(request, authentication);
+        JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_REASON), Set.of());
+        JsonNode reasonNode = body.get(FIELD_REASON);
+        if (reasonNode == null || !reasonNode.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        try {
+            int revoked = controlService.revokeAllConnections(reasonNode.asString(""), principal.ownerIdentity());
+            return new RevokeAllView(revoked);
+        } catch (ControlRefusedException e) {
+            throw refusal(e);
+        }
+    }
+
+    @PostMapping("/api/oauth/control/pending-consents/clear")
+    public ClearPendingView clearPendingConsents(HttpServletRequest request, Authentication authentication) {
+        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
+        helper.requireStepUp(request, authentication);
+        return new ClearPendingView(controlService.clearPendingConsents(principal.ownerIdentity()));
+    }
+
+    @PostMapping("/api/oauth/control/dcr-clients/cleanup")
+    public DcrCleanupView cleanupUnusedDcrClients(HttpServletRequest request, Authentication authentication) {
+        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        helper.requireNoQueryString(request, ERR_INVALID_INPUT);
+        helper.requireStepUp(request, authentication);
+        return new DcrCleanupView(controlService.cleanupUnusedDcrClients(principal.ownerIdentity()));
+    }
+
+    private JsonNode readValidatedJsonBody(HttpServletRequest request, Set<String> requiredKeys, Set<String> optionalKeys) {
+        helper.requireContentTypeAndEncoding(request, CONTENT_TYPE_JSON, false, ERR_JSON_REQUIRED);
+        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, ERR_TOO_LARGE, ERR_INVALID_JSON);
+        helper.requireExactOrAllowedKeys(body, requiredKeys, optionalKeys, ERR_INVALID_INPUT);
+        return body;
+    }
+
+    private static OAuthOperatingMode parseMode(JsonNode node) {
+        if (node == null || !node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        return switch (node.asString("")) {
+            case "OFF" -> OAuthOperatingMode.OFF;
+            case "PAUSED" -> OAuthOperatingMode.PAUSED;
+            case "ON" -> OAuthOperatingMode.ON;
+            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        };
+    }
+
+    private static String readUrl(JsonNode node) {
+        if (node == null || !node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        String value = node.asString("").trim();
+        if (value.length() > MAX_URL_LENGTH) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_INVALID_URL");
+        }
+        return value;
+    }
+
+    static AdminApiException refusal(ControlRefusedException e) {
+        return switch (e.refusal()) {
+            case FORCED_OFF -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_FORCED_OFF");
+            case URLS_LOCKED -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_URLS_LOCKED");
+            case INVALID_URL -> new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_INVALID_URL");
+            case KEY_RING_UNAVAILABLE -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_KEY_RING_UNAVAILABLE");
+            case INVALID_REASON -> new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            case PERSIST_FAILED -> new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, "OAUTH_SETTINGS_NOT_SAVED");
+        };
+    }
+
+    private static ControlView toView(ControlStatus s) {
+        return new ControlView(
+            s.mode().name(),
+            s.forceOff(),
+            s.publicUrl(),
+            s.authorizationUrl(),
+            s.adminMcpResourceUrl(),
+            s.mode() == OAuthOperatingMode.OFF && !s.forceOff(),
+            s.keyDirectoryConfigured(),
+            s.persistenceAvailable(),
+            new CapacityView(
+                s.pendingConsents(),
+                s.pendingConsentLimit(),
+                s.pendingConsentPerClientLimit(),
+                s.dcrClients(),
+                s.dcrClientLimit(),
+                s.dcrEnabled(),
+                s.activeConnections()
+            )
+        );
+    }
+
+    private static ChangeView toChangeView(ChangeResult result) {
+        return new ChangeView(toView(result.status()), result.changed(), result.persisted());
+    }
+
+    public record CapacityView(
+        long pendingConsents,
+        int pendingConsentLimit,
+        int pendingConsentPerClientLimit,
+        long dcrClients,
+        int dcrClientLimit,
+        boolean dcrEnabled,
+        long activeConnections
+    ) {
+    }
+
+    public record ControlView(
+        String mode,
+        boolean forceOff,
+        String publicUrl,
+        String authorizationUrl,
+        String adminMcpResourceUrl,
+        boolean urlsEditable,
+        boolean keyDirectoryConfigured,
+        boolean persistenceAvailable,
+        CapacityView capacity
+    ) {
+    }
+
+    public record ChangeView(ControlView control, boolean changed, boolean persistedToEnv) {
+    }
+
+    public record RevokeAllView(int revokedConnections) {
+    }
+
+    public record ClearPendingView(int clearedConsents) {
+    }
+
+    public record DcrCleanupView(int revokedClients) {
+    }
+}

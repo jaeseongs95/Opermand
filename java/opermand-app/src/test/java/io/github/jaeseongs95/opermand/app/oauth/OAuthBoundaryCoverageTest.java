@@ -1119,6 +1119,8 @@ class OAuthBoundaryCoverageTest {
         @Override public Optional<ClientRow> findClient(OAuthClientId clientId) { return Optional.ofNullable(clients.get(clientId)); }
         @Override public long countActiveDcrClients() { return 0; }
         @Override public void insertClient(ClientRow row) { clients.put(row.clientId(), row); }
+        @Override public int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
+        @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) { return 0; }
         @Override public int updateManualClient(OAuthClientId clientId, String clientName, List<String> redirectUris) {
             ClientRow existing = clients.get(clientId);
             if (existing == null || existing.revokedAt() != null) return 0;

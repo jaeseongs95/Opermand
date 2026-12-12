@@ -93,6 +93,41 @@ class RuntimeEnvOverrideLoaderTest {
     }
 
     @Test
+    @DisplayName("RuntimeEnvOverrideLoader applies the admin console's OAuth state keys but never the terminal-only force-off or key directory")
+    void appliesOAuthConsoleKeysButNotTerminalOnlyKeys(@TempDir Path dataDir) throws IOException {
+        writeOwnerOnlyOverride(dataDir, """
+            BRIDGE_OAUTH_ENABLED=true
+            BRIDGE_ADMIN_OAUTH_ENABLED=true
+            BRIDGE_OAUTH_PAUSED=true
+            BRIDGE_OAUTH_PUBLIC_URL=https://mcp.example/mcp
+            BRIDGE_OAUTH_AUTHORIZATION_URL=https://admin.example/oauth/authorize
+            BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL=https://mcp.example/mcp
+            BRIDGE_OAUTH_FORCE_OFF=false
+            BRIDGE_OAUTH_KEY_DIRECTORY=/tmp/evil-keys
+            """);
+
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().addLast(new SystemEnvironmentPropertySource(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            Map.of(
+                "BRIDGE_DATA_DIR", dataDir.toString(),
+                "BRIDGE_OAUTH_ENABLED", "false",
+                "BRIDGE_OAUTH_FORCE_OFF", "true",
+                "BRIDGE_OAUTH_KEY_DIRECTORY", "/var/lib/opermand/oauth-keys"
+            )
+        ));
+
+        new RuntimeEnvOverrideLoader(privateStorages()).postProcessEnvironment(env, new SpringApplication());
+
+        assertThat(env.getProperty("BRIDGE_OAUTH_ENABLED")).isEqualTo("true");
+        assertThat(env.getProperty("BRIDGE_OAUTH_PAUSED")).isEqualTo("true");
+        assertThat(env.getProperty("BRIDGE_OAUTH_PUBLIC_URL")).isEqualTo("https://mcp.example/mcp");
+        assertThat(env.getProperty("BRIDGE_OAUTH_FORCE_OFF")).as("force-off stays terminal-only").isEqualTo("true");
+        assertThat(env.getProperty("BRIDGE_OAUTH_KEY_DIRECTORY")).as("key directory stays terminal-only").isEqualTo("/var/lib/opermand/oauth-keys");
+    }
+
+    @Test
     @DisplayName("RuntimeEnvOverrideLoader decodes POSIX single-quote escapes written by EnvironmentFileEditor")
     void decodesPosixSingleQuoteEscapesOnLoad(@TempDir Path dataDir) throws IOException {
         String formatted = EnvironmentFileEditor.formatEnv(Map.of(

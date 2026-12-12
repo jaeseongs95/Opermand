@@ -147,7 +147,7 @@ public final class OAuthTokenService {
 
     public DcrResult registerDcrClient(String clientName, List<String> redirectUris, String tokenEndpointAuthMethod) {
         OAuthRuntimePolicy policy = policyHolder.current();
-        if (!settings.mcpOAuthEnabled() || !policy.dcrEnabled()) {
+        if (!settings.mcpOAuthEnabled() || !policy.dcrEnabled() || settings.paused()) {
             return new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
         }
         String authMethodWire = isBlank(tokenEndpointAuthMethod)
@@ -226,6 +226,9 @@ public final class OAuthTokenService {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
         if (OAuthProtocolConstants.GRANT_TYPE_AUTHORIZATION_CODE.equals(req.grantType())) {
+            if (settings.paused()) {
+                return new TokenExchangeResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+            }
             return exchangeAuthorizationCode(req);
         }
         if (OAuthProtocolConstants.GRANT_TYPE_REFRESH_TOKEN.equals(req.grantType())) {

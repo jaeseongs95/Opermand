@@ -81,6 +81,9 @@ public interface OAuthRepository {
     /** CAS 1 (deny): atomically consume browser handoff without issuing a code. */
     int consumeHandoffDenied(String handoffHash, Instant now, String deniedBy);
 
+    /** Consumes every live pending consent as denied (ADR-0013 8, "clear pending consents"). */
+    int denyAllPendingHandoffs(Instant now, String deniedBy);
+
     /** CAS 2: atomically consume authorization code and bind it to the created token family (affectedRows == 1). */
     int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId familyId);
 
@@ -99,6 +102,9 @@ public interface OAuthRepository {
     int revokeTokenFamily(OAuthFamilyId familyId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason);
 
     int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason);
+
+    /** Revokes every token family that is not revoked yet (ADR-0013 7, "disconnect everything"). */
+    int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason);
 
     void insertRefreshToken(RefreshTokenRow row);
 

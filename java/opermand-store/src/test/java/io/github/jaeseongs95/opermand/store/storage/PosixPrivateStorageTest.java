@@ -115,23 +115,20 @@ class PosixPrivateStorageTest {
     }
 
     @Test
-    @DisplayName("a folder with wide rights that cannot be removed again (its parent is not writable) is named in the message and stays; nothing is claimed to be removed that was not")
+    @DisplayName("a folder with wide rights that cannot be removed again (something was put in it) is named in the message and stays; nothing is claimed to be removed that was not")
     void aWideFolderThatCannotBeRemovedIsNamed() throws IOException {
-        Path parent = Files.createDirectory(directory.resolve("parent"));
-        Path child = parent.resolve("child");
-        // The read-back is the test's value (wide rights); it also takes the write right of the parent away, so that the removal that follows fails (an account that is not root).
+        Path child = directory.resolve("child");
+        // The read-back is the test's value (wide rights); it also puts a file in the new folder, so that the removal that follows fails.
+        // A folder that is not empty cannot be removed by any account, root included; taking the parent's write right away would not stop root.
         PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> {
-            Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("r-x------"));
+            Files.createFile(child.resolve("kept"));
             return WIDE;
         });
-        try {
-            assertThatThrownBy(() -> ignoringModes.createFolder(child)).isInstanceOfSatisfying(UnsafeStorageException.class,
-                e -> assertThat(e).hasMessageContaining("ignored the mode").hasMessageContaining(child.toString()).hasMessageContaining("could not be removed again"));
 
-            assertThat(child).as("the folder that could not be removed stays").isDirectory();
-        } finally {
-            Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx------"));
-        }
+        assertThatThrownBy(() -> ignoringModes.createFolder(child)).isInstanceOfSatisfying(UnsafeStorageException.class,
+            e -> assertThat(e).hasMessageContaining("ignored the mode").hasMessageContaining(child.toString()).hasMessageContaining("could not be removed again"));
+
+        assertThat(child).as("the folder that could not be removed stays").isDirectory();
     }
 
     @Test

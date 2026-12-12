@@ -41,6 +41,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
 public final class OAuthConsentService {
 
     public static final int MAX_PENDING_HANDOFFS = 256;
+    static final String PAUSED_MESSAGE = "OAuth authorization is paused";
     public static final int MAX_PENDING_HANDOFFS_PER_CLIENT = 16;
     private static final Logger LOG = LoggerFactory.getLogger(OAuthConsentService.class);
     private static final int MAX_STATE_LENGTH = 1000;
@@ -141,6 +142,9 @@ public final class OAuthConsentService {
     private HandoffResult.Rejected validateAuthorizeParams(AuthorizeRequest req) {
         if (!settings.adminOAuthEnabled()) {
             return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, "Admin OAuth is disabled");
+        }
+        if (settings.paused()) {
+            return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, PAUSED_MESSAGE);
         }
         if (!OAuthProtocolConstants.RESPONSE_TYPE_CODE.equals(req.responseType())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "response_type must be code");
@@ -325,6 +329,9 @@ public final class OAuthConsentService {
         }
         if (expectedConsentId == null || expectedConsentId.isBlank()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Missing consent id");
+        }
+        if (approve && settings.paused()) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, PAUSED_MESSAGE);
         }
         String handoffHash = OAuthTokens.sha256Hex(rawHandoffCookie);
         OAuthRuntimePolicy policy = policyHolder.current();
