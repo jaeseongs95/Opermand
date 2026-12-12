@@ -29,3 +29,12 @@ cd java
 cd java
 ./gradlew --no-daemon :opermand-server:uiPlaywrightTest
 ```
+
+## 의존성 검증 메타데이터
+
+`java/gradle/verification-metadata.xml`은 서명을 검증하고, 빌드 플러그인 클래스패스의 모든 산출물에는 sha256 체크섬도 고정합니다. Gradle은 온라인 빌드마다 플러그인 클래스패스의 서명 파일을 다시 확인하는데, 그 요청이 하나라도 실패하면(예: Maven Central의 HTTP 429) 체크섬으로 산출물을 검증해 설정 단계에서 빌드가 멈추지 않게 합니다. Gradle 플러그인을 추가하거나 올릴 때, 또는 플러그인이 새 의존성을 가져올 때는 체크섬을 갱신하고, 커밋 전에 새 값마다 저장소가 공개한 해시와 같은지 확인합니다.
+
+```bash
+cd java
+./gradlew --no-daemon --write-verification-metadata sha256 help
+```
