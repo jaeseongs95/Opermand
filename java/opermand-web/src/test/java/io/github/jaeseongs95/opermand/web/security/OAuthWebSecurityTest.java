@@ -43,6 +43,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.AccessToke
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.AccessTokenSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyRingSnapshot;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthOperatingMode;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRepository;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
@@ -373,6 +374,65 @@ class OAuthWebSecurityTest {
         }
         assertThat(lastStatus).isEqualTo(429);
         assertThat(lastRes.getHeader("Retry-After")).isNotBlank();
+    }
+
+    @Test
+    void publicAddressStaysReachableWhenOAuthIsSwitchedOffAtRuntime() throws Exception {
+        WebSecuritySettings webSettings = defaultWebSettings();
+        OAuthServerSettings oauth = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(
+                true, true, false,
+                "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp"
+            ),
+            null,
+            false
+        );
+        OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
+        McpSecurityConfiguration cfg = new McpSecurityConfiguration();
+        SecurityFilterChain oauthChain = cfg.oauthEndpointsSecurityFilterChain(webSettings, providerOf(oauth), providerOf(policyHolder));
+        SecurityFilterChain mcpChain = cfg.mcpSecurityFilterChain(
+            webSettings,
+            providerOf(FIXED_CLOCK),
+            providerOf(oauth),
+            providerOf((OAuthBearerAuthenticator) null)
+        );
+
+        for (OAuthOperatingMode mode : List.of(OAuthOperatingMode.OFF, OAuthOperatingMode.PAUSED, OAuthOperatingMode.ON)) {
+            oauth.publish(oauth.snapshot().withMode(mode));
+
+            MockHttpServletRequest metadata = new MockHttpServletRequest("GET", "/.well-known/oauth-authorization-server");
+            metadata.setServletPath("/.well-known/oauth-authorization-server");
+            metadata.addHeader("Host", "mcp.example");
+            MockHttpServletResponse metadataRes = new MockHttpServletResponse();
+            runChain(oauthChain, metadata, metadataRes);
+            assertThat(metadataRes.getStatus()).as("metadata in %s", mode).isEqualTo(mode == OAuthOperatingMode.OFF ? 404 : 200);
+
+            MockHttpServletRequest staticToken = new MockHttpServletRequest("POST", "/mcp");
+            staticToken.setServletPath("/mcp");
+            staticToken.addHeader("Host", "mcp.example");
+            staticToken.addHeader("Authorization", "Bearer mcp-secret-token-012345");
+            MockHttpServletResponse staticRes = new MockHttpServletResponse();
+            runChain(mcpChain, staticToken, staticRes);
+            assertThat(staticRes.getStatus()).as("static token in %s", mode).isEqualTo(200);
+        }
+
+        // On a host that is neither the admin origin nor the public address, only static-token calls get through.
+        oauth.publish(oauth.snapshot().withMode(OAuthOperatingMode.OFF));
+        MockHttpServletRequest otherHostMetadata = new MockHttpServletRequest("GET", "/.well-known/oauth-authorization-server");
+        otherHostMetadata.setServletPath("/.well-known/oauth-authorization-server");
+        otherHostMetadata.addHeader("Host", "untrusted.example");
+        MockHttpServletResponse otherMetadataRes = new MockHttpServletResponse();
+        runChain(oauthChain, otherHostMetadata, otherMetadataRes);
+        assertThat(otherMetadataRes.getStatus()).isEqualTo(403);
+        assertThat(otherMetadataRes.getContentAsString()).contains("ORIGIN_REJECTED");
+
+        MockHttpServletRequest otherHost = new MockHttpServletRequest("POST", "/mcp");
+        otherHost.setServletPath("/mcp");
+        otherHost.addHeader("Host", "untrusted.example");
+        otherHost.addHeader("Authorization", "Bearer mcp-secret-token-012345");
+        MockHttpServletResponse otherRes = new MockHttpServletResponse();
+        runChain(mcpChain, otherHost, otherRes);
+        assertThat(otherRes.getStatus()).isEqualTo(200);
     }
 
     @Test

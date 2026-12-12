@@ -134,6 +134,47 @@ class McpSecurityConfigurationTest {
     }
 
     @Test
+    @DisplayName("accepts a valid static MCP token on any Host or Origin, as before the allowlist, and refuses wrong or missing tokens there")
+    void staticTokenCallersKeepWorkingOnOtherHosts() throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+
+        MockHttpServletRequest proxied = new MockHttpServletRequest("POST", "/mcp");
+        proxied.setServletPath("/mcp");
+        proxied.addHeader(HttpHeaders.HOST, "mcp.public.test");
+        proxied.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockFilterChain proxiedChain = new MockFilterChain();
+        filter.doFilter(proxied, new MockHttpServletResponse(), proxiedChain);
+        assertThat(proxiedChain.getRequest()).isNotNull();
+
+        MockHttpServletRequest browserClient = new MockHttpServletRequest("POST", "/mcp");
+        browserClient.setServletPath("/mcp");
+        browserClient.addHeader(HttpHeaders.HOST, "mcp.public.test");
+        browserClient.addHeader(HttpHeaders.ORIGIN, "https://inspector.example");
+        browserClient.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockFilterChain browserChain = new MockFilterChain();
+        filter.doFilter(browserClient, new MockHttpServletResponse(), browserChain);
+        assertThat(browserChain.getRequest()).isNotNull();
+
+        MockHttpServletRequest wrongToken = new MockHttpServletRequest("POST", "/mcp");
+        wrongToken.setServletPath("/mcp");
+        wrongToken.addHeader(HttpHeaders.HOST, "mcp.public.test");
+        wrongToken.addHeader(HttpHeaders.AUTHORIZATION, "Bearer wrong-token-0000000000");
+        MockHttpServletResponse wrongResp = new MockHttpServletResponse();
+        MockFilterChain wrongChain = new MockFilterChain();
+        filter.doFilter(wrongToken, wrongResp, wrongChain);
+        assertThat(wrongChain.getRequest()).isNull();
+        assertThat(wrongResp.getStatus()).isEqualTo(403);
+        assertThat(wrongResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest health = new MockHttpServletRequest("GET", "/health");
+        health.setServletPath("/health");
+        health.addHeader(HttpHeaders.HOST, "mcp.public.test");
+        MockHttpServletResponse healthResp = new MockHttpServletResponse();
+        filter.doFilter(health, healthResp, new MockFilterChain());
+        assertThat(healthResp.getStatus()).isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("fails closed when configured adminOrigin has invalid URI syntax or no host component")
     void failsClosedOnInvalidOrHostlessAdminOrigin() throws Exception {
         Filter malformedOriginFilter = mcpFilter("https://bad host/path");

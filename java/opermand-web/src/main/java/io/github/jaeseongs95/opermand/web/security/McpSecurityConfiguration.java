@@ -188,7 +188,10 @@ public class McpSecurityConfiguration {
         if (configuredOrigin != null && !configuredOrigin.isEmpty() && hostMatchesUri(host, configuredOrigin)) {
             return true;
         }
-        if (oauthSettings != null && oauthSettings.mcpOAuthEnabled() && oauthSettings.publicUrl() != null && !oauthSettings.publicUrl().isEmpty()) {
+        // The public MCP address is an operator-declared name of this server, so it stays allowed in every OAuth mode.
+        // Gating it on the OAuth switch made OFF refuse the whole address, static-token clients included, instead of
+        // answering 404 on the OAuth endpoints only.
+        if (oauthSettings != null && oauthSettings.publicUrl() != null && !oauthSettings.publicUrl().isEmpty()) {
             return hostMatchesUri(host, oauthSettings.publicUrl());
         }
         return false;
@@ -356,16 +359,22 @@ public class McpSecurityConfiguration {
             throws ServletException, IOException {
             response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
             response.setHeader("X-Content-Type-Options", "nosniff");
-            if (!isAllowedHostAndOrigin(request, settings, oauthSettings)) {
+            String presented = extractBearerToken(request);
+            // Static BRIDGE_MCP_TOKEN / BRIDGE_MCP_AGENT_TOKENS callers were accepted on any Host before the
+            // Host/Origin allowlist existed, and a reverse proxy usually forwards the public MCP name as Host. A
+            // browser never attaches a bearer token by itself, so the allowlist (a DNS-rebinding and cross-site
+            // guard) adds nothing for them. Requests from other hosts must therefore carry a static token; anything
+            // else (no token, OAuth access tokens, /health) stays behind the allowlist.
+            boolean hostAllowed = isAllowedHostAndOrigin(request, settings, oauthSettings);
+            if (!hostAllowed && presented == null) {
                 sendOriginRejected(response);
                 return;
             }
-            if ("GET".equalsIgnoreCase(request.getMethod()) && "/health".equals(request.getServletPath())) {
+            if (hostAllowed && "GET".equalsIgnoreCase(request.getMethod()) && "/health".equals(request.getServletPath())) {
                 filterChain.doFilter(request, response);
                 return;
             }
             boolean oauthActive = oauthSettings.mcpOAuthEnabled() && oauthAuthenticator != null;
-            String presented = extractBearerToken(request);
             if (presented == null && oauthActive) {
                 sendBareUnauthorized(response, discoveryChallenge(null, null));
                 return;
@@ -382,6 +391,15 @@ public class McpSecurityConfiguration {
             Optional<OwnerId> caller = presented == null
                 ? Optional.empty()
                 : settings.authenticateMcpCaller(presented);
+            if (caller.isEmpty() && !hostAllowed) {
+                long delay = throttle.recordFailure(throttleKey);
+                if (delay > 0) {
+                    sendBareThrottled(response, delay);
+                } else {
+                    sendOriginRejected(response);
+                }
+                return;
+            }
             if (caller.isEmpty() && presented != null && oauthActive) {
                 AuthResult oauthResult = oauthAuthenticator.authenticate(presented);
                 switch (oauthResult) {
