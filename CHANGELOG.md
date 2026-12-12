@@ -8,22 +8,31 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-12
+
+> Detailed EN/KO release notes for `v4.5.1` are available in [docs/releases/v4.5.1.md](docs/releases/v4.5.1.md) ([한국어](docs/releases/v4.5.1.ko.md)).
+
+### Changed
+- **OAuth Admin Page Tabs**: The `/oauth` page now groups its sections into the same pill tabs as Settings and Servers: On/off & addresses, Token policy, Clients, Connections and Signing keys. A pending consent request and the admin-OAuth-off notice stay above the tabs, the open tab is kept after each action, and `/oauth?tab=<name>` opens a tab directly.
+- **Documentation**: The OAuth (OIDC & HTTPS) and environment editor guides now point to the tab names and `/oauth?tab=` links, and the OAuth guide no longer cites internal decision-record numbers.
+
 ## [4.5.0] - 2026-12-12
 
 > Detailed EN/KO release notes for `v4.5.0` are available in [docs/releases/v4.5.0.md](docs/releases/v4.5.0.md) ([한국어](docs/releases/v4.5.0.ko.md)).
 
-### Added
-- **OAuth On/Pause/Off and Address Management in the Admin Console (ADR-0013, `V21`)**: The `/oauth` tab now has an OAuth on/off card that switches between On, Paused and Off without a restart, edits the three OAuth addresses while OAuth is off, shows pending-consent and DCR-client capacity, and offers Clear pending consents, Remove unused clients and Disconnect all (with a required reason). Every action requires step-up re-authentication and leaves an audit event (`oauth-state-changed`, `oauth-pending-consents-cleared`, `oauth-unused-dcr-cleaned`, `oauth-all-grants-revoked`); the card works even while OAuth is off. New keys: `BRIDGE_OAUTH_PAUSED` (written by the console) and the terminal-only `BRIDGE_OAUTH_FORCE_OFF`.
+### Upgrading & Breaking Changes
+- `BRIDGE_OAUTH_ENABLED`, `BRIDGE_ADMIN_OAUTH_ENABLED` and the three OAuth addresses are now written to the managed override file when changed from the `/oauth` tab, and that file overrides the values in `opermand.env`. Set `BRIDGE_OAUTH_FORCE_OFF=true` in `opermand.env` to keep OAuth off regardless.
+- Existing DCR clients that redirect to a non-loopback `https` host stop receiving new authorizations until that host is added to `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (Settings · ENV or the `/oauth` policy form). Issued tokens keep working.
 
 ### Security
-- **Dynamic Client Registration Hardening (ADR-0014)**: Restricted DCR clients to loopback redirect URIs unless the exact `https` host is listed in the new runtime key `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (checked at registration, authorization and approval), limited DCR `client_name` to 64 characters without control, format or bidirectional characters, bound each consent decision to the `consentId` the owner was shown (`409 OAUTH_CONSENT_CHANGED` otherwise, nothing consumed), capped pending consents at 16 per client under a process lock alongside an atomic DCR client cap, and revoked DCR clients that never completed an approval 24 hours after registration. The consent card now labels DCR names as unverified, shows the redirect host prominently and names it on the approve button.
+- **Dynamic Client Registration Hardening**: Restricted DCR clients to loopback redirect URIs unless the exact `https` host is listed in the new runtime key `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (checked at registration, authorization and approval), limited DCR `client_name` to 64 characters without control, format or bidirectional characters, bound each consent decision to the `consentId` the owner was shown (`409 OAUTH_CONSENT_CHANGED` otherwise, nothing consumed), capped pending consents at 16 per client under a process lock alongside an atomic DCR client cap, and revoked DCR clients that never completed an approval 24 hours after registration. The consent card now labels DCR names as unverified, shows the redirect host prominently and names it on the approve button.
+
+### Added
+- **OAuth On/Pause/Off and Address Management in the Admin Console (`V21`)**: The `/oauth` tab now has an OAuth on/off card that switches between On, Paused and Off without a restart, edits the three OAuth addresses while OAuth is off, shows pending-consent and DCR-client capacity, and offers Clear pending consents, Remove unused clients and Disconnect all (with a required reason). Every action requires step-up re-authentication and leaves an audit event (`oauth-state-changed`, `oauth-pending-consents-cleared`, `oauth-unused-dcr-cleaned`, `oauth-all-grants-revoked`); the card works even while OAuth is off. New keys: `BRIDGE_OAUTH_PAUSED` (written by the console) and the terminal-only `BRIDGE_OAUTH_FORCE_OFF`.
 
 ### Changed
 - A DCR client whose consent was denied or cleared, but that never received an authorization code, now counts as unused for the 24-hour cleanup.
-
-### Migration
-- `BRIDGE_OAUTH_ENABLED`, `BRIDGE_ADMIN_OAUTH_ENABLED` and the three OAuth addresses are now written to the managed override file when changed from the `/oauth` tab, and that file overrides the values in `opermand.env`. Set `BRIDGE_OAUTH_FORCE_OFF=true` in `opermand.env` to keep OAuth off regardless.
-- Existing DCR clients that redirect to a non-loopback `https` host stop receiving new authorizations until that host is added to `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (Settings · ENV or the `/oauth` policy form). Issued tokens keep working.
+- **Dependency Verification**: Pinned a sha256 checksum next to the PGP signature of every dependency the build resolves, so builds stay verifiable when a signature file cannot be downloaded.
 
 ## [4.4.0] - 2026-12-11
 
@@ -470,7 +479,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...develop
+[4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0
 [4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4

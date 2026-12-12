@@ -1050,7 +1050,7 @@ class AdminUiPlaywrightTest {
             return refresh -> {
                 boolean updated = recorder.calls() > 0;
                 return new ReleaseCheckPort.ReleaseStatusView(
-                    updated ? "4.6.0" : "4.5.0",
+                    updated ? "4.6.0" : "4.5.1",
                     "4.6.0",
                     !updated,
                     updated ? ReleaseCheckStatus.UP_TO_DATE : ReleaseCheckStatus.UPDATE_AVAILABLE,
@@ -1075,7 +1075,7 @@ class AdminUiPlaywrightTest {
                 @Override
                 public SelfUpdateResult triggerUpdate(String expectedTag) {
                     recorder.recordCall();
-                    return new SelfUpdateResult("RESTARTING", "4.5.0", "4.6.0", "Update staged cleanly", true);
+                    return new SelfUpdateResult("RESTARTING", "4.5.1", "4.6.0", "Update staged cleanly", true);
                 }
             };
         }

@@ -645,7 +645,8 @@ async function fetchAdminSections(ctx, policy, reqSignal) {
   if (!policy.adminOAuthEnabled) {
     return {
       consentCard: null,
-      sections: [el('section', { className: 'card', 'data-oauth-section': 'disabled' }, alertBox('info', t('oauthDisabledNotice')))],
+      disabledCard: el('section', { className: 'card', 'data-oauth-section': 'disabled' }, alertBox('info', t('oauthDisabledNotice'))),
+      sections: [],
     };
   }
   const [consent, clientsRes, connectionsRes, keysRes] = await Promise.all([
@@ -660,21 +661,95 @@ async function fetchAdminSections(ctx, policy, reqSignal) {
   return {
     consentCard,
     sections: [
-      buildClientsCard(ctx, clientsRes?.clients || []),
-      buildConnectionsCard(ctx, connectionsRes?.connections || []),
-      buildKeysCard(ctx, keysRes?.keys || []),
+      { key: 'clients', label: t('oauthTabClients'), panel: buildClientsCard(ctx, clientsRes?.clients || []) },
+      { key: 'connections', label: t('oauthTabConnections'), panel: buildConnectionsCard(ctx, connectionsRes?.connections || []) },
+      { key: 'keys', label: t('oauthTabKeys'), panel: buildKeysCard(ctx, keysRes?.keys || []) },
     ],
   };
+}
+
+const OAUTH_TAB_KEYS = ['control', 'policy', 'clients', 'connections', 'keys'];
+
+function normalizeOAuthTab(value) {
+  return OAUTH_TAB_KEYS.includes(value) ? value : null;
+}
+
+function buildOAuthTabs(ctx, tabSpecs) {
+  const validTabs = new Set(tabSpecs.map(spec => spec.key));
+  if (!validTabs.has(ctx.activeTab)) {
+    ctx.activeTab = tabSpecs[0].key;
+  }
+  const tabButtons = new Map();
+
+  function selectTab(nextKey, { focusTab = false } = {}) {
+    ctx.activeTab = nextKey;
+    for (const spec of tabSpecs) {
+      const selected = spec.key === nextKey;
+      const btn = tabButtons.get(spec.key);
+      if (btn) {
+        btn.setAttribute('aria-selected', String(selected));
+        btn.tabIndex = selected ? 0 : -1;
+        if (selected && focusTab) {
+          btn.focus();
+        }
+      }
+      spec.panel.hidden = !selected;
+    }
+  }
+
+  for (const spec of tabSpecs) {
+    spec.panel.setAttribute('role', 'tabpanel');
+    spec.panel.setAttribute('id', `oauth-panel-${spec.key}`);
+    spec.panel.setAttribute('aria-labelledby', `oauth-tab-${spec.key}`);
+  }
+
+  const tablist = el('div', {
+    className: 'servers-tablist',
+    role: 'tablist',
+    'aria-label': t('oauthTitle'),
+  }, ...tabSpecs.map((spec, idx) => {
+    const btn = el('button', {
+      type: 'button',
+      role: 'tab',
+      className: 'tab-btn',
+      id: `oauth-tab-${spec.key}`,
+      'aria-controls': `oauth-panel-${spec.key}`,
+      textContent: spec.label,
+      onClick: () => selectTab(spec.key),
+      onKeydown: ev => {
+        let nextIdx = null;
+        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
+        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
+        else if (ev.key === 'Home') nextIdx = 0;
+        else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
+        if (nextIdx !== null) {
+          ev.preventDefault();
+          selectTab(tabSpecs[nextIdx].key, { focusTab: true });
+        }
+      },
+    });
+    tabButtons.set(spec.key, btn);
+    return btn;
+  }));
+
+  selectTab(ctx.activeTab);
+  return tablist;
 }
 
 function assembleOrderedSections(ctx, policy, control, fetched) {
   const statusCard = buildStatusAndPolicyCard(ctx, policy);
   statusCard.setAttribute?.('data-oauth-section', 'status');
-  const head = control ? [buildControlCard(ctx, control), statusCard] : [statusCard];
-  if (fetched.consentCard) {
-    return [fetched.consentCard, ...head, ...fetched.sections];
+  const tabSpecs = [];
+  if (control) {
+    tabSpecs.push({ key: 'control', label: t('oauthTabControl'), panel: buildControlCard(ctx, control) });
   }
-  return [...head, ...fetched.sections];
+  tabSpecs.push({ key: 'policy', label: t('oauthTabPolicy'), panel: statusCard });
+  tabSpecs.push(...fetched.sections);
+  const tablist = buildOAuthTabs(ctx, tabSpecs);
+  // A pending consent request and the "admin OAuth is off" notice stay above
+  // the tabs so they are visible whichever tab is open.
+  const above = [fetched.consentCard, fetched.disabledCard].filter(Boolean);
+  return [...above, tablist, ...tabSpecs.map(spec => spec.panel)];
 }
 
 async function loadOAuthViewData(ctx, routeSignal) {
@@ -708,7 +783,14 @@ async function loadOAuthViewData(ctx, routeSignal) {
 
 export async function renderOAuthView(
   root,
-  { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null } = {}
+  {
+    registerCleanup,
+    isStale = () => false,
+    signal = undefined,
+    session = null,
+    onSessionUpdated = null,
+    initialTab = null,
+  } = {}
 ) {
   const feedbackSlot = el('div', { 'aria-live': 'polite' });
   const contentSlot = el('div', {}, createLoadingState());
@@ -720,6 +802,7 @@ export async function renderOAuthView(
     onSessionUpdated,
     loadAbort: null,
     pendingCreatedSecret: null,
+    activeTab: normalizeOAuthTab(initialTab) || 'control',
     loadAll: null,
   };
   ctx.loadAll = () => loadOAuthViewData(ctx, signal);

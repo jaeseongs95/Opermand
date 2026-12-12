@@ -397,8 +397,8 @@ class ServerCoreCoverageTest {
         )).containsExactly("--bridge.data.dir=/x");
 
         // 2. Version fallback and trimming
-        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.0");
-        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.0");
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.1");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.1");
         assertThat(PortalServerApplication.resolveVersion(" 5.2.0 ")).isEqualTo("5.2.0");
 
         // 3. resolveFailureDataDir: default 1-arg overload, null baseEnvironment, non-ConfigurableEnvironment,

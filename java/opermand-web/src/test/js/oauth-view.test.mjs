@@ -563,7 +563,10 @@ test('renderOAuthView places consent card before status card when pending, and s
       await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false });
       const contentSlot = root.children[1];
       return {
-        sectionOrder: contentSlot.children.map((c) => c.getAttribute('data-oauth-section')),
+        sectionOrder: contentSlot.children
+          .map((c) => c.getAttribute('data-oauth-section'))
+          .filter((section) => section !== null),
+        tablistIndex: contentSlot.children.findIndex((c) => c.getAttribute('role') === 'tablist'),
         hasConsentKv: Boolean(contentSlot.querySelector('section[data-oauth-section="consent"]')?.querySelector('dl.kv-list')),
         hasStatusCard: Boolean(contentSlot.querySelector('section[data-oauth-section="status"]')),
       };
@@ -576,12 +579,14 @@ test('renderOAuthView places consent card before status card when pending, and s
   assert.equal(withConsent.sectionOrder[0], 'consent');
   assert.equal(withConsent.sectionOrder[1], 'control');
   assert.equal(withConsent.sectionOrder[2], 'status');
+  assert.equal(withConsent.tablistIndex, 1, 'pending consent stays above the tabs');
   assert.equal(withConsent.hasConsentKv, true);
   assert.equal(withConsent.hasStatusCard, true);
 
   const withoutConsent = await runCase(false);
   assert.equal(withoutConsent.sectionOrder[0], 'control');
   assert.equal(withoutConsent.sectionOrder[1], 'status');
+  assert.equal(withoutConsent.tablistIndex, 0);
   assert.equal(withoutConsent.hasConsentKv, false);
   assert.equal(withoutConsent.hasStatusCard, true);
 });
@@ -869,4 +874,135 @@ test('renderOAuthView control card switches mode, locks URLs while on, needs a r
   const forcedOn = forcedCard.queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-ON')[0];
   assert.notEqual(forcedOn.getAttribute('disabled'), null, 'force-off disables turning on');
   assert.match(forcedCard.allText(), /forced off/);
+});
+
+function tabFetch({ adminOAuthEnabled = true, onControl = null } = {}) {
+  return async (url, init = {}) => {
+    if (url === '/api/oauth/control' && (init.method || 'GET') === 'GET') {
+      onControl?.();
+      return jsonResponse(baseControl());
+    }
+    if (url === '/api/oauth/policy') return jsonResponse(basePolicy(adminOAuthEnabled));
+    if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
+    if (url === '/api/oauth/clients') return jsonResponse({ clients: [] });
+    if (url === '/api/oauth/connections') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys') return jsonResponse({ keys: [] });
+    return jsonResponse({});
+  };
+}
+
+function tabState(root) {
+  const tabs = root.queryAll((n) => n.getAttribute('role') === 'tab');
+  const panels = root.queryAll((n) => n.getAttribute('role') === 'tabpanel');
+  return {
+    tabs,
+    keys: tabs.map((b) => b.id.replace('oauth-tab-', '')),
+    selected: tabs.filter((b) => b.getAttribute('aria-selected') === 'true').map((b) => b.id),
+    visiblePanels: panels.filter((p) => !p.hidden).map((p) => p.id),
+    panels,
+  };
+}
+
+test('renderOAuthView groups OAuth sections into pill tabs that reuse the shared tab styles', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = tabFetch();
+  try {
+    const root = document.createElement('div');
+    await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false });
+    const tablist = root.querySelector('div[role="tablist"]');
+    assert.ok(tablist, 'tablist rendered');
+    assert.equal(tablist.className, 'servers-tablist');
+    const state = tabState(root);
+    assert.deepEqual(state.keys, ['control', 'policy', 'clients', 'connections', 'keys']);
+    assert.ok(state.tabs.every((b) => b.className === 'tab-btn'));
+    assert.deepEqual(state.selected, ['oauth-tab-control']);
+    assert.deepEqual(state.visiblePanels, ['oauth-panel-control']);
+    for (const panel of state.panels) {
+      const key = panel.id.replace('oauth-panel-', '');
+      assert.equal(panel.getAttribute('aria-labelledby'), `oauth-tab-${key}`);
+      assert.equal(state.tabs.find((b) => b.id === `oauth-tab-${key}`).getAttribute('aria-controls'), panel.id);
+    }
+
+    await state.tabs[2].click();
+    const after = tabState(root);
+    assert.deepEqual(after.selected, ['oauth-tab-clients']);
+    assert.deepEqual(after.visiblePanels, ['oauth-panel-clients']);
+    assert.equal(after.tabs[2].tabIndex, 0);
+    assert.equal(after.tabs[0].tabIndex, -1);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('renderOAuthView opens the tab named by initialTab and ignores unknown names', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = tabFetch();
+  try {
+    const root = document.createElement('div');
+    await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false, initialTab: 'keys' });
+    assert.deepEqual(tabState(root).visiblePanels, ['oauth-panel-keys']);
+
+    const root2 = document.createElement('div');
+    await renderOAuthView(root2, { registerCleanup: () => {}, isStale: () => false, initialTab: 'bogus' });
+    assert.deepEqual(tabState(root2).visiblePanels, ['oauth-panel-control']);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = tabFetch();
+  try {
+    const root = document.createElement('div');
+    await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false });
+    let { tabs } = tabState(root);
+    await tabs[0].dispatch('keydown', { key: 'ArrowLeft' });
+    assert.deepEqual(tabState(root).selected, ['oauth-tab-keys']);
+    await tabs[4].dispatch('keydown', { key: 'ArrowRight' });
+    assert.deepEqual(tabState(root).selected, ['oauth-tab-control']);
+    await tabs[0].dispatch('keydown', { key: 'End' });
+    assert.deepEqual(tabState(root).selected, ['oauth-tab-keys']);
+    await tabs[4].dispatch('keydown', { key: 'Home' });
+    assert.deepEqual(tabState(root).selected, ['oauth-tab-control']);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('renderOAuthView keeps the open tab after an action reloads the page data', async () => {
+  const prevFetch = globalThis.fetch;
+  let controlLoads = 0;
+  globalThis.fetch = tabFetch({ onControl: () => { controlLoads += 1; } });
+  try {
+    setCsrfToken('oauth-csrf-tabs');
+    const root = document.createElement('div');
+    await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false, initialTab: 'policy' });
+    assert.equal(controlLoads, 1);
+    const policyForm = root.querySelector('section[data-oauth-section="status"]').querySelector('form');
+    assert.ok(policyForm, 'policy form rendered');
+    await policyForm.dispatch('submit');
+    await flush();
+    assert.ok(controlLoads >= 2, 'saving the policy reloads the page data');
+    assert.deepEqual(tabState(root).visiblePanels, ['oauth-panel-policy']);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('renderOAuthView shows only control and policy tabs, with the notice above them, when admin OAuth is off', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = tabFetch({ adminOAuthEnabled: false });
+  try {
+    const root = document.createElement('div');
+    await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false, initialTab: 'clients' });
+    const contentSlot = root.children[1];
+    assert.equal(contentSlot.children[0].getAttribute('data-oauth-section'), 'disabled');
+    assert.equal(contentSlot.children[1].getAttribute('role'), 'tablist');
+    const state = tabState(root);
+    assert.deepEqual(state.keys, ['control', 'policy']);
+    assert.deepEqual(state.visiblePanels, ['oauth-panel-control'], 'falls back when the asked tab is not shown');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });
