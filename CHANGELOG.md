@@ -8,6 +8,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Changed
+- **OAuth Admin Page Tabs**: The `/oauth` page now groups its sections into the same pill tabs as Settings and Servers: On/off & addresses, Token policy, Clients, Connections and Signing keys. A pending consent request and the admin-OAuth-off notice stay above the tabs, the open tab is kept after each action, and `/oauth?tab=<name>` opens a tab directly.
+
 ## [4.5.0] - 2026-12-12
 
 > Detailed EN/KO release notes for `v4.5.0` are available in [docs/releases/v4.5.0.md](docs/releases/v4.5.0.md) ([한국어](docs/releases/v4.5.0.ko.md)).
