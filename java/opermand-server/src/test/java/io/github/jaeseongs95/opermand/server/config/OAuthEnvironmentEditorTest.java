@@ -129,6 +129,34 @@ class OAuthEnvironmentEditorTest {
         assertThat(fileText).contains("BRIDGE_OAUTH_DCR_ENABLED=false");
         assertThat(fileText).contains("BRIDGE_OAUTH_DCR_MAX_CLIENTS=25");
         assertThat(fileText).contains("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=app.example.com,client.example.org");
+
+        // The admin console's OAuth state (ADR-0013 4) is written by persistControl() only, never by the generic editor.
+        editor.persistControl(new OAuthServerSettings.Snapshot(
+            true, true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp"));
+        String controlText = Files.readString(envFile, StandardCharsets.UTF_8);
+        assertThat(controlText).contains(
+            "BRIDGE_OAUTH_ENABLED=true",
+            "BRIDGE_ADMIN_OAUTH_ENABLED=true",
+            "BRIDGE_OAUTH_PAUSED=true",
+            "BRIDGE_OAUTH_PUBLIC_URL=https://mcp.example/mcp",
+            "BRIDGE_OAUTH_AUTHORIZATION_URL=https://admin.example/oauth/authorize",
+            "BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL=https://mcp.example/mcp",
+            "BRIDGE_OAUTH_DCR_MAX_CLIENTS=25");
+        assertThat(controlText).doesNotContain("BRIDGE_OAUTH_FORCE_OFF", "BRIDGE_OAUTH_KEY_DIRECTORY");
+        editor.persistControl(new OAuthServerSettings.Snapshot(false, false, false, "", "", ""));
+        assertThat(Files.readString(envFile, StandardCharsets.UTF_8)).contains("BRIDGE_OAUTH_ENABLED=false", "BRIDGE_OAUTH_PAUSED=false");
+        assertThatThrownBy(() -> editor.persistControl(new OAuthServerSettings.Snapshot(
+            false, false, false, "https://x.example/${BRIDGE_ADMIN_TOKEN}", "", "")))
+            .isInstanceOf(IllegalArgumentException.class);
+        String controlRev = editor.get().revision();
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + controlRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_OAUTH_PAUSED\":\"true\"}}"))
+            .isInstanceOf(AdminApiException.class)
+            .hasMessageContaining("ENV_KEY_READ_ONLY");
+        assertThat(editor.save("{\"expectedRevision\":\"" + controlRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_DISPLAY_NAME\":\"Renamed\"}}").saved()).isTrue();
+        assertThat(Files.readString(envFile, StandardCharsets.UTF_8))
+            .as("a generic save keeps the console-managed OAuth keys").contains("BRIDGE_OAUTH_ENABLED=false", "BRIDGE_DISPLAY_NAME=Renamed");
     }
 
     @Test

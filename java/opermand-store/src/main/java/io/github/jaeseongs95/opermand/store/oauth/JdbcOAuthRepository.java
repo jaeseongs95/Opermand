@@ -94,8 +94,8 @@ public class JdbcOAuthRepository implements OAuthRepository {
         WHERE c.reg_kind = 'DCR'
           AND c.revoked_at IS NULL
           AND c.created_at <= :before
-          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.handed_off_at IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.handoff_expires_at > :now)
+          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.code_hash IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.handed_off_at IS NULL AND a.handoff_expires_at > :now)
           AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id)
         ORDER BY c.client_id ASC
         """;
@@ -416,6 +416,17 @@ public class JdbcOAuthRepository implements OAuthRepository {
     }
 
     @Override
+    public int denyAllPendingHandoffs(Instant now, String deniedBy) {
+        return jdbc.update(
+            "UPDATE oauth_auth_code SET handed_off_at = :now, approved_by = :deniedBy "
+                + "WHERE handed_off_at IS NULL AND handoff_expires_at > :now",
+            new MapSqlParameterSource()
+                .addValue("now", timestamps.write(now))
+                .addValue("deniedBy", deniedBy)
+        );
+    }
+
+    @Override
     public int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId familyId) {
         return jdbc.update(
             "UPDATE oauth_auth_code SET consumed_at = :now, family_id = :familyId "
@@ -522,6 +533,18 @@ public class JdbcOAuthRepository implements OAuthRepository {
                 + "WHERE client_id = :clientId AND revoked_at IS NULL",
             new MapSqlParameterSource()
                 .addValue("clientId", clientId.value())
+                .addValue("now", timestamps.write(revokedAt))
+                .addValue("by", revokedBy)
+                .addValue("reason", reason.name())
+        );
+    }
+
+    @Override
+    public int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+        return jdbc.update(
+            "UPDATE oauth_token_family SET revoked_at = :now, revoked_by = :by, revocation_reason = :reason "
+                + "WHERE revoked_at IS NULL",
+            new MapSqlParameterSource()
                 .addValue("now", timestamps.write(revokedAt))
                 .addValue("by", revokedBy)
                 .addValue("reason", reason.name())

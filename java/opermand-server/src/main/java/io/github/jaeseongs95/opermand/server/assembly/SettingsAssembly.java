@@ -572,12 +572,16 @@ public class SettingsAssembly {
             ? configuredDir
             : (roots != null ? roots.keyring().resolve("oauth") : null);
         return new OAuthServerSettings(
-            properties.oauth().enabled(),
-            properties.admin().oauth().enabled(),
-            properties.oauth().publicUrl().url(),
-            properties.oauth().authorization().url(),
-            properties.admin().oauth().mcp().resource().url(),
-            keyDir
+            new OAuthServerSettings.Snapshot(
+                properties.oauth().enabled(),
+                properties.admin().oauth().enabled(),
+                properties.oauth().paused(),
+                properties.oauth().publicUrl().url(),
+                properties.oauth().authorization().url(),
+                properties.admin().oauth().mcp().resource().url()
+            ),
+            keyDir,
+            properties.oauth().force().off()
         );
     }
 

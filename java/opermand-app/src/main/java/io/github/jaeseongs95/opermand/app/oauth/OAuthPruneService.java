@@ -95,13 +95,24 @@ public final class OAuthPruneService {
      * The revoked row is deleted later by the ordinary retention prune.
      */
     public int revokeUnusedDcrClients(Instant now) {
-        Instant createdBefore = now.minus(UNUSED_DCR_GRACE);
+        return revokeUnusedDcrClientsCreatedBefore(now.minus(UNUSED_DCR_GRACE), now, UNUSED_DCR_REVOKED_BY);
+    }
+
+    /**
+     * ADR-0014 7: the owner's cleanup button revokes every dynamically registered client that never received an
+     * authorization code or connection and has no live pending consent, whatever its age.
+     */
+    public int revokeNeverUsedDcrClients(Instant now, String revokedBy) {
+        return revokeUnusedDcrClientsCreatedBefore(now, now, Objects.requireNonNull(revokedBy, "revokedBy"));
+    }
+
+    private int revokeUnusedDcrClientsCreatedBefore(Instant createdBefore, Instant now, String revokedBy) {
         int total = 0;
         while (true) {
             Integer revoked = tx.execute(status -> {
                 int count = 0;
                 for (String clientId : repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE)) {
-                    count += repository.revokeClient(new OAuthClientId(clientId), now, UNUSED_DCR_REVOKED_BY);
+                    count += repository.revokeClient(new OAuthClientId(clientId), now, revokedBy);
                 }
                 return count;
             });

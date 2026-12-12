@@ -261,6 +261,8 @@ class OAuthBearerAndCookieTest {
         @Override public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant expiresAt) { return 0; }
         @Override public int revokeTokenFamily(OAuthFamilyId familyId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
         @Override public int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
+        @Override public int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
+        @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) { return 0; }
         @Override public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) { return List.of(); }
         @Override public int deleteTokenFamiliesByIds(List<String> familyIds) { return 0; }
         @Override public void insertRefreshToken(RefreshTokenRow row) {}

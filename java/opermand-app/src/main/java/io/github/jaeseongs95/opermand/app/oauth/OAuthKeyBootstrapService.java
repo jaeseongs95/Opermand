@@ -66,6 +66,22 @@ public final class OAuthKeyBootstrapService implements StartupStep {
             keyRingHolder.publish(OAuthKeyRingSnapshot.EMPTY);
             return;
         }
+        loadOrCreateKeyRing();
+    }
+
+    /**
+     * Makes sure an active signing key is loaded before OAuth is switched on at runtime (ADR-0013 decision 3).
+     * Does nothing when a key ring with an active key is already published; otherwise loads the keys on disk and
+     * creates the first active key when none is registered.
+     */
+    public synchronized void ensureKeyRing() {
+        if (keyRingHolder.current().activeKey().isPresent()) {
+            return;
+        }
+        loadOrCreateKeyRing();
+    }
+
+    private void loadOrCreateKeyRing() {
         Path keyDir = Objects.requireNonNull(settings.keyDirectory(), "BRIDGE_OAUTH_KEY_DIRECTORY must be configured when OAuth is enabled");
         // Phase 1 (file I/O outside any DB transaction): verify directory & load existing key files.
         Map<String, LoadedSigningKey> onDisk = new LinkedHashMap<>(keyStore.loadAllKeys(keyDir));

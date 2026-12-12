@@ -250,6 +250,205 @@ function buildStatusAndPolicyCard(ctx, policy) {
   );
 }
 
+const CONTROL_ERROR_KEYS = {
+  OAUTH_FORCED_OFF: 'oauthControlErrForcedOff',
+  OAUTH_URLS_LOCKED: 'oauthControlErrUrlsLocked',
+  OAUTH_INVALID_URL: 'oauthControlErrInvalidUrl',
+  OAUTH_KEY_RING_UNAVAILABLE: 'oauthControlErrKeyRing',
+  OAUTH_SETTINGS_NOT_SAVED: 'oauthControlErrNotSaved',
+};
+
+function modeToPillState(mode) {
+  if (mode === 'ON') return 'active';
+  if (mode === 'OFF') return 'inactive';
+  return 'pending';
+}
+
+async function controlRequest(path, options) {
+  try {
+    return await apiRequest(path, options);
+  } catch (err) {
+    const key = CONTROL_ERROR_KEYS[err?.code];
+    if (key) {
+      const mapped = new Error(t(key));
+      mapped.status = err.status;
+      mapped.code = err.code;
+      throw mapped;
+    }
+    throw err;
+  }
+}
+
+function capacityLine(labelKey, value, limit) {
+  return el('p', {},
+    `${t(labelKey)}: `,
+    el('strong', { textContent: t('oauthCapacityValue', { value: String(value), limit: String(limit) }) })
+  );
+}
+
+function buildModeButtons(ctx, control) {
+  const buttons = [];
+  const makeModeButton = (mode, labelKey, className) => {
+    const disabled = control.mode === mode || (control.forceOff && mode !== 'OFF');
+    const btn = el('button', {
+      type: 'button',
+      className,
+      textContent: t(labelKey),
+      'data-oauth-control-action': `mode-${mode}`,
+      disabled,
+    });
+    btn.addEventListener('click', () => void runWithStepUp(ctx, btn, async () => {
+      const res = await controlRequest('/api/oauth/control/mode', { method: 'PUT', body: { mode } });
+      const savedKey = res?.persistedToEnv ? 'oauthControlSavedEnv' : 'oauthControlSavedMemory';
+      showToast(t(savedKey, { mode: t(`oauthMode_${mode}`) }), 'ok');
+      await ctx.loadAll();
+    }, buttons));
+    buttons.push(btn);
+    return btn;
+  };
+  makeModeButton('ON', 'oauthControlTurnOn', 'btn');
+  makeModeButton('PAUSED', 'oauthControlPause', 'btn secondary');
+  makeModeButton('OFF', 'oauthControlTurnOff', 'btn danger');
+  return buttons;
+}
+
+function buildUrlForm(ctx, control) {
+  const makeUrlInput = value => el('input', {
+    type: 'url',
+    className: 'env-control',
+    value: value || '',
+    placeholder: 'https://',
+    disabled: !control.urlsEditable,
+  });
+  const publicInput = makeUrlInput(control.publicUrl);
+  const authInput = makeUrlInput(control.authorizationUrl);
+  const resourceInput = makeUrlInput(control.adminMcpResourceUrl);
+  const saveBtn = el('button', {
+    type: 'submit',
+    className: 'btn secondary',
+    textContent: t('oauthControlSaveUrls'),
+    'data-oauth-control-action': 'save-urls',
+    disabled: !control.urlsEditable,
+  });
+  const handleSubmit = ev => {
+    ev.preventDefault();
+    if (!control.urlsEditable) return;
+    void runWithStepUp(ctx, saveBtn, async () => {
+      const res = await controlRequest('/api/oauth/control/urls', {
+        method: 'PUT',
+        body: {
+          publicUrl: publicInput.value.trim(),
+          authorizationUrl: authInput.value.trim(),
+          adminMcpResourceUrl: resourceInput.value.trim(),
+        },
+      });
+      showToast(res?.persistedToEnv ? t('oauthControlUrlsSavedEnv') : t('oauthControlUrlsSavedMemory'), 'ok');
+      await ctx.loadAll();
+    });
+  };
+  return el('form', { onSubmit: handleSubmit, 'data-oauth-control': 'urls' },
+    el('p', { className: 'muted', textContent: control.urlsEditable ? t('oauthControlUrlsHint') : t('oauthControlUrlsLockedHint') }),
+    el('div', { className: 'form-grid' },
+      fieldRow(t('oauthControlPublicUrl'), publicInput, 'BRIDGE_OAUTH_PUBLIC_URL'),
+      fieldRow(t('oauthControlAuthorizationUrl'), authInput, 'BRIDGE_OAUTH_AUTHORIZATION_URL'),
+      fieldRow(t('oauthControlResourceUrl'), resourceInput, 'BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL')
+    ),
+    el('div', { className: 'actions inline-controls' }, saveBtn)
+  );
+}
+
+function buildCapacitySection(ctx, control) {
+  const cap = control.capacity || {};
+  const clearBtn = el('button', {
+    type: 'button',
+    className: 'btn secondary small',
+    textContent: t('oauthControlClearPending'),
+    'data-oauth-control-action': 'clear-pending',
+    disabled: !cap.pendingConsents,
+  });
+  clearBtn.addEventListener('click', () => void runWithStepUp(ctx, clearBtn, async () => {
+    const res = await controlRequest('/api/oauth/control/pending-consents/clear', { method: 'POST' });
+    showToast(t('oauthControlPendingCleared', { count: String(res?.clearedConsents ?? 0) }), 'ok');
+    await ctx.loadAll();
+  }));
+  const cleanupBtn = el('button', {
+    type: 'button',
+    className: 'btn secondary small',
+    textContent: t('oauthControlCleanupDcr'),
+    'data-oauth-control-action': 'cleanup-dcr',
+    disabled: !cap.dcrClients,
+  });
+  cleanupBtn.addEventListener('click', () => void runWithStepUp(ctx, cleanupBtn, async () => {
+    const res = await controlRequest('/api/oauth/control/dcr-clients/cleanup', { method: 'POST' });
+    showToast(t('oauthControlDcrCleaned', { count: String(res?.revokedClients ?? 0) }), 'ok');
+    await ctx.loadAll();
+  }));
+  return el('div', { 'data-oauth-control': 'capacity' },
+    el('h3', { textContent: t('oauthControlCapacityTitle') }),
+    capacityLine('oauthCapacityPending', cap.pendingConsents ?? 0, cap.pendingConsentLimit ?? 0),
+    el('p', { className: 'muted', textContent: t('oauthCapacityPendingHint', { perClient: String(cap.pendingConsentPerClientLimit ?? 0) }) }),
+    capacityLine('oauthCapacityDcr', cap.dcrClients ?? 0, cap.dcrClientLimit ?? 0),
+    el('p', { className: 'muted', textContent: t('oauthCapacityDcrHint') }),
+    el('div', { className: 'actions inline-controls' }, clearBtn, cleanupBtn)
+  );
+}
+
+function buildRevokeAllSection(ctx, control) {
+  const reasonInput = el('input', {
+    type: 'text',
+    className: 'env-control',
+    maxlength: 200,
+    placeholder: t('oauthControlRevokeAllReasonPlaceholder'),
+  });
+  const revokeBtn = el('button', {
+    type: 'button',
+    className: 'btn danger',
+    textContent: t('oauthControlRevokeAll'),
+    'data-oauth-control-action': 'revoke-all',
+  });
+  revokeBtn.addEventListener('click', () => {
+    const reason = reasonInput.value.trim();
+    if (!reason) {
+      showErrorFeedback(ctx.feedbackSlot, t('oauthControlRevokeAllReasonRequired'));
+      return;
+    }
+    void runWithStepUp(ctx, revokeBtn, async () => {
+      const res = await controlRequest('/api/oauth/control/revoke-all', { method: 'POST', body: { reason } });
+      showToast(t('oauthControlRevokedAll', { count: String(res?.revokedConnections ?? 0) }), 'ok');
+      reasonInput.value = '';
+      await ctx.loadAll();
+    });
+  });
+  const connections = control.capacity?.activeConnections ?? 0;
+  return el('div', { 'data-oauth-control': 'revoke-all' },
+    el('h3', { textContent: t('oauthControlRevokeAllTitle') }),
+    el('p', { className: 'muted', textContent: t('oauthControlRevokeAllHint', { count: String(connections) }) }),
+    fieldRow(t('oauthControlRevokeAllReason'), reasonInput),
+    el('div', { className: 'actions inline-controls' }, revokeBtn)
+  );
+}
+
+function buildControlCard(ctx, control) {
+  const notices = [];
+  if (control.forceOff) notices.push(alertBox('warn', t('oauthControlForceOffNotice')));
+  if (control.mode === 'MIXED') notices.push(alertBox('info', t('oauthControlMixedNotice')));
+  if (control.mode === 'PAUSED') notices.push(alertBox('info', t('oauthControlPausedNotice')));
+  if (!control.persistenceAvailable) notices.push(alertBox('info', t('oauthControlMemoryOnlyNotice')));
+  if (!control.keyDirectoryConfigured) notices.push(alertBox('warn', t('oauthControlNoKeyDirNotice')));
+  return el('section', { className: 'card', 'data-oauth-section': 'control' },
+    el('div', { className: 'card-header' },
+      el('h2', { textContent: t('oauthControlTitle') }),
+      makeStatusPill(modeToPillState(control.mode), t(`oauthMode_${control.mode}`))
+    ),
+    el('p', { className: 'muted', textContent: t('oauthControlHint') }),
+    ...notices,
+    el('div', { className: 'actions inline-controls', 'data-oauth-control': 'mode' }, ...buildModeButtons(ctx, control)),
+    buildUrlForm(ctx, control),
+    buildCapacitySection(ctx, control),
+    buildRevokeAllSection(ctx, control)
+  );
+}
+
 function buildClientRow(ctx, client) {
   const revoked = Boolean(client.revokedAt);
   const revokeBtn = el('button', {
@@ -468,13 +667,14 @@ async function fetchAdminSections(ctx, policy, reqSignal) {
   };
 }
 
-function assembleOrderedSections(ctx, policy, fetched) {
+function assembleOrderedSections(ctx, policy, control, fetched) {
   const statusCard = buildStatusAndPolicyCard(ctx, policy);
   statusCard.setAttribute?.('data-oauth-section', 'status');
+  const head = control ? [buildControlCard(ctx, control), statusCard] : [statusCard];
   if (fetched.consentCard) {
-    return [fetched.consentCard, statusCard, ...fetched.sections];
+    return [fetched.consentCard, ...head, ...fetched.sections];
   }
-  return [statusCard, ...fetched.sections];
+  return [...head, ...fetched.sections];
 }
 
 async function loadOAuthViewData(ctx, routeSignal) {
@@ -485,11 +685,14 @@ async function loadOAuthViewData(ctx, routeSignal) {
   const reqSignal = currentLoad.signal;
   ctx.contentSlot.replaceChildren(el('section', { className: 'card' }, createLoadingState()));
   try {
-    const policy = await apiRequest('/api/oauth/policy', { signal: reqSignal });
+    const [policy, control] = await Promise.all([
+      apiRequest('/api/oauth/policy', { signal: reqSignal }),
+      apiRequest('/api/oauth/control', { signal: reqSignal }),
+    ]);
     if (ctx.isStale() || reqSignal.aborted) return;
     const fetched = await fetchAdminSections(ctx, policy, reqSignal);
     if (!fetched) return;
-    ctx.contentSlot.replaceChildren(...assembleOrderedSections(ctx, policy, fetched));
+    ctx.contentSlot.replaceChildren(...assembleOrderedSections(ctx, policy, control, fetched));
   } catch (err) {
     if (isAbortError(err) || ctx.isStale()) return;
     ctx.contentSlot.replaceChildren(
