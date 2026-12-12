@@ -8,10 +8,6 @@
 
 ## [미발행]
 
-### 버그 수정
-- **어떤 MCP 호스트 이름에서도 동작하는 고정 MCP 토큰**: v4.4.0부터 MCP 포트는 `Host`가 루프백, `BRIDGE_ADMIN_ORIGIN` 호스트, (OAuth가 켜졌을 때) `BRIDGE_OAUTH_PUBLIC_URL` 호스트 중 어느 것도 아니면 토큰을 확인하기 전에 `403 ORIGIN_REJECTED`로 거부했습니다. 그래서 문서의 Caddy 구성처럼 리버스 프록시가 공개 MCP 이름을 넘기는 설치는 OAuth 없이 v4.3.x에서 올리면 고정 토큰 클라이언트가 모두 끊겼습니다. 이제 유효한 `BRIDGE_MCP_TOKEN` 또는 `BRIDGE_MCP_AGENT_TOKENS` 값을 가진 요청은 v4.4.0 이전처럼 호스트와 관계없이 받습니다. 토큰이 없거나 틀린 요청, OAuth 액세스 토큰 요청, 인증 없는 `/health`는 계속 허용된 호스트에서만 받습니다.
-- **OAuth가 꺼져 있을 때의 MCP 공개 주소**: OAuth를 끄면(또는 MCP OAuth가 꺼진 혼합 상태면) MCP 포트가 `BRIDGE_OAUTH_PUBLIC_URL` 호스트로 온 모든 요청을 `403 ORIGIN_REJECTED`로 거부하던 문제를 고쳤습니다. v4.5.0부터 `/oauth` 탭에서 OAuth를 실행 중에 끌 수 있고 그 선택이 재시작 뒤에도 유지되므로, 한 번의 클릭으로 고정 토큰 클라이언트까지 원격 MCP 접속이 모두 끊겼습니다. 이제 공개 호스트는 모든 모드에서 허용됩니다. OAuth가 꺼져 있으면 문서대로 OAuth 엔드포인트는 `404`로 답하고, 고정 `BRIDGE_MCP_TOKEN`은 계속 동작합니다.
-
 ## [4.5.1] - 2026-12-12
 
 > `v4.5.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.1.ko.md](docs/releases/v4.5.1.ko.md)([English](docs/releases/v4.5.1.md))에서 확인할 수 있습니다.
@@ -19,6 +15,10 @@
 ### 변경사항
 - **OAuth 관리 화면 탭 구성**: `/oauth` 화면의 항목을 설정·서버 화면과 같은 알약 탭(켜기·끄기와 주소, 토큰 정책, 클라이언트, 연결, 서명 키)으로 나눴습니다. 대기 중인 동의 요청과 관리자 OAuth 꺼짐 안내는 탭 위에 계속 보이고, 작업 후에도 보던 탭이 유지되며, `/oauth?tab=<이름>`으로 탭을 바로 열 수 있습니다.
 - **문서**: OAuth(OIDC·HTTPS) 안내와 환경변수 편집기 안내가 새 탭 이름과 `/oauth?tab=` 링크를 가리키도록 고쳤고, OAuth 안내에는 내부 설계 결정 번호를 더 이상 적지 않습니다.
+
+### 버그 수정
+- **어떤 MCP 호스트 이름에서도 동작하는 고정 MCP 토큰**: v4.4.0부터 MCP 포트는 `Host`가 루프백, `BRIDGE_ADMIN_ORIGIN` 호스트, (OAuth가 켜졌을 때) `BRIDGE_OAUTH_PUBLIC_URL` 호스트 중 어느 것도 아니면 토큰을 확인하기 전에 `403 ORIGIN_REJECTED`로 거부했습니다. 그래서 문서의 Caddy 구성처럼 리버스 프록시가 공개 MCP 이름을 넘기는 설치는 OAuth 없이 v4.3.x에서 올리면 고정 토큰 클라이언트가 모두 끊겼습니다. 이제 유효한 `BRIDGE_MCP_TOKEN` 또는 `BRIDGE_MCP_AGENT_TOKENS` 값을 가진 요청은 v4.4.0 이전처럼 호스트와 관계없이 받습니다. 토큰이 없거나 틀린 요청, OAuth 액세스 토큰 요청, 인증 없는 `/health`는 계속 허용된 호스트에서만 받습니다.
+- **OAuth가 꺼져 있을 때의 MCP 공개 주소**: OAuth를 끄면(또는 MCP OAuth가 꺼진 혼합 상태면) MCP 포트가 `BRIDGE_OAUTH_PUBLIC_URL` 호스트로 온 모든 요청을 `403 ORIGIN_REJECTED`로 거부하던 문제를 고쳤습니다. v4.5.0부터 `/oauth` 탭에서 OAuth를 실행 중에 끌 수 있고 그 선택이 재시작 뒤에도 유지되므로, 한 번의 클릭으로 고정 토큰 클라이언트까지 원격 MCP 접속이 모두 끊겼습니다. 이제 공개 호스트는 모든 모드에서 허용됩니다. OAuth가 꺼져 있으면 문서대로 OAuth 엔드포인트는 `404`로 답하고, 고정 `BRIDGE_MCP_TOKEN`은 계속 동작합니다.
 
 ## [4.5.0] - 2026-12-12
 
