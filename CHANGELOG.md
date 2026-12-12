@@ -8,6 +8,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Security
+- **Dynamic Client Registration Hardening (ADR-0014)**: Restricted DCR clients to loopback redirect URIs unless the exact `https` host is listed in the new runtime key `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (checked at registration, authorization and approval), limited DCR `client_name` to 64 characters without control, format or bidirectional characters, bound each consent decision to the `consentId` the owner was shown (`409 OAUTH_CONSENT_CHANGED` otherwise, nothing consumed), capped pending consents at 16 per client under a process lock alongside an atomic DCR client cap, and revoked DCR clients that never completed an approval 24 hours after registration. The consent card now labels DCR names as unverified, shows the redirect host prominently and names it on the approve button.
+
+### Migration
+- Existing DCR clients that redirect to a non-loopback `https` host stop receiving new authorizations until that host is added to `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (Settings · ENV or the `/oauth` policy form). Issued tokens keep working.
+
 ## [4.4.0] - 2026-12-11
 
 > Detailed EN/KO release notes for `v4.4.0` are available in [docs/releases/v4.4.0.md](docs/releases/v4.4.0.md) ([한국어](docs/releases/v4.4.0.ko.md)).

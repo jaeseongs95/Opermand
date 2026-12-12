@@ -293,6 +293,64 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
   cleanupFn?.();
 });
 
+test('renderOAuthView sends consentId, labels DCR name as unverified, names host on approve, and reloads on 409 OAUTH_CONSENT_CHANGED', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-consent-id');
+  const postedBodies = [];
+  let consentGets = 0;
+  globalThis.location = { assign: () => { throw new Error('must not redirect on 409'); } };
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+    if (url === '/api/oauth/consent/current' && method === 'GET') {
+      consentGets += 1;
+      return jsonResponse({
+        pending: true,
+        consentId: `consent-${consentGets}`,
+        clientId: 'oc_dcr_9',
+        clientName: 'Trusted Corp',
+        registrationKind: 'DCR',
+        redirectUri: 'https://evil.example.net/cb',
+        redirectHost: 'evil.example.net',
+        resourceUri: 'https://mcp.example/mcp',
+        scopes: ['mcp:tools'],
+        suggestedOwnerId: 'oauth:dcr-9',
+        expiresAt: '2026-12-09T01:00:00Z',
+      });
+    }
+    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
+    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    if (url === '/api/oauth/consent/current' && method === 'POST') {
+      postedBodies.push(JSON.parse(opts.body));
+      return jsonResponse({ code: 'OAUTH_CONSENT_CHANGED', detail: 'changed' }, 409);
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  let cleanupFn = null;
+  await renderOAuthView(root, { registerCleanup: fn => { cleanupFn = fn; } });
+
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.type === 'button')[0];
+  assert.ok(approveBtn.textContent.includes('evil.example.net'), 'approve button must name the redirect host');
+  const dts = root.queryAll(n => n.tagName === 'DT').map(n => n.textContent);
+  assert.ok(dts.includes('Self-declared name (not verified)'), 'DCR client name must be labelled as unverified');
+  const hostValue = root.queryAll(n => n.className === 'consent-redirect-host-value')[0];
+  assert.equal(hostValue?.textContent, 'evil.example.net', 'redirect host must be shown prominently');
+
+  await approveBtn.click();
+  await flush();
+  assert.equal(postedBodies.length, 1);
+  assert.equal(postedBodies[0].consentId, 'consent-1', 'consent POST must carry the consentId that was shown');
+  assert.equal(postedBodies[0].decision, 'approve');
+  assert.ok(consentGets >= 2, 'a 409 OAUTH_CONSENT_CHANGED must reload the pending consent');
+  assert.ok(toastRegion.children.some(n => String(n.className).includes('warn')), 'a warning toast must explain the change');
+
+  cleanupFn?.();
+});
+
 test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-3');

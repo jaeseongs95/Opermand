@@ -88,6 +88,18 @@ public class JdbcOAuthRepository implements OAuthRepository {
         ORDER BY c.client_id ASC
         """;
 
+    private static final String FIND_UNUSED_DCR_CLIENT_IDS_TO_REVOKE_SQL = """
+        SELECT c.client_id
+        FROM oauth_client c
+        WHERE c.reg_kind = 'DCR'
+          AND c.revoked_at IS NULL
+          AND c.created_at <= :before
+          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.handed_off_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.handoff_expires_at > :now)
+          AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id)
+        ORDER BY c.client_id ASC
+        """;
+
     private final NamedParameterJdbcTemplate jdbc;
     private final UtcTimestamps timestamps;
     private final JsonMapper jsonMapper;
@@ -271,6 +283,18 @@ public class JdbcOAuthRepository implements OAuthRepository {
         Long count = jdbc.queryForObject(
             "SELECT COUNT(*) FROM oauth_auth_code WHERE handed_off_at IS NULL AND handoff_expires_at > :now",
             new MapSqlParameterSource("now", timestamps.write(now)),
+            Long.class
+        );
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public long countPendingHandoffsByClient(OAuthClientId clientId, Instant now) {
+        Long count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM oauth_auth_code WHERE client_id = :clientId AND handed_off_at IS NULL AND handoff_expires_at > :now",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
+                .addValue("now", timestamps.write(now)),
             Long.class
         );
         return count == null ? 0L : count;
@@ -607,6 +631,17 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return Objects.requireNonNull(jdbc.execute(
             FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL,
             new MapSqlParameterSource("before", timestamps.write(createdBefore)),
+            readLimited(limit, (rs, i) -> rs.getString(1))
+        ));
+    }
+
+    @Override
+    public List<String> findUnusedDcrClientIdsToRevoke(Instant createdBefore, Instant now, int limit) {
+        return Objects.requireNonNull(jdbc.execute(
+            FIND_UNUSED_DCR_CLIENT_IDS_TO_REVOKE_SQL,
+            new MapSqlParameterSource()
+                .addValue("before", timestamps.write(createdBefore))
+                .addValue("now", timestamps.write(now)),
             readLimited(limit, (rs, i) -> rs.getString(1))
         ));
     }

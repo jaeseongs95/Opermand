@@ -180,7 +180,8 @@ public final class OAuthAdminService {
                 + "s, handoffTtl=" + next.handoffTtl().toSeconds()
                 + "s, dcrEnabled=" + next.dcrEnabled()
                 + ", dcrMaxClients=" + next.dcrMaxClients()
-                + ", pruneRetention=" + next.pruneRetention().toSeconds() + "s)"
+                + ", pruneRetention=" + next.pruneRetention().toSeconds() + "s"
+                + ", dcrRedirectHosts=[" + next.dcrRedirectHostsCsv() + "])"
         ));
         return persistedToEnv;
     }

@@ -55,6 +55,9 @@ public interface OAuthRepository {
 
     long countPendingHandoffs(Instant now);
 
+    /** Unconsumed, unexpired handoffs of one client (ADR-0014 per-client pending consent cap). */
+    long countPendingHandoffsByClient(OAuthClientId clientId, Instant now);
+
     void insertHandoff(AuthCodeRow row);
 
     Optional<AuthCodeRow> findAuthCodeByHandoffHash(String handoffHash);
@@ -119,6 +122,12 @@ public interface OAuthRepository {
     int deleteAuthCodesByIds(List<String> ids);
 
     List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit);
+
+    /**
+     * Live DCR clients created at or before {@code createdBefore} that were never approved (no handed-off code, no token
+     * family) and have no pending handoff that is still open at {@code now} (ADR-0014 6d).
+     */
+    List<String> findUnusedDcrClientIdsToRevoke(Instant createdBefore, Instant now, int limit);
 
     int deleteClientById(String clientId);
 }

@@ -731,14 +731,26 @@ public record BridgeProperties(
             }
         }
 
-        public record Dcr(@DefaultValue("false") boolean enabled, @DefaultValue MaxClients max) {
+        /** {@code BRIDGE_OAUTH_DCR_ENABLED}, {@code BRIDGE_OAUTH_DCR_MAX_CLIENTS}, {@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}. */
+        public record Dcr(@DefaultValue("false") boolean enabled, @DefaultValue MaxClients max, @DefaultValue Redirect redirect) {
             public Dcr() {
-                this(false, new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS));
+                this(false, new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS), new Redirect(""));
+            }
+
+            public Dcr(boolean enabled, MaxClients max) {
+                this(enabled, max, new Redirect(""));
             }
 
             @ConstructorBinding
             public Dcr {
                 max = max != null ? max : new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS);
+                redirect = redirect != null ? redirect : new Redirect("");
+            }
+
+            public record Redirect(@DefaultValue("") String hosts) {
+                public Redirect {
+                    hosts = hosts != null ? hosts.trim() : "";
+                }
             }
 
             public record MaxClients(@DefaultValue("100") int clients) {
@@ -767,7 +779,8 @@ public record BridgeProperties(
                 java.time.Duration.ofSeconds(handoff.ttl().seconds()),
                 dcr.enabled(),
                 dcr.max().clients(),
-                java.time.Duration.ofSeconds(prune.retention().seconds())
+                java.time.Duration.ofSeconds(prune.retention().seconds()),
+                OAuthRuntimePolicy.parseHostList(dcr.redirect().hosts())
             );
         }
     }

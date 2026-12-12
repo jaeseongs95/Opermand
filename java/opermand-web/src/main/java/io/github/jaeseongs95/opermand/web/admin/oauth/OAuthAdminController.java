@@ -59,6 +59,7 @@ public final class OAuthAdminController {
 
     private static final String FIELD_DECISION = "decision";
     private static final String FIELD_OWNER_ID = "ownerId";
+    private static final String FIELD_CONSENT_ID = "consentId";
     private static final String FIELD_CLIENT_NAME = "clientName";
     private static final String FIELD_REDIRECT_URIS = "redirectUris";
     private static final String FIELD_AUTH_METHOD = "tokenEndpointAuthMethod";
@@ -69,6 +70,7 @@ public final class OAuthAdminController {
     private static final String FIELD_DCR_ENABLED = "dcrEnabled";
     private static final String FIELD_DCR_MAX_CLIENTS = "dcrMaxClients";
     private static final String FIELD_PRUNE_RETENTION = "pruneRetentionSeconds";
+    private static final String FIELD_DCR_REDIRECT_HOSTS = "dcrRedirectHosts";
 
     private static final Set<String> POLICY_FIELDS = Set.of(
         FIELD_ACCESS_TTL,
@@ -77,7 +79,8 @@ public final class OAuthAdminController {
         FIELD_HANDOFF_TTL,
         FIELD_DCR_ENABLED,
         FIELD_DCR_MAX_CLIENTS,
-        FIELD_PRUNE_RETENTION
+        FIELD_PRUNE_RETENTION,
+        FIELD_DCR_REDIRECT_HOSTS
     );
 
     private final OAuthServerSettings oauthSettings;
@@ -118,10 +121,11 @@ public final class OAuthAdminController {
         String rawCookie = OAuthHandoffCookie.read(request);
         ConsentSummary summary = consentService.currentConsent(rawCookie).orElse(null);
         if (summary == null) {
-            return new ConsentCurrentView(false, null, null, null, null, null, null, null, null, null);
+            return new ConsentCurrentView(false, null, null, null, null, null, null, null, null, null, null);
         }
         return new ConsentCurrentView(
             true,
+            summary.consentId(),
             summary.clientId(),
             summary.clientName(),
             summary.registrationKind().name(),
@@ -144,14 +148,23 @@ public final class OAuthAdminController {
         AdminPrincipal.OwnerSession ownerSession = requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
-        JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_DECISION), Set.of(FIELD_OWNER_ID));
+        JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_DECISION, FIELD_CONSENT_ID), Set.of(FIELD_OWNER_ID));
 
         boolean approve = parseDecision(body.path(FIELD_DECISION).asString(""));
         String ownerId = body.has(FIELD_OWNER_ID) && !body.get(FIELD_OWNER_ID).isNull()
             ? body.get(FIELD_OWNER_ID).asString("")
             : null;
+        JsonNode consentIdNode = body.get(FIELD_CONSENT_ID);
+        if (consentIdNode == null || !consentIdNode.isString() || consentIdNode.asString("").isBlank()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
         String rawCookie = OAuthHandoffCookie.read(request);
-        ConsentDecisionResult result = consentService.decideConsent(rawCookie, approve, ownerId, ownerSession.ownerIdentity());
+        ConsentDecisionResult result = consentService.decideConsent(
+            rawCookie, consentIdNode.asString(""), approve, ownerId, ownerSession.ownerIdentity());
+        if (result instanceof ConsentDecisionResult.ConsentChanged) {
+            // ADR-0014 5: the browser's pending consent was replaced after the owner opened this screen; keep it.
+            throw new AdminApiException(HttpStatus.CONFLICT, "OAUTH_CONSENT_CHANGED");
+        }
         boolean secure = OAuthHandoffCookie.useSecureCookie(request, securitySettings);
         if (result instanceof ConsentDecisionResult.Rejected rejected) {
             if (rejected.error() != OAuthProtocolError.INVALID_REQUEST) {
@@ -359,6 +372,7 @@ public final class OAuthAdminController {
         }
         int dcrMaxClients = Math.toIntExact(dcrMaxClientsRaw);
         long pruneRetention = readLongOrDefault(body, FIELD_PRUNE_RETENTION, cur.pruneRetention().toSeconds());
+        List<String> dcrRedirectHosts = readHostListOrDefault(body, cur.dcrRedirectHosts());
 
         OAuthRuntimePolicy next;
         try {
@@ -369,7 +383,8 @@ public final class OAuthAdminController {
                 Duration.ofSeconds(handoffTtl),
                 dcrEnabled,
                 dcrMaxClients,
-                Duration.ofSeconds(pruneRetention)
+                Duration.ofSeconds(pruneRetention),
+                dcrRedirectHosts
             );
         } catch (IllegalArgumentException e) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
@@ -382,6 +397,28 @@ public final class OAuthAdminController {
     // -------------------------------------------------------------------------
     // Helpers & View Records
     // -------------------------------------------------------------------------
+
+    private static List<String> readHostListOrDefault(JsonNode body, List<String> current) {
+        if (!body.has(FIELD_DCR_REDIRECT_HOSTS)) {
+            return current;
+        }
+        JsonNode node = body.get(FIELD_DCR_REDIRECT_HOSTS);
+        if (node == null || !node.isArray() || node.size() > OAuthRuntimePolicy.MAX_DCR_REDIRECT_HOSTS) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        List<String> hosts = new java.util.ArrayList<>();
+        for (JsonNode item : node) {
+            if (!item.isString()) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            }
+            hosts.add(item.asString(""));
+        }
+        try {
+            return OAuthRuntimePolicy.parseHostList(String.join(",", hosts));
+        } catch (IllegalArgumentException e) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+    }
 
     private JsonNode readValidatedJsonBody(HttpServletRequest request, Set<String> requiredKeys, Set<String> optionalKeys) {
         helper.requireContentTypeAndEncoding(request, CONTENT_TYPE_JSON, false, ERR_JSON_REQUIRED);
@@ -496,6 +533,7 @@ public final class OAuthAdminController {
             policy.dcrEnabled(),
             policy.dcrMaxClients(),
             policy.pruneRetention().toSeconds(),
+            policy.dcrRedirectHosts(),
             persistedToEnv,
             new PolicyBoundsView(
                 OAuthRuntimePolicy.MIN_ACCESS_TOKEN_TTL_SECONDS, OAuthRuntimePolicy.MAX_ACCESS_TOKEN_TTL_SECONDS,
@@ -548,6 +586,7 @@ public final class OAuthAdminController {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ConsentCurrentView(
         boolean pending,
+        String consentId,
         String clientId,
         String clientName,
         String registrationKind,
@@ -648,6 +687,7 @@ public final class OAuthAdminController {
         boolean dcrEnabled,
         int dcrMaxClients,
         long pruneRetentionSeconds,
+        List<String> dcrRedirectHosts,
         boolean persistedToEnv,
         PolicyBoundsView bounds
     ) {

@@ -100,6 +100,17 @@ class OAuthEnvironmentEditorTest {
         assertThat(holder.current().dcrMaxClients()).isEqualTo(50);
         assertThat(holder.current().pruneRetention()).isEqualTo(Duration.ofSeconds(86_400));
 
+        // DCR redirect host allowlist (ADR-0014 2): invalid host refused, valid list saved and applied live
+        String hostRev = editor.get().revision();
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + hostRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_OAUTH_DCR_REDIRECT_HOSTS\":\"ok.example, bad host!\"}}"))
+            .isInstanceOf(AdminApiException.class)
+            .hasMessageContaining("INVALID_OPERATION_INPUT");
+        assertThat(editor.save("{\"expectedRevision\":\"" + hostRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_OAUTH_DCR_REDIRECT_HOSTS\":\"App.Example.com,client.example.org\"}}").saved()).isTrue();
+        assertThat(holder.current().dcrRedirectHosts()).containsExactly("app.example.com", "client.example.org");
+        assertThat(holder.current().accessTokenTtl()).as("other keys keep their saved values").isEqualTo(Duration.ofSeconds(600));
+
         // Direct persistPolicy() writes all 7 keys to .env
         OAuthRuntimePolicy next = new OAuthRuntimePolicy(
             Duration.ofSeconds(300),
@@ -108,7 +119,8 @@ class OAuthEnvironmentEditorTest {
             Duration.ofSeconds(180),
             false,
             25,
-            Duration.ofSeconds(43_200)
+            Duration.ofSeconds(43_200),
+            List.of("app.example.com", "client.example.org")
         );
         assertThat(editor.persistPolicy(next)).isTrue();
         String fileText = Files.readString(envFile, StandardCharsets.UTF_8);
@@ -116,6 +128,7 @@ class OAuthEnvironmentEditorTest {
         assertThat(fileText).contains("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS=7200");
         assertThat(fileText).contains("BRIDGE_OAUTH_DCR_ENABLED=false");
         assertThat(fileText).contains("BRIDGE_OAUTH_DCR_MAX_CLIENTS=25");
+        assertThat(fileText).contains("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=app.example.com,client.example.org");
     }
 
     @Test

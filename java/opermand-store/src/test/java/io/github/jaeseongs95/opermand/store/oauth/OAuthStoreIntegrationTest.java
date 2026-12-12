@@ -188,6 +188,27 @@ class OAuthStoreIntegrationTest {
             t0, t1, null, null, null, null
         ));
         assertThat(repository.countPendingHandoffs(t0)).isEqualTo(1);
+        assertThat(repository.countPendingHandoffsByClient(manualId, t0)).isEqualTo(1);
+        assertThat(repository.countPendingHandoffsByClient(dcrId, t0)).isZero();
+        assertThat(repository.countPendingHandoffsByClient(manualId, t1)).as("expired handoffs are not pending").isZero();
+
+        // Unused DCR clients (ADR-0014 9): DCR only, created before the cutoff, no live or used handoff, no token family.
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0.minusSeconds(1), t0, 10)).isEmpty();
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 10)).containsExactly(dcrId.value(), dcrUnused2.value());
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 1)).containsExactly(dcrId.value());
+        String dcrHandoffHash = OAuthTokens.sha256Hex("dcr-handoff-raw");
+        repository.insertHandoff(new AuthCodeRow(
+            OAuthAuthCodeId.random(), dcrHandoffHash, null, dcrUnused2, null, null,
+            "http://127.0.0.1/cb", "st-dcr", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "https://mcp.example/mcp", "mcp:tools",
+            t0, t1, null, null, null, null
+        ));
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 10))
+            .as("a live pending handoff keeps the client")
+            .containsExactly(dcrId.value());
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t1, 10))
+            .as("an expired, never approved handoff does not")
+            .containsExactly(dcrId.value(), dcrUnused2.value());
         assertThat(repository.existsUnconsumedHandoff(handoffHash, t0)).isTrue();
         assertThat(repository.existsUnconsumedHandoff("missing-hash", t0)).isFalse();
         assertThat(repository.findAuthCodeByHandoffHash(handoffHash)).isPresent();

@@ -288,14 +288,37 @@ class OAuthControllersMockMvcTest {
         String rawHandoff = extractCookieValue(setCookieHeader, OAuthHandoffCookie.HOST_COOKIE_NAME);
         Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
 
-        // 4. Current consent view shows pending summary
-        mockMvc.perform(get("/api/oauth/consent/current")
+        // 4. Current consent view shows pending summary, including the consentId the decision must echo (ADR-0014)
+        MvcResult consentView = mockMvc.perform(get("/api/oauth/consent/current")
                 .session(ownerSession)
                 .principal(ownerAuth)
                 .cookie(handoffCookie))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.pending").value(true))
-            .andExpect(jsonPath("$.clientId").value(clientId));
+            .andExpect(jsonPath("$.clientId").value(clientId))
+            .andExpect(jsonPath("$.consentId").isNotEmpty())
+            .andReturn();
+        String consentId = jsonMapper.readTree(consentView.getResponse().getContentAsString()).path("consentId").asString();
+
+        // 4b. A decision without consentId, or bound to another consent, is refused without consuming the handoff
+        mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"approve\",\"ownerId\":\"oauth:alice\"}"))
+            .andExpect(status().isBadRequest());
+        MvcResult changedConsent = mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"approve\",\"consentId\":\"another-consent\",\"ownerId\":\"oauth:alice\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OAUTH_CONSENT_CHANGED"))
+            .andReturn();
+        assertThat(changedConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+            .noneMatch(h -> h.contains("Max-Age=0"));
 
         // 5. Recoverable INVALID_REQUEST (bad ownerId format) must NOT clear handoff cookie
         MvcResult badConsent = mockMvc.perform(post("/api/oauth/consent/current")
@@ -303,9 +326,7 @@ class OAuthControllersMockMvcTest {
                 .principal(ownerAuth)
                 .cookie(handoffCookie)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"decision":"approve","ownerId":"bad owner id with spaces"}
-                    """))
+                .content("{\"decision\":\"approve\",\"consentId\":\"" + consentId + "\",\"ownerId\":\"bad owner id with spaces\"}"))
             .andExpect(status().isBadRequest())
             .andReturn();
         assertThat(badConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
@@ -317,9 +338,7 @@ class OAuthControllersMockMvcTest {
                 .principal(ownerAuth)
                 .cookie(handoffCookie)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"decision":"approve","ownerId":"oauth:alice"}
-                    """))
+                .content("{\"decision\":\"approve\",\"consentId\":\"" + consentId + "\",\"ownerId\":\"oauth:alice\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.redirectUrl").isNotEmpty())
             .andReturn();
@@ -485,6 +504,32 @@ class OAuthControllersMockMvcTest {
         assertThat(persistedPolicy.get()).isNotNull();
         assertThat(persistedPolicy.get().dcrMaxClients()).isEqualTo(25);
 
+        // DCR redirect host allowlist round-trips through the policy API (ADR-0014 2)
+        mockMvc.perform(put("/api/oauth/policy")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dcrRedirectHosts\":[\"App.Example.com\",\"client.example.org\"]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.dcrRedirectHosts[0]").value("app.example.com"))
+            .andExpect(jsonPath("$.dcrRedirectHosts[1]").value("client.example.org"));
+        assertThat(persistedPolicy.get().dcrRedirectHosts()).containsExactly("app.example.com", "client.example.org");
+        for (String badHosts : List.of("{\"dcrRedirectHosts\":\"not-array\"}", "{\"dcrRedirectHosts\":[\"bad host!\"]}", "{\"dcrRedirectHosts\":[42]}")) {
+            mockMvc.perform(put("/api/oauth/policy")
+                    .session(ownerSession)
+                    .principal(ownerAuth)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(badHosts))
+                .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(put("/api/oauth/policy")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dcrRedirectHosts\":[]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.dcrRedirectHosts").isEmpty());
+
         // Clients list, update, revoke
         MvcResult created = mockMvc.perform(post("/api/oauth/clients")
                 .session(ownerSession)
@@ -563,7 +608,7 @@ class OAuthControllersMockMvcTest {
                 .principal(ownerAuth)
                 .cookie(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "stale-or-missing-handoff"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"decision\":\"deny\"}"))
+                .content("{\"decision\":\"deny\",\"consentId\":\"stale-consent\"}"))
             .andExpect(status().isBadRequest())
             .andReturn();
         assertThat(expiredConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
@@ -935,6 +980,21 @@ class OAuthControllersMockMvcTest {
             return 1;
         }
 
+        @Override public long countPendingHandoffsByClient(OAuthClientId clientId, Instant now) {
+            return authCodes.values().stream().filter(r -> clientId.equals(r.clientId()) && r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)).count();
+        }
+        @Override public List<String> findUnusedDcrClientIdsToRevoke(Instant createdBefore, Instant now, int limit) {
+            return clients.values().stream()
+                .filter(c -> c.registrationKind() == io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.DCR)
+                .filter(c -> !c.isRevoked() && !c.createdAt().isAfter(createdBefore))
+                .filter(c -> authCodes.values().stream().noneMatch(r -> c.clientId().equals(r.clientId())
+                    && (r.handedOffAt() != null || r.handoffExpiresAt().isAfter(now))))
+                .filter(c -> families.values().stream().noneMatch(f -> c.clientId().equals(f.clientId())))
+                .map(c -> c.clientId().value())
+                .sorted()
+                .limit(limit)
+                .toList();
+        }
         @Override public long countPendingHandoffs(Instant now) {
             return authCodes.values().stream().filter(r -> r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)).count();
         }

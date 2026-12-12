@@ -1994,3 +1994,12 @@ tbody tr:hover {
 .target-test-slot .alert {
   margin: 4px 0 0;
 }
+
+.consent-redirect-host {
+  margin: 0.5rem 0 1rem;
+}
+
+.consent-redirect-host-value {
+  font-size: 1.4em;
+  overflow-wrap: anywhere;
+}
