@@ -843,7 +843,7 @@ class OAuthServicesFlowTest {
         assertThat(repo.findClient(new OAuthClientId(spamClient)).orElseThrow().isRevoked()).isTrue();
         assertThat(repo.findClient(new OAuthClientId(usedClient)).orElseThrow().isRevoked()).isFalse();
 
-        for (String bad : List.of("", "   ", "a".repeat(OAuthControlService.MAX_REASON_LENGTH + 1), "leak\nnext", "leak‮evil")) {
+        for (String bad : List.of("", "   ", "a".repeat(OAuthControlService.MAX_REASON_LENGTH + 1), "leak\nnext", "leak\u202Eevil")) {
             assertThatThrownBy(() -> control.revokeAllConnections(bad, "owner"))
                 .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_REASON));
         }
