@@ -416,16 +416,23 @@ class OAuthWebSecurityTest {
             assertThat(staticRes.getStatus()).as("static token in %s", mode).isEqualTo(200);
         }
 
-        // A host that is neither the admin origin nor the public address is still refused in every mode.
+        // On a host that is neither the admin origin nor the public address, only static-token calls get through.
         oauth.publish(oauth.snapshot().withMode(OAuthOperatingMode.OFF));
+        MockHttpServletRequest otherHostMetadata = new MockHttpServletRequest("GET", "/.well-known/oauth-authorization-server");
+        otherHostMetadata.setServletPath("/.well-known/oauth-authorization-server");
+        otherHostMetadata.addHeader("Host", "untrusted.example");
+        MockHttpServletResponse otherMetadataRes = new MockHttpServletResponse();
+        runChain(oauthChain, otherHostMetadata, otherMetadataRes);
+        assertThat(otherMetadataRes.getStatus()).isEqualTo(403);
+        assertThat(otherMetadataRes.getContentAsString()).contains("ORIGIN_REJECTED");
+
         MockHttpServletRequest otherHost = new MockHttpServletRequest("POST", "/mcp");
         otherHost.setServletPath("/mcp");
         otherHost.addHeader("Host", "untrusted.example");
         otherHost.addHeader("Authorization", "Bearer mcp-secret-token-012345");
         MockHttpServletResponse otherRes = new MockHttpServletResponse();
         runChain(mcpChain, otherHost, otherRes);
-        assertThat(otherRes.getStatus()).isEqualTo(403);
-        assertThat(otherRes.getContentAsString()).contains("ORIGIN_REJECTED");
+        assertThat(otherRes.getStatus()).isEqualTo(200);
     }
 
     @Test
