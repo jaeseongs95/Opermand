@@ -139,6 +139,28 @@ function jsonResponse(obj, status = 200) {
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 25));
 
+function baseControl(mode = 'ON') {
+  return {
+    mode,
+    forceOff: false,
+    publicUrl: 'https://mcp.example.test',
+    authorizationUrl: 'https://admin.example.test',
+    adminMcpResourceUrl: 'https://admin.example.test/mcp',
+    urlsEditable: mode === 'OFF',
+    keyDirectoryConfigured: true,
+    persistenceAvailable: true,
+    capacity: {
+      pendingConsents: 0,
+      pendingConsentLimit: 256,
+      pendingConsentPerClientLimit: 16,
+      dcrClients: 0,
+      dcrClientLimit: 100,
+      dcrEnabled: true,
+      activeConnections: 0,
+    },
+  };
+}
+
 function basePolicy(adminOAuthEnabled = true) {
   return {
     mcpOAuthEnabled: adminOAuthEnabled,
@@ -179,6 +201,7 @@ test('renderOAuthView preserves one-time client_secret across reload and allows 
 
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
     if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients });
@@ -205,7 +228,7 @@ test('renderOAuthView preserves one-time client_secret across reload and allows 
   let cleanupFn = null;
   await renderOAuthView(root, { registerCleanup: fn => { cleanupFn = fn; } });
 
-  const forms = root.queryAll(n => n.tagName === 'FORM');
+  const forms = root.queryAll(n => n.tagName === 'FORM' && n.getAttribute('data-oauth-control') !== 'urls');
   assert.equal(forms.length, 2, 'policy form + client form');
   const clientForm = forms[1];
   const inputs = clientForm.queryAll(n => n.tagName === 'INPUT');
@@ -240,6 +263,7 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
 
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') {
       return jsonResponse({
@@ -293,12 +317,72 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
   cleanupFn?.();
 });
 
+test('renderOAuthView sends consentId, labels DCR name as unverified, names host on approve, and reloads on 409 OAUTH_CONSENT_CHANGED', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-consent-id');
+  const postedBodies = [];
+  let consentGets = 0;
+  globalThis.location = { assign: () => { throw new Error('must not redirect on 409'); } };
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+    if (url === '/api/oauth/consent/current' && method === 'GET') {
+      consentGets += 1;
+      return jsonResponse({
+        pending: true,
+        consentId: `consent-${consentGets}`,
+        clientId: 'oc_dcr_9',
+        clientName: 'Trusted Corp',
+        registrationKind: 'DCR',
+        redirectUri: 'https://evil.example.net/cb',
+        redirectHost: 'evil.example.net',
+        resourceUri: 'https://mcp.example/mcp',
+        scopes: ['mcp:tools'],
+        suggestedOwnerId: 'oauth:dcr-9',
+        expiresAt: '2026-12-09T01:00:00Z',
+      });
+    }
+    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
+    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    if (url === '/api/oauth/consent/current' && method === 'POST') {
+      postedBodies.push(JSON.parse(opts.body));
+      return jsonResponse({ code: 'OAUTH_CONSENT_CHANGED', detail: 'changed' }, 409);
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  let cleanupFn = null;
+  await renderOAuthView(root, { registerCleanup: fn => { cleanupFn = fn; } });
+
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.type === 'button')[0];
+  assert.ok(approveBtn.textContent.includes('evil.example.net'), 'approve button must name the redirect host');
+  const dts = root.queryAll(n => n.tagName === 'DT').map(n => n.textContent);
+  assert.ok(dts.includes('Self-declared name (not verified)'), 'DCR client name must be labelled as unverified');
+  const hostValue = root.queryAll(n => n.className === 'consent-redirect-host-value')[0];
+  assert.equal(hostValue?.textContent, 'evil.example.net', 'redirect host must be shown prominently');
+
+  await approveBtn.click();
+  await flush();
+  assert.equal(postedBodies.length, 1);
+  assert.equal(postedBodies[0].consentId, 'consent-1', 'consent POST must carry the consentId that was shown');
+  assert.equal(postedBodies[0].decision, 'approve');
+  assert.ok(consentGets >= 2, 'a 409 OAUTH_CONSENT_CHANGED must reload the pending consent');
+  assert.ok(toastRegion.children.some(n => String(n.className).includes('warn')), 'a warning toast must explain the change');
+
+  cleanupFn?.();
+});
+
 test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-3');
   let fetchedClients = false;
 
   globalThis.fetch = async (url) => {
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy') return jsonResponse(basePolicy(false));
     if (url === '/api/oauth/clients') {
       fetchedClients = true;
@@ -322,6 +406,7 @@ test('renderOAuthView step-up reauth automatically retries consent POST without 
 
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') {
       return jsonResponse({
@@ -389,6 +474,7 @@ test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyBut
 
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
     if (url === '/api/oauth/clients' && method === 'GET') {
@@ -435,7 +521,7 @@ test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyBut
   assert.ok(pills.some(p => p.className.includes('status-pill warn')), 'VERIFY_ONLY pill must have warn class');
 
   // Submit client to check secret banner makeCopyButton + t('closePanel')
-  const clientForm = root.queryAll(n => n.tagName === 'FORM')[1];
+  const clientForm = root.queryAll(n => n.tagName === 'FORM' && n.getAttribute('data-oauth-control') !== 'urls')[1];
   const inputs = clientForm.queryAll(n => n.tagName === 'INPUT');
   inputs[0].value = 'CopyCheck';
   inputs[1].value = 'https://a.example/cb';
@@ -457,6 +543,7 @@ test('renderOAuthView places consent card before status card when pending, and s
   const runCase = async (pending) => {
     const prevFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
+      if (url === '/api/oauth/control') return jsonResponse(baseControl());
       if (url === '/api/oauth/policy') return jsonResponse(basePolicy(true));
       if (url === '/api/oauth/consent/current') {
         return jsonResponse(pending ? {
@@ -487,12 +574,14 @@ test('renderOAuthView places consent card before status card when pending, and s
 
   const withConsent = await runCase(true);
   assert.equal(withConsent.sectionOrder[0], 'consent');
-  assert.equal(withConsent.sectionOrder[1], 'status');
+  assert.equal(withConsent.sectionOrder[1], 'control');
+  assert.equal(withConsent.sectionOrder[2], 'status');
   assert.equal(withConsent.hasConsentKv, true);
   assert.equal(withConsent.hasStatusCard, true);
 
   const withoutConsent = await runCase(false);
-  assert.equal(withoutConsent.sectionOrder[0], 'status');
+  assert.equal(withoutConsent.sectionOrder[0], 'control');
+  assert.equal(withoutConsent.sectionOrder[1], 'status');
   assert.equal(withoutConsent.hasConsentKv, false);
   assert.equal(withoutConsent.hasStatusCard, true);
 });
@@ -507,6 +596,7 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
     calls.push(`${method} ${url}`);
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy' && method === 'GET') {
       const p = basePolicy(true);
       delete p.bounds;
@@ -592,7 +682,7 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   assert.equal(root.querySelector('section[data-oauth-section="consent"]'), null, 'consent card must disappear after reload');
 
   // 2. Policy form validation: accessTokenTtl > refreshTokenTtl must be rejected client-side without PUT
-  let policyForm = root.queryAll(n => n.tagName === 'FORM')[0];
+  let policyForm = root.queryAll(n => n.tagName === 'FORM' && n.getAttribute('data-oauth-control') !== 'urls')[0];
   let policyInputs = policyForm.queryAll(n => n.tagName === 'INPUT');
   policyInputs[0].value = '7200';
   policyInputs[1].value = '600';
@@ -613,13 +703,13 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   assert.equal(calls.filter(c => c === 'PUT /api/oauth/policy').length, 1);
 
   persistedFlag = false;
-  policyForm = root.queryAll(n => n.tagName === 'FORM')[0];
+  policyForm = root.queryAll(n => n.tagName === 'FORM' && n.getAttribute('data-oauth-control') !== 'urls')[0];
   await policyForm.dispatch('submit');
   await flush();
   assert.equal(calls.filter(c => c === 'PUT /api/oauth/policy').length, 2);
 
   // 4. Create public client (no clientSecret) -> pendingCreatedSecret stays null
-  const clientForm = root.queryAll(n => n.tagName === 'FORM')[1];
+  const clientForm = root.queryAll(n => n.tagName === 'FORM' && n.getAttribute('data-oauth-control') !== 'urls')[1];
   const clientInputs = clientForm.queryAll(n => n.tagName === 'INPUT');
   clientInputs[0].value = 'PublicOne';
   clientInputs[1].value = 'http://127.0.0.1/cb';
@@ -629,14 +719,14 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   assert.equal(secretSlot.children.length, 0, 'public client without secret must not show secret banner');
 
   // 5. Revoke active client
-  const dangerBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger'));
+  const dangerBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger') && !n.getAttribute('data-oauth-control-action'));
   assert.ok(dangerBtns.length >= 3, 'client revoke + connection revoke + key force-retire buttons');
   await dangerBtns[0].click();
   await flush();
   assert.ok(calls.includes('POST /api/oauth/clients/oc_rev_target/revoke'));
 
   // 6. Revoke active connection
-  const refreshedDangerBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger'));
+  const refreshedDangerBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger') && !n.getAttribute('data-oauth-control-action'));
   await refreshedDangerBtns[1].click();
   await flush();
   assert.ok(calls.includes('POST /api/oauth/connections/of_1234567890abcdef/revoke'));
@@ -648,7 +738,7 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   await flush();
   assert.ok(calls.includes('POST /api/oauth/keys/k_active_1/retire'));
 
-  const keyForceBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger')).at(-1);
+  const keyForceBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger') && !n.getAttribute('data-oauth-control-action')).at(-1);
   await keyForceBtn.click();
   await flush();
   assert.ok(calls.includes('POST /api/oauth/keys/k_active_1/force-retire'));
@@ -660,6 +750,7 @@ test('renderOAuthView surfaces initial load failure and action failure cleanly a
 
   // Case A: initial /api/oauth/policy failure renders error alert card
   globalThis.fetch = async (url) => {
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy') return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Policy backend unavailable' }, 500);
     throw new Error(`Unexpected fetch: ${url}`);
   };
@@ -670,6 +761,7 @@ test('renderOAuthView surfaces initial load failure and action failure cleanly a
   // Case B: consent/current rejects -> gracefully defaults to { pending: false }, and failed action shows feedback error
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
+    if (url === '/api/oauth/control') return jsonResponse(baseControl());
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ code: 'ERR' }, 500);
     if (url === '/api/oauth/clients' && method === 'GET') {
@@ -687,8 +779,94 @@ test('renderOAuthView surfaces initial load failure and action failure cleanly a
 
   const rootActionFail = new FakeElement('div');
   await renderOAuthView(rootActionFail, {});
-  const revokeBtn = rootActionFail.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger'))[0];
+  const revokeBtn = rootActionFail.queryAll(n => n.tagName === 'BUTTON' && n.className.includes('danger') && !n.getAttribute('data-oauth-control-action'))[0];
   await revokeBtn.click();
   await flush();
   assert.match(rootActionFail.children[0].allText(), /Client already removed/);
+});
+
+test('renderOAuthView control card switches mode, locks URLs while on, needs a reason for revoke-all, and maps refusals', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-control');
+  let control = baseControl('ON');
+  const calls = [];
+  const bodies = {};
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (method !== 'GET') {
+      calls.push(`${method} ${url}`);
+      bodies[url] = opts.body ? JSON.parse(opts.body) : null;
+    }
+    if (url === '/api/oauth/control' && method === 'GET') return jsonResponse(control);
+    if (url === '/api/oauth/control/mode' && method === 'PUT') {
+      const mode = JSON.parse(opts.body).mode;
+      if (mode === 'ON' && control.forceOff) {
+        return jsonResponse({ code: 'OAUTH_FORCED_OFF', message: 'raw server text' }, 409);
+      }
+      control = baseControl(mode);
+      return jsonResponse({ control, changed: true, persistedToEnv: true });
+    }
+    if (url === '/api/oauth/control/urls' && method === 'PUT') {
+      return jsonResponse({ code: 'OAUTH_INVALID_URL', message: 'raw server text' }, 400);
+    }
+    if (url === '/api/oauth/control/revoke-all' && method === 'POST') return jsonResponse({ revokedConnections: 3 });
+    if (url === '/api/oauth/control/pending-consents/clear' && method === 'POST') return jsonResponse({ clearedConsents: 2 });
+    if (url === '/api/oauth/control/dcr-clients/cleanup' && method === 'POST') return jsonResponse({ revokedClients: 1 });
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(control.mode !== 'OFF'));
+    if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
+    if (url === '/api/oauth/clients') return jsonResponse({ clients: [] });
+    if (url === '/api/oauth/connections') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys') return jsonResponse({ keys: [] });
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  await renderOAuthView(root, {});
+  const card = () => root.querySelector('section[data-oauth-section="control"]');
+  const action = name => card().queryAll(n => n.getAttribute('data-oauth-control-action') === name)[0];
+
+  assert.ok(card(), 'control card must render');
+  assert.match(card().allText(), /On/);
+  assert.notEqual(action('mode-ON').getAttribute('disabled'), null, 'current mode button is disabled');
+  const urlForm = card().queryAll(n => n.tagName === 'FORM')[0];
+  assert.ok(urlForm.queryAll(n => n.tagName === 'INPUT').every(i => i.getAttribute('disabled') !== null), 'URLs locked while on');
+  await urlForm.dispatch('submit');
+  await flush();
+  assert.ok(!calls.includes('PUT /api/oauth/control/urls'), 'locked URL form must not send');
+
+  await action('mode-PAUSED').click();
+  await flush();
+  assert.deepEqual(bodies['/api/oauth/control/mode'], { mode: 'PAUSED' });
+  assert.match(card().allText(), /paused/i);
+
+  await action('mode-OFF').click();
+  await flush();
+  assert.equal(control.mode, 'OFF');
+  const unlockedForm = card().queryAll(n => n.tagName === 'FORM')[0];
+  const urlInputs = unlockedForm.queryAll(n => n.tagName === 'INPUT');
+  assert.ok(urlInputs.every(i => i.getAttribute('disabled') === null), 'URLs editable while off');
+  urlInputs[0].value = ' http://bad ';
+  await unlockedForm.dispatch('submit');
+  await flush();
+  assert.equal(bodies['/api/oauth/control/urls'].publicUrl, 'http://bad');
+  assert.match(root.children[0].allText(), /valid https URLs/, 'refusal code is shown in the user language');
+
+  calls.length = 0;
+  await action('revoke-all').click();
+  await flush();
+  assert.ok(!calls.includes('POST /api/oauth/control/revoke-all'), 'revoke-all needs a reason');
+  const reasonInput = card().querySelector('div[data-oauth-control="revoke-all"]').queryAll(n => n.tagName === 'INPUT')[0];
+  reasonInput.value = '  leak suspected ';
+  await action('revoke-all').click();
+  await flush();
+  assert.deepEqual(bodies['/api/oauth/control/revoke-all'], { reason: 'leak suspected' });
+  assert.match(toastRegion.allText(), /Disconnected 3 connections/);
+
+  control = { ...baseControl('OFF'), forceOff: true };
+  const forcedRoot = new FakeElement('div');
+  await renderOAuthView(forcedRoot, {});
+  const forcedCard = forcedRoot.querySelector('section[data-oauth-section="control"]');
+  const forcedOn = forcedCard.queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-ON')[0];
+  assert.notEqual(forcedOn.getAttribute('disabled'), null, 'force-off disables turning on');
+  assert.match(forcedCard.allText(), /forced off/);
 });

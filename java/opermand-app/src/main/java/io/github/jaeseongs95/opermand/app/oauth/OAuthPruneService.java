@@ -17,6 +17,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 
 /**
@@ -26,6 +27,10 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
  */
 @Service
 public final class OAuthPruneService {
+
+    /** How long a never-approved DCR client may stay live (ADR-0014 6d). */
+    public static final java.time.Duration UNUSED_DCR_GRACE = java.time.Duration.ofHours(24);
+    static final String UNUSED_DCR_REVOKED_BY = "system:dcr-unused";
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthPruneService.class);
     public static final int BATCH_SIZE = 500;
@@ -62,7 +67,8 @@ public final class OAuthPruneService {
         int deletedRefreshTokens,
         int deletedTokenFamilies,
         int deletedAuthCodes,
-        int deletedUnusedDcrClients
+        int deletedUnusedDcrClients,
+        int revokedUnusedDcrClients
     ) {
     }
 
@@ -79,7 +85,43 @@ public final class OAuthPruneService {
         int deletedFamilies = deleteTokenFamilyBatches(cutoff);
         int deletedCodes = deleteAuthCodeBatches(cutoff);
         int deletedClients = deleteUnusedDcrClientBatches(cutoff);
-        return new PruneSummary(retiredKeys, deletedRefresh, deletedFamilies, deletedCodes, deletedClients);
+        int revokedClients = revokeUnusedDcrClients(now);
+        return new PruneSummary(retiredKeys, deletedRefresh, deletedFamilies, deletedCodes, deletedClients, revokedClients);
+    }
+
+    /**
+     * ADR-0014 6d: a dynamically registered client that nobody approved within {@link #UNUSED_DCR_GRACE} is revoked, so
+     * unauthenticated registrations stop counting toward the DCR limit after a day instead of after the retention period.
+     * The revoked row is deleted later by the ordinary retention prune.
+     */
+    public int revokeUnusedDcrClients(Instant now) {
+        return revokeUnusedDcrClientsCreatedBefore(now.minus(UNUSED_DCR_GRACE), now, UNUSED_DCR_REVOKED_BY);
+    }
+
+    /**
+     * ADR-0014 7: the owner's cleanup button revokes every dynamically registered client that never received an
+     * authorization code or connection and has no live pending consent, whatever its age.
+     */
+    public int revokeNeverUsedDcrClients(Instant now, String revokedBy) {
+        return revokeUnusedDcrClientsCreatedBefore(now, now, Objects.requireNonNull(revokedBy, "revokedBy"));
+    }
+
+    private int revokeUnusedDcrClientsCreatedBefore(Instant createdBefore, Instant now, String revokedBy) {
+        int total = 0;
+        while (true) {
+            Integer revoked = tx.execute(status -> {
+                int count = 0;
+                for (String clientId : repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE)) {
+                    count += repository.revokeClient(new OAuthClientId(clientId), now, revokedBy);
+                }
+                return count;
+            });
+            int batch = revoked == null ? 0 : revoked;
+            total += batch;
+            if (batch < BATCH_SIZE) {
+                return total;
+            }
+        }
     }
 
     private int retireEligibleVerifyOnlyKeys(Instant retireRequestedBefore, Instant now) {

@@ -21,14 +21,14 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
- * ({@code settings-contract.json}) and that every one of the 32 allowed keys binds cleanly into {@link BridgeProperties}.
+ * ({@code settings-contract.json}) and that every one of the 54 allowed keys binds cleanly into {@link BridgeProperties}.
  */
 class SettingsContractTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     @Test
-    @DisplayName("product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 32 allowed keys, defaults, and 12 removed keys")
+    @DisplayName("product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 54 allowed keys, defaults, and 12 removed keys")
     void productCatalogMatchesContractBaseline() throws Exception {
         SettingsKeys catalog = SettingsKeys.loadDefault();
         Path contractPath = Path.of("..", "opermand-web", "src", "test", "resources", "contract", "settings", "settings-contract.json").normalize();
@@ -44,7 +44,7 @@ class SettingsContractTest {
 
         List<String> expectedAllowed = new ArrayList<>();
         contract.path("allowedKeys").forEach(n -> expectedAllowed.add(n.asString()));
-        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(51);
+        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(54);
 
         Map<String, String> expectedDefaults = new LinkedHashMap<>();
         contract.path("defaults").properties().forEach(e -> expectedDefaults.put(e.getKey(), e.getValue().asString()));
@@ -111,6 +111,9 @@ class SettingsContractTest {
         env.put("BRIDGE_OAUTH_DCR_ENABLED", "true");
         env.put("BRIDGE_OAUTH_DCR_MAX_CLIENTS", "50");
         env.put("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", "86400");
+        env.put("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", "app.example.com, Client.Example.org");
+        env.put("BRIDGE_OAUTH_PAUSED", "true");
+        env.put("BRIDGE_OAUTH_FORCE_OFF", "true");
 
         assertThat(env.keySet()).containsExactlyInAnyOrderElementsOf(catalog.allowedKeys());
 
@@ -162,6 +165,10 @@ class SettingsContractTest {
         assertThat(props.oauth().handoff().ttl().seconds()).isEqualTo(240L);
         assertThat(props.oauth().dcr().enabled()).isTrue();
         assertThat(props.oauth().dcr().max().clients()).isEqualTo(50);
+        assertThat(props.oauth().dcr().redirect().hosts()).isEqualTo("app.example.com, Client.Example.org");
+        assertThat(props.oauth().toRuntimePolicy().dcrRedirectHosts()).containsExactly("app.example.com", "client.example.org");
         assertThat(props.oauth().prune().retention().seconds()).isEqualTo(86_400L);
+        assertThat(props.oauth().paused()).isTrue();
+        assertThat(props.oauth().force().off()).isTrue();
     }
 }

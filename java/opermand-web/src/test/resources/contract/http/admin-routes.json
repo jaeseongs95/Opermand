@@ -800,6 +800,66 @@
     "responseShape": "200 OAuthPolicyView"
   },
   {
+    "port": "admin",
+    "method": "GET",
+    "pathPattern": "^/api/oauth/control$",
+    "source": "OAuthControlController.getControl",
+    "auth": "authenticated owner.",
+    "auth30": "owner",
+    "requestShape": "no query string",
+    "responseShape": "200 ControlView {mode, forceOff, publicUrl, authorizationUrl, adminMcpResourceUrl, urlsEditable, keyDirectoryConfigured, persistenceAvailable, capacity}"
+  },
+  {
+    "port": "admin",
+    "method": "PUT",
+    "pathPattern": "^/api/oauth/control/mode$",
+    "source": "OAuthControlController.changeMode",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up.",
+    "auth30": "owner",
+    "requestShape": "application/json {mode: OFF|PAUSED|ON}",
+    "responseShape": "200 ChangeView {control, changed, persistedToEnv}; 409 OAUTH_FORCED_OFF|OAUTH_KEY_RING_UNAVAILABLE; 400 OAUTH_INVALID_URL; 503 OAUTH_SETTINGS_NOT_SAVED"
+  },
+  {
+    "port": "admin",
+    "method": "PUT",
+    "pathPattern": "^/api/oauth/control/urls$",
+    "source": "OAuthControlController.updateUrls",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up.",
+    "auth30": "owner",
+    "requestShape": "application/json {publicUrl, authorizationUrl, adminMcpResourceUrl}",
+    "responseShape": "200 ChangeView; 409 OAUTH_URLS_LOCKED unless OFF; 400 OAUTH_INVALID_URL; 503 OAUTH_SETTINGS_NOT_SAVED"
+  },
+  {
+    "port": "admin",
+    "method": "POST",
+    "pathPattern": "^/api/oauth/control/revoke-all$",
+    "source": "OAuthControlController.revokeAll",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up.",
+    "auth30": "owner",
+    "requestShape": "application/json {reason} (1..200 chars)",
+    "responseShape": "200 {revokedConnections}"
+  },
+  {
+    "port": "admin",
+    "method": "POST",
+    "pathPattern": "^/api/oauth/control/pending-consents/clear$",
+    "source": "OAuthControlController.clearPendingConsents",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up.",
+    "auth30": "owner",
+    "requestShape": "no body",
+    "responseShape": "200 {clearedConsents}"
+  },
+  {
+    "port": "admin",
+    "method": "POST",
+    "pathPattern": "^/api/oauth/control/dcr-clients/cleanup$",
+    "source": "OAuthControlController.cleanupUnusedDcrClients",
+    "auth": "authenticated owner + X-CSRF-TOKEN + Origin == adminOrigin + fresh step-up.",
+    "auth30": "owner",
+    "requestShape": "no body",
+    "responseShape": "200 {revokedClients}"
+  },
+  {
     "port": "mcp",
     "method": "GET",
     "pathPattern": "^/\\.well-known/oauth-protected-resource(?:/.*)?$",

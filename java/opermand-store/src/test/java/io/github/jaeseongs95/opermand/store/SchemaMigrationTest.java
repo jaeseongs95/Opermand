@@ -58,10 +58,10 @@ class SchemaMigrationTest {
             (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
         assertThat(applied).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED", "7/1/SUCCEEDED", "8/1/SUCCEEDED",
             "9/1/SUCCEEDED", "10/1/SUCCEEDED", "11/1/SUCCEEDED", "12/1/SUCCEEDED", "13/1/SUCCEEDED", "14/1/SUCCEEDED", "15/1/SUCCEEDED", "16/1/SUCCEEDED", "17/1/SUCCEEDED",
-            "18/1/SUCCEEDED", "19/1/SUCCEEDED", "20/1/SUCCEEDED");
+            "18/1/SUCCEEDED", "19/1/SUCCEEDED", "20/1/SUCCEEDED", "21/1/SUCCEEDED");
 
         assertThat(new Migrations(Clock.systemUTC(), dataSource).expand()).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(20L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(21L);
     }
 
     @Test

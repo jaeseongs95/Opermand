@@ -109,6 +109,8 @@ class OAuthControllersMockMvcTest {
     private WebSecuritySettings webSecuritySettings;
     private BrowserSessionAdapter sessionAdapter;
     private AtomicReference<OAuthRuntimePolicy> persistedPolicy;
+    private AtomicReference<OAuthServerSettings.Snapshot> persistedControl;
+    private List<io.github.jaeseongs95.opermand.app.audit.AuditEvent> auditEvents;
     private MockMvc mockMvc;
     private MockHttpSession ownerSession;
     private Authentication ownerAuth;
@@ -127,8 +129,10 @@ class OAuthControllersMockMvcTest {
         OAuthUriPolicy uriPolicy = new OAuthUriPolicy();
         OAuthServerRuntime runtime = new OAuthServerRuntime(settings, policyHolder, keyRingHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
         PlatformTransactionManager tx = new NoopTxManager();
-        AuditLog auditLog = event -> {};
+        auditEvents = new java.util.ArrayList<>();
+        AuditLog auditLog = auditEvents::add;
         persistedPolicy = new AtomicReference<>();
+        persistedControl = new AtomicReference<>();
 
         OAuthKeyBootstrapService bootstrap = new OAuthKeyBootstrapService(settings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
         bootstrap.run();
@@ -181,7 +185,16 @@ class OAuthControllersMockMvcTest {
             settings, policyHolder, consentService, adminService, keyAdminService, helper, webSecuritySettings
         );
 
-        mockMvc = MockMvcBuilders.standaloneSetup(metadataController, tokenController, authorizeController, adminController)
+        io.github.jaeseongs95.opermand.app.oauth.OAuthControlService controlService = new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
+            runtime, repo, bootstrap,
+            new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, settings, keyStore, bootstrap, tx, FIXED_CLOCK),
+            singleProvider((io.github.jaeseongs95.opermand.app.oauth.OAuthControlPersistencePort) persistedControl::set),
+            auditLog, tx
+        );
+        io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController controlController =
+            new io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController(controlService, helper);
+
+        mockMvc = MockMvcBuilders.standaloneSetup(metadataController, tokenController, authorizeController, adminController, controlController)
             .setControllerAdvice(new AdminExceptionHandler(new io.github.jaeseongs95.opermand.web.presentation.ResultPresenter(new io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable())))
             .build();
 
@@ -288,14 +301,37 @@ class OAuthControllersMockMvcTest {
         String rawHandoff = extractCookieValue(setCookieHeader, OAuthHandoffCookie.HOST_COOKIE_NAME);
         Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
 
-        // 4. Current consent view shows pending summary
-        mockMvc.perform(get("/api/oauth/consent/current")
+        // 4. Current consent view shows pending summary, including the consentId the decision must echo (ADR-0014)
+        MvcResult consentView = mockMvc.perform(get("/api/oauth/consent/current")
                 .session(ownerSession)
                 .principal(ownerAuth)
                 .cookie(handoffCookie))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.pending").value(true))
-            .andExpect(jsonPath("$.clientId").value(clientId));
+            .andExpect(jsonPath("$.clientId").value(clientId))
+            .andExpect(jsonPath("$.consentId").isNotEmpty())
+            .andReturn();
+        String consentId = jsonMapper.readTree(consentView.getResponse().getContentAsString()).path("consentId").asString();
+
+        // 4b. A decision without consentId, or bound to another consent, is refused without consuming the handoff
+        mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"approve\",\"ownerId\":\"oauth:alice\"}"))
+            .andExpect(status().isBadRequest());
+        MvcResult changedConsent = mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"approve\",\"consentId\":\"another-consent\",\"ownerId\":\"oauth:alice\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OAUTH_CONSENT_CHANGED"))
+            .andReturn();
+        assertThat(changedConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+            .noneMatch(h -> h.contains("Max-Age=0"));
 
         // 5. Recoverable INVALID_REQUEST (bad ownerId format) must NOT clear handoff cookie
         MvcResult badConsent = mockMvc.perform(post("/api/oauth/consent/current")
@@ -303,9 +339,7 @@ class OAuthControllersMockMvcTest {
                 .principal(ownerAuth)
                 .cookie(handoffCookie)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"decision":"approve","ownerId":"bad owner id with spaces"}
-                    """))
+                .content("{\"decision\":\"approve\",\"consentId\":\"" + consentId + "\",\"ownerId\":\"bad owner id with spaces\"}"))
             .andExpect(status().isBadRequest())
             .andReturn();
         assertThat(badConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
@@ -317,9 +351,7 @@ class OAuthControllersMockMvcTest {
                 .principal(ownerAuth)
                 .cookie(handoffCookie)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"decision":"approve","ownerId":"oauth:alice"}
-                    """))
+                .content("{\"decision\":\"approve\",\"consentId\":\"" + consentId + "\",\"ownerId\":\"oauth:alice\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.redirectUrl").isNotEmpty())
             .andReturn();
@@ -452,6 +484,113 @@ class OAuthControllersMockMvcTest {
     }
 
     @Test
+    void controlEndpointsSwitchModeLockUrlsRequireStepUpAndMapRefusals() throws Exception {
+        mockMvc.perform(get("/api/oauth/control").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.mode").value("ON"))
+            .andExpect(jsonPath("$.forceOff").value(false))
+            .andExpect(jsonPath("$.urlsEditable").value(false))
+            .andExpect(jsonPath("$.persistenceAvailable").value(true))
+            .andExpect(jsonPath("$.capacity.pendingConsentLimit").value(256))
+            .andExpect(jsonPath("$.capacity.pendingConsentPerClientLimit").value(16));
+        mockMvc.perform(get("/api/oauth/control?x=1").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isBadRequest());
+
+        MockHttpSession staleSession = new MockHttpSession();
+        sessionAdapter.markAuthenticated(staleSession, FIXED_CLOCK.instant().minusSeconds(1000));
+        mockMvc.perform(put("/api/oauth/control/mode").session(staleSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"OFF\"}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        assertThat(settings.mode()).isEqualTo(io.github.jaeseongs95.opermand.app.oauth.OAuthOperatingMode.ON);
+
+        for (String bad : List.of("{\"mode\":\"MIXED\"}", "{\"mode\":\"on\"}", "{\"mode\":1}", "{\"mode\":\"OFF\",\"x\":1}", "{}")) {
+            mockMvc.perform(put("/api/oauth/control/mode").session(ownerSession).principal(ownerAuth)
+                    .contentType(MediaType.APPLICATION_JSON).content(bad))
+                .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"https://mcp2.example/mcp\",\"authorizationUrl\":\"" + AUTH_URL + "\",\"adminMcpResourceUrl\":\"https://mcp2.example/mcp\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OAUTH_URLS_LOCKED"));
+
+        mockMvc.perform(put("/api/oauth/control/mode").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"PAUSED\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.changed").value(true))
+            .andExpect(jsonPath("$.persistedToEnv").value(true))
+            .andExpect(jsonPath("$.control.mode").value("PAUSED"));
+        assertThat(persistedControl.get().paused()).isTrue();
+
+        mockMvc.perform(put("/api/oauth/control/mode").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"OFF\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.control.mode").value("OFF"))
+            .andExpect(jsonPath("$.control.urlsEditable").value(true));
+        mockMvc.perform(get("/api/oauth/clients").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/oauth/control").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.mode").value("OFF"));
+
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"http://evil.example/mcp\",\"authorizationUrl\":\"" + AUTH_URL + "\",\"adminMcpResourceUrl\":\"" + PUBLIC_URL + "\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("OAUTH_INVALID_URL"));
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"https://x.example/" + "a".repeat(1000) + "\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("OAUTH_INVALID_URL"));
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"https://mcp2.example/mcp\",\"authorizationUrl\":\"" + AUTH_URL + "\",\"adminMcpResourceUrl\":\"https://mcp2.example/mcp\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.control.publicUrl").value("https://mcp2.example/mcp"));
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"\",\"authorizationUrl\":\"" + AUTH_URL + "\",\"adminMcpResourceUrl\":\"https://mcp2.example/mcp\"}"))
+            .andExpect(status().isOk());
+        mockMvc.perform(put("/api/oauth/control/mode").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"ON\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("OAUTH_INVALID_URL"));
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"https://mcp2.example/mcp\",\"authorizationUrl\":\"" + AUTH_URL + "\",\"adminMcpResourceUrl\":\"https://mcp2.example/mcp\"}"))
+            .andExpect(status().isOk());
+        mockMvc.perform(put("/api/oauth/control/mode").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"ON\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.control.mode").value("ON"));
+
+        mockMvc.perform(post("/api/oauth/control/revoke-all").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"   \"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mockMvc.perform(post("/api/oauth/control/revoke-all").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/oauth/control/revoke-all").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"suspected leak\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.revokedConnections").value(0));
+        mockMvc.perform(post("/api/oauth/control/pending-consents/clear").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.clearedConsents").value(0));
+        mockMvc.perform(post("/api/oauth/control/dcr-clients/cleanup").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.revokedClients").value(0));
+        assertThat(auditEvents).extracting(io.github.jaeseongs95.opermand.app.audit.AuditEvent::action).contains(
+            io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_STATE_CHANGED,
+            io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_ALL_GRANTS_REVOKED,
+            io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_PENDING_CONSENTS_CLEARED,
+            io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_UNUSED_DCR_CLEANED);
+    }
+
+    @Test
     void adminPolicyValidationClientsConnectionsAndKeysEndpoints() throws Exception {
         // Policy GET
         mockMvc.perform(get("/api/oauth/policy")
@@ -484,6 +623,32 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.persistedToEnv").value(true));
         assertThat(persistedPolicy.get()).isNotNull();
         assertThat(persistedPolicy.get().dcrMaxClients()).isEqualTo(25);
+
+        // DCR redirect host allowlist round-trips through the policy API (ADR-0014 2)
+        mockMvc.perform(put("/api/oauth/policy")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dcrRedirectHosts\":[\"App.Example.com\",\"client.example.org\"]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.dcrRedirectHosts[0]").value("app.example.com"))
+            .andExpect(jsonPath("$.dcrRedirectHosts[1]").value("client.example.org"));
+        assertThat(persistedPolicy.get().dcrRedirectHosts()).containsExactly("app.example.com", "client.example.org");
+        for (String badHosts : List.of("{\"dcrRedirectHosts\":\"not-array\"}", "{\"dcrRedirectHosts\":[\"bad host!\"]}", "{\"dcrRedirectHosts\":[42]}")) {
+            mockMvc.perform(put("/api/oauth/policy")
+                    .session(ownerSession)
+                    .principal(ownerAuth)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(badHosts))
+                .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(put("/api/oauth/policy")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dcrRedirectHosts\":[]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.dcrRedirectHosts").isEmpty());
 
         // Clients list, update, revoke
         MvcResult created = mockMvc.perform(post("/api/oauth/clients")
@@ -563,7 +728,7 @@ class OAuthControllersMockMvcTest {
                 .principal(ownerAuth)
                 .cookie(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "stale-or-missing-handoff"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"decision\":\"deny\"}"))
+                .content("{\"decision\":\"deny\",\"consentId\":\"stale-consent\"}"))
             .andExpect(status().isBadRequest())
             .andReturn();
         assertThat(expiredConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
@@ -935,6 +1100,21 @@ class OAuthControllersMockMvcTest {
             return 1;
         }
 
+        @Override public long countPendingHandoffsByClient(OAuthClientId clientId, Instant now) {
+            return authCodes.values().stream().filter(r -> clientId.equals(r.clientId()) && r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)).count();
+        }
+        @Override public List<String> findUnusedDcrClientIdsToRevoke(Instant createdBefore, Instant now, int limit) {
+            return clients.values().stream()
+                .filter(c -> c.registrationKind() == io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.DCR)
+                .filter(c -> !c.isRevoked() && !c.createdAt().isAfter(createdBefore))
+                .filter(c -> authCodes.values().stream().noneMatch(r -> c.clientId().equals(r.clientId())
+                    && (r.codeHash() != null || (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)))))
+                .filter(c -> families.values().stream().noneMatch(f -> c.clientId().equals(f.clientId())))
+                .map(c -> c.clientId().value())
+                .sorted()
+                .limit(limit)
+                .toList();
+        }
         @Override public long countPendingHandoffs(Instant now) {
             return authCodes.values().stream().filter(r -> r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)).count();
         }
@@ -990,6 +1170,24 @@ class OAuthControllersMockMvcTest {
             if (f == null || f.revokedAt() != null) return 0;
             families.put(familyId, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), f.refreshedAt(), f.expiresAt(), revokedAt, revokedBy, reason));
             return 1;
+        }
+        @Override public int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+            int count = 0;
+            for (TokenFamilyRow f : List.copyOf(families.values())) {
+                if (f.revokedAt() == null) {
+                    count += revokeTokenFamily(f.familyId(), revokedAt, revokedBy, reason);
+                }
+            }
+            return count;
+        }
+        @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)) {
+                    count += consumeHandoffDenied(r.handoffHash(), now, deniedBy);
+                }
+            }
+            return count;
         }
         @Override public int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
             int count = 0;

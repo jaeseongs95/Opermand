@@ -188,6 +188,27 @@ class OAuthStoreIntegrationTest {
             t0, t1, null, null, null, null
         ));
         assertThat(repository.countPendingHandoffs(t0)).isEqualTo(1);
+        assertThat(repository.countPendingHandoffsByClient(manualId, t0)).isEqualTo(1);
+        assertThat(repository.countPendingHandoffsByClient(dcrId, t0)).isZero();
+        assertThat(repository.countPendingHandoffsByClient(manualId, t1)).as("expired handoffs are not pending").isZero();
+
+        // Unused DCR clients (ADR-0014 9): DCR only, created before the cutoff, no live or used handoff, no token family.
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0.minusSeconds(1), t0, 10)).isEmpty();
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 10)).containsExactly(dcrId.value(), dcrUnused2.value());
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 1)).containsExactly(dcrId.value());
+        String dcrHandoffHash = OAuthTokens.sha256Hex("dcr-handoff-raw");
+        repository.insertHandoff(new AuthCodeRow(
+            OAuthAuthCodeId.random(), dcrHandoffHash, null, dcrUnused2, null, null,
+            "http://127.0.0.1/cb", "st-dcr", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "https://mcp.example/mcp", "mcp:tools",
+            t0, t1, null, null, null, null
+        ));
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 10))
+            .as("a live pending handoff keeps the client")
+            .containsExactly(dcrId.value());
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t1, 10))
+            .as("an expired, never approved handoff does not")
+            .containsExactly(dcrId.value(), dcrUnused2.value());
         assertThat(repository.existsUnconsumedHandoff(handoffHash, t0)).isTrue();
         assertThat(repository.existsUnconsumedHandoff("missing-hash", t0)).isFalse();
         assertThat(repository.findAuthCodeByHandoffHash(handoffHash)).isPresent();
@@ -291,6 +312,63 @@ class OAuthStoreIntegrationTest {
         assertThat(unusedDcr).contains(dcrId.value(), dcrUnused2.value());
         assertThat(repository.deleteClientById(dcrId.value())).isEqualTo(1);
         assertThat(repository.findClient(dcrId)).isEmpty();
+    }
+
+    @Test
+    void adminControlBulkActionsDenyLivePendingConsentsAndRevokeEveryLiveFamily() {
+        Instant t0 = Instant.parse("2026-12-12T10:00:00Z");
+        Instant t1 = t0.plusSeconds(60);
+        Instant t2 = t0.plusSeconds(3600);
+        OAuthClientId dcrDenied = new OAuthClientId("oc_dcr_control_1");
+        OAuthClientId dcrCoded = new OAuthClientId("oc_dcr_control_2");
+        for (OAuthClientId id : List.of(dcrDenied, dcrCoded)) {
+            repository.insertClient(new ClientRow(
+                id, null, "DCR " + id.value(), List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.DCR,
+                OAuthClientAuthMethod.NONE, t0, "dcr", null, null
+            ));
+        }
+        String liveHash = OAuthTokens.sha256Hex("control-live");
+        String expiredHash = OAuthTokens.sha256Hex("control-expired");
+        String codedHash = OAuthTokens.sha256Hex("control-coded");
+        repository.insertHandoff(handoff(liveHash, dcrDenied, t0, t1));
+        repository.insertHandoff(handoff(expiredHash, dcrDenied, t0.minusSeconds(120), t0.minusSeconds(60)));
+        repository.insertHandoff(handoff(codedHash, dcrCoded, t0, t1));
+        assertThat(repository.consumeHandoffAndIssueCode(codedHash, t0, OAuthTokens.sha256Hex("control-code"), "oauth:u1", "owner", t1)).isEqualTo(1);
+        assertThat(repository.countPendingHandoffs(t0)).isEqualTo(1);
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 10)).as("a live pending consent keeps the client").isEmpty();
+
+        assertThat(repository.denyAllPendingHandoffs(t0, "owner")).as("only the live, unconsumed handoff").isEqualTo(1);
+        assertThat(repository.denyAllPendingHandoffs(t0, "owner")).isZero();
+        assertThat(repository.countPendingHandoffs(t0)).isZero();
+        assertThat(repository.existsUnconsumedHandoff(liveHash, t0)).isFalse();
+        assertThat(repository.findAuthCodeByHandoffHash(liveHash).orElseThrow().approvedBy()).isEqualTo("owner");
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 10))
+            .as("a denied consent is not use, an issued code is")
+            .containsExactly(dcrDenied.value());
+
+        OAuthFamilyId live1 = OAuthFamilyId.random();
+        OAuthFamilyId live2 = OAuthFamilyId.random();
+        OAuthFamilyId already = OAuthFamilyId.random();
+        for (OAuthFamilyId id : List.of(live1, live2, already)) {
+            repository.insertTokenFamily(new TokenFamilyRow(
+                id, dcrCoded, "oauth:u1", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, t2, null, null, null
+            ));
+        }
+        assertThat(repository.revokeTokenFamily(already, t0, "client", OAuthRevocationReason.CLIENT_REVOKED)).isEqualTo(1);
+        assertThat(repository.revokeAllTokenFamilies(t1, "owner", OAuthRevocationReason.OWNER_REVOKED)).isEqualTo(2);
+        assertThat(repository.revokeAllTokenFamilies(t1, "owner", OAuthRevocationReason.OWNER_REVOKED)).isZero();
+        assertThat(repository.listActiveTokenFamilies(t1)).isEmpty();
+        assertThat(repository.findTokenFamily(live1).orElseThrow().revocationReason()).isEqualTo(OAuthRevocationReason.OWNER_REVOKED);
+        assertThat(repository.findTokenFamily(already).orElseThrow().revocationReason()).isEqualTo(OAuthRevocationReason.CLIENT_REVOKED);
+    }
+
+    private static AuthCodeRow handoff(String handoffHash, OAuthClientId clientId, Instant issuedAt, Instant expiresAt) {
+        return new AuthCodeRow(
+            OAuthAuthCodeId.random(), handoffHash, null, clientId, null, null,
+            "http://127.0.0.1/cb", "st", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "https://mcp.example/mcp", "mcp:tools",
+            issuedAt, expiresAt, null, null, null, null
+        );
     }
 
     @Test

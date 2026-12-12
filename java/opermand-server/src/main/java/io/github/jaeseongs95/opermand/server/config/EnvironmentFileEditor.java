@@ -57,6 +57,7 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlPersistencePort;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthPolicyPersistencePort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
@@ -66,7 +67,7 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
  * atomic file replacement, {@link StartupFailureGuard} rollback markers, and {@link RestartRequester} integration
  *.
  */
-public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicyPersistencePort {
+public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicyPersistencePort, OAuthControlPersistencePort {
 
     private static final Logger LOG = LoggerFactory.getLogger(EnvironmentFileEditor.class);
     static final Set<String> SECRET_KEYS = Set.of(
@@ -80,6 +81,23 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     );
 
     static final Set<String> EDITABLE_KEYS = EditableEnvKey.allKeys();
+
+    /**
+     * Keys only the OAuth page writes (ADR-0013 decision 4): not editable in the generic env editor, but kept in and
+     * loaded from the managed override file. {@code BRIDGE_OAUTH_KEY_DIRECTORY} and {@code BRIDGE_OAUTH_FORCE_OFF} stay
+     * terminal-only and are never listed here.
+     */
+    static final Set<String> OAUTH_CONSOLE_KEYS = Set.of(
+        "BRIDGE_OAUTH_ENABLED",
+        "BRIDGE_ADMIN_OAUTH_ENABLED",
+        "BRIDGE_OAUTH_PAUSED",
+        "BRIDGE_OAUTH_PUBLIC_URL",
+        "BRIDGE_OAUTH_AUTHORIZATION_URL",
+        "BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL"
+    );
+
+    /** Keys the managed override file may hold: the generic editor's keys plus the OAuth page's keys. */
+    static final Set<String> OVERRIDE_FILE_KEYS = unionOf(EDITABLE_KEYS, OAUTH_CONSOLE_KEYS);
 
     static final int MAX_ENV_FILE_BYTES = 262_144;
     private static final int MAX_VALUE_BYTES = 8192;
@@ -305,7 +323,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
 
             Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
             if (managedOverrideMode) {
-                updated.keySet().retainAll(EDITABLE_KEYS);
+                updated.keySet().retainAll(OVERRIDE_FILE_KEYS);
             }
             for (Map.Entry<String, String> entry : req.changes().entrySet()) {
                 if (entry.getValue() == null) {
@@ -485,6 +503,13 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
                     parseBoundedLong(value, OAuthRuntimePolicy.MIN_PRUNE_RETENTION_SECONDS, OAuthRuntimePolicy.MAX_PRUNE_RETENTION_SECONDS);
                 }
             }
+            case BRIDGE_OAUTH_DCR_REDIRECT_HOSTS -> {
+                try {
+                    OAuthRuntimePolicy.parseHostList(value);
+                } catch (IllegalArgumentException e) {
+                    throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                }
+            }
             case BRIDGE_DISPLAY_NAME, BRIDGE_TARGET_DISPLAY_NAME, BRIDGE_UI_TOOL_PREFIX,
                 BRIDGE_UPLOAD_SOURCE_HOSTS, BRIDGE_DEFAULT_TARGET -> {
             }
@@ -532,7 +557,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             String currentRevision = revisionMacHex(currentBytes);
             Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
             if (managedOverrideMode) {
-                updated.keySet().retainAll(EDITABLE_KEYS);
+                updated.keySet().retainAll(OVERRIDE_FILE_KEYS);
             }
             updated.put("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", Long.toString(policy.accessTokenTtl().toSeconds()));
             updated.put("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", Long.toString(policy.refreshTokenTtl().toSeconds()));
@@ -541,6 +566,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             updated.put("BRIDGE_OAUTH_DCR_ENABLED", Boolean.toString(policy.dcrEnabled()));
             updated.put("BRIDGE_OAUTH_DCR_MAX_CLIENTS", Integer.toString(policy.dcrMaxClients()));
             updated.put("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", Long.toString(policy.pruneRetention().toSeconds()));
+            updated.put("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", policy.dcrRedirectHostsCsv());
             validateEffectiveCombination(updated);
             byte[] nextBytes = formatEnv(updated).getBytes(StandardCharsets.UTF_8);
             Path backupFile = writeOwnerOnlyBackup(currentBytes, currentRevision);
@@ -559,6 +585,53 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             }
             return true;
         }
+    }
+
+    @Override
+    public void persistControl(OAuthServerSettings.Snapshot snapshot) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        Map<String, String> changes = new java.util.LinkedHashMap<>();
+        changes.put("BRIDGE_OAUTH_ENABLED", Boolean.toString(snapshot.mcpOAuthEnabled()));
+        changes.put("BRIDGE_ADMIN_OAUTH_ENABLED", Boolean.toString(snapshot.adminOAuthEnabled()));
+        changes.put("BRIDGE_OAUTH_PAUSED", Boolean.toString(snapshot.paused()));
+        changes.put("BRIDGE_OAUTH_PUBLIC_URL", snapshot.publicUrl());
+        changes.put("BRIDGE_OAUTH_AUTHORIZATION_URL", snapshot.authorizationUrl());
+        changes.put("BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL", snapshot.adminMcpResourceUrl());
+        for (String value : changes.values()) {
+            if (containsDisallowedPlaceholder(value) || value.getBytes(StandardCharsets.UTF_8).length > MAX_VALUE_BYTES) {
+                throw new IllegalArgumentException("OAuth setting value cannot be stored in the env file");
+            }
+        }
+        synchronized (envLock) {
+            byte[] currentBytes = readCurrentBytes();
+            String currentRevision = revisionMacHex(currentBytes);
+            Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
+            if (managedOverrideMode) {
+                updated.keySet().retainAll(OVERRIDE_FILE_KEYS);
+            }
+            updated.putAll(changes);
+            byte[] nextBytes = formatEnv(updated).getBytes(StandardCharsets.UTF_8);
+            Path backupFile = writeOwnerOnlyBackup(currentBytes, currentRevision);
+            boolean wroteNewPending = false;
+            if (!startupFailureGuard.hasPending()) {
+                startupFailureGuard.writePending(envFile, backupFile);
+                wroteNewPending = true;
+            }
+            try {
+                writeEnvAtomically(nextBytes);
+            } catch (RuntimeException ex) {
+                if (wroteNewPending) {
+                    startupFailureGuard.clearPendingOnHealthyStartup();
+                }
+                throw ex;
+            }
+        }
+    }
+
+    private static Set<String> unionOf(Set<String> first, Set<String> second) {
+        java.util.Set<String> all = new java.util.HashSet<>(first);
+        all.addAll(second);
+        return Set.copyOf(all);
     }
 
     private void syncOAuthPolicyIfChanged(Set<String> changedKeys, Map<String, String> updated) {
@@ -580,6 +653,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         boolean dcrEnabled = (dcrEnabledRaw == null || dcrEnabledRaw.isEmpty()) ? cur.dcrEnabled() : Boolean.parseBoolean(dcrEnabledRaw);
         int dcrMax = (int) parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_MAX_CLIENTS", baseEnvironment), cur.dcrMaxClients());
         long prune = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", baseEnvironment), cur.pruneRetention().toSeconds());
+        String hostsRaw = effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", baseEnvironment);
+        java.util.List<String> dcrHosts = hostsRaw == null ? cur.dcrRedirectHosts() : OAuthRuntimePolicy.parseHostList(hostsRaw);
         holder.update(new OAuthRuntimePolicy(
             java.time.Duration.ofSeconds(access),
             java.time.Duration.ofSeconds(refresh),
@@ -587,7 +662,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             java.time.Duration.ofSeconds(handoff),
             dcrEnabled,
             dcrMax,
-            java.time.Duration.ofSeconds(prune)
+            java.time.Duration.ofSeconds(prune),
+            dcrHosts
         ));
     }
 

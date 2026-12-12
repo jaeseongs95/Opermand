@@ -628,11 +628,21 @@ public record BridgeProperties(
         @DefaultValue AuthCode auth,
         @DefaultValue Handoff handoff,
         @DefaultValue Dcr dcr,
-        @DefaultValue Prune prune
+        @DefaultValue Prune prune,
+        @DefaultValue("false") boolean paused,
+        @DefaultValue Force force
     ) {
         public OAuth() {
             this(false, new UrlHolder(""), new UrlHolder(""), new KeyDir(null),
-                new TokenTtl(), new RefreshTtl(), new AuthCode(), new Handoff(), new Dcr(), new Prune());
+                new TokenTtl(), new RefreshTtl(), new AuthCode(), new Handoff(), new Dcr(), new Prune(), false, new Force(false));
+        }
+
+        /** Compatibility constructor without {@code BRIDGE_OAUTH_PAUSED} and {@code BRIDGE_OAUTH_FORCE_OFF}. */
+        public OAuth(
+            boolean enabled, UrlHolder publicUrl, UrlHolder authorization, KeyDir key, TokenTtl access, RefreshTtl refresh,
+            AuthCode auth, Handoff handoff, Dcr dcr, Prune prune
+        ) {
+            this(enabled, publicUrl, authorization, key, access, refresh, auth, handoff, dcr, prune, false, new Force(false));
         }
 
         @ConstructorBinding
@@ -646,6 +656,11 @@ public record BridgeProperties(
             handoff = handoff != null ? handoff : new Handoff();
             dcr = dcr != null ? dcr : new Dcr();
             prune = prune != null ? prune : new Prune();
+            force = force != null ? force : new Force(false);
+        }
+
+        /** {@code BRIDGE_OAUTH_FORCE_OFF}: terminal-only switch that starts OAuth OFF and blocks ON/PAUSED (ADR-0013 6). */
+        public record Force(@DefaultValue("false") boolean off) {
         }
 
         public record UrlHolder(@DefaultValue("") String url) {
@@ -731,14 +746,26 @@ public record BridgeProperties(
             }
         }
 
-        public record Dcr(@DefaultValue("false") boolean enabled, @DefaultValue MaxClients max) {
+        /** {@code BRIDGE_OAUTH_DCR_ENABLED}, {@code BRIDGE_OAUTH_DCR_MAX_CLIENTS}, {@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}. */
+        public record Dcr(@DefaultValue("false") boolean enabled, @DefaultValue MaxClients max, @DefaultValue Redirect redirect) {
             public Dcr() {
-                this(false, new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS));
+                this(false, new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS), new Redirect(""));
+            }
+
+            public Dcr(boolean enabled, MaxClients max) {
+                this(enabled, max, new Redirect(""));
             }
 
             @ConstructorBinding
             public Dcr {
                 max = max != null ? max : new MaxClients(OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS);
+                redirect = redirect != null ? redirect : new Redirect("");
+            }
+
+            public record Redirect(@DefaultValue("") String hosts) {
+                public Redirect {
+                    hosts = hosts != null ? hosts.trim() : "";
+                }
             }
 
             public record MaxClients(@DefaultValue("100") int clients) {
@@ -767,7 +794,8 @@ public record BridgeProperties(
                 java.time.Duration.ofSeconds(handoff.ttl().seconds()),
                 dcr.enabled(),
                 dcr.max().clients(),
-                java.time.Duration.ofSeconds(prune.retention().seconds())
+                java.time.Duration.ofSeconds(prune.retention().seconds()),
+                OAuthRuntimePolicy.parseHostList(dcr.redirect().hosts())
             );
         }
     }
@@ -775,6 +803,10 @@ public record BridgeProperties(
     private static void validateOAuthConfiguration(OAuth oauth, Admin admin) {
         // Always validate runtime policy bounds and access <= refresh invariant.
         oauth.toRuntimePolicy();
+        if (oauth.force().off()) {
+            // BRIDGE_OAUTH_FORCE_OFF starts OAuth OFF whatever was stored, so stored switches are not checked.
+            return;
+        }
         if (oauth.enabled()) {
             if (oauth.publicUrl().url().isEmpty()) {
                 throw new IllegalArgumentException("BRIDGE_OAUTH_PUBLIC_URL is required when BRIDGE_OAUTH_ENABLED=true");

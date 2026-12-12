@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.4.0}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.5.0}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,9 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Sat Dec 12 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.0-1
+- Manage OAuth from the Admin Console: switch On, Paused and Off without a restart, change OAuth addresses while off, disconnect all connections with a reason, clear pending consents and remove unused DCR clients (V21 schema), and harden dynamic client registration with loopback-only redirects by default, consent binding and per-client pending-consent caps.
+
 * Fri Dec 11 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.4.0-1
 - Add optional built-in OAuth 2.1 authorization and resource server for remote MCP clients (V20 schema, PKCE S256, Ed25519 JWKS, token rotation/revocation, optional DCR, and /oauth Admin Console), add desktop status and direct canvas keyboard controls, enable Gradle PGP dependency verification with Node 24 JS test integration, and harden command grammars, local non-link storage, transport bounds, and OS service installers.
 

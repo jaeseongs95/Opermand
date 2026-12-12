@@ -1,12 +1,22 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Immutable snapshot of admin-configurable OAuth 2.1 runtime policies (token TTLs, DCR limits, prune retention).
  * Held in a parent-context {@code AtomicReference<OAuthRuntimePolicy>} so updates from the admin page take effect
  * immediately for newly issued tokens, authorization codes, browser handoffs, and DCR checks without restarting.
+ *
+ * <p>{@code dcrRedirectHosts} is the exact-host allowlist for {@code https://} redirect URIs of dynamically registered
+ * clients ({@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}). An empty list allows only loopback redirects for DCR clients, so an
+ * unauthenticated registration cannot point the owner's consent screen at an arbitrary site (ADR-0013).</p>
  */
 public record OAuthRuntimePolicy(
     Duration accessTokenTtl,
@@ -15,7 +25,8 @@ public record OAuthRuntimePolicy(
     Duration handoffTtl,
     boolean dcrEnabled,
     int dcrMaxClients,
-    Duration pruneRetention
+    Duration pruneRetention,
+    List<String> dcrRedirectHosts
 ) {
 
     public static final long MIN_ACCESS_TOKEN_TTL_SECONDS = 60L;
@@ -42,6 +53,24 @@ public record OAuthRuntimePolicy(
     public static final long MAX_PRUNE_RETENTION_SECONDS = 7_776_000L;
     public static final long DEFAULT_PRUNE_RETENTION_SECONDS = 604_800L;
 
+    public static final int MAX_DCR_REDIRECT_HOSTS = 32;
+    public static final int MAX_DCR_REDIRECT_HOST_LENGTH = 253;
+    private static final Pattern HOST_LABEL_CHARS = Pattern.compile("[a-z0-9.-]+");
+    private static final Pattern IPV6_LITERAL = Pattern.compile("[0-9a-f:.]+");
+
+    /** Compatibility constructor for callers that do not set the DCR redirect host allowlist (empty: loopback only). */
+    public OAuthRuntimePolicy(
+        Duration accessTokenTtl,
+        Duration refreshTokenTtl,
+        Duration authCodeTtl,
+        Duration handoffTtl,
+        boolean dcrEnabled,
+        int dcrMaxClients,
+        Duration pruneRetention
+    ) {
+        this(accessTokenTtl, refreshTokenTtl, authCodeTtl, handoffTtl, dcrEnabled, dcrMaxClients, pruneRetention, List.of());
+    }
+
     public OAuthRuntimePolicy {
         Objects.requireNonNull(accessTokenTtl, "accessTokenTtl");
         Objects.requireNonNull(refreshTokenTtl, "refreshTokenTtl");
@@ -59,6 +88,85 @@ public record OAuthRuntimePolicy(
             throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_MAX_CLIENTS must be between " + MIN_DCR_MAX_CLIENTS + " and " + MAX_DCR_MAX_CLIENTS);
         }
         validateBounds("pruneRetention", pruneRetention.toSeconds(), MIN_PRUNE_RETENTION_SECONDS, MAX_PRUNE_RETENTION_SECONDS);
+        dcrRedirectHosts = normalizeHosts(dcrRedirectHosts);
+    }
+
+    /** Returns a copy of this policy with a different DCR redirect host allowlist. */
+    public OAuthRuntimePolicy withDcrRedirectHosts(List<String> hosts) {
+        return new OAuthRuntimePolicy(accessTokenTtl, refreshTokenTtl, authCodeTtl, handoffTtl, dcrEnabled, dcrMaxClients, pruneRetention, hosts);
+    }
+
+    /** True when {@code host} (already lower-cased, brackets removed for IPv6) is on the DCR redirect allowlist. */
+    public boolean allowsDcrRedirectHost(String host) {
+        if (host == null || host.isBlank()) {
+            return false;
+        }
+        String normalized = stripBrackets(host.trim().toLowerCase(Locale.ROOT));
+        return dcrRedirectHosts.contains(normalized);
+    }
+
+    /** Wire form of the allowlist ({@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}): comma-separated, no spaces. */
+    public String dcrRedirectHostsCsv() {
+        return String.join(",", dcrRedirectHosts);
+    }
+
+    /**
+     * Parses {@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}: a comma- or whitespace-separated list of exact host names or IP
+     * literals. Blank input yields an empty list. Invalid entries throw {@link IllegalArgumentException}.
+     */
+    public static List<String> parseHostList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (String part : raw.split("[,\\s]+")) {
+            if (!part.isBlank()) {
+                out.add(part);
+            }
+        }
+        return normalizeHosts(out);
+    }
+
+    private static List<String> normalizeHosts(List<String> hosts) {
+        if (hosts == null || hosts.isEmpty()) {
+            return List.of();
+        }
+        Set<String> unique = new LinkedHashSet<>();
+        for (String raw : hosts) {
+            if (raw == null) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS must not contain empty entries");
+            }
+            String host = stripBrackets(raw.trim().toLowerCase(Locale.ROOT));
+            validateHost(host);
+            unique.add(host);
+        }
+        if (unique.size() > MAX_DCR_REDIRECT_HOSTS) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS must list at most " + MAX_DCR_REDIRECT_HOSTS + " hosts");
+        }
+        return List.copyOf(unique);
+    }
+
+    private static void validateHost(String host) {
+        if (host.isEmpty() || host.length() > MAX_DCR_REDIRECT_HOST_LENGTH) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entries must be 1.." + MAX_DCR_REDIRECT_HOST_LENGTH + " characters");
+        }
+        if (host.contains(":")) {
+            if (!IPV6_LITERAL.matcher(host).matches()) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry is not a host name: " + host);
+            }
+            return;
+        }
+        if (!HOST_LABEL_CHARS.matcher(host).matches() || host.startsWith(".") || host.endsWith(".")
+            || host.startsWith("-") || host.contains("..")) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry must be an exact host name without scheme, port, path or wildcard: " + host);
+        }
+    }
+
+    private static String stripBrackets(String host) {
+        if (host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+            return host.substring(1, host.length() - 1);
+        }
+        return host;
     }
 
     public static OAuthRuntimePolicy defaults() {

@@ -52,10 +52,12 @@ import org.springframework.beans.factory.ObjectProvider;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAdminController;
+import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAuthorizeController;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
@@ -271,5 +273,11 @@ public class AdminWebConfiguration {
             helper,
             securitySettings
         );
+    }
+
+    @Bean
+    @ConditionalOnBean(OAuthControlService.class)
+    public OAuthControlController oauthControlController(OAuthControlService controlService, AdminRequestHelper helper) {
+        return new OAuthControlController(controlService, helper);
     }
 }

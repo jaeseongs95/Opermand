@@ -33,12 +33,17 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService.RegisteredClient;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.AuthorizeRequest;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.ConsentDecisionResult;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.HandoffResult;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ChangeResult;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlRefusedException;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlStatus;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.Refusal;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow;
@@ -147,12 +152,12 @@ class OAuthServicesFlowTest {
         assertThat(consentService.currentConsent(rawHandoff)).isPresent();
 
         // Recoverable invalid ownerId does not consume handoff
-        ConsentDecisionResult badOwner = consentService.decideConsent(rawHandoff, true, "bad-owner", "owner");
+        ConsentDecisionResult badOwner = consentService.decideConsent(rawHandoff, consentService.pendingConsentId(rawHandoff).orElse("no-pending-consent"), true, "bad-owner", "owner");
         assertThat(badOwner).isInstanceOf(ConsentDecisionResult.Rejected.class);
         assertThat(((ConsentDecisionResult.Rejected) badOwner).error()).isEqualTo(OAuthProtocolError.INVALID_REQUEST);
         assertThat(consentService.hasPendingHandoff(rawHandoff)).isTrue();
 
-        ConsentDecisionResult approved = consentService.decideConsent(rawHandoff, true, "oauth:client-a", "owner");
+        ConsentDecisionResult approved = consentService.decideConsent(rawHandoff, consentService.pendingConsentId(rawHandoff).orElse("no-pending-consent"), true, "oauth:client-a", "owner");
         assertThat(approved).isInstanceOf(ConsentDecisionResult.Redirect.class);
         String codeA = extractQueryParam(((ConsentDecisionResult.Redirect) approved).redirectUrl(), "code");
 
@@ -198,7 +203,7 @@ class OAuthServicesFlowTest {
         String rawHandoff = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
             clientId, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools offline_access", null
         ))).rawHandoffToken();
-        String code = extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff, true, null, "owner")).redirectUrl(), "code");
+        String code = extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff, consentService.pendingConsentId(rawHandoff).orElse("no-pending-consent"), true, null, "owner")).redirectUrl(), "code");
 
         TokenExchangeResult first = tokenService.exchangeToken(new TokenRequest(
             "authorization_code", code, "http://127.0.0.1/cb", verifier, null, PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
@@ -217,7 +222,7 @@ class OAuthServicesFlowTest {
         String rawHandoff2 = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
             clientId, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools offline_access", null
         ))).rawHandoffToken();
-        String code2 = extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff2, true, null, "owner")).redirectUrl(), "code");
+        String code2 = extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff2, consentService.pendingConsentId(rawHandoff2).orElse("no-pending-consent"), true, null, "owner")).redirectUrl(), "code");
         TokenExchangeResult.Issued grant2 = (TokenExchangeResult.Issued) tokenService.exchangeToken(new TokenRequest(
             "authorization_code", code2, "http://127.0.0.1/cb", verifier, null, PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
         ));
@@ -347,7 +352,7 @@ class OAuthServicesFlowTest {
         assertThat(consentService.hasPendingHandoff("unknown-cookie")).isFalse();
         assertThat(consentService.currentConsent(null)).isEmpty();
         assertThat(consentService.currentConsent("unknown-cookie")).isEmpty();
-        assertThat(consentService.decideConsent(null, true, "oauth:u1", "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
+        assertThat(consentService.decideConsent(null, consentService.pendingConsentId(null).orElse("no-pending-consent"), true, "oauth:u1", "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
 
         // Create handoff with default scopes (null scope) and DENY it
         HandoffResult created = consentService.createHandoff(new AuthorizeRequest(
@@ -358,12 +363,117 @@ class OAuthServicesFlowTest {
         assertThat(consentService.hasPendingHandoff(cookie)).isTrue();
         assertThat(consentService.currentConsent(cookie)).isPresent();
 
-        ConsentDecisionResult denied = consentService.decideConsent(cookie, false, null, "admin");
+        ConsentDecisionResult denied = consentService.decideConsent(cookie, consentService.pendingConsentId(cookie).orElse("no-pending-consent"), false, null, "admin");
         assertThat(denied).isInstanceOf(ConsentDecisionResult.Redirect.class);
         assertThat(((ConsentDecisionResult.Redirect) denied).redirectUrl()).contains("error=access_denied").contains("state=st-deny");
         assertThat(consentService.hasPendingHandoff(cookie)).isFalse();
         assertThat(consentService.currentConsent(cookie)).isEmpty();
-        assertThat(consentService.decideConsent(cookie, false, null, "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
+        assertThat(consentService.decideConsent(cookie, consentService.pendingConsentId(cookie).orElse("no-pending-consent"), false, null, "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
+    }
+
+    @Test
+    void dcrRegistrationEnforcesRedirectHostAllowlistAndClientNameRules() {
+        // Empty allowlist: loopback only (ADR-0014 2).
+        assertThat(tokenService.registerDcrClient("Loopback", List.of("http://127.0.0.1:4567/cb"), "none"))
+            .isInstanceOf(DcrResult.Registered.class);
+        assertThat(tokenService.registerDcrClient("Remote", List.of("https://app.example.com/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
+
+        policyHolder.update(policyHolder.current().withDcrRedirectHosts(List.of("App.Example.com")));
+        assertThat(tokenService.registerDcrClient("Remote", List.of("https://app.example.com/cb"), "none"))
+            .isInstanceOf(DcrResult.Registered.class);
+        assertThat(tokenService.registerDcrClient("Sub", List.of("https://evil.app.example.com/cb"), "none"))
+            .as("allowlist entries are exact hosts, not suffixes")
+            .isInstanceOf(DcrResult.Rejected.class);
+        assertThat(tokenService.registerDcrClient("Plain http", List.of("http://app.example.com/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
+
+        // client_name: 1..64 characters, no control, format or bidi characters (ADR-0014 3).
+        assertThat(tokenService.registerDcrClient("x".repeat(64), List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Registered.class);
+        assertThat(tokenService.registerDcrClient("x".repeat(65), List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
+        assertThat(tokenService.registerDcrClient("Trusted\u202Eppa", List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
+        assertThat(tokenService.registerDcrClient("Zero\u200Bwidth", List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
+        assertThat(tokenService.registerDcrClient("Line\nbreak", List.of("http://127.0.0.1/cb"), "none"))
+            .isInstanceOf(DcrResult.Rejected.class);
+
+        assertThatThrownBy(() -> OAuthRuntimePolicy.parseHostList("ok.example, bad host!"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(OAuthRuntimePolicy.parseHostList(" A.example ,a.example [::1]")).containsExactly("a.example", "::1");
+    }
+
+    @Test
+    void consentDecisionIsBoundToTheConsentShownAndRechecksTheAllowlist() throws Exception {
+        policyHolder.update(policyHolder.current().withDcrRedirectHosts(List.of("app.example.com")));
+        String cid = ((DcrResult.Registered) tokenService.registerDcrClient("Bound", List.of("https://app.example.com/cb"), "none")).clientId();
+        String challenge = pkceChallenge(OAuthTokens.randomOpaqueToken(new SecureRandom(), 32));
+        String cookie = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
+            cid, "https://app.example.com/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1"
+        ))).rawHandoffToken();
+        String shown = consentService.pendingConsentId(cookie).orElseThrow();
+
+        assertThat(consentService.decideConsent(cookie, null, true, null, "owner"))
+            .isInstanceOf(ConsentDecisionResult.Rejected.class);
+        assertThat(consentService.decideConsent(cookie, "another-consent", true, null, "owner"))
+            .isInstanceOf(ConsentDecisionResult.ConsentChanged.class);
+        assertThat(consentService.hasPendingHandoff(cookie)).as("a mismatched decision consumes nothing").isTrue();
+
+        // The owner removes the host before approving: the approval is refused.
+        policyHolder.update(policyHolder.current().withDcrRedirectHosts(List.of()));
+        assertThat(consentService.decideConsent(cookie, shown, true, null, "owner"))
+            .isEqualTo(new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI,
+                "redirect_uri host is no longer allowed for dynamically registered clients"));
+
+        policyHolder.update(policyHolder.current().withDcrRedirectHosts(List.of("app.example.com")));
+        assertThat(consentService.decideConsent(cookie, shown, true, null, "owner"))
+            .isInstanceOf(ConsentDecisionResult.Redirect.class);
+    }
+
+    @Test
+    void pendingHandoffsAreCappedPerClient() throws Exception {
+        String cidA = ((DcrResult.Registered) tokenService.registerDcrClient("A", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String cidB = ((DcrResult.Registered) tokenService.registerDcrClient("B", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String challenge = pkceChallenge(OAuthTokens.randomOpaqueToken(new SecureRandom(), 32));
+        for (int i = 0; i < OAuthConsentService.MAX_PENDING_HANDOFFS_PER_CLIENT; i++) {
+            assertThat(consentService.createHandoff(new AuthorizeRequest(cidA, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "s" + i)))
+                .isInstanceOf(HandoffResult.Created.class);
+        }
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cidA, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "over")))
+            .isInstanceOf(HandoffResult.Rejected.class);
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cidB, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "b")))
+            .as("one client's pending requests do not block another client")
+            .isInstanceOf(HandoffResult.Created.class);
+
+        clock.advance(policyHolder.current().handoffTtl().plusSeconds(1));
+        assertThat(consentService.createHandoff(new AuthorizeRequest(cidA, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "after")))
+            .as("expired handoffs no longer count")
+            .isInstanceOf(HandoffResult.Created.class);
+    }
+
+    @Test
+    void neverApprovedDcrClientsAreRevokedAfterTheGracePeriod() throws Exception {
+        String unused = ((DcrResult.Registered) tokenService.registerDcrClient("Unused", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String approved = ((DcrResult.Registered) tokenService.registerDcrClient("Approved", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String challenge = pkceChallenge(OAuthTokens.randomOpaqueToken(new SecureRandom(), 32));
+        String cookie = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
+            approved, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1"
+        ))).rawHandoffToken();
+        assertThat(consentService.decideConsent(cookie, consentService.pendingConsentId(cookie).orElseThrow(), true, null, "owner"))
+            .isInstanceOf(ConsentDecisionResult.Redirect.class);
+
+        assertThat(pruneService.revokeUnusedDcrClients(clock.instant())).as("inside the grace period").isZero();
+
+        clock.advance(OAuthPruneService.UNUSED_DCR_GRACE.plusMinutes(1));
+        String fresh = ((DcrResult.Registered) tokenService.registerDcrClient("Fresh", List.of("http://127.0.0.1/cb"), "none")).clientId();
+
+        assertThat(pruneService.revokeUnusedDcrClients(clock.instant())).isEqualTo(1);
+        assertThat(repo.clients.get(new OAuthClientId(unused)).isRevoked()).isTrue();
+        assertThat(repo.clients.get(new OAuthClientId(unused)).revokedBy()).isEqualTo(OAuthPruneService.UNUSED_DCR_REVOKED_BY);
+        assertThat(repo.clients.get(new OAuthClientId(approved)).isRevoked()).isFalse();
+        assertThat(repo.clients.get(new OAuthClientId(fresh)).isRevoked()).isFalse();
     }
 
     @Test
@@ -536,6 +646,222 @@ class OAuthServicesFlowTest {
             .isInstanceOf(DcrResult.Rejected.class);
     }
 
+    private OAuthControlService controlService(OAuthServerRuntime rt, OAuthKeyBootstrapService bootstrap, OAuthControlPersistencePort port) {
+        AuditLog auditLog = auditEvents::add;
+        OAuthPruneService prune = new OAuthPruneService(repo, rt.settings(), keyStore, bootstrap, txManager, clock);
+        return new OAuthControlService(rt, repo, bootstrap, prune, port == null ? singleProvider(null) : singleProvider(port), auditLog, txManager);
+    }
+
+    private OAuthControlService controlService(AtomicReference<OAuthServerSettings.Snapshot> saved) {
+        return controlService(runtime, bootstrapService, saved::set);
+    }
+
+    private String approvedCode(String clientId, String verifier) throws Exception {
+        String raw = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
+            clientId, "http://127.0.0.1/cb", "code", pkceChallenge(verifier), "S256", PUBLIC_URL, "mcp:tools offline_access", null
+        ))).rawHandoffToken();
+        return extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(
+            raw, consentService.pendingConsentId(raw).orElseThrow(), true, null, "owner")).redirectUrl(), "code");
+    }
+
+    private TokenExchangeResult exchange(String clientId, String code, String verifier) {
+        return tokenService.exchangeToken(new TokenRequest(
+            "authorization_code", code, "http://127.0.0.1/cb", verifier, null, PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
+        ));
+    }
+
+    private static OAuthProtocolError rejected(Object result) {
+        if (result instanceof TokenExchangeResult.Rejected r) return r.error();
+        if (result instanceof DcrResult.Rejected r) return r.error();
+        if (result instanceof HandoffResult.Rejected r) return r.error();
+        if (result instanceof ConsentDecisionResult.Rejected r) return r.error();
+        throw new AssertionError("not rejected: " + result);
+    }
+
+    @Test
+    void pauseStopsNewAuthorizationsButKeepsRefreshAndResumesLive() throws Exception {
+        AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
+        OAuthControlService control = controlService(saved);
+        String clientId = ((DcrResult.Registered) tokenService.registerDcrClient("Pause Client", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String verifier = OAuthTokens.randomOpaqueToken(new SecureRandom(), 32);
+        TokenExchangeResult.Issued issued = (TokenExchangeResult.Issued) exchange(clientId, approvedCode(clientId, verifier), verifier);
+        String verifier2 = OAuthTokens.randomOpaqueToken(new SecureRandom(), 32);
+        String code2 = approvedCode(clientId, verifier2);
+        String pendingRaw = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
+            clientId, "http://127.0.0.1/cb", "code", pkceChallenge(verifier2), "S256", PUBLIC_URL, "mcp:tools", null
+        ))).rawHandoffToken();
+
+        ChangeResult paused = control.changeMode(OAuthOperatingMode.PAUSED, "owner");
+        assertThat(paused.changed()).isTrue();
+        assertThat(paused.persisted()).isTrue();
+        assertThat(paused.status().mode()).isEqualTo(OAuthOperatingMode.PAUSED);
+        assertThat(saved.get().paused()).isTrue();
+        assertThat(settings.paused()).isTrue();
+        assertThat(settings.mcpOAuthEnabled()).as("paused keeps bearer tokens working").isTrue();
+
+        assertThat(rejected(consentService.createHandoff(new AuthorizeRequest(
+            clientId, "http://127.0.0.1/cb", "code", pkceChallenge(verifier2), "S256", PUBLIC_URL, "mcp:tools", null
+        )))).isEqualTo(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+        assertThat(rejected(consentService.decideConsent(pendingRaw, consentService.pendingConsentId(pendingRaw).orElseThrow(), true, null, "owner")))
+            .isEqualTo(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+        assertThat(consentService.hasPendingHandoff(pendingRaw)).as("a refused approval keeps the consent").isTrue();
+        assertThat(rejected(tokenService.registerDcrClient("Blocked", List.of("http://127.0.0.1/cb"), "none")))
+            .isEqualTo(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+        assertThat(rejected(exchange(clientId, code2, verifier2))).isEqualTo(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+        assertThat(tokenService.exchangeToken(new TokenRequest(
+            "refresh_token", null, null, null, issued.refreshToken(), PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
+        ))).as("refresh keeps working while paused").isInstanceOf(TokenExchangeResult.Issued.class);
+        assertThat(consentService.decideConsent(pendingRaw, consentService.pendingConsentId(pendingRaw).orElseThrow(), false, null, "owner"))
+            .as("denying still works while paused").isInstanceOf(ConsentDecisionResult.Redirect.class);
+
+        assertThat(control.changeMode(OAuthOperatingMode.PAUSED, "owner").changed()).isFalse();
+        ChangeResult resumed = control.changeMode(OAuthOperatingMode.ON, "owner");
+        assertThat(resumed.status().mode()).isEqualTo(OAuthOperatingMode.ON);
+        assertThat(exchange(clientId, code2, verifier2)).as("an unused code works again once resumed").isInstanceOf(TokenExchangeResult.Issued.class);
+        assertThat(auditEvents).filteredOn(e -> e.action() == AuditAction.OAUTH_STATE_CHANGED).hasSize(2)
+            .last().satisfies(e -> assertThat(e.note()).contains("PAUSED to ON", "saved to the env file"));
+    }
+
+    @Test
+    void offRefusesTokensUnlocksAddressesAndOnRevalidatesThem(@TempDir Path keyDir) throws Exception {
+        AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
+        OAuthControlService control = controlService(saved);
+        assertThatThrownBy(() -> control.updateUrls("https://other.example/mcp", AUTH_URL, PUBLIC_URL, "owner"))
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.URLS_LOCKED));
+        assertThatThrownBy(() -> control.changeMode(OAuthOperatingMode.MIXED, "owner")).isInstanceOf(IllegalArgumentException.class);
+
+        ChangeResult off = control.changeMode(OAuthOperatingMode.OFF, "owner");
+        assertThat(off.status().mode()).isEqualTo(OAuthOperatingMode.OFF);
+        assertThat(settings.mcpOAuthEnabled()).isFalse();
+        assertThat(settings.adminOAuthEnabled()).isFalse();
+        assertThat(saved.get().mcpOAuthEnabled()).isFalse();
+
+        assertThatThrownBy(() -> control.updateUrls("http://evil.example/mcp", AUTH_URL, PUBLIC_URL, "owner"))
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+        assertThat(control.updateUrls(PUBLIC_URL, AUTH_URL, PUBLIC_URL, "owner").changed()).isFalse();
+        ChangeResult moved = control.updateUrls("https://mcp2.example/mcp", AUTH_URL, "https://mcp2.example/mcp", "owner");
+        assertThat(moved.changed()).isTrue();
+        assertThat(settings.publicUrl()).isEqualTo("https://mcp2.example/mcp");
+        assertThat(saved.get().adminMcpResourceUrl()).isEqualTo("https://mcp2.example/mcp");
+
+        control.updateUrls("", AUTH_URL, "https://mcp2.example/mcp", "owner");
+        assertThatThrownBy(() -> control.changeMode(OAuthOperatingMode.ON, "owner"))
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+        assertThat(settings.mode()).as("a refused switch changes nothing").isEqualTo(OAuthOperatingMode.OFF);
+        control.updateUrls("https://mcp2.example/mcp", AUTH_URL, "https://mcp2.example/mcp", "owner");
+
+        OAuthControlService failing = controlService(runtime, bootstrapService, s -> {
+            throw new IllegalStateException("disk full");
+        });
+        assertThatThrownBy(() -> failing.changeMode(OAuthOperatingMode.ON, "owner"))
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.PERSIST_FAILED));
+        assertThat(settings.mode()).isEqualTo(OAuthOperatingMode.OFF);
+
+        OAuthControlService memoryOnly = controlService(runtime, bootstrapService, null);
+        ChangeResult on = memoryOnly.changeMode(OAuthOperatingMode.ON, "owner");
+        assertThat(on.persisted()).isFalse();
+        assertThat(on.status().persistenceAvailable()).isFalse();
+        assertThat(settings.mode()).isEqualTo(OAuthOperatingMode.ON);
+        assertThat(auditEvents).filteredOn(e -> e.action() == AuditAction.OAUTH_STATE_CHANGED).last()
+            .satisfies(e -> assertThat(e.note()).contains("applied in memory only"));
+
+        // Turning on with no signing key yet creates one (ADR-0013 decision 3).
+        OAuthServerSettings offAtBoot = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), keyDir, false);
+        OAuthServerSettings.KeyRingHolder ring = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime offRuntime = new OAuthServerRuntime(offAtBoot, policyHolder, ring, new OAuthUriPolicy(), clock, new SecureRandom());
+        InMemoryKeyStore freshStore = new InMemoryKeyStore();
+        InMemoryOAuthRepository freshRepo = new InMemoryOAuthRepository();
+        OAuthKeyBootstrapService offBootstrap = new OAuthKeyBootstrapService(offAtBoot, freshStore, freshRepo, ring, txManager, clock, new SecureRandom());
+        offBootstrap.run();
+        assertThat(ring.current().activeKey()).isEmpty();
+        OAuthControlService offControl = new OAuthControlService(offRuntime, freshRepo, offBootstrap,
+            new OAuthPruneService(freshRepo, offAtBoot, freshStore, offBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
+        assertThat(offControl.status().mode()).isEqualTo(OAuthOperatingMode.OFF);
+        assertThat(offControl.changeMode(OAuthOperatingMode.ON, "owner").status().mode()).isEqualTo(OAuthOperatingMode.ON);
+        assertThat(ring.current().activeKey()).isPresent();
+
+        OAuthServerSettings noKeyDir = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), null, false);
+        OAuthServerSettings.KeyRingHolder ring2 = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime noKeyRuntime = new OAuthServerRuntime(noKeyDir, policyHolder, ring2, new OAuthUriPolicy(), clock, new SecureRandom());
+        OAuthKeyBootstrapService noKeyBootstrap = new OAuthKeyBootstrapService(noKeyDir, freshStore, freshRepo, ring2, txManager, clock, new SecureRandom());
+        OAuthControlService noKeyControl = new OAuthControlService(noKeyRuntime, freshRepo, noKeyBootstrap,
+            new OAuthPruneService(freshRepo, noKeyDir, freshStore, noKeyBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
+        assertThat(noKeyControl.status().keyDirectoryConfigured()).isFalse();
+        assertThatThrownBy(() -> noKeyControl.changeMode(OAuthOperatingMode.ON, "owner"))
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.KEY_RING_UNAVAILABLE));
+        assertThat(noKeyDir.mode()).isEqualTo(OAuthOperatingMode.OFF);
+    }
+
+    @Test
+    void forceOffStartsOffAndAllowsOnlyOff(@TempDir Path keyDir) {
+        OAuthServerSettings forced = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(true, true, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), keyDir, true);
+        assertThat(forced.mode()).isEqualTo(OAuthOperatingMode.OFF);
+        assertThat(forced.forceOff()).isTrue();
+        assertThatThrownBy(() -> forced.publish(forced.snapshot().withMode(OAuthOperatingMode.ON))).isInstanceOf(IllegalStateException.class);
+        OAuthServerSettings.KeyRingHolder ring = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime forcedRuntime = new OAuthServerRuntime(forced, policyHolder, ring, new OAuthUriPolicy(), clock, new SecureRandom());
+        OAuthKeyBootstrapService forcedBootstrap = new OAuthKeyBootstrapService(forced, keyStore, repo, ring, txManager, clock, new SecureRandom());
+        AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
+        OAuthControlService control = controlService(forcedRuntime, forcedBootstrap, saved::set);
+        assertThat(control.status().forceOff()).isTrue();
+        for (OAuthOperatingMode target : List.of(OAuthOperatingMode.ON, OAuthOperatingMode.PAUSED)) {
+            assertThatThrownBy(() -> control.changeMode(target, "owner"))
+                .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.FORCED_OFF));
+        }
+        assertThat(control.changeMode(OAuthOperatingMode.OFF, "owner").changed()).isFalse();
+        assertThat(saved.get()).as("nothing was saved").isNull();
+        assertThat(auditEvents).noneMatch(e -> e.action() == AuditAction.OAUTH_STATE_CHANGED);
+    }
+
+    @Test
+    void bulkActionsClearConsentsRemoveUnusedClientsAndDisconnectAllWithAReason() throws Exception {
+        OAuthControlService control = controlService(new AtomicReference<>());
+        String usedClient = ((DcrResult.Registered) tokenService.registerDcrClient("Used", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String spamClient = ((DcrResult.Registered) tokenService.registerDcrClient("Spam", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String verifier = OAuthTokens.randomOpaqueToken(new SecureRandom(), 32);
+        exchange(usedClient, approvedCode(usedClient, verifier), verifier);
+        String verifier2 = OAuthTokens.randomOpaqueToken(new SecureRandom(), 32);
+        exchange(usedClient, approvedCode(usedClient, verifier2), verifier2);
+        String spamRaw = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
+            spamClient, "http://127.0.0.1/cb", "code", pkceChallenge(verifier), "S256", PUBLIC_URL, "mcp:tools", null
+        ))).rawHandoffToken();
+
+        ControlStatus before = control.status();
+        assertThat(before.pendingConsents()).isEqualTo(1);
+        assertThat(before.pendingConsentLimit()).isEqualTo(OAuthConsentService.MAX_PENDING_HANDOFFS);
+        assertThat(before.pendingConsentPerClientLimit()).isEqualTo(OAuthConsentService.MAX_PENDING_HANDOFFS_PER_CLIENT);
+        assertThat(before.dcrClients()).isEqualTo(2);
+        assertThat(before.activeConnections()).isEqualTo(2);
+        assertThat(control.cleanupUnusedDcrClients("owner")).as("a live pending consent keeps the client").isZero();
+
+        assertThat(control.clearPendingConsents("owner")).isEqualTo(1);
+        assertThat(consentService.hasPendingHandoff(spamRaw)).isFalse();
+        assertThat(control.cleanupUnusedDcrClients("owner")).as("a cleared consent is not use").isEqualTo(1);
+        assertThat(repo.findClient(new OAuthClientId(spamClient)).orElseThrow().isRevoked()).isTrue();
+        assertThat(repo.findClient(new OAuthClientId(usedClient)).orElseThrow().isRevoked()).isFalse();
+
+        for (String bad : List.of("", "   ", "a".repeat(OAuthControlService.MAX_REASON_LENGTH + 1), "leak\nnext", "leak\u202Eevil")) {
+            assertThatThrownBy(() -> control.revokeAllConnections(bad, "owner"))
+                .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_REASON));
+        }
+        assertThat(control.revokeAllConnections("  suspected token leak ", "owner")).isEqualTo(2);
+        assertThat(adminService.listActiveConnections()).isEmpty();
+        assertThat(families().stream().allMatch(f -> f.revocationReason() == OAuthRevocationReason.OWNER_REVOKED)).isTrue();
+        assertThat(control.revokeAllConnections("again", "owner")).isZero();
+
+        assertThat(auditEvents).extracting(AuditEvent::action).contains(
+            AuditAction.OAUTH_PENDING_CONSENTS_CLEARED, AuditAction.OAUTH_UNUSED_DCR_CLEANED, AuditAction.OAUTH_ALL_GRANTS_REVOKED);
+        assertThat(auditEvents).filteredOn(e -> e.action() == AuditAction.OAUTH_ALL_GRANTS_REVOKED).first()
+            .satisfies(e -> assertThat(e.note()).contains("disconnected all 2", "Reason: suspected token leak"));
+    }
+
+    private List<TokenFamilyRow> families() {
+        return List.copyOf(repo.families.values());
+    }
+
     private static String pkceChallenge(String verifier) throws Exception {
         return Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
@@ -667,6 +993,21 @@ class OAuthServicesFlowTest {
             return 1;
         }
 
+        @Override public long countPendingHandoffsByClient(OAuthClientId clientId, Instant now) {
+            return authCodes.values().stream().filter(r -> clientId.equals(r.clientId()) && r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)).count();
+        }
+        @Override public List<String> findUnusedDcrClientIdsToRevoke(Instant createdBefore, Instant now, int limit) {
+            return clients.values().stream()
+                .filter(c -> c.registrationKind() == io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.DCR)
+                .filter(c -> !c.isRevoked() && !c.createdAt().isAfter(createdBefore))
+                .filter(c -> authCodes.values().stream().noneMatch(r -> c.clientId().equals(r.clientId())
+                    && (r.codeHash() != null || (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)))))
+                .filter(c -> families.values().stream().noneMatch(f -> c.clientId().equals(f.clientId())))
+                .map(c -> c.clientId().value())
+                .sorted()
+                .limit(limit)
+                .toList();
+        }
         @Override public long countPendingHandoffs(Instant now) {
             return authCodes.values().stream().filter(r -> r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)).count();
         }
@@ -728,6 +1069,24 @@ class OAuthServicesFlowTest {
             for (TokenFamilyRow f : List.copyOf(families.values())) {
                 if (f.clientId().equals(clientId) && f.revokedAt() == null) {
                     count += revokeTokenFamily(f.familyId(), revokedAt, revokedBy, reason);
+                }
+            }
+            return count;
+        }
+        @Override public int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+            int count = 0;
+            for (TokenFamilyRow f : List.copyOf(families.values())) {
+                if (f.revokedAt() == null) {
+                    count += revokeTokenFamily(f.familyId(), revokedAt, revokedBy, reason);
+                }
+            }
+            return count;
+        }
+        @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)) {
+                    count += consumeHandoffDenied(r.handoffHash(), now, deniedBy);
                 }
             }
             return count;

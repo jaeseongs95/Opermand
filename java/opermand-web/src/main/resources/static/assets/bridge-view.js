@@ -46,6 +46,7 @@ const ENV_FIELD_META = {
   BRIDGE_OAUTH_DCR_ENABLED: { group: 'oauth', kind: 'bool', defaultVal: 'false' },
   BRIDGE_OAUTH_DCR_MAX_CLIENTS: { group: 'oauth', kind: 'int', defaultVal: '100' },
   BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '604800' },
+  BRIDGE_OAUTH_DCR_REDIRECT_HOSTS: { group: 'oauth', kind: 'text', defaultVal: '' },
 
   BRIDGE_TRANSFER_MAX_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '67108864' },
   BRIDGE_TRANSFER_BUDGET_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '536870912' },

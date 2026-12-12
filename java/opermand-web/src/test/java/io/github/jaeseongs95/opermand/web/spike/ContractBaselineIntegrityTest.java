@@ -34,7 +34,7 @@ class ContractBaselineIntegrityTest {
     @DisplayName("every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
     void everyRouteHasACategory() {
         JsonNode routes = read("contract/http/admin-routes.json");
-        assertThat(routes.size()).as("routes: baseline routes plus session policy, revoke, revoke-all, version update, dynamic target management, batch operation watch, and built-in OAuth 2.1 endpoints").isEqualTo(86);
+        assertThat(routes.size()).as("routes: baseline routes plus session policy, revoke, revoke-all, version update, dynamic target management, batch operation watch, and built-in OAuth 2.1 endpoints").isEqualTo(92);
         Set<String> seen = new HashSet<>();
         for (JsonNode route : routes) {
             String key = route.path("method").asString() + " " + route.path("pathPattern").asString();
@@ -52,12 +52,12 @@ class ContractBaselineIntegrityTest {
     }
 
     @Test
-    @DisplayName("the settings contract: 32 allowed keys, every default is allowed, the twelve removed 2.x keys are not allowed and are listed with a reason")
+    @DisplayName("the settings contract: 54 allowed keys, every default is allowed, the twelve removed 2.x keys are not allowed and are listed with a reason")
     void settingsContractIsConsistent() {
         JsonNode settings = read("contract/settings/settings-contract.json");
         List<String> allowed = new ArrayList<>();
         settings.path("allowedKeys").forEach(key -> allowed.add(key.asString()));
-        assertThat(allowed).hasSize(51).doesNotHaveDuplicates().contains("BRIDGE_DATA_DIR", "BRIDGE_OIDC_OWNER_SUBJECT", "BRIDGE_OIDC_CLIENT_SECRET", "BRIDGE_SOURCE_URL");
+        assertThat(allowed).hasSize(54).doesNotHaveDuplicates().contains("BRIDGE_DATA_DIR", "BRIDGE_OIDC_OWNER_SUBJECT", "BRIDGE_OIDC_CLIENT_SECRET", "BRIDGE_SOURCE_URL");
         for (String key : allowed) {
             assertThat(key.startsWith(settings.path("keyPrefix").asString())).as(key).isTrue();
         }

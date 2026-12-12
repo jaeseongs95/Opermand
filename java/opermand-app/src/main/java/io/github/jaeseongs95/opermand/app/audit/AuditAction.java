@@ -52,7 +52,15 @@ public enum AuditAction {
     /** An OAuth 2.1 signing key was immediately force-retired (RETIRED). */
     OAUTH_KEY_FORCE_RETIRED("oauth-key-force-retired", AuditSubjectKind.OAUTH),
     /** OAuth 2.1 runtime policy (TTLs, DCR limits, prune retention) was updated by the owner. */
-    OAUTH_POLICY_UPDATED("oauth-policy-updated", AuditSubjectKind.OAUTH);
+    OAUTH_POLICY_UPDATED("oauth-policy-updated", AuditSubjectKind.OAUTH),
+    /** The OAuth operating state (OFF/PAUSED/ON) or its addresses were changed by the owner (ADR-0013). */
+    OAUTH_STATE_CHANGED("oauth-state-changed", AuditSubjectKind.OAUTH),
+    /** The owner disconnected every OAuth connection at once, with a reason (ADR-0013). */
+    OAUTH_ALL_GRANTS_REVOKED("oauth-all-grants-revoked", AuditSubjectKind.OAUTH),
+    /** The owner cleared every pending OAuth consent (ADR-0013, ADR-0014). */
+    OAUTH_PENDING_CONSENTS_CLEARED("oauth-pending-consents-cleared", AuditSubjectKind.OAUTH),
+    /** The owner revoked dynamically registered clients that were never used (ADR-0014). */
+    OAUTH_UNUSED_DCR_CLEANED("oauth-unused-dcr-cleaned", AuditSubjectKind.OAUTH);
 
     private final String wire;
     private final AuditSubjectKind subjectKind;

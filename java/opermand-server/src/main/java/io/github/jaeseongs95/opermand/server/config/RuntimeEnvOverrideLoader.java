@@ -101,7 +101,7 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
         Map<String, String> parsed = EnvironmentFileEditor.parseEnv(new String(raw, StandardCharsets.UTF_8));
         Map<String, Object> filtered = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : parsed.entrySet()) {
-            if (!EnvironmentFileEditor.EDITABLE_KEYS.contains(entry.getKey())) {
+            if (!EnvironmentFileEditor.OVERRIDE_FILE_KEYS.contains(entry.getKey())) {
                 LOG.warn("Ignoring non-editable key '{}' in runtime override file '{}'", entry.getKey(), overrideFile.getFileName());
             } else if (EnvironmentFileEditor.containsDisallowedPlaceholder(entry.getValue())) {
                 LOG.warn("Ignoring runtime override key '{}' containing disallowed placeholder syntax", entry.getKey());

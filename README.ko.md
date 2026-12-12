@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.4.0 .
+docker build -f docker/Dockerfile.java -t opermand:4.5.0 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.4.0
+  opermand:4.5.0
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,7 +105,7 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 4.4.0이 지원하는 핵심 환경변수입니다:
+Opermand 4.5.0이 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
@@ -144,7 +144,7 @@ Opermand는 원격 MCP 클라이언트를 위한 내장 OAuth 2.1 인가 서버(
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v4.4.0 릴리즈 노트](docs/releases/v4.4.0.ko.md) | 최신 4.4.0 내장 OAuth 2.1 원격 MCP 서버, `/oauth` 콘솔, 데스크톱 제어 및 보안 강화 ([English](docs/releases/v4.4.0.md)) |
+| [v4.5.0 릴리즈 노트](docs/releases/v4.5.0.ko.md) | 최신 4.5.0 관리자 콘솔의 OAuth 켜기·일시 중지·끄기와 주소 관리, 동적 클라이언트 등록 보안 강화 ([English](docs/releases/v4.5.0.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
 | [거버넌스](GOVERNANCE.ko.md) | 프로젝트 거버넌스 및 검증 경계 ([English](GOVERNANCE.md)) |
 | [기여 정책](CONTRIBUTING.ko.md) | 단독 저작권 기반 기여 정책 및 유지관리자 검증 명령 ([English](CONTRIBUTING.md)) |

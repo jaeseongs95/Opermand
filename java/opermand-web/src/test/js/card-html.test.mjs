@@ -281,11 +281,16 @@ test('card.html handles 0-byte upload without chunks, connects file label for/id
   }];
   const uploadPromise = uploadBtn.trigger('click');
 
-  // Drive show-file-transfer -> ui-upload-begin -> ui-upload-finish RPC responses
-  for (let i = 0; i < 6; i++) {
+  // Drive show-file-transfer -> ui-upload-begin -> ui-upload-finish RPC responses.
+  // Poll until the finish call is answered instead of a fixed number of ticks, so a slow runner
+  // (Windows CI) cannot end the loop before the card has sent every call.
+  const answered = new Set();
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 5));
     const pendingCall = parentMessages.at(-1)?.msg;
-    if (!pendingCall || pendingCall.method !== 'tools/call') continue;
+    if (!pendingCall || pendingCall.method !== 'tools/call' || answered.has(pendingCall.id)) continue;
+    answered.add(pendingCall.id);
     const name = pendingCall.params.name;
     if (name === 'show-file-transfer') {
       onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { uiEnabled: true }, _meta: { sshApproval: { bootstrapTicket: 'boot-2' } } } } });
