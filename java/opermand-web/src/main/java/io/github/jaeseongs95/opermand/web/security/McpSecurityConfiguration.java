@@ -188,7 +188,10 @@ public class McpSecurityConfiguration {
         if (configuredOrigin != null && !configuredOrigin.isEmpty() && hostMatchesUri(host, configuredOrigin)) {
             return true;
         }
-        if (oauthSettings != null && oauthSettings.mcpOAuthEnabled() && oauthSettings.publicUrl() != null && !oauthSettings.publicUrl().isEmpty()) {
+        // The public MCP address is an operator-declared name of this server, so it stays allowed in every OAuth mode.
+        // Gating it on the OAuth switch made OFF refuse the whole address, static-token clients included, instead of
+        // answering 404 on the OAuth endpoints only.
+        if (oauthSettings != null && oauthSettings.publicUrl() != null && !oauthSettings.publicUrl().isEmpty()) {
             return hostMatchesUri(host, oauthSettings.publicUrl());
         }
         return false;
