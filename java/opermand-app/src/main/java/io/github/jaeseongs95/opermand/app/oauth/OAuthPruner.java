@@ -45,10 +45,10 @@ public final class OAuthPruner {
         }
         OAuthPruneService.PruneSummary summary = pruneService.pruneOnce(policyHolder.current());
         if (summary.retiredKeys() > 0 || summary.deletedRefreshTokens() > 0 || summary.deletedTokenFamilies() > 0
-            || summary.deletedAuthCodes() > 0 || summary.deletedUnusedDcrClients() > 0) {
-            LOG.info("OAuth prune completed: retiredKeys={}, refreshTokens={}, tokenFamilies={}, authCodes={}, dcrClients={}",
+            || summary.deletedAuthCodes() > 0 || summary.deletedUnusedDcrClients() > 0 || summary.revokedUnusedDcrClients() > 0) {
+            LOG.info("OAuth prune completed: retiredKeys={}, refreshTokens={}, tokenFamilies={}, authCodes={}, dcrClients={}, unusedDcrRevoked={}",
                 summary.retiredKeys(), summary.deletedRefreshTokens(), summary.deletedTokenFamilies(),
-                summary.deletedAuthCodes(), summary.deletedUnusedDcrClients());
+                summary.deletedAuthCodes(), summary.deletedUnusedDcrClients(), summary.revokedUnusedDcrClients());
         }
     }
 }

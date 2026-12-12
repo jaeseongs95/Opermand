@@ -151,6 +151,26 @@ public final class OAuthUriPolicy {
         return !lowerTail.contains("%2f") && !lowerTail.contains("%5c") && !lowerTail.contains("%2e");
     }
 
+    /**
+     * ADR-0014 2: a dynamically registered client may redirect only to loopback {@code http://} or to an {@code https://}
+     * host on the owner's exact-host allowlist ({@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}); an empty list means loopback only.
+     */
+    public boolean isAllowedDcrRedirect(String rawUri, OAuthRuntimePolicy policy) {
+        URI uri = tryParseStrictUri(rawUri == null ? "" : rawUri.trim());
+        if (uri == null || policy == null) {
+            return false;
+        }
+        String scheme = lower(uri.getScheme());
+        String host = lower(uri.getHost());
+        if (host == null || host.isBlank()) {
+            return false;
+        }
+        if (isLoopbackHost(host)) {
+            return SCHEME_HTTP.equals(scheme) || SCHEME_HTTPS.equals(scheme);
+        }
+        return SCHEME_HTTPS.equals(scheme) && policy.allowsDcrRedirectHost(host);
+    }
+
     public String normalizeResourceUrl(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Resource URL must not be blank");

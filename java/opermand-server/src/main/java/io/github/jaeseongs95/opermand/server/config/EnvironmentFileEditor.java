@@ -485,6 +485,13 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
                     parseBoundedLong(value, OAuthRuntimePolicy.MIN_PRUNE_RETENTION_SECONDS, OAuthRuntimePolicy.MAX_PRUNE_RETENTION_SECONDS);
                 }
             }
+            case BRIDGE_OAUTH_DCR_REDIRECT_HOSTS -> {
+                try {
+                    OAuthRuntimePolicy.parseHostList(value);
+                } catch (IllegalArgumentException e) {
+                    throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                }
+            }
             case BRIDGE_DISPLAY_NAME, BRIDGE_TARGET_DISPLAY_NAME, BRIDGE_UI_TOOL_PREFIX,
                 BRIDGE_UPLOAD_SOURCE_HOSTS, BRIDGE_DEFAULT_TARGET -> {
             }
@@ -541,6 +548,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             updated.put("BRIDGE_OAUTH_DCR_ENABLED", Boolean.toString(policy.dcrEnabled()));
             updated.put("BRIDGE_OAUTH_DCR_MAX_CLIENTS", Integer.toString(policy.dcrMaxClients()));
             updated.put("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", Long.toString(policy.pruneRetention().toSeconds()));
+            updated.put("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", policy.dcrRedirectHostsCsv());
             validateEffectiveCombination(updated);
             byte[] nextBytes = formatEnv(updated).getBytes(StandardCharsets.UTF_8);
             Path backupFile = writeOwnerOnlyBackup(currentBytes, currentRevision);
@@ -580,6 +588,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         boolean dcrEnabled = (dcrEnabledRaw == null || dcrEnabledRaw.isEmpty()) ? cur.dcrEnabled() : Boolean.parseBoolean(dcrEnabledRaw);
         int dcrMax = (int) parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_MAX_CLIENTS", baseEnvironment), cur.dcrMaxClients());
         long prune = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", baseEnvironment), cur.pruneRetention().toSeconds());
+        String hostsRaw = effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", baseEnvironment);
+        java.util.List<String> dcrHosts = hostsRaw == null ? cur.dcrRedirectHosts() : OAuthRuntimePolicy.parseHostList(hostsRaw);
         holder.update(new OAuthRuntimePolicy(
             java.time.Duration.ofSeconds(access),
             java.time.Duration.ofSeconds(refresh),
@@ -587,7 +597,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             java.time.Duration.ofSeconds(handoff),
             dcrEnabled,
             dcrMax,
-            java.time.Duration.ofSeconds(prune)
+            java.time.Duration.ofSeconds(prune),
+            dcrHosts
         ));
     }
 

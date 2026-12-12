@@ -11,6 +11,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -28,11 +30,19 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
 /**
  * Browser-bound OAuth 2.1 consent &amp; handoff service (Consent Fixation / Open Redirect defense).
  * Uses atomic CAS 1 to consume single-use handoff cookies and issue short-lived authorization codes.
+ *
+ * <p>ADR-0014 hardening: a decision must name the pending consent it was shown ({@code consentId}), so a handoff
+ * cookie swapped by a later unauthenticated {@code /oauth/authorize} cannot be approved from an already open consent
+ * screen; dynamically registered clients may only redirect to loopback or to hosts on the owner's allowlist; and the
+ * pending-handoff caps (global and per client) are checked and taken under one lock so concurrent requests cannot
+ * overshoot them.</p>
  */
 @Service
 public final class OAuthConsentService {
 
     public static final int MAX_PENDING_HANDOFFS = 256;
+    public static final int MAX_PENDING_HANDOFFS_PER_CLIENT = 16;
+    private static final Logger LOG = LoggerFactory.getLogger(OAuthConsentService.class);
     private static final int MAX_STATE_LENGTH = 1000;
     private static final String MSG_HANDOFF_CONSUMED = "Consent handoff already consumed";
 
@@ -44,6 +54,8 @@ public final class OAuthConsentService {
     private final TransactionTemplate readTx;
     private final Clock clock;
     private final SecureRandom random;
+    /** Serializes count-then-insert of pending handoffs (single Opermand process, embedded H2; ADR-0014 6b). */
+    private final Object handoffCapacityLock = new Object();
 
     public OAuthConsentService(
         OAuthServerRuntime runtime,
@@ -84,6 +96,7 @@ public final class OAuthConsentService {
     }
 
     public record ConsentSummary(
+        String consentId,
         String clientId,
         String clientName,
         OAuthRegistrationKind registrationKind,
@@ -96,8 +109,13 @@ public final class OAuthConsentService {
     ) {
     }
 
-    public sealed interface ConsentDecisionResult permits ConsentDecisionResult.Redirect, ConsentDecisionResult.Rejected {
+    public sealed interface ConsentDecisionResult
+        permits ConsentDecisionResult.Redirect, ConsentDecisionResult.Rejected, ConsentDecisionResult.ConsentChanged {
         record Redirect(String redirectUrl) implements ConsentDecisionResult {
+        }
+
+        /** The browser's pending consent is no longer the one the owner was shown; nothing was consumed. */
+        record ConsentChanged() implements ConsentDecisionResult {
         }
 
         record Rejected(OAuthProtocolError error, String message) implements ConsentDecisionResult {
@@ -115,7 +133,9 @@ public final class OAuthConsentService {
         ValidatedAuthorizeInput validated = resolveAuthorizeInput(req);
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
-        return tx.execute(status -> persistHandoff(req, validated, policy, now));
+        synchronized (handoffCapacityLock) {
+            return tx.execute(status -> persistHandoff(req, validated, policy, now));
+        }
     }
 
     private HandoffResult.Rejected validateAuthorizeParams(AuthorizeRequest req) {
@@ -192,15 +212,26 @@ public final class OAuthConsentService {
         OAuthRuntimePolicy policy,
         Instant now
     ) {
-        if (repository.countPendingHandoffs(now) >= MAX_PENDING_HANDOFFS) {
-            return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, "Too many pending authorization handoffs");
-        }
         ClientRow client = repository.findClient(validated.clientId()).orElse(null);
         if (client == null || client.isRevoked()) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_CLIENT, "Unknown or revoked client");
         }
         if (!uriPolicy.matchesRegisteredRedirectUri(req.redirectUri(), client.redirectUris(), client.registrationKind())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI, "redirect_uri is not registered for client");
+        }
+        if (client.registrationKind() == OAuthRegistrationKind.DCR
+            && !uriPolicy.isAllowedDcrRedirect(req.redirectUri(), policy)) {
+            return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI,
+                "redirect_uri host is not allowed for dynamically registered clients");
+        }
+        if (repository.countPendingHandoffs(now) >= MAX_PENDING_HANDOFFS) {
+            LOG.warn("OAuth authorization refused: the global limit of {} pending consents is reached", MAX_PENDING_HANDOFFS);
+            return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, "Too many pending authorization handoffs");
+        }
+        if (repository.countPendingHandoffsByClient(validated.clientId(), now) >= MAX_PENDING_HANDOFFS_PER_CLIENT) {
+            LOG.warn("OAuth authorization refused: client {} already has {} pending consents",
+                validated.clientId().value(), MAX_PENDING_HANDOFFS_PER_CLIENT);
+            return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, "Too many pending authorization handoffs for this client");
         }
         String rawHandoff = OAuthTokens.randomOpaqueToken(random, 32);
         String handoffHash = OAuthTokens.sha256Hex(rawHandoff);
@@ -259,6 +290,7 @@ public final class OAuthConsentService {
             .map(OAuthScope::wire)
             .toList();
         return Optional.of(new ConsentSummary(
+            row.id().value(),
             client.clientId().value(),
             client.clientName(),
             client.registrationKind(),
@@ -271,18 +303,39 @@ public final class OAuthConsentService {
         ));
     }
 
-    public ConsentDecisionResult decideConsent(String rawHandoffCookie, boolean approve, String requestedOwnerId, String approvedBy) {
+    /** The id of the browser's current pending consent, if any (the value a consent screen echoes back). */
+    public Optional<String> pendingConsentId(String rawHandoffCookie) {
+        return currentConsent(rawHandoffCookie).map(ConsentSummary::consentId);
+    }
+
+    /**
+     * Approves or denies the browser's pending consent. {@code expectedConsentId} is the {@link ConsentSummary#consentId()}
+     * the owner was shown; when the cookie now points at another pending consent the decision is refused with
+     * {@link ConsentDecisionResult.ConsentChanged} and nothing is consumed (ADR-0014 5).
+     */
+    public ConsentDecisionResult decideConsent(
+        String rawHandoffCookie,
+        String expectedConsentId,
+        boolean approve,
+        String requestedOwnerId,
+        String approvedBy
+    ) {
         if (!settings.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Missing OAuth consent handoff");
+        }
+        if (expectedConsentId == null || expectedConsentId.isBlank()) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Missing consent id");
         }
         String handoffHash = OAuthTokens.sha256Hex(rawHandoffCookie);
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
-        return tx.execute(status -> executeConsentDecision(handoffHash, approve, requestedOwnerId, approvedBy, policy, now));
+        String expected = expectedConsentId.trim();
+        return tx.execute(status -> executeConsentDecision(handoffHash, expected, approve, requestedOwnerId, approvedBy, policy, now));
     }
 
     private ConsentDecisionResult executeConsentDecision(
         String handoffHash,
+        String expectedConsentId,
         boolean approve,
         String requestedOwnerId,
         String approvedBy,
@@ -297,8 +350,15 @@ public final class OAuthConsentService {
         if (client == null || client.isRevoked()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_CLIENT, "Client is revoked");
         }
+        if (!row.id().value().equals(expectedConsentId)) {
+            return new ConsentDecisionResult.ConsentChanged();
+        }
         if (!approve) {
             return denyHandoff(row, handoffHash, approvedBy, now);
+        }
+        if (client.registrationKind() == OAuthRegistrationKind.DCR && !uriPolicy.isAllowedDcrRedirect(row.redirectUri(), policy)) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI,
+                "redirect_uri host is no longer allowed for dynamically registered clients");
         }
         return approveHandoff(row, client, handoffHash, requestedOwnerId, approvedBy, policy, now);
     }

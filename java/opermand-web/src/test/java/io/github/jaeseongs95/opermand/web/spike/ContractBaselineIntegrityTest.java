@@ -57,7 +57,7 @@ class ContractBaselineIntegrityTest {
         JsonNode settings = read("contract/settings/settings-contract.json");
         List<String> allowed = new ArrayList<>();
         settings.path("allowedKeys").forEach(key -> allowed.add(key.asString()));
-        assertThat(allowed).hasSize(51).doesNotHaveDuplicates().contains("BRIDGE_DATA_DIR", "BRIDGE_OIDC_OWNER_SUBJECT", "BRIDGE_OIDC_CLIENT_SECRET", "BRIDGE_SOURCE_URL");
+        assertThat(allowed).hasSize(52).doesNotHaveDuplicates().contains("BRIDGE_DATA_DIR", "BRIDGE_OIDC_OWNER_SUBJECT", "BRIDGE_OIDC_CLIENT_SECRET", "BRIDGE_SOURCE_URL");
         for (String key : allowed) {
             assertThat(key.startsWith(settings.path("keyPrefix").asString())).as(key).isTrue();
         }

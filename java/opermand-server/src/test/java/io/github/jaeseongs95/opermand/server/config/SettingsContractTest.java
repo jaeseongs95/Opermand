@@ -44,7 +44,7 @@ class SettingsContractTest {
 
         List<String> expectedAllowed = new ArrayList<>();
         contract.path("allowedKeys").forEach(n -> expectedAllowed.add(n.asString()));
-        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(51);
+        assertThat(catalog.allowedKeys()).containsExactlyElementsOf(expectedAllowed).hasSize(52);
 
         Map<String, String> expectedDefaults = new LinkedHashMap<>();
         contract.path("defaults").properties().forEach(e -> expectedDefaults.put(e.getKey(), e.getValue().asString()));
@@ -111,6 +111,7 @@ class SettingsContractTest {
         env.put("BRIDGE_OAUTH_DCR_ENABLED", "true");
         env.put("BRIDGE_OAUTH_DCR_MAX_CLIENTS", "50");
         env.put("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", "86400");
+        env.put("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", "app.example.com, Client.Example.org");
 
         assertThat(env.keySet()).containsExactlyInAnyOrderElementsOf(catalog.allowedKeys());
 
@@ -162,6 +163,8 @@ class SettingsContractTest {
         assertThat(props.oauth().handoff().ttl().seconds()).isEqualTo(240L);
         assertThat(props.oauth().dcr().enabled()).isTrue();
         assertThat(props.oauth().dcr().max().clients()).isEqualTo(50);
+        assertThat(props.oauth().dcr().redirect().hosts()).isEqualTo("app.example.com, Client.Example.org");
+        assertThat(props.oauth().toRuntimePolicy().dcrRedirectHosts()).containsExactly("app.example.com", "client.example.org");
         assertThat(props.oauth().prune().retention().seconds()).isEqualTo(86_400L);
     }
 }

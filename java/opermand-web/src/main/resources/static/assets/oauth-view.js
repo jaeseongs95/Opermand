@@ -99,7 +99,12 @@ function buildConsentCard(ctx, consent) {
     placeholder: 'oauth:client-name',
     className: 'env-control',
   });
-  const approveBtn = el('button', { type: 'button', className: 'btn', textContent: t('oauthConsentApprove') });
+  const isDcr = consent.registrationKind === 'DCR';
+  const approveBtn = el('button', {
+    type: 'button',
+    className: 'btn',
+    textContent: t('oauthConsentApproveHost', { host: consent.redirectHost || '' }),
+  });
   const denyBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('oauthConsentDeny') });
   let deciding = false;
 
@@ -109,9 +114,19 @@ function buildConsentCard(ctx, consent) {
     try {
       await runWithStepUp(ctx, triggerBtn, async () => {
         const body = decision === 'approve'
-          ? { decision: 'approve', ownerId: ownerInput.value.trim() }
-          : { decision: 'deny' };
-        const res = await apiRequest('/api/oauth/consent/current', { method: 'POST', body });
+          ? { decision: 'approve', consentId: consent.consentId, ownerId: ownerInput.value.trim() }
+          : { decision: 'deny', consentId: consent.consentId };
+        let res;
+        try {
+          res = await apiRequest('/api/oauth/consent/current', { method: 'POST', body });
+        } catch (err) {
+          if (err?.status === 409 && err?.code === 'OAUTH_CONSENT_CHANGED') {
+            showToast(t('oauthConsentChanged'), 'warn');
+            await ctx.loadAll();
+            return;
+          }
+          throw err;
+        }
         if (res?.redirectUrl) {
           globalThis.location.assign(res.redirectUrl);
         } else {
@@ -128,12 +143,16 @@ function buildConsentCard(ctx, consent) {
 
   return el('section', { className: 'card' },
     el('h2', { textContent: t('oauthConsentTitle') }),
-    consent.registrationKind === 'DCR' ? alertBox('warn', t('oauthConsentDcrWarn')) : null,
+    isDcr ? alertBox('warn', t('oauthConsentDcrWarn')) : null,
+    el('p', { className: 'consent-redirect-host' },
+      el('span', { textContent: `${t('oauthRedirectHost')}: ` }),
+      el('strong', { className: 'consent-redirect-host-value', textContent: consent.redirectHost || '' })
+    ),
     el('dl', { className: 'kv-list' },
-      el('dt', { textContent: t('oauthClientName') }),
+      el('dt', { textContent: isDcr ? t('oauthConsentUnverifiedName') : t('oauthClientName') }),
       el('dd', { textContent: `${consent.clientName} (${consent.clientId})` }),
-      el('dt', { textContent: t('oauthRedirectHost') }),
-      el('dd', { textContent: `${consent.redirectHost} — ${consent.redirectUri}` }),
+      el('dt', { textContent: t('oauthRedirectUri') }),
+      el('dd', { textContent: consent.redirectUri }),
       el('dt', { textContent: t('oauthResourceUri') }),
       el('dd', { textContent: consent.resourceUri }),
       el('dt', { textContent: t('oauthScopes') }),
@@ -167,6 +186,12 @@ function buildPolicyForm(ctx, policy) {
   dcrSelect.value = policy.dcrEnabled ? 'true' : 'false';
   const dcrMaxInput = makeBoundedNumberInput(b.minDcrMaxClients ?? 1, b.maxDcrMaxClients ?? 10000, policy.dcrMaxClients);
   const pruneInput = makeBoundedNumberInput(b.minPruneRetentionSeconds ?? 3600, b.maxPruneRetentionSeconds ?? 7776000, policy.pruneRetentionSeconds);
+  const dcrHostsInput = el('input', {
+    type: 'text',
+    className: 'env-control',
+    value: (policy.dcrRedirectHosts || []).join(', '),
+    placeholder: 'app.example.com, client.example.org',
+  });
   const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('oauthPolicySave') });
 
   const handleSubmit = ev => {
@@ -188,6 +213,7 @@ function buildPolicyForm(ctx, policy) {
           dcrEnabled: dcrSelect.value === 'true',
           dcrMaxClients: Number.parseInt(dcrMaxInput.value, 10),
           pruneRetentionSeconds: Number.parseInt(pruneInput.value, 10),
+          dcrRedirectHosts: dcrHostsInput.value.split(/[,\s]+/).map(h => h.trim()).filter(Boolean),
         },
       });
       showToast(updated?.persistedToEnv ? t('oauthPolicySavedEnv') : t('oauthPolicySavedMemory'), 'ok');
@@ -203,7 +229,8 @@ function buildPolicyForm(ctx, policy) {
       fieldRow(t('envKey_BRIDGE_OAUTH_HANDOFF_TTL_SECONDS_label'), handoffInput, '60..900s'),
       fieldRow(t('envKey_BRIDGE_OAUTH_DCR_ENABLED_label'), dcrSelect, 'RFC 7591'),
       fieldRow(t('envKey_BRIDGE_OAUTH_DCR_MAX_CLIENTS_label'), dcrMaxInput, '1..10000'),
-      fieldRow(t('envKey_BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS_label'), pruneInput, '3600..7776000s')
+      fieldRow(t('envKey_BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS_label'), pruneInput, '3600..7776000s'),
+      fieldRow(t('envKey_BRIDGE_OAUTH_DCR_REDIRECT_HOSTS_label'), dcrHostsInput, t('oauthDcrRedirectHostsHint'))
     ),
     el('div', { className: 'actions inline-controls' }, saveBtn)
   );

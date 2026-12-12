@@ -490,7 +490,7 @@ class OAuthBoundaryCoverageTest {
             .isInstanceOf(OAuthConsentService.HandoffResult.Rejected.class);
         assertThat(disabledConsent.hasPendingHandoff("cookie")).isFalse();
         assertThat(disabledConsent.currentConsent("cookie")).isEmpty();
-        assertThat(disabledConsent.decideConsent("cookie", true, null, "owner"))
+        assertThat(disabledConsent.decideConsent("cookie", disabledConsent.pendingConsentId("cookie").orElse("no-pending-consent"), true, null, "owner"))
             .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
 
         // 2. Enabled OAuth runtime with full in-memory repository for replay, reuse, revocation, and validation boundaries
@@ -553,14 +553,14 @@ class OAuthBoundaryCoverageTest {
         var denyHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
             reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", null, "st-deny"
         ));
-        var deniedRedirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(denyHandoff.rawHandoffToken(), false, null, "owner");
+        var deniedRedirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(denyHandoff.rawHandoffToken(), consentSvc.pendingConsentId(denyHandoff.rawHandoffToken()).orElse("no-pending-consent"), false, null, "owner");
         assertThat(deniedRedirect.redirectUrl()).contains("?mode=dev&error=access_denied&state=st-deny");
 
         // Consent approve without offline_access -> issues JWT without refresh token; replaying code revokes family!
         var okHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
             reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", null
         ));
-        var approvedRedirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(okHandoff.rawHandoffToken(), true, null, "owner");
+        var approvedRedirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(okHandoff.rawHandoffToken(), consentSvc.pendingConsentId(okHandoff.rawHandoffToken()).orElse("no-pending-consent"), true, null, "owner");
         String codeNoOffline = approvedRedirect.redirectUrl().split("code=")[1];
 
         var issuedNoOffline = (OAuthTokenService.TokenExchangeResult.Issued) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
@@ -579,7 +579,7 @@ class OAuthBoundaryCoverageTest {
         var offHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
             reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools offline_access", "s"
         ));
-        String codeOff = ((OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(offHandoff.rawHandoffToken(), true, "oauth:bob", "owner"))
+        String codeOff = ((OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(offHandoff.rawHandoffToken(), consentSvc.pendingConsentId(offHandoff.rawHandoffToken()).orElse("no-pending-consent"), true, "oauth:bob", "owner"))
             .redirectUrl().split("code=")[1].split("&")[0];
         var issuedOff = (OAuthTokenService.TokenExchangeResult.Issued) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
             "authorization_code", codeOff, "http://127.0.0.1/cb?mode=dev", verifier, null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
@@ -618,7 +618,7 @@ class OAuthBoundaryCoverageTest {
         var jwtHandoff = (OAuthConsentService.HandoffResult.Created) consentSvc.createHandoff(new OAuthConsentService.AuthorizeRequest(
             reg1.clientId(), "http://127.0.0.1/cb?mode=dev", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", "s"
         ));
-        String jwtCode = ((OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(jwtHandoff.rawHandoffToken(), true, "oauth:carol", "owner"))
+        String jwtCode = ((OAuthConsentService.ConsentDecisionResult.Redirect) consentSvc.decideConsent(jwtHandoff.rawHandoffToken(), consentSvc.pendingConsentId(jwtHandoff.rawHandoffToken()).orElse("no-pending-consent"), true, "oauth:carol", "owner"))
             .redirectUrl().split("code=")[1].split("&")[0];
         var jwtIssued = (OAuthTokenService.TokenExchangeResult.Issued) tokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
             "authorization_code", jwtCode, "http://127.0.0.1/cb?mode=dev", verifier, null, "https://mcp.example/mcp", reg1.clientId(), null, OAuthClientAuthMethod.NONE
@@ -808,7 +808,7 @@ class OAuthBoundaryCoverageTest {
         // Revoke clientA while handoffA is pending -> currentConsent returns empty and decideConsent returns INVALID_CLIENT
         repo.insertClient(new ClientRow(clientA, null, "Client A", List.of("http://127.0.0.1/a"), OAuthRegistrationKind.MANUAL, OAuthClientAuthMethod.NONE, T0, "owner", T0, "owner"));
         assertThat(consentSvc.currentConsent(handoffA.rawHandoffToken())).isEmpty();
-        assertThat(consentSvc.decideConsent(handoffA.rawHandoffToken(), true, null, "owner"))
+        assertThat(consentSvc.decideConsent(handoffA.rawHandoffToken(), consentSvc.pendingConsentId(handoffA.rawHandoffToken()).orElse("no-pending-consent"), true, null, "owner"))
             .isEqualTo(new OAuthConsentService.ConsentDecisionResult.Rejected(io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError.INVALID_CLIENT, "Client is revoked"));
 
         // Saturated pending handoffs >= 256 -> TEMPORARILY_UNAVAILABLE
@@ -1029,7 +1029,7 @@ class OAuthBoundaryCoverageTest {
 
         OAuthConsentService disabledConsent = new OAuthConsentService(disabledAdminRuntime, stubRepo, tx);
         assertThat(disabledConsent.currentConsent("any-cookie")).isEmpty();
-        assertThat(disabledConsent.decideConsent("any-cookie", true, null, "owner"))
+        assertThat(disabledConsent.decideConsent("any-cookie", disabledConsent.pendingConsentId("any-cookie").orElse("no-pending-consent"), true, null, "owner"))
             .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
 
         Map<String, AuthCodeRow> byHandoff = new ConcurrentHashMap<>();
@@ -1045,8 +1045,8 @@ class OAuthBoundaryCoverageTest {
         OAuthConsentService raceConsent = new OAuthConsentService(runtime, raceRepo, tx);
         assertThat(raceConsent.currentConsent(null)).isEmpty();
         assertThat(raceConsent.currentConsent("   ")).isEmpty();
-        assertThat(raceConsent.decideConsent(null, true, null, "owner")).isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
-        assertThat(raceConsent.decideConsent("   ", true, null, "owner")).isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+        assertThat(raceConsent.decideConsent(null, raceConsent.pendingConsentId(null).orElse("no-pending-consent"), true, null, "owner")).isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+        assertThat(raceConsent.decideConsent("   ", raceConsent.pendingConsentId("   ").orElse("no-pending-consent"), true, null, "owner")).isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
 
         String verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
         String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
@@ -1060,15 +1060,15 @@ class OAuthBoundaryCoverageTest {
         assertThat(pendingLong.suggestedOwnerId()).isEqualTo("oauth:c" + "-".repeat(45));
 
         // Concurrent consume race returning 0 on both deny and approve -> Rejected(INVALID_GRANT)
-        assertThat(raceConsent.decideConsent(startedEmptyState.rawHandoffToken(), false, null, "owner"))
+        assertThat(raceConsent.decideConsent(startedEmptyState.rawHandoffToken(), raceConsent.pendingConsentId(startedEmptyState.rawHandoffToken()).orElse("no-pending-consent"), false, null, "owner"))
             .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
-        assertThat(raceConsent.decideConsent(startedEmptyState.rawHandoffToken(), true, "   ", "owner"))
+        assertThat(raceConsent.decideConsent(startedEmptyState.rawHandoffToken(), raceConsent.pendingConsentId(startedEmptyState.rawHandoffToken()).orElse("no-pending-consent"), true, "   ", "owner"))
             .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
 
         // Now allow approve with blank requestedOwnerId and empty state "" -> omits &state= param cleanly
         approveUpdates.set(1);
         var approvedEmptyState = (OAuthConsentService.ConsentDecisionResult.Redirect) raceConsent.decideConsent(
-            startedEmptyState.rawHandoffToken(), true, "   ", "owner"
+            startedEmptyState.rawHandoffToken(), raceConsent.pendingConsentId(startedEmptyState.rawHandoffToken()).orElse("no-pending-consent"), true, "   ", "owner"
         );
         assertThat(approvedEmptyState.redirectUrl()).doesNotContain("state=");
 
@@ -1091,7 +1091,7 @@ class OAuthBoundaryCoverageTest {
         var handoffA = (OAuthConsentService.HandoffResult.Created) flowConsent.createHandoff(new OAuthConsentService.AuthorizeRequest(
             clientA.clientId().value(), "https://a.example/cb", "code", challenge, "S256", "https://mcp.example/mcp", "mcp:tools", null
         ));
-        String codeA = ((OAuthConsentService.ConsentDecisionResult.Redirect) flowConsent.decideConsent(handoffA.rawHandoffToken(), true, "oauth:alice", "owner"))
+        String codeA = ((OAuthConsentService.ConsentDecisionResult.Redirect) flowConsent.decideConsent(handoffA.rawHandoffToken(), flowConsent.pendingConsentId(handoffA.rawHandoffToken()).orElse("no-pending-consent"), true, "oauth:alice", "owner"))
             .redirectUrl().split("code=")[1];
         var issuedA = (OAuthTokenService.TokenExchangeResult.Issued) flowTokenSvc.exchangeToken(new OAuthTokenService.TokenRequest(
             "authorization_code", codeA, "https://a.example/cb", verifier, null, "https://mcp.example/mcp", clientA.clientId().value(), null, OAuthClientAuthMethod.NONE
@@ -1135,6 +1135,8 @@ class OAuthBoundaryCoverageTest {
         @Override public int deleteClientById(String clientId) { return 0; }
         @Override public void insertHandoff(AuthCodeRow row) {}
         @Override public long countPendingHandoffs(Instant now) { return 0; }
+        @Override public long countPendingHandoffsByClient(OAuthClientId clientId, Instant now) { return 0; }
+        @Override public List<String> findUnusedDcrClientIdsToRevoke(Instant createdBefore, Instant now, int limit) { return List.of(); }
         @Override public boolean existsUnconsumedHandoff(String handoffHash, Instant now) { return false; }
         @Override public Optional<AuthCodeRow> findAuthCodeById(OAuthAuthCodeId id) { return Optional.empty(); }
         @Override public Optional<AuthCodeRow> findAuthCodeByHandoffHash(String handoffHash) { return Optional.empty(); }

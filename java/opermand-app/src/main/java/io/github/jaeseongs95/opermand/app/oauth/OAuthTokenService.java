@@ -48,7 +48,8 @@ public final class OAuthTokenService {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthTokenService.class);
     private static final int MAX_REDIRECT_URIS = 10;
-    private static final int MAX_CLIENT_NAME_LENGTH = 200;
+    /** ADR-0014 3: self-declared DCR client names are short and free of control/format characters. */
+    static final int MAX_CLIENT_NAME_LENGTH = 64;
 
     private final OAuthServerSettings settings;
     private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
@@ -62,6 +63,8 @@ public final class OAuthTokenService {
     private final TransactionTemplate readOnlyTx;
     private final Clock clock;
     private final SecureRandom random;
+    /** Serializes count-then-insert of DCR clients (single Opermand process, embedded H2; ADR-0014 6a). */
+    private final Object dcrCapacityLock = new Object();
 
     public OAuthTokenService(
         OAuthServerRuntime runtime,
@@ -153,17 +156,20 @@ public final class OAuthTokenService {
         if (!OAuthProtocolConstants.AUTH_METHOD_NONE.equals(authMethodWire)) {
             return new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA);
         }
-        List<String> cleanedUris = validateDcrRedirectUris(redirectUris);
+        List<String> cleanedUris = validateDcrRedirectUris(redirectUris, policy);
         if (cleanedUris == null) {
             return new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI);
         }
         String normalizedName = isBlank(clientName) ? OAuthProtocolConstants.DEFAULT_DCR_CLIENT_NAME : clientName.trim();
-        if (normalizedName.length() > MAX_CLIENT_NAME_LENGTH) {
+        if (normalizedName.length() > MAX_CLIENT_NAME_LENGTH || containsControlOrFormatChar(normalizedName)) {
             return new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA);
         }
 
         Instant now = clock.instant();
-        DcrResult result = tx.execute(status -> persistDcrClient(policy, normalizedName, cleanedUris, now));
+        DcrResult result;
+        synchronized (dcrCapacityLock) {
+            result = tx.execute(status -> persistDcrClient(policy, normalizedName, cleanedUris, now));
+        }
         if (result instanceof DcrResult.Registered reg) {
             appendAuditSafely(AuditAction.OAUTH_CLIENT_ADDED, reg.clientId(), AuditActorKind.SYSTEM,
                 "Dynamic Client Registration: " + reg.clientName());
@@ -171,7 +177,15 @@ public final class OAuthTokenService {
         return result;
     }
 
-    private List<String> validateDcrRedirectUris(List<String> redirectUris) {
+    static boolean containsControlOrFormatChar(String value) {
+        return value.codePoints().anyMatch(cp -> {
+            int type = Character.getType(cp);
+            return type == Character.CONTROL || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
+        });
+    }
+
+    private List<String> validateDcrRedirectUris(List<String> redirectUris, OAuthRuntimePolicy policy) {
         if (redirectUris == null || redirectUris.isEmpty() || redirectUris.size() > MAX_REDIRECT_URIS) {
             return null;
         }
@@ -182,12 +196,16 @@ public final class OAuthTokenService {
             } catch (IllegalArgumentException e) {
                 return null;
             }
+            if (!uriPolicy.isAllowedDcrRedirect(uri, policy)) {
+                return null;
+            }
         }
         return cleanedUris;
     }
 
     private DcrResult persistDcrClient(OAuthRuntimePolicy policy, String normalizedName, List<String> cleanedUris, Instant now) {
         if (repository.countActiveDcrClients() >= policy.dcrMaxClients()) {
+            LOG.warn("OAuth dynamic client registration refused: the limit of {} active dynamic clients is reached", policy.dcrMaxClients());
             return new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
         }
         OAuthClientId clientId = new OAuthClientId(OAuthProtocolConstants.CLIENT_ID_PREFIX + OAuthTokens.randomOpaqueToken(random, 16));
