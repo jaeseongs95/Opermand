@@ -350,7 +350,7 @@ class AdminApiFunctionalTest {
 
             Reply version = get(http, "/api/version", ownerAuth);
             assertThat(version.status()).isEqualTo(200);
-            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("4.4.0");
+            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("4.5.0");
             assertThat(MAPPER.readTree(version.text()).get("status").asString())
                 .isIn("unavailable", "up_to_date", "update_available");
 

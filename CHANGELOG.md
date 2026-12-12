@@ -8,6 +8,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-12
+
+> Detailed EN/KO release notes for `v4.5.0` are available in [docs/releases/v4.5.0.md](docs/releases/v4.5.0.md) ([한국어](docs/releases/v4.5.0.ko.md)).
+
 ### Added
 - **OAuth On/Pause/Off and Address Management in the Admin Console (ADR-0013, `V21`)**: The `/oauth` tab now has an OAuth on/off card that switches between On, Paused and Off without a restart, edits the three OAuth addresses while OAuth is off, shows pending-consent and DCR-client capacity, and offers Clear pending consents, Remove unused clients and Disconnect all (with a required reason). Every action requires step-up re-authentication and leaves an audit event (`oauth-state-changed`, `oauth-pending-consents-cleared`, `oauth-unused-dcr-cleaned`, `oauth-all-grants-revoked`); the card works even while OAuth is off. New keys: `BRIDGE_OAUTH_PAUSED` (written by the console) and the terminal-only `BRIDGE_OAUTH_FORCE_OFF`.
 
@@ -466,7 +470,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...develop
+[4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0
 [4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4
 [4.3.3]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...v4.3.3

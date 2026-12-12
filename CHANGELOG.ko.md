@@ -8,6 +8,10 @@
 
 ## [미발행]
 
+## [4.5.0] - 2026-12-12
+
+> `v4.5.0` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.0.ko.md](docs/releases/v4.5.0.ko.md)([English](docs/releases/v4.5.0.md))에서 확인할 수 있습니다.
+
 ### 신규 기능
 - **관리자 콘솔에서 OAuth 켜기·일시 중지·끄기와 주소 관리 (ADR-0013, `V21`)**: `/oauth` 탭에 OAuth 켜기·끄기 카드를 추가했습니다. 재시작 없이 켜짐·일시 중지·꺼짐을 바꾸고, OAuth가 꺼져 있을 때 세 주소를 편집하며, 대기 중인 동의와 DCR 클라이언트 사용량을 보여 주고, 대기 중인 동의 비우기·안 쓰는 클라이언트 정리·모두 끊기(사유 필수)를 제공합니다. 모든 작업은 재인증이 필요하고 감사 이벤트(`oauth-state-changed`, `oauth-pending-consents-cleared`, `oauth-unused-dcr-cleaned`, `oauth-all-grants-revoked`)를 남기며, 카드는 OAuth가 꺼져 있어도 동작합니다. 새 키: 콘솔이 기록하는 `BRIDGE_OAUTH_PAUSED`, 터미널 전용 `BRIDGE_OAUTH_FORCE_OFF`.
 
@@ -466,7 +470,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...develop
+[4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0
 [4.3.4]: https://github.com/jaeseongs95/Opermand/compare/v4.3.3...v4.3.4
 [4.3.3]: https://github.com/jaeseongs95/Opermand/compare/v4.3.2...v4.3.3
