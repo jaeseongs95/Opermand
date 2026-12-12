@@ -29,3 +29,12 @@ Optional headless Chromium Admin UI integration suite (requires a local Playwrig
 cd java
 ./gradlew --no-daemon :opermand-server:uiPlaywrightTest
 ```
+
+## Dependency Verification Metadata
+
+`java/gradle/verification-metadata.xml` verifies signatures, and it also pins a sha256 checksum for every artifact the build resolves: the build plugin classpath and every module's compile, runtime and test dependencies. Gradle checks signature files again on online builds; when one of those requests fails (for example HTTP 429 from Maven Central), the checksum lets the build verify the artifact instead of failing verification. When you add or upgrade a dependency or a Gradle plugin, refresh the checksums by running the tasks CI runs, and compare each new value with the hash its repository publishes before committing:
+
+```bash
+cd java
+./gradlew --no-daemon --write-verification-metadata sha256 check checkDependencyLicenses jacocoRootReport :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
+```
