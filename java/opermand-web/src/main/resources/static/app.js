@@ -399,6 +399,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
         signal: routeSignal,
         session: currentSession,
         onSessionUpdated: updated => updateChrome(updated),
+        initialTab: search.get('tab'),
       });
       break;
     case '/sessions':
