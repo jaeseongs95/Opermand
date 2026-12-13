@@ -304,6 +304,7 @@ class RuleFixturesTest {
         all.addAll(PortalRules.dependencyInjection());
         all.addAll(PortalRules.time());
         all.addAll(PortalRules.os());
+        all.addAll(PortalRules.nativeAccess(Set.of()));
         all.addAll(PortalRules.thread());
         all.addAll(PortalRules.process(Set.of()));
         all.addAll(PortalRules.direction(FIXTURE_TABLE));

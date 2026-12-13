@@ -42,8 +42,17 @@ tasks.named<Test>("test") {
     // Compiled classes of the product modules are read by ArchUnit; sources and build files are read as text.
     productModules.forEach { dependsOn(":$it:classes") }
     inputs.files(fileTree(rootDir) {
-        include("opermand-*/src/main/**", "opermand-*/build.gradle.kts", "build.gradle.kts", "settings.gradle.kts")
-        exclude("**/build/**")
+        include(
+            "opermand-*/src/main/**",
+            "opermand-*/src/test/**",
+            "opermand-*/src/testFixtures/**",
+            "opermand-*/src/uiPlaywright/**",
+            "opermand-*/src/realOpenSsh/**",
+            "opermand-*/build.gradle.kts",
+            "build.gradle.kts",
+            "settings.gradle.kts"
+        )
+        exclude("opermand-arch-checks/**", "**/build/**")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("portal.arch.root", rootDir.absolutePath)
     systemProperty("portal.arch.modules", productModules.joinToString(","))

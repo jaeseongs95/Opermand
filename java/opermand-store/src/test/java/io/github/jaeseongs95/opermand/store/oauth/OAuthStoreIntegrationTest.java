@@ -549,15 +549,28 @@ class OAuthStoreIntegrationTest {
                     if ("toString".equals(method.getName())) {
                         return forbiddenRaw;
                     }
-                    return method.invoke(tempDir, args);
+                    if ("getRoot".equals(method.getName())) {
+                        return null;
+                    }
+                    throw new AssertionError("Forbidden path reached Path." + method.getName() + "() without pre-I/O lexical rejection: " + forbiddenRaw);
                 }
             );
             assertThatThrownBy(() -> store.ensureSafeDirectory(syntheticUncPath))
-                .as("ensureSafeDirectory must refuse %s", forbiddenRaw)
-                .isInstanceOf(UnsafeStorageException.class);
+                .as("ensureSafeDirectory must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
+            assertThatThrownBy(() -> store.loadAllKeys(syntheticUncPath))
+                .as("loadAllKeys must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
+            assertThatThrownBy(() -> store.generateAndSaveKey(syntheticUncPath, keyId))
+                .as("generateAndSaveKey must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
             assertThatThrownBy(() -> store.deleteKeyFileIfExists(syntheticUncPath, keyId))
-                .as("deleteKeyFileIfExists must refuse %s", forbiddenRaw)
-                .isInstanceOf(UnsafeStorageException.class);
+                .as("deleteKeyFileIfExists must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
         }
 
         // File formatting edge cases: non-.key ignored, CRLF + leading/trailing whitespace accepted, 0-byte / 3-line / blank line0 rejected
